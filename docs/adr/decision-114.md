@@ -66,3 +66,12 @@ Deployment prerequisites are defined in the
 Amended by [decision 164](decision-164.md). Permanent separately versioned original-intent fences use the existing store flock without changing strict receipts. Existing admissions precede fresh refusal; missing history remains unknown. Retention cannot revive closed keys; the exact predecessor refuses admission on the retained new filename.
 See the [executable recovery contract](../job-recovery.md). Original rationale
 and unrelated requirements above remain in force.
+
+## Database authority profile amendment (2026-11-11)
+
+[Decision 168](decision-168.md) defines explicit database-owned product intent
+and executable jobs after tested cutover. It narrowly supersedes legacy
+non-resumption and TOML-only product intent for that selected profile. Legacy
+receipts/fences, archive evidence authority, protected bootstrap/helper effects,
+private verification and global archive exclusion remain in force. The profile
+is not yet selectable; this amendment grants no migration or schedule activation.

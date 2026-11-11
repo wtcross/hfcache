@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Status | draft |
+| Status | active |
 | Created | 2026-11-10 |
-| Authorization | Plan drafting only; implementation requires an instruction for this stage |
+| Authorization | Explicit 2026-11-11 stage-2 implementation and owned validation instruction |
 | Reviewed baseline | `2488e71025eba5e3e2c9015fa46676148e17dcf3`; revalidate the live checkout before activation |
 | Selector | Existing [current plan](current.md), updated only during authorized activation |
 | Program context | [Bundle router](support/stateful-control-plane/README.md) |
@@ -222,3 +222,5 @@ separate operator actions, never as implicit implementation steps.
 ## Lifecycle
 
 - 2026-11-10: Drafted at the user's request; no implementation or deployment started.
+
+- 2026-11-11: Activated on clean `01f94de` after completed DBR-010; stages 3–5 remain draft.

@@ -1062,3 +1062,13 @@ issued by an earlier server lifespan or visibility scope. Restart from the first
 page after the stale-cursor response. Public policy/curation identities identify
 the imported version in that same authorized scope. Original archive digests
 stay in the underlying evidence.
+
+## Database job authority contract
+
+The [durable job contract](jobs.md) defines atomic admission, principal-bound
+idempotency, immutable execution intent, cancellation and sequenced observation
+for the database authority profile. That profile is not yet selectable and adds
+no callable route in this release. Legacy routes/receipts elsewhere in this reference retain their
+current schemas and non-resuming behavior. A later selected database profile must
+delegate every compatibility command admission to one owner or refuse it; it must
+not revive legacy request namespaces.

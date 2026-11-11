@@ -33,6 +33,19 @@ The startup paragraph above is the build-out record, superseded by
 changes and plan implementations also review the affected invariants and ADRs
 using `docs/invariants.md` and `docs/adr/README.md` progressively.
 
+## Database-owned configuration and jobs (2026-11-11)
+
+- [x] DBJ-001 Specify authority, lifecycle and preserved legacy evidence
+  (2026-11-11, this local commit — [task](plans/tasks/dbj-001-authority-contracts.md)).
+  ADR168/INV025, pure frozen intent/state validators, exact receipt/result history
+  mapping and versioned golden fixture. Actual406 focused/real-SQLite/backup
+  regressions and11280-test backend gate pass,52opt-in excluded; build and all3
+  locked wheel profiles pass.20human-page dispositions,1306links and221document/
+  32helper alignment pass. Earlier failed/interrupted checks remain in the task.
+  No runtime authority selectable; DBJ-002 next. Strict web/build integration,
+  worker/cutover/restore/UI and stage acceptance remain later stage2 work.
+  No production/deployment/publication/schedule authority; stages3–5 remain draft.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts

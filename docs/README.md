@@ -16,3 +16,7 @@ copying are separate paths.
 The [container contract](containers.md) covers pinned images, fixed roles,
 listener readiness, credentials and executor drain. [Release notes](../CHANGELOG.md)
 preserve breaking changes and rollback constraints.
+
+The [durable job authority contract](jobs.md) specifies editable Library intent
+and server-owned jobs. That profile is not yet selectable; current operating
+procedures above remain in force.

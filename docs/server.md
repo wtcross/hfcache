@@ -1097,3 +1097,13 @@ archive and credential requirements.
 
 See [database operations](database-operations.md) for setup, import, troubleshooting
 and rollback.
+
+## Database authority selection contract
+
+The [database job contract](jobs.md#authority-selection-and-preservation)
+requires explicit deployment selection after drain/import/backup/verification.
+The profile is not yet selectable. Missing selected authoritative state must
+refuse startup rather than create replacement state or fall back to TOML.
+Protected bootstrap and worker/verifier confinement remain independent of
+editable product intent. Imported schedules remain disabled pending a separately
+authorized transition; no current timer behavior changes by reading this contract.

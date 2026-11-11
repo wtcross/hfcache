@@ -78,3 +78,12 @@ are separately required.
 Amended by [decision 164](decision-164.md). Independent shared companion-flock leases span durable admission, queue and actual API/private-worker execution with overlapping handoff. Exclusive reviewed retirement serializes all processes while retaining the original domain flock and exact-worker reconciliation. This is not a resumable queue.
 See the [executable recovery contract](../job-recovery.md). Original rationale
 and unrelated requirements above remain in force.
+
+## Database authority profile amendment (2026-11-11)
+
+[Decision 168](decision-168.md) defines explicit database-owned product intent
+and executable jobs after tested cutover. It narrowly supersedes legacy
+non-resumption and TOML-only product intent for that selected profile. Legacy
+receipts/fences, archive evidence authority, protected bootstrap/helper effects,
+private verification and global archive exclusion remain in force. The profile
+is not yet selectable; this amendment grants no migration or schedule activation.

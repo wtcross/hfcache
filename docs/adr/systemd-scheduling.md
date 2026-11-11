@@ -59,3 +59,12 @@ history is retained rather than reset. No bearer/digest/body/queue is stored.
 Server/worker drain, not client-service exit, proves executor termination. Shared
 runtime locks must survive unit stops. Repository fixtures do not establish real
 systemd/cgroup/SELinux/NFS acceptance; those remain deployment holds.
+
+## Database authority profile amendment (2026-11-11)
+
+[Decision 168](decision-168.md) defines explicit database-owned product intent
+and executable jobs after tested cutover. It narrowly supersedes legacy
+non-resumption and TOML-only product intent for that selected profile. Legacy
+receipts/fences, archive evidence authority, protected bootstrap/helper effects,
+private verification and global archive exclusion remain in force. The profile
+is not yet selectable; this amendment grants no migration or schedule activation.

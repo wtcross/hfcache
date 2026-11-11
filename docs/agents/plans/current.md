@@ -2,18 +2,18 @@
 
 | Field | Value |
 | --- | --- |
-| State | none |
-| Active plan | None |
-| Current task | None |
+| State | active |
+| Active plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) |
+| Current task | [DBJ-002](tasks/dbj-002-authoritative-configuration.md) |
 | Blocker | None |
 | Last completed plan | [Stage 1: Database-backed reads](2026-11-10-plan-database-backed-reads.md) (completed 2026-11-11) |
-| Last completed task | [DBR-010](tasks/dbr-010-read-stage-acceptance.md) |
+| Last completed task | [DBJ-001](tasks/dbj-001-authority-contracts.md) |
 | Branch | main |
 | Updated | 2026-11-11 |
 
-The 2026-11-10 user instruction authorizes stage-1 implementation and owned
-validation only. Task records own status, dependencies and evidence. Later stages
-remain draft. No push, publication, deployment, calendars, live mount/security
+The 2026-11-11 user instruction authorizes stage-2 implementation, migration/restore
+drills and owned validation. Task records own status, dependencies and evidence.
+Stages 3–5 remain draft. No push, publication, deployment, calendars, live mount/security
 changes, archive initialization or production-data access is authorized.
 
 Activation reconciled baseline `2488e71`: no tracked modifications, no active
@@ -24,3 +24,8 @@ they are neither renewed authority nor evidence for indexed reads. The previous
 completed [recovery publication](2026-11-05-plan-publish-job-recovery.md) remains
 retained. Stage1 is accepted against its final source/owned checks in DBR-010.
 Installed rollout actions remain separately authorized. Later stages remain draft.
+
+Stage2 activation reconciled clean main `01f94de` with completed DBR-010 and no
+active selection or competing changes. Stage1 schema has four checksummed migrations
+in `read_database.py`; its projection remains derived until explicit authority
+cutover. Source and owned fixtures only; retained installed evidence is historical.

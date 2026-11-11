@@ -1762,3 +1762,16 @@ Validate the complete landed tree before promotion. Capacity admission includes
 the projected duplicate allocation; actual logical copied bytes follow the landed manifest and publication mode.
 These logical counts do not measure storage-layer physical allocation. Staging and its final publication still share a filesystem
 for atomic promotion (`FS-04`).
+
+## Explicit database authority profile
+
+[Decision 168](adr/decision-168.md) and the [durable jobs contract](jobs.md)
+narrowly amend FW-01/FW-02 and the non-resuming lane/scheduler exclusion for an
+explicitly selected database authority profile. It is not yet selectable.
+Standard-library SQLite owns product intent, executable commands and bounded
+application scheduling after tested drain/import/backup/verify/cutover. Domain
+publication remains deterministic guarded functions with filesystem checkpoints;
+there is no general workflow language or new runtime dependency. Legacy receipts
+remain non-replayable history. Protected bootstrap/helper authority, private
+verification, global archive exclusion, archive evidence and consumer guarantees
+remain in force. Derived read-generation tables cannot become authoritative intent.

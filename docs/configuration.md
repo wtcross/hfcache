@@ -717,3 +717,12 @@ fingerprints. Source-store masks and secret separation remain; guarded activatio
 also requires the no-NAS-write guard. See [decision 127](adr/decision-127.md) and
 the [container profiles](containers.md) for delivery and activation requirements.
 Native and rootless delivery differ.
+
+## Database authority boundary
+
+The database authority profile separates editable repository intent and supported
+product policy from protected bootstrap. Resource versions govern Save; accepted
+jobs freeze nonsecret policy and versions. Root/UUID, endpoint trust, credential
+sources, listener and database location remain deployment authority. The profile
+is specified in [durable jobs](jobs.md) and is not yet selectable. Existing TOML
+validation and managed installation remain effective until explicit tested cutover.

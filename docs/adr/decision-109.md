@@ -42,3 +42,12 @@ original-process observer stop, independent durable outcomes and finite diagnost
 reads. It preserves archive serialization, original operation identity and this
 record's unrelated requirements. Implementation and actual installed conformance
 are separately required.
+
+## Database authority profile amendment (2026-11-11)
+
+[Decision 168](decision-168.md) defines explicit database-owned product intent
+and executable jobs after tested cutover. It narrowly supersedes legacy
+non-resumption and TOML-only product intent for that selected profile. Legacy
+receipts/fences, archive evidence authority, protected bootstrap/helper effects,
+private verification and global archive exclusion remain in force. The profile
+is not yet selectable; this amendment grants no migration or schedule activation.

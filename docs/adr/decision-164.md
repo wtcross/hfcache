@@ -274,3 +274,12 @@ or manual fence is accepted. This preserves INV023 and existing architectural
 choice, introduces no format/dependency/grant, with source and actual retirement validation required for the matching release. Independently provisioned root history
 coordination and all packaged history roots are a separate host prerequisite;
 read-only review cannot initialize missing objects or enable native effects.
+
+## Database authority profile amendment (2026-11-11)
+
+[Decision 168](decision-168.md) defines explicit database-owned product intent
+and executable jobs after tested cutover. It narrowly supersedes legacy
+non-resumption and TOML-only product intent for that selected profile. Legacy
+receipts/fences, archive evidence authority, protected bootstrap/helper effects,
+private verification and global archive exclusion remain in force. The profile
+is not yet selectable; this amendment grants no migration or schedule activation.

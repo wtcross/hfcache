@@ -1648,3 +1648,32 @@ Contract: [indexed discovery](discovery.md#indexed-observations),
 [strict MCP profile tests](../tests/unit/test_indexed_mcp.py),
 [real-file lifecycle tests](../tests/unit/test_read_database.py),
 [contract regressions](../tests/unit/test_read_models.py).
+
+## Database-owned intent and jobs
+
+The selected profile has this authority requirement.
+
+- **`INV-025` — One selected application authority owns executable intent.**
+  The database authority profile requires explicit drained/imported/verified
+  selection. Missing selected state fails closed. Save versions product intent
+  independently of Hub/storage availability; protected bootstrap remains separate.
+  Admission atomically commits principal-scoped idempotency, immutable nonsecret
+  specification, initial job/items and first event before acknowledgement.
+  Configuration versions and once-resolved SHAs remain fixed for execution/retry.
+  Legacy digests/receipts never become executable commands; permanent key closure
+  and uncertainty survive import and retention. Workers cannot open SQL, select
+  arbitrary host authority or widen private-verifier capability. Leases/epochs
+  cannot prove external termination: reassign only after stopped-owner/fencing
+  proof and exact publication/effect reconciliation. Cancellation is cooperative,
+  terminal outcomes cannot regress and progress cannot invent success. Retain
+  global archive exclusion, filesystem publication journals, consumer evidence
+  and the fourteen read-only MCP tools. Restore pauses execution under a new
+  epoch until old owners/effects reconcile. Downgrade cannot revive old writers.
+  Imported schedules remain disabled pending separate operator transition.
+
+Contract: [durable jobs](jobs.md), [decision 168](adr/decision-168.md).
+The profile is specified but not yet selectable. Pure contract enforcement:
+[lifecycle and immutable sync intent](../src/hfcache/job_contract.py),
+[contract tests](../tests/unit/test_job_contract.py). Existing INV-001/014/023/024
+remain effective for legacy configuration/admission/recovery and indexed reads;
+this profile's explicit cutover is the only application-authority supersession.

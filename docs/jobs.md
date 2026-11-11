@@ -1,0 +1,165 @@
+# Durable jobs and editable Library authority
+
+This reference specifies the database authority profile. The current release
+still uses legacy TOML and receipt admission; database authority is not yet
+selectable. Existing workflows remain in the [Library guide](web-ui/library.md),
+[configuration guide](web-ui/configuration-and-tags.md) and [original-job recovery
+reference](job-recovery.md). No migration or schedule activation is implicit.
+
+## Save and Sync
+
+In the database authority profile, Save commits validated Library intent and its
+resource version. It does not contact the Hub, size content, initialize storage,
+install TOML or delete published content. Repository identity, desired revision,
+enabled state, normalized tags and declared dependencies are editable product
+intent. A stale expected resource version returns a conflict and preserves both
+the draft and installed version. Different resources may be edited independently.
+
+Sync accepts a durable job using the saved resource versions. Save and sync
+commits Save first and clearly reports a later admission refusal without losing
+the saved entry. Each job freezes selected enabled entries and nonsecret policy
+values. Subsequent edits cannot retarget it. Resolution records one exact SHA per
+item before transfer. Automatic retries reuse that SHA; a new Sync can resolve a
+new upstream head. Removing or disabling an entry never deletes publications.
+
+Normal Jobs list/detail/reconnect reads come from the authenticated server. Local
+browser storage is optional and cannot gate new admission. Closing a tab or
+losing connectivity stops observation only. A fresh authenticated session lists
+the same job IDs and retrieves their current authoritative outcomes.
+
+## Admission and identity
+
+One FULL-durability SQL transaction commits the validated immutable specification,
+principal-scoped idempotency binding, job/items, initial state and first event.
+Only then may the server acknowledge acceptance. A lost response is resolved
+using the same key and request: it returns the existing job. The same key with a
+different canonical request conflicts. New work uses a separately domain-separated
+`jobs-v1` namespace. Basic identity includes the stable protected subject; bearer
+identity remains its authenticated credential class. Tokens and raw keys are not
+stored. Whole-library read authorization does not imply individual attribution.
+
+Compact bindings survive verbose-history retention. Preserved legacy namespaces
+and permanent fences never become new-job admission. A route/digest without a
+validated executable specification cannot be reconstructed into work. Optional
+coalescing requires identical scope, resource versions and desired policy; display
+names alone are insufficient. Capacity refusal cannot evict unresolved evidence.
+
+The closed command vocabulary covers sync, saved-intent plan, verification,
+diagnostics, catalog refresh, and explicit maintenance preview/apply operations
+(prune, purge, recovery, quarantine and repair). Preview never grants later apply
+authority. Archive initialization remains a protected deployment operation and is
+excluded from resumable jobs. Host helper operations and deployment configuration
+installation are also excluded. Compatibility command routes delegate to the
+selected admission owner or refuse unsupported operations; none may silently
+retain a second admission lane after cutover.
+
+## Lifecycle and outcome
+
+Job states are `queued`, `running`, `cancel_requested`, `needs_attention`,
+`succeeded`, `failed` and `cancelled`. The last three are terminal and immutable.
+Queued work may be cancelled transactionally before claim. A durable cancellation-request latch survives recovery/attention transitions and
+is cleared only by terminal classification. A running cancellation
+is a request until actual safe stop is proven. Work already published may finish
+successfully despite cancellation. Partial completed items remain visible.
+
+Items pass through `queued`, `resolving`, `transferring`, `prepared`, `publishing`
+and `reconciling`. Each item ends `succeeded`, `failed` or `cancelled`, or is held
+in `needs_attention` when evidence is ambiguous. Prepared/publishing items must
+reconcile exact effects before cancellation or outcome classification. Reconciliation
+may classify an item cancelled only with stopped-owner and no-publication proof. A failed
+item does not erase successful siblings. The parent fails if any required item
+fails; warnings alone preserve success with warnings in the domain Envelope.
+
+Attempts are internal: `claimed`, `running`, `stopping`, `stopped`, `succeeded`,
+`failed` or `uncertain`. A lease deadline, lost socket or expired epoch proves no
+external termination. New attempts require proof of prior-owner stop or effective
+fencing. Recoverable uncertainty is reconciled by the server; unresolved ambiguity
+holds only the affected scope as far as the evidence permits. Explicit Retry
+failed items creates a linked new job with original versions and resolved SHAs;
+it cannot mutate a terminal job or implicitly sync a newer head.
+
+Persist the prepared target/publication/manifest/reference/epoch evidence before
+publication. Filesystem journals continue bridging artifact and SQL commits.
+Published-but-unrecorded work is adopted only by exact evidence matching; never
+republish blindly. SQL completion cannot invent verification or host effects.
+Outcomes retain original domain Envelope, exit code, run ID, transaction IDs and
+report identity. Progress text cannot establish terminal success.
+
+Progress events have monotonically increasing per-job sequence IDs, actual phases
+and measured units; unknown totals stay unknown. Attempt/epoch/sequence validation
+rejects stale, duplicate or reordered reports without regressing terminal state.
+The finite REST feed returns a resync requirement after a retention gap. Clients
+reload current job state and can poll when the feed is unavailable. MCP remains
+the same fourteen read-only tools.
+
+### Allowed transitions
+
+Self-transitions are duplicate observations, never new state changes. A terminal
+state has no outgoing transitions. Each allowed transition also requires the
+owner's attempt/epoch, cancellation and effect proofs; this table grants none.
+
+| Job state | Allowed next states |
+| --- | --- |
+| queued | running, cancelled |
+| running | cancel_requested, needs_attention, succeeded, failed |
+| cancel_requested | needs_attention, cancelled, succeeded, failed |
+| needs_attention | running, cancelled, succeeded, failed |
+
+| Item state | Allowed next states |
+| --- | --- |
+| queued | resolving, cancelled |
+| resolving | transferring, failed, cancelled, needs_attention |
+| transferring | prepared, failed, cancelled, needs_attention |
+| prepared | publishing, reconciling, needs_attention |
+| publishing | reconciling, needs_attention |
+| reconciling | succeeded, failed, cancelled, needs_attention |
+| needs_attention | resolving, transferring, reconciling, failed, cancelled |
+
+| Attempt state | Allowed next states |
+| --- | --- |
+| claimed | running, stopped, uncertain |
+| running | stopping, succeeded, failed, uncertain |
+| stopping | stopped, succeeded, failed, uncertain |
+| uncertain | stopped, succeeded, failed |
+
+The controller resolves unknown attempts before a replacement claim. In attention
+recovery, a persisted cancellation request must be honored at the next proven safe
+boundary. Failed-item retry derives frozen configuration and resolved item records
+from the original job, never from caller-supplied replacements.
+
+## Execution and recovery boundary
+
+Only the controller opens SQL. A worker receives a closed typed command and
+frozen nonsecret values through authenticated bounded internal IPC. It cannot
+select arbitrary paths, URLs, credentials or shell commands. Protected bootstrap
+binds the existing archive UUID/root, endpoint trust, credential source, listener,
+database location and worker peer. Fresh execution permission is revalidated;
+freezing intent does not freeze authorization. The credential-free, no-IP private
+verifier remains separate. All archive workflows retain global mutation exclusion.
+
+Automatic retries cover only proven safe idempotent steps at frozen SHAs after
+prior-owner stop. Destructive maintenance and transmitted protected external
+effects require their exact existing evidence/reconciliation rules. A generic
+retry cannot replay them. See [archive recovery](recovery.md) and
+[protected host effects](host-administration.md).
+
+## Authority selection and preservation
+
+Migration drains old admissions, executors, installers, timers and observers;
+freezes legacy writers; backs up; imports into an unselected generation; verifies
+identities, counts, digests and constraints; and commits explicit selection.
+Imported schedules remain disabled until a separately authorized operator
+transition. Missing selected authoritative state fails closed. A derived-index
+rebuild must never replace authoritative state. Keep legacy source bytes and
+provenance, exact terminal results and unknown outcomes independently of runnable
+jobs. Advanced legacy history retains receipt/run/helper identities and the
+[original recovery requirements](job-recovery.md).
+
+Database-aware backups include intent, bindings, history and recovery metadata.
+Restore starts execution-paused under a new deployment epoch. Prove previous
+publishers stopped/fenced and reconcile artifact evidence before resuming. Test
+both DB older than artifacts and artifacts older than DB; mismatches cannot become
+automatic replay. Downgrade requires frozen admissions, preserved stores, compatible
+export and reviewed outstanding-effect reconciliation. Merely starting an old
+binary or restoring old TOML is prohibited. The [database runbook](database-operations.md)
+retains current read-index procedures until authoritative commands are implemented.

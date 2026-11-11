@@ -1596,3 +1596,13 @@ observation cannot clear, replay, roll back or clean up evidence. Fixed retentio
 quotas refuse rather than evict. Generic receipts/events/results contain no raw
 configuration, keys or helper diagnostics. See
 [decision154](adr/decision-154.md) and [application recovery](web-ui/configuration-and-tags.md#observe-an-interrupted-application).
+
+## Database job and configuration boundary
+
+The [database authority contract](jobs.md#execution-and-recovery-boundary)
+requires closed nonsecret persisted commands and controller-only SQL. Product
+editing cannot change endpoint trust, credentials, archive bindings or host
+authority. Worker attempt/epoch leases constrain SQL reports and do not fence
+external publishers. Backups contain sensitive configuration/history and require
+protection. This profile is not yet selectable; existing host/helper and legacy
+recovery precautions remain effective.

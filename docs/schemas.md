@@ -2190,3 +2190,12 @@ observations are tied to their observation times and catalog generation. File
 and dependency pages are projections of the original manifest. A page preserves
 the manifest digest and collection order, including exact byte counts. Consumers
 verify the complete durable manifest from its canonical source when using bytes.
+
+## Database-owned command contract
+
+The [durable job contract](jobs.md) defines the separate `jobs-v1` admission
+namespace and typed immutable intent. `job_contract.py` provides pure lifecycle
+and intent validators; it does not install a SQL schema or select authority.
+Append migrations to the four accepted read-index migrations instead of editing
+their checksums or repurposing generation-scoped `configured_intent`. The legacy
+receipt/result/intent schemas remain unchanged and non-executable on import.

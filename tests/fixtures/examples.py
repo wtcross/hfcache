@@ -27,6 +27,7 @@ from hfcache.catalog_models import (
     VariantMember,
     variant_identity,
 )
+from hfcache.config import RepositoryConfig
 from hfcache.config_models import (
     EDITABLE_FIELDS,
     PROTECTED_FIELDS,
@@ -35,6 +36,7 @@ from hfcache.config_models import (
     ManagedAssessment,
     ManagedValidation,
 )
+from hfcache.job_contract import LibraryVersion, ProductPolicy, SyncIntent
 from hfcache.manifests import (
     DependencyObservation,
     FileEntry,
@@ -758,7 +760,24 @@ def intent_dispositions() -> IntentState:
     )
 
 
+def sync_intent() -> SyncIntent:
+    return SyncIntent(
+        namespace="jobs-v1",
+        command="sync",
+        authority_digest=FINGERPRINT,
+        policy_version=1,
+        policy=ProductPolicy(),
+        entries=(
+            LibraryVersion(
+                version=1,
+                repository=RepositoryConfig(type="model", id=REPOSITORY_ID, tags=("coding",)),
+            ),
+        ),
+    )
+
+
 EXAMPLES = {
+    "sync-intent": sync_intent,
     "intent-dispositions": intent_dispositions,
     "host-status": host_status,
     "ui-asset-manifest": ui_asset_manifest,

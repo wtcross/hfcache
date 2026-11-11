@@ -411,3 +411,13 @@ schedule/observer grants disabled. Missing prerequisites refuse read-only;
 provision only after fresh backup/full actual drain/original-lock handoff,
 preserving existing history/guards and applying exact labels. Empty history
 directories do not enable schedules, create a timer expression or grant effects.
+
+## Database-owned jobs and retained legacy history
+
+This document continues to govern legacy original handles and protected effects.
+The [database job contract](jobs.md) specifies a future explicitly selected
+authority profile; it is not yet selectable. Its durable runnable commands do not
+make old receipts executable. Import preserves terminal report identities and
+unknown outcomes, compact bindings, permanent dispositions, private worker evidence
+and independent helper outcomes. No generic SQL retry, cancellation or history
+expiry may clear a protected-effect barrier.
