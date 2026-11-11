@@ -37,6 +37,8 @@ from hfcache.config_models import (
     ManagedValidation,
 )
 from hfcache.job_contract import LibraryVersion, ProductPolicy, SyncIntent
+from hfcache.job_identity import JobCommand
+from hfcache.job_models import AdmissionEventData, FrozenLibraryIntent, JobEvent, JobSubmission
 from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import (
     DependencyObservation,
@@ -785,7 +787,44 @@ def library_interchange() -> LibraryInterchange:
     )
 
 
+def library_job_intent() -> FrozenLibraryIntent:
+    selected = sync_intent()
+    return FrozenLibraryIntent(
+        schema_version=1,
+        namespace="jobs-v1",
+        command="sync",
+        request=JobSubmission(
+            schema_version=1, namespace="jobs-v1", selectors=(f"model:{REPOSITORY_ID}",)
+        ),
+        target_id="default",
+        archive_id=ARCHIVE_ID,
+        authority_digest=selected.authority_digest,
+        policy_version=selected.policy_version,
+        policy=selected.policy,
+        entries=selected.entries,
+        managed_repositories=(REPOSITORY_ID,),
+    )
+
+
+def job_admission_event() -> JobEvent:
+    return JobEvent(
+        schema_version=1,
+        job_id=RUN,
+        sequence=1,
+        kind="admitted",
+        at=at("2026-11-11T12:00:00Z"),
+        data=AdmissionEventData(
+            command=JobCommand.SYNC,
+            item_count=1,
+            selected_repositories=1,
+            policy_version=1,
+        ),
+    )
+
+
 EXAMPLES = {
+    "library-job-intent": library_job_intent,
+    "job-admission-event": job_admission_event,
     "library-interchange": library_interchange,
     "sync-intent": sync_intent,
     "intent-dispositions": intent_dispositions,

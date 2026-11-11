@@ -105,7 +105,7 @@ def test_optional_sorted_bytes_keep_native_comparison_rules():
 
 def test_every_original_wire_definition_and_fixture_uses_identical_bytes():
     corpus = serialized_corpus()
-    assert len({entry["definition"] for entry in corpus}) == 225
+    assert len({entry["definition"] for entry in corpus}) == 244
     for entry in corpus:
         expected = original(entry["value"])
         assert bounded_json_bytes(entry["value"], limit=len(expected)) == expected, entry["case_id"]

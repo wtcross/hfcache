@@ -39,6 +39,7 @@ from hfcache.api.catalog import install_catalog_routes
 from hfcache.api.catalog_refresh import install_catalog_refresh_route
 from hfcache.api.commands import install_command_routes
 from hfcache.api.configuration import install_configuration_route
+from hfcache.api.durable_jobs import install_job_routes
 from hfcache.api.host_actions import VALIDATIONS, install_host_action_routes
 from hfcache.api.host_routes import OBSERVER_STOPS, SCHEDULE_CHANGES
 from hfcache.api.host_status import HostHelper, install_host_status_route, open_host_helper
@@ -97,6 +98,7 @@ if TYPE_CHECKING:
     from hfcache.api.auth import Principal
     from hfcache.api.basic import BasicProvider
     from hfcache.config import ApplicationConfig
+    from hfcache.job_state import JobState
     from hfcache.library_state import LibraryState
     from hfcache.services.indexed_queries import IndexedQueries, IndexedResult
     from hfcache.services.mcp_queries import QueryPage
@@ -801,6 +803,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     hub_token_file: Path | None = None,
     host_helper: HostHelper | None = None,
     library_state: LibraryState | None = None,
+    job_state: JobState | None = None,
 ) -> FastAPI:
     """Create routes only; lifespan owns all filesystem/startup effects."""
 
@@ -843,6 +846,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             read_index = None
             owns_read_index = False
             application.state.library_state = None
+            application.state.job_state = None
             try:
                 application.state.credentials = credentials or load_credentials(server)
                 basic = load_basic_provider(server.basic)
@@ -857,6 +861,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         message = "Library bootstrap differs from the pinned archive"
                         raise ConfigurationError.single(message, code="HFCFG005")
                     application.state.library_state = library_state
+                if job_state is not None:
+                    if library_state is None or job_state.library is not library_state:
+                        message = "Jobs and Library must borrow the same controller authority"
+                        raise ConfigurationError.single(message, code="HFCFG005")
+                    application.state.job_state = job_state
                 application.state.hub_token_file = hub_token_file
                 owned_helper = host_helper or open_host_helper(server)
                 application.state.host_helper = owned_helper
@@ -1039,6 +1048,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                     if read_index is not None and owns_read_index:
                         await _finish_owned(asyncio.to_thread(read_index.close))
                     application.state.library_state = None
+                    application.state.job_state = None
                     application.state.read_index = None
                     application.state.indexed_queries = None
                     application.state.read_profile = None
@@ -1470,6 +1480,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     install_host_status_route(app, render)
     install_configuration_route(app, render, server)
     install_library_routes(app, render, server)
+    install_job_routes(app, render, server)
     install_host_action_routes(app, render, server)
 
     @app.get(PREFIX + "/version", response_model=ReadResponse)

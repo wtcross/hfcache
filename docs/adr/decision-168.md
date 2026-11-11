@@ -104,3 +104,39 @@ Private immutable SQLite values retain snapshot truth after release; later edits
 cannot mutate them. The native query keeps its existing budget and row ceiling.
 [Lease-boundary tests](../../tests/unit/test_library_state.py) prove decoding has no
 active reader, alongside the actual10,000-entry/default-row-budget fixtures.
+
+## Admission snapshot and namespace refinement
+
+Canonical caller intent and server-frozen execution intent have separate digests.
+The former preserves duplicate lookup across later edits; the latter supports
+exact queued-work coalescing. A coherent read snapshot followed by a single commit
+guarding the complete immutable read set is equivalent to capture within that
+commit. Model construction can therefore remain outside SQL leases. Guard exact
+selection/managed membership, entry aggregates/versions, policy and protected
+bootstrap/default-target identity, not unrelated read-projection generations.
+
+Managed dependency annotations use all configured repository IDs, including
+disabled entries and both types. Freeze those facts without inventing dependency
+downloads. Queued-only coalescing cannot conflate a resolved moving-ref job with a
+new Sync action. Each key retains an independent permanent principal binding.
+
+Legacy expiration can remove terminal receipts without retaining their bindings.
+No absence test can safely convert that namespace into new admission. Require an
+explicit schema1/jobs-v1 request and keep legacy observation/refusal semantics.
+Finite capacity and separate verbose retention preserve compact outcomes/bindings;
+no retained Python callable grants execution authority.
+
+## Native sealing and bounded transport implementation
+
+The appended job schema uses reciprocal deferred foreign keys and a persistent
+seal created with the matching first event. Incomplete admission cannot COMMIT.
+Exact identities, version aggregates and once-resolved SHAs resist both UPDATE/
+DELETE and replacement inserts; recursive-trigger settings are not a workaround.
+The previous five migration checksums remain unchanged. Controller validation,
+cryptographic verification, authorization and stopped-owner proof remain distinct.
+
+The typed client/CLI preserve one-POST uncertainty and fresh-session discovery.
+SQL JSON and the new enum-bearing wire family use strict JSON interpretation,
+with exactly three pinned enum lowerings. Browser durable acceptance has its own
+closed response kind and cannot be decoded as a legacy operation receipt. These
+adapters do not select deployment authority, execute work or expand MCP.

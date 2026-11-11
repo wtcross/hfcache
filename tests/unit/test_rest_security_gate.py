@@ -105,12 +105,22 @@ LIBRARY_POST_PATHS = (
     "/api/v2/library/policy",
     "/api/v2/library/import",
 )
+JOBS_READ_PATHS = (
+    "/api/v2/jobs",
+    "/api/v2/jobs/lookup",
+    "/api/v2/jobs/{job_id}",
+    "/api/v2/jobs/{job_id}/history",
+)
+JOBS_READER_POST_PATHS = ("/api/v2/jobs/plans",)
+JOBS_WRITER_POST_PATHS = ("/api/v2/jobs/syncs",)
 ROUTES = (
     tuple(("GET", PREFIX + path) for path in READ_PATHS)
     + tuple(("GET", PREFIX + path) for path in ADMIN_READ_PATHS)
     + tuple(("POST", PREFIX + path) for path in (*READER_POSTS, *WRITER_POSTS, *ADMIN_POST_PATHS))
     + tuple(("GET", path) for path in LIBRARY_READ_PATHS)
     + tuple(("POST", path) for path in LIBRARY_POST_PATHS)
+    + tuple(("GET", path) for path in JOBS_READ_PATHS)
+    + tuple(("POST", path) for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS))
 )
 
 
@@ -156,6 +166,7 @@ def concrete(path):
         publication_id="b" * 32,
         run_id="c" * 32,
         operation_id="d" * 32,
+        job_id="e" * 32,
     )
 
 
@@ -214,21 +225,28 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (62 if docs_enabled else 61)
+    assert len(actual) == (68 if docs_enabled else 67)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
         if docs_enabled or row[0] != "GET /docs"
     }
     document = (Path(__file__).resolve().parents[2] / "docs/api.md").read_text()
-    section = document.split("### SQL Library resource requests\n", 1)[1].split("\n## ", 1)[0]
+    section = document.split("### SQL Library resource requests\n", 1)[1].split("\n### ", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("| ")]
     assert lines[0] == "| Method/path | Request | Envelope data |"
     library_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
     assert len(library_documented) == 8
-    assert documented | library_documented == actual
+    section = document.split("### SQL Library-job requests\n", 1)[1].split("\n### ", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("| ")]
+    assert lines[0] == "| Method/path | Authorization | Request/result |"
+    jobs_documented = {
+        tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
+    }
+    assert len(jobs_documented) == 6
+    assert documented | library_documented | jobs_documented == actual
     assert not archive.exists()
     assert not lock.exists()
 
@@ -436,7 +454,13 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                         refused = (
                             path in LIBRARY_POST_PATHS
                             or path.removeprefix(PREFIX) in ADMIN_POST_PATHS
-                        ) or (token == READER and path.removeprefix(PREFIX) in WRITER_POSTS)
+                        ) or (
+                            token == READER
+                            and (
+                                path in JOBS_WRITER_POST_PATHS
+                                or path.removeprefix(PREFIX) in WRITER_POSTS
+                            )
+                        )
                         assert status == (403 if refused else 422), (token, path, payload)
                         assert received == (0 if refused else 1), (token, path)
                     elif (
@@ -548,5 +572,22 @@ def test_library_post_inventory_has_independent_closed_request_models(configured
         )
         assert schema["components"]["schemas"][model]["additionalProperties"] is False
     assert "schema_version" in schema["components"]["schemas"]["LibraryInterchange"]["required"]
+    assert not archive.exists()
+    assert not lock.exists()
+
+
+def test_durable_job_posts_have_explicit_closed_namespace_and_no_host_fields(configured):
+    server, archive, lock = configured
+    schema = create_app(server, instance_lock_path=lock).openapi()
+    for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS):
+        body = schema["paths"][path]["post"]["requestBody"]
+        assert body["content"]["application/json"]["schema"]["$ref"] == (
+            "#/components/schemas/JobSubmission"
+        )
+    request = schema["components"]["schemas"]["JobSubmission"]
+    assert request["additionalProperties"] is False
+    assert set(request["properties"]) == {"schema_version", "namespace", "selectors"}
+    assert set(request["required"]) == {"schema_version", "namespace"}
+    assert request["properties"]["namespace"]["const"] == "jobs-v1"
     assert not archive.exists()
     assert not lock.exists()

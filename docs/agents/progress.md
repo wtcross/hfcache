@@ -61,6 +61,21 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   cutover/restore, scheduling and integrated UI remain required stage2 work.
   Local commit only; no production/publication/schedule authority. Stages3–5 draft.
 
+- [x] DBJ-003 Persist atomic durable job admission and server-owned discovery
+  (2026-11-11, this local commit — [task](plans/tasks/dbj-003-durable-admission.md)).
+  Sixth checksummed migration/native admission seal, immutable saved intent/items,
+  principal-scoped request bindings and first event commit together; exact coalescing,
+  finite budgets and permanent retention fences. Six protected REST resources and
+  typed API-backed jobs CLI survive actual SQLite/process crashes, duplicate races,
+  TCP lost acknowledgements and fresh CLI/controller reopen. Actual predecessor wheel
+  refuses schema6 without changing evidence. Strict gate1 passes12016backend tests,
+  4222web unit/4593combined component,16built Chromium,zoom,real API/React,owned
+  indexed Caddy/Basic/SQLite,three locked wheel profiles and16wheel/CLI smoke cases.
+  All1025source inputs rehash unchanged.11human pages/145doc-example tests/6jobs
+  forms/221document+32helper links and headings pass. Failed attempts retained.
+  No execution, deployment selector, cutover/restore or integrated job UI claimed;
+  DBJ004 next, stage2 remains active and stages3–5 draft. Local delivery only.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts

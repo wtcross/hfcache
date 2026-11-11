@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, cast
 
 import typer
 from typer.core import TyperCommand, TyperGroup
@@ -17,6 +17,7 @@ from typer.core import TyperCommand, TyperGroup
 from hfcache import cli_client
 from hfcache.catalog_display import catalog_rows
 from hfcache.catalog_query_models import CatalogQuery
+from hfcache.cli_jobs import jobs_app
 from hfcache.client_catalog import collect_catalog
 from hfcache.client_errors import ClientMetadataError
 from hfcache.client_indexed import (
@@ -50,7 +51,7 @@ from hfcache.identity import (
 from hfcache.logging import configure as configure_logging
 from hfcache.logging import current_run_id
 from hfcache.models import parse_timestamp, serialize
-from hfcache.redaction import redact_text
+from hfcache.redaction import redact_text, sanitize
 from hfcache.reporting import Envelope
 from hfcache.services.bootstrap import query_version, validate_config
 from hfcache.services.context import ExecutionContext, ServiceResult
@@ -180,6 +181,20 @@ def emit_envelope(
     sys.stdout.write(envelope.to_json(indent=None))
 
 
+def _visible_handle(value: object) -> str | None:
+    if isinstance(value, str) and value and value.isprintable() and redact_text(value) == value:
+        return value
+    return None
+
+
+def _failure_evidence(data: dict[str, Any] | None) -> dict[str, Any]:
+    evidence = cast("dict[str, Any]", sanitize(data or {}))
+    for field in ("idempotency_key", "operation_id", "job_id", "route"):
+        if field in evidence and _visible_handle((data or {}).get(field)) is None:
+            evidence.pop(field)
+    return evidence
+
+
 def _report_failure(
     ctx: typer.Context,
     command: str,
@@ -201,17 +216,21 @@ def _report_failure(
     if isinstance(error, ClientMetadataError):
         _show_result(ctx, error.envelope)
         raise typer.Exit(int(error.exit_code))
-    evidence = dict(data or {})
-    key = getattr(error, "key", None)
-    operation_id = getattr(error, "operation_id", None)
-    route = getattr(error, "route", None)
+    original_key = getattr(error, "key", None)
+    original_operation_id = getattr(error, "operation_id", None)
+    original_route = getattr(error, "route", None)
     uncertain = (
-        operation_id is not None
+        original_operation_id is not None
         or any(problem.code == "HFAPI020" for problem in error.problems)
         or (
-            key is not None and getattr(error, "status_code", 0) >= HTTPStatus.INTERNAL_SERVER_ERROR
+            original_key is not None
+            and getattr(error, "status_code", 0) >= HTTPStatus.INTERNAL_SERVER_ERROR
         )
     )
+    evidence = _failure_evidence(data)
+    key = _visible_handle(original_key)
+    operation_id = _visible_handle(original_operation_id)
+    route = _visible_handle(original_route)
     if key is not None:
         evidence["idempotency_key"] = key
     if route is not None:
@@ -221,9 +240,11 @@ def _report_failure(
     elif uncertain:
         evidence["work_may_continue"] = True
     if uncertain:
-        typer.echo("Accepted work may continue; reconnect using the retained handles", err=True)
+        typer.echo(
+            "Accepted work may continue; inspect server history or retained handles", err=True
+        )
     for problem in error.problems:
-        typer.echo(problem.as_line(), err=True)
+        typer.echo(redact_text(problem.as_line()), err=True)
     if _options(ctx).json_output:
         emit_envelope(
             command,
@@ -298,6 +319,7 @@ operations_app = typer.Typer(
     name="operations", help="Inspect and resume observation of accepted work.", no_args_is_help=True
 )
 app.add_typer(operations_app)
+app.add_typer(jobs_app)
 
 client_app = typer.Typer(
     name="client", help="Describe the selected authenticated API authority.", no_args_is_help=True

@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 
 from hfcache.api.lifecycle import open_directory
 from hfcache.errors import HfcacheError, SafetyError
+from hfcache.job_schema import JOB_SCHEMA
 from hfcache.library_schema import LIBRARY_SCHEMA
 from hfcache.read_health_schema import HEALTH_SCHEMA
 from hfcache.read_ingest_schema import INGEST_SCHEMA
@@ -129,6 +130,7 @@ MIGRATIONS = (
     Migration(INGEST_SCHEMA),
     Migration(HEALTH_SCHEMA),
     Migration(LIBRARY_SCHEMA),
+    Migration(JOB_SCHEMA),
 )
 
 

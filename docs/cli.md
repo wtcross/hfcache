@@ -119,12 +119,55 @@ goes further and refuses a repository that remains configured (`AD-20`).
 | `version` | no | Local or explicit server application/dependency versions |
 | `client describe` | no | Validated nonsecret selected client authority through authenticated capability/version reads |
 | `operations show`, `operations lookup`, `operations wait` | no | Authenticated observation of existing receipts/results; never submission |
+| `jobs submit sync`, `jobs submit plan` | SQL admission only | Retain saved intent as a durable job; acceptance is not execution success |
+| `jobs list`, `jobs show`, `jobs lookup`, `jobs history` | no | Discover and inspect server-owned jobs, including retained bindings after verbose-history expiry |
 
-Keyed sync/plan/diagnostic/verification/maintenance jobs write private operation
-receipts even when the archive-effects column says no. Planning and both doctor
-modes contact the Hub. Metadata reads, synchronous validation, initialization
-inspection and verification estimates submit no job. Local exceptions and
+Legacy keyed sync/plan/diagnostic/verification/maintenance commands write private
+operation receipts even when the archive-effects column says no. Legacy `plan`
+and both doctor modes contact the Hub. Metadata reads, synchronous validation,
+initialization inspection and verification estimates submit no job. Local exceptions and
 remote execution are described above; apply always retains writer-side guards.
+
+### `jobs`
+
+These commands use the initial SQL job adapters. The deployment authority profile
+is not yet selectable; a server without the controller-owned service returns503.
+The existing commands above retain their legacy behavior until explicit cutover.
+
+```text
+hfcache [CLIENT OPTIONS] jobs submit sync [SELECTOR...]
+hfcache [CLIENT OPTIONS] jobs submit plan [SELECTOR...]
+hfcache [CLIENT OPTIONS] jobs list [--limit N] [--after JOB_ID]
+hfcache [CLIENT OPTIONS] jobs show JOB_ID
+hfcache [CLIENT OPTIONS] jobs history JOB_ID
+hfcache [CLIENT OPTIONS] jobs lookup KEY
+```
+
+Submission always returns durable admission. `--detach` is optional; these commands
+do not wait and refuse `--wait-timeout`. They generate a nonsecret request key
+before their single POST, retain an explicitly supplied global `--idempotency-key`,
+and report the accepted job ID. The JSON result is schema1, `kind="job_admission"`,
+with `idempotency_key` and the typed `acceptance`; it has no fabricated domain
+outcome. A lost acknowledgement never causes an automatic second POST. Inspect
+server history or deliberately retry the same request/key to recover its binding.
+
+Selectors identify whole saved repositories; SHA suffixes and candidate TOML are
+not accepted. Save the desired revision first. Omission selects all enabled entries
+within the100-entry bound. Saved-intent Plan has a global execution record rather
+than transfer items. A separately requested Sync can resolve a new upstream head;
+an existing job's versions and once-resolved SHAs remain frozen.
+
+List loads one bounded page and reports its next cursor. Show/history/lookup are
+GET-only; their JSON output preserves the server's metadata Envelope. A successful
+metadata read does not imply successful job execution. Key lookup is principal
+scoped, while known-ID/list/history reads follow whole-library reader entitlement.
+Expired verbose history retains compact outcomes and bindings; it never submits
+again. Read commands refuse global submission/observation flags. Legacy/indexed
+read-profile selection does not retarget these explicit jobs-v1 routes.
+
+If credential registration makes a previously valid tracking handle unsafe to
+print, error output withholds that handle and retains the uncertainty classification.
+It never presents a redacted string as a usable key or job ID.
 
 ### `client describe`
 

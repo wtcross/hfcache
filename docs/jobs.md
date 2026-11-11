@@ -53,6 +53,50 @@ installation are also excluded. Compatibility command routes delegate to the
 selected admission owner or refuse unsupported operations; none may silently
 retain a second admission lane after cutover.
 
+### Transactional Library-job admission
+
+The first SQL admission adapters cover Sync and saved-intent Plan. They require
+the controller-owned Library/job services; deployment selection and execution are
+separate requirements. Other commands in the closed vocabulary above must refuse
+until their typed adapters are implemented. No job is executed merely by admission.
+
+New requests explicitly identify schema1 and `namespace="jobs-v1"`. Canonical
+request hashing includes the fixed command and normalized request, separately from
+the frozen execution specification. Object ordering and selector ordering do not
+change the normalized request. Matching bindings are observed before looking up
+current configuration or checking fresh capacity. A changed request conflicts even
+if its eventual selected repositories would happen to agree.
+
+Capture selected enabled entries in configuration order, policy, the protected
+default-target identity and all configured repository IDs used for dependency
+annotations, including disabled entries and both repository types. Declared
+dependencies remain warning metadata; they never expand the execution selection.
+An explicit selection contains at most100 entries. An omitted selection means all
+enabled entries and refuses if that complete set exceeds the bound or is empty.
+Managed-membership capture is bounded to10,000 configured IDs; oversized
+specifications refuse without creating a binding or partial job.
+
+A coherent SQL read snapshot may be validated outside its lease. The admission
+transaction must then compare its complete read set: current immutable entry
+aggregates and versions, exact selection and managed-ID membership, policy and
+bootstrap/default-target bindings. Only matching values can create the job,
+specification, items, binding and first event together. A mismatch commits nothing
+and returns a resource conflict. It must not retarget the already validated intent.
+
+Coalescing is limited to identical principal, canonical request and complete frozen
+intent while the original job remains queued, uncancelled and unclaimed. Every new
+key gets its own durable binding. Once execution begins, a fresh Sync is distinct
+and can resolve a newer upstream head. Same-key observation remains independent of
+coalescing and works when fresh capacity is exhausted.
+
+Finite limits cover pending jobs, retained specifications, binding count and bytes.
+Never evict bindings or unresolved jobs to admit more work. Compact terminal
+summaries and permanent bindings outlive verbose events/results; expired history
+is explicit and cannot turn an old submission into new work. Exact-ID/list/history
+reads use whole-library reader authorization; key lookup remains principal scoped.
+Basic attribution is its stable protected subject, while bearer attribution is a
+credential class. Neither is a per-repository access-control rule.
+
 ## Lifecycle and outcome
 
 Job states are `queued`, `running`, `cancel_requested`, `needs_attention`,

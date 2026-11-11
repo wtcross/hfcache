@@ -3,6 +3,42 @@
 AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.job_models.JobSubmission.canonical",
+            "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
+        ),
+        (
+            "hfcache.job_models.FrozenLibraryIntent.scope",
+            "ae49ae05cf9ef2f4b8b7ed77343ca5fa17794763ae0300427b38f6ffb406f861",
+        ),
+        (
+            "hfcache.job_models.JobPrincipal.identity",
+            "a3635c5cbff32042e29b163885fc1adc350f6433fc185d89363fb664d2b772ae",
+        ),
+        (
+            "hfcache.job_models.JobTerminalSummary.outcome",
+            "3171bb71955126f33e07746fea13462861eddd4538095e78394d713dfa49b50d",
+        ),
+        (
+            "hfcache.job_models.JobHeader.terminal_identity",
+            "79aac43d9ac7425e019865d732493055257ea355a5cafc4c236576fba0063b9c",
+        ),
+        (
+            "hfcache.job_models.JobDetail.scope",
+            "4f49749f2ebdd26616f6f5ade3825fb6d17bb35c950e4d868be25b99d0f10795",
+        ),
+        (
+            "hfcache.job_models.JobHistory.event_order",
+            "2cf4ec83ebc8339a48523d0b4a1bc4294201af0974b945bc0c4c8e0fea733a82",
+        ),
+        (
+            "hfcache.job_models.JobAcceptance.creation",
+            "ef089f9dd991f864ed83cdab138abdb654e19b1f37dc60f62cb46a71a7a753f8",
+        ),
+        (
+            "pydantic._internal._generate_schema.GenerateSchema._enum_schema.<locals>.get_json_schema",
+            "ef4814139ada1ecb634c889814cb76dd83f527a535137460a71a5388e2297ce0",
+        ),
+        (
             "hfcache.library_models.LibraryInterchange.unique",
             "becd55f1326b6518f508594dd6a949ae30e73feaecf8d22c52439cece6c1f68d",
         ),
@@ -572,6 +608,15 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
 # Pin helpers, serializers and routing too; review any authority change explicitly.
 AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
+        ("hfcache.job_models", "490d3f5ffff444eb7afc12cb7ca238da6480e0110e86db44d691f1d7840e61fe"),
+        (
+            "hfcache.job_identity",
+            "ce78ebc6e67c2290a9a45fc522f984a2313af9834a96ff0cdc75d77563313c3b",
+        ),
+        (
+            "hfcache.api.durable_jobs",
+            "959635b007cfb8c4c3abe531cf96b2e567962c396c5eabdbc53516c815077f56",
+        ),
         ("hfcache.api.library", "b223522952008cdd2520074ff4db970da0476ef9bd60d959ed5362bb50b4084a"),
         (
             "hfcache.library_models",
@@ -669,7 +714,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.ui_models", "56f4aec7ff72687934575c364d590d53a67d7e51a17f5291001ec8d3d8e4307b"),
         (
             "hfcache.api.app",
-            "8b091b404d5950c23e1262cea67008778e1a38c31ece69adc8cd6af724c6b32f",
+            "976eb5627073f389e88325657da8efb82eae970bce961d2363fef20dced40a2d",
         ),
         (
             "hfcache.api.catalog",

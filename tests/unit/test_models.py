@@ -27,6 +27,7 @@ from hfcache.catalog_storage import parse_record
 from hfcache.errors import ExitCode, HfcacheError, IntegrityError, SafetyError
 from hfcache.host_models import HostStatus
 from hfcache.job_contract import SyncIntent
+from hfcache.job_models import FrozenLibraryIntent, JobEvent
 from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import FileProvenance, RevisionManifest
 from hfcache.models import (
@@ -60,6 +61,8 @@ from tests.fixtures.examples import EXAMPLES, at
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
+    "library-job-intent": FrozenLibraryIntent,
+    "job-admission-event": JobEvent,
     "library-interchange": LibraryInterchange,
     "sync-intent": SyncIntent,
     "intent-dispositions": IntentState,
@@ -117,10 +120,18 @@ def test_every_fixture_round_trips(name):
     expected = EXAMPLES[name]()
     if isinstance(
         expected,
-        (ProtectedAdministratorRecord, UiAssetManifest, UiBootstrap, HostStatus, IntentState),
+        (
+            ProtectedAdministratorRecord,
+            UiAssetManifest,
+            UiBootstrap,
+            HostStatus,
+            IntentState,
+            FrozenLibraryIntent,
+            JobEvent,
+        ),
     ):
-        # Credential and UI formats each carry their own required schema 1,
-        # outside the archive-wide version preflight in models.load().
+        # Service-private/UI/SQL JSON formats carry their own required schema 1,
+        # outside archive file preflight. Strict StrEnums use their JSON decoder.
         parsed = type(expected).model_validate_json(raw)
     elif isinstance(expected, CatalogRecord):
         parsed = parse_record(type(expected), raw)

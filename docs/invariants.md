@@ -1698,6 +1698,14 @@ Prepared resource responses also retain their encoding registry snapshot and
 recheck it after the worker await before returning bytes. A withheld acknowledgement
 does not roll back or rewrite an already committed resource version.
 
+Job admission separates caller-request identity from frozen execution identity.
+A successful guarded snapshot commit compares complete selected aggregates and
+membership, managed dependency IDs, policy and protected target/bootstrap identity.
+Exact existing bindings precede fresh policy/capacity checks. Queued-only coalescing
+creates its own permanent principal binding. Explicit jobs-v1 requests cannot
+reconstruct legacy missing/expired history into work. Model validation and privacy
+fencing precede the atomic job/spec/items/binding/initial-event acknowledgement.
+
 
 Indexed opaque cursor presentation must not randomly imitate recognized credential
 shapes. The same bounded signed body/scope uses a URL-unreserved presentation,

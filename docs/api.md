@@ -1074,8 +1074,9 @@ change indexed schema2 or grant MCP mutation/job capability.
 
 The [durable job contract](jobs.md) defines atomic admission, principal-bound
 idempotency, immutable execution intent, cancellation and sequenced observation
-for the database authority profile. That profile is not yet selectable; durable job routes are not yet available.
-The SQL configuration resource adapter is described below. Legacy routes/receipts elsewhere in this reference retain their
+for the database authority profile. That profile is not yet selectable. The initial
+SQL configuration and Library-job adapters are described below; worker execution
+is a separate requirement. Legacy routes/receipts elsewhere in this reference retain their
 current schemas and non-resuming behavior. A later selected database profile must
 delegate every compatibility command admission to one owner or refuse it; it must
 not revive legacy request namespaces.
@@ -1129,3 +1130,34 @@ Protected host schedule/observer effects retain their independent fixed helper
 authority and outcomes. Their drain/freeze and application schedule handoff are
 required by the explicit migration contract; SQL resource attachment alone does
 not perform that transition.
+
+### SQL Library-job requests
+
+These adapters require the controller-owned SQL job service and fail closed when
+it is absent. The deployment authority profile is not yet selectable. Sync and
+saved-intent Plan are the initial admitted commands; this surface does not select
+a worker, start execution or grant protected host effects. Legacy request formats
+and key digests remain unchanged and cannot be silently promoted into this lane.
+
+| Method/path | Authorization | Request/result |
+| --- | --- | --- |
+| POST `/api/v2/jobs/syncs` | write | Explicit schema1/jobs-v1, optional whole-repository selectors; durable job acceptance |
+| POST `/api/v2/jobs/plans` | read | Same selection shape; saved intent only, no candidate TOML or managed installation |
+| GET `/api/v2/jobs` | read | Bounded current jobs, optional limit/after job ID |
+| GET `/api/v2/jobs/lookup` | read | Original key in Idempotency-Key header; principal-scoped job observation |
+| GET `/api/v2/jobs/{job_id}` | read | Frozen intent, normalized items and current authoritative job state |
+| GET `/api/v2/jobs/{job_id}/history` | read | Bounded retained events and compact terminal summary, with explicit history expiry |
+
+POST acknowledges202 only after the FULL-durability job/spec/items/binding/first
+event transaction commits. Acceptance identifies the job, whether it was created
+or safely coalesced, and projected status/history links; Location names that job.
+The request key grammar is unchanged, but jobs-v1 hashing is separately scoped to
+authentication method, credential class and stable subject. Raw keys/tokens are
+never persisted. Same-key conflicting command/body returns409/HFAPI012. A stale
+configuration snapshot returns409/HFAPI007 without a binding or partial job.
+
+Fresh admission retains no callable or in-memory queue authority. Missing/expired
+legacy history is not permission to execute. Current SQL job discovery and outcome
+observation do not require browser storage or importing a legacy original handle.
+See the [job contract](jobs.md#transactional-library-job-admission) for snapshot,
+coalescing, capacity, attribution and retention rules.

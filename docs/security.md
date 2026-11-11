@@ -1630,3 +1630,25 @@ snapshot before returning the encoded response. A registration change withholds
 the response with503/HFAPI009. The registry lock never spans an async or network
 wait. A withheld Save response can follow a committed edit; read its resource
 version to establish the current state before making another replacement.
+
+### Durable admission identity
+
+New jobs require explicit schema1/jobs-v1 input. Principal-scoped digests frame
+authentication method, credential class, stable subject and key with unambiguous
+UTF-8 lengths. Canonical caller-request and frozen-specification digests use
+separate domains. Legacy missing/expired receipts cannot enter this namespace by
+inference. Raw keys, credentials, bootstrap paths and caller-selected execution
+authority never join a durable specification.
+
+Fresh admission scans the raw key, normalized request, frozen values and exact
+persisted parameters under the registry fence through native COMMIT. Existing
+matching bindings remain observations and precede fresh configuration/capacity
+checks. Whole-library job readers do not gain configuration/helper capabilities;
+Basic attribution is a stable protected subject and bearer attribution a class.
+
+Native admission seals, immutable identities and replacement-insert guards protect
+the ledger; they do not authorize execution, prove an executor stopped or establish
+artifact effects. The controller must validate typed specification/result content
+and reconcile external evidence. Unsafe/future history remains preserved rather
+than removed to regain capacity. CLI error rendering withholds handles that have
+become known credentials while retaining the actual uncertainty classification.

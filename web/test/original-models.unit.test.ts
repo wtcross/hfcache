@@ -84,7 +84,7 @@ test.each(incorrect)(
 );
 test("every generated definition has an independently serialized source original", () => {
     // Exporter's separately audited coverage assertion owns the exact authority set.
-    expect(new Set(corpus.map((item) => item.definition)).size).toBe(225);
+    expect(new Set(corpus.map((item) => item.definition)).size).toBe(244);
 });
 test("route path/query schemas reconstruct explicit optional inputs and forbid extras", () => {
     for (const contract of Object.values(routeContracts)) {
@@ -108,6 +108,7 @@ test("every registered route decodes its independently chosen path/query inputs 
         publication_id: "b".repeat(32),
         run_id: "c".repeat(32),
         operation_id: "d".repeat(32),
+        job_id: "e".repeat(32),
     };
     const queryValues: Readonly<Record<string, unknown>> = {
         type: "model",
@@ -152,10 +153,12 @@ test("every registered route decodes its independently chosen path/query inputs 
                 const value =
                     route.id === "library_entries" && parameter.name === "after"
                         ? "model:org/name"
-                        : route.id === "indexed_library" &&
-                            parameter.name === "facet"
-                          ? ["tag"]
-                          : queryValues[parameter.name];
+                        : route.id === "jobs_list" && parameter.name === "after"
+                          ? "e".repeat(32)
+                          : route.id === "indexed_library" &&
+                              parameter.name === "facet"
+                            ? ["tag"]
+                            : queryValues[parameter.name];
                 if (value === undefined)
                     throw new Error("No hand-chosen query input.");
                 return [parameter.name, value];

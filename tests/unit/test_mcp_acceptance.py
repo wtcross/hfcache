@@ -22,6 +22,7 @@ from tests.unit.test_mcp_transport import INITIALIZE
 from tests.unit.test_rest_security_gate import (
     ADMIN_POST_PATHS,
     ADMIN_READ_PATHS,
+    JOBS_WRITER_POST_PATHS,
     LIBRARY_POST_PATHS,
     LIBRARY_READ_PATHS,
     ROUTES,
@@ -55,7 +56,7 @@ class ForbiddenHostHelper:
 def assert_rest_role_outcome(method, path, token, outcome):
     status, payload, received, _ = outcome
     if method == "POST":
-        writer_only = path.removeprefix("/api/v1") in WRITER_POSTS
+        writer_only = path in JOBS_WRITER_POST_PATHS or path.removeprefix("/api/v1") in WRITER_POSTS
         denied = (
             path in LIBRARY_POST_PATHS
             or path.removeprefix("/api/v1") in ADMIN_POST_PATHS

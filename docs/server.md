@@ -1134,3 +1134,31 @@ release the lease before constructing entry/interchange DTOs or encoding a respo
 The full10,000-entry interchange fits the default row ceiling without keeping a
 reader open during Python model construction. The query deadline is unchanged.
 Registry protection during response encoding never nests an archive or SQL lease.
+
+### Durable Library-job owner
+
+The initial job service borrows the exact Library/ReadIndex controller owner.
+Attaching mismatched Library/job objects refuses startup; shutdown drains request
+work but does not close a borrowed database. Deployment authority selection and
+worker execution remain separate, unimplemented transitions in this profile.
+
+Admission writes only bounded local SQL. A coherent configuration capture is
+validated outside read leases, then guarded against complete current membership,
+entry aggregates, policy and protected bindings in the FULL-durability commit.
+The job graph and its first event are natively sealed together. SQL queued rows,
+not a retained callback or in-memory queue, are the future execution source.
+
+Defaults permit16 pending jobs,10,000 retained identities,100,000 permanent key
+bindings and256MiB of charged logical state. A specification is at most1MiB by
+default; each active job reserves bounded result/event/summary space. These are
+logical admission budgets, not physical SQLite/NFS allocation measurements.
+Pressure refuses new jobs/bindings; exact duplicate observation still works.
+Verbose history defaults to30days and expires only after known terminal evidence
+and content digests validate. Compact identities/bindings remain indefinitely.
+
+The initial REST/CLI adapters can retain Sync and saved-intent Plan while Hub and
+archive are unavailable. Acceptance means queued durable intent, not readiness or
+success. Plan uses a global execution record rather than transfer items. Admission
+and every read carry credential-registry proof across the worker response handoff.
+Legacy generic admission remains held when this authority is attached; protected
+host effects and original observations retain their existing separate contracts.

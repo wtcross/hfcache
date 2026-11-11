@@ -180,3 +180,23 @@ and export do not prove artifact or scheduler drain. Any restore of owned state
 must remain execution-paused until stopped-owner/fencing and artifact reconciliation
 are established under a new deployment epoch. Do not use the derived-index
 same-lineage reopen drill as proof of authoritative restore safety.
+
+## Preserve admitted jobs and bindings
+
+Migration6 stores a complete admitted graph: immutable specification, normalized
+items, principal-bound key, first event and permanent seal. Compact terminal
+summaries and bindings survive verbose-history expiry. Never delete/recreate a
+database, key binding or seal to clear a queue or recover capacity. A missing old
+receipt is not evidence that its request never ran.
+
+Only the controller's bounded retention procedure may remove validated expired
+terminal events/results. It verifies known specifications, schemas, result bytes,
+digests and domain identity before a guarded deletion; malformed/future/uncertain
+evidence remains. Retention does not delete Library versions, job specifications,
+items, compact outcomes or submission fences. Save/interchange export still omits
+these and cannot substitute for a database-aware backup.
+
+The current source has no deployment selector or authoritative restore/resume
+command yet. Keep such state preserved and execution paused pending the explicit
+drain/import/backup/verify/cutover and restore-fencing procedures. Existing
+derived-index rebuild recipes must not touch an owned Library/job database.

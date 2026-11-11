@@ -4,6 +4,7 @@ Request DTOs are lazy export-only imports. Operation results bind the original
 public receipt route and command; they never select a replay target (INV-013).
 """
 
+import json
 from dataclasses import dataclass
 from importlib import import_module
 from typing import Annotated, Any, Literal
@@ -43,6 +44,9 @@ from hfcache.host_actions_models import (
     ScheduleValidation,
 )
 from hfcache.host_models import HostStatus
+from hfcache.job_contract import ItemState, JobState
+from hfcache.job_identity import JobCommand
+from hfcache.job_models import JobAcceptance, JobDetail, JobHeader, JobHistory, JobLookup, JobPage
 from hfcache.library_models import (
     LibraryEntryView,
     LibraryInterchange,
@@ -95,6 +99,15 @@ AUTHORITIES: dict[str, Any] = {
     "LibraryInterchange": LibraryInterchange,
     "LibraryPage": LibraryPage,
     "ProductPolicyView": ProductPolicyView,
+    "JobCommand": JobCommand,
+    "JobState": JobState,
+    "ItemState": ItemState,
+    "JobAcceptance": JobAcceptance,
+    "JobDetail": JobDetail,
+    "JobHeader": JobHeader,
+    "JobHistory": JobHistory,
+    "JobLookup": JobLookup,
+    "JobPage": JobPage,
 }
 AUTHORITIES.update(
     (name, value)
@@ -404,6 +417,7 @@ REQUEST_MODELS = (
     }
     | {"IntentRetirement": "hfcache.wire_models:IntentRetirement"}
     | {"ConfigApplicationSubmission": "hfcache.config_models:ConfigApplicationSubmission"}
+    | {"JobSubmission": "hfcache.job_models:JobSubmission"}
     | {
         name: "hfcache.library_models:" + name
         for name in (
@@ -827,10 +841,74 @@ LIBRARY_RESOURCE_ROUTES = (
 )
 
 
+DURABLE_JOB_ROUTES = (
+    Route(
+        "jobs_sync",
+        "POST",
+        "/api/v2/jobs/syncs",
+        "default",
+        "job_acceptance",
+        ("sync",),
+        "JobAcceptance",
+        (),
+        request_body="JobSubmission",
+    ),
+    Route(
+        "jobs_plan",
+        "POST",
+        "/api/v2/jobs/plans",
+        "default",
+        "job_acceptance",
+        ("plan",),
+        "JobAcceptance",
+        (),
+        request_body="JobSubmission",
+    ),
+    Route(
+        "jobs_list",
+        "GET",
+        "/api/v2/jobs",
+        "default",
+        "read",
+        ("jobs list",),
+        "JobPage",
+        query_group="jobs_list",
+    ),
+    Route(
+        "jobs_lookup",
+        "GET",
+        "/api/v2/jobs/lookup",
+        "default",
+        "read",
+        ("jobs lookup",),
+        "JobLookup",
+    ),
+    Route(
+        "jobs_detail",
+        "GET",
+        "/api/v2/jobs/{job_id}",
+        "default",
+        "read",
+        ("jobs show",),
+        "JobDetail",
+    ),
+    Route(
+        "jobs_history",
+        "GET",
+        "/api/v2/jobs/{job_id}/history",
+        "default",
+        "read",
+        ("jobs history",),
+        "JobHistory",
+    ),
+)
+
+
 ROUTES = (
     READ_ROUTES
     + INDEXED_ROUTES
     + LIBRARY_RESOURCE_ROUTES
+    + DURABLE_JOB_ROUTES
     + job_routes()
     + (
         Route(
@@ -903,4 +981,7 @@ def validate_payload(name: str, value: object) -> object:
             {key: item for key, item in value.items() if key != authority.locator}
         )
         return base.model_dump(mode="json") | {authority.locator: locator}
+    if isinstance(authority, type) and authority.__module__ == "hfcache.job_models":
+        # Strict enum-bearing resources are validated in their actual JSON wire mode.
+        return TypeAdapter(authority).validate_json(json.dumps(value, allow_nan=False))
     return TypeAdapter(authority).validate_python(value)

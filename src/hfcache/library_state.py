@@ -10,6 +10,7 @@ Save never reloads TOML, resolves credentials, constructs a Hub or opens artifac
 import hashlib
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -18,7 +19,8 @@ from pydantic import ValidationError
 
 from hfcache.config import RepositoryConfig
 from hfcache.errors import OperationError, RequestError
-from hfcache.job_contract import ProductPolicy
+from hfcache.identity import parse_selector
+from hfcache.job_contract import LibraryVersion, ProductPolicy
 from hfcache.library_models import (
     MAX_LIBRARY_ENTRIES,
     LibraryEntryView,
@@ -50,7 +52,18 @@ _ENTRY = """SELECT h.current_version,r.repository_type,r.repository_id,
     JOIN library_versions v ON v.repository_key=h.repository_key AND v.version=h.current_version"""
 MAX_INTERCHANGE_BYTES = 8 * 1024 * 1024
 MAX_SECRET_SCAN_WORK = 128 * 1024 * 1024
+MAX_CAPTURE_ENTRIES = 100
 _GUARD = "EXISTS(SELECT 1 FROM configuration_audit WHERE edit_id=?)"
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryCapture:
+    """A coherent immutable value snapshot, never an execution permission."""
+
+    entries: tuple[LibraryVersion, ...]
+    policy: ProductPolicyView
+    managed_repositories: tuple[str, ...]
+    archive_id: str
 
 
 @contextmanager
@@ -251,11 +264,6 @@ class LibraryState:
                 (data, edit_id),
             ),
             Statement(
-                "INSERT INTO library_heads SELECT repository_key,1 FROM library_versions "
-                "WHERE version=1 AND " + _GUARD,
-                (edit_id,),
-            ),
-            Statement(
                 "INSERT INTO library_tags SELECT r.repository_key,1,t.value,t.value "
                 "FROM json_each(?) e JOIN repositories r ON r.repository_type=e.value->>'type' "
                 "AND r.repository_id=e.value->>'id',json_each(e.value->'tags') t WHERE " + _GUARD,
@@ -267,6 +275,11 @@ class LibraryState:
                 "AND r.repository_id=e.value->>'id',json_each(e.value->'declared_dependencies') d "
                 "WHERE " + _GUARD,
                 (data, edit_id),
+            ),
+            Statement(
+                "INSERT INTO library_heads SELECT repository_key,1 FROM library_versions "
+                "WHERE version=1 AND " + _GUARD,
+                (edit_id,),
             ),
             Statement(
                 "INSERT INTO configuration_audit SELECT e.value->>'edit_id',?,?,'import',"
@@ -380,15 +393,6 @@ class LibraryState:
                 ),
             ),
             Statement(
-                "INSERT INTO library_heads SELECT "
-                + key
-                + ",? WHERE "
-                + _GUARD
-                + " ON CONFLICT(repository_key) DO UPDATE SET "
-                "current_version=excluded.current_version",
-                (*identity, expected + 1, edit_id),
-            ),
-            Statement(
                 "INSERT INTO library_tags SELECT "
                 + key
                 + ",?,value,value FROM json_each(?) WHERE "
@@ -401,6 +405,23 @@ class LibraryState:
                 + ",?,key,value FROM json_each(?) WHERE "
                 + _GUARD,
                 (*identity, expected + 1, serialize(repository.declared_dependencies), edit_id),
+            ),
+            Statement(
+                "UPDATE library_heads SET current_version=? WHERE repository_key="
+                + key
+                + " AND "
+                + _GUARD,
+                (expected + 1, *identity, edit_id),
+            ),
+            Statement(
+                "INSERT INTO library_heads SELECT "
+                + key
+                + ",? WHERE "
+                + _GUARD
+                + " AND NOT EXISTS(SELECT 1 FROM library_heads WHERE repository_key="
+                + key
+                + ")",
+                (*identity, expected + 1, edit_id, *identity),
             ),
         ]
         if not self._write(tuple(units)):
@@ -440,6 +461,75 @@ class LibraryState:
     def policy(self) -> ProductPolicyView:
         with self.index.snapshot() as snapshot:
             return self._read_policy(snapshot)
+
+    def capture(
+        self, selectors: tuple[str, ...], *, maximum: int = MAX_CAPTURE_ENTRIES
+    ) -> LibraryCapture:
+        """Read one Library scope; the admission owner must guard it at commit."""
+        if (
+            type(maximum) is not int
+            or not 1 <= maximum <= MAX_CAPTURE_ENTRIES
+            or len(selectors) > maximum
+        ):
+            raise RequestError(code="HFAPI006", status_code=413)
+        wanted = []
+        for selector in selectors:
+            parsed = parse_selector(selector)
+            if parsed.commit_sha is not None:
+                raise RequestError(code="HFAPI006", status_code=422)
+            wanted.append((parsed.identity.type, parsed.identity.id))
+        selection = serialize(wanted)
+        with self.index.snapshot() as snapshot:
+            self._identity(snapshot)
+            target = snapshot.query(
+                "SELECT archive_id,enabled FROM targets WHERE target_id='default'"
+            )
+            policy_rows = snapshot.query(
+                "SELECT p.*,o.bootstrap_digest FROM product_policies p JOIN configuration_owner o "
+                "ON o.policy_version=p.version WHERE o.singleton=1"
+            )
+            rows = snapshot.query(
+                _ENTRY + " WHERE v.enabled=1 AND v.removed=0 AND "
+                "(json_array_length(?)=0 OR EXISTS(SELECT 1 FROM json_each(?) wanted "
+                "WHERE wanted.value->>0=r.repository_type AND wanted.value->>1=r.repository_id)) "
+                "ORDER BY v.configuration_order,r.repository_type,r.repository_id LIMIT ?",
+                (selection, selection, maximum + 1),
+            )
+            managed_rows = snapshot.query(
+                "SELECT json_group_array(repository_id) FROM (SELECT DISTINCT r.repository_id "
+                "FROM library_heads h JOIN library_versions v "
+                "ON v.repository_key=h.repository_key AND v.version=h.current_version "
+                "JOIN repositories r USING(repository_key) WHERE v.removed=0 "
+                "ORDER BY r.repository_id)"
+            )
+        if target != ((self.bootstrap.storage.archive_id, 1),):
+            raise _unavailable()
+        if len(rows) > maximum:
+            raise RequestError(code="HFAPI006", status_code=413)
+        entries = tuple(_entry(row) for row in rows)
+        if not entries or (wanted and {entry.repository.key for entry in entries} != set(wanted)):
+            raise RequestError(
+                code="HFAPI006",
+                status_code=422,
+                message="Select configured enabled Library entries",
+            )
+        try:
+            managed = json.loads(managed_rows[0][0])
+            if not isinstance(managed, list) or len(managed) > MAX_LIBRARY_ENTRIES:
+                raise RequestError(code="HFAPI006", status_code=413)
+            if any(not isinstance(value, str) for value in managed):
+                raise _unavailable()
+            return LibraryCapture(
+                entries=tuple(
+                    LibraryVersion(version=entry.version, repository=entry.repository)
+                    for entry in entries
+                ),
+                policy=self._decode_policy(policy_rows),
+                managed_repositories=tuple(managed),
+                archive_id=self.bootstrap.storage.archive_id,
+            )
+        except IndexError, ValueError, TypeError:
+            raise _unavailable() from None
 
     def save_policy(self, request: SaveProductPolicy, principal: Principal) -> ProductPolicyView:
         with self.index.snapshot() as snapshot:

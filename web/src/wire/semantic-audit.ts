@@ -1,6 +1,22 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "hfcache.job_models.JobSubmission.canonical":
+            "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
+        "hfcache.job_models.FrozenLibraryIntent.scope":
+            "ae49ae05cf9ef2f4b8b7ed77343ca5fa17794763ae0300427b38f6ffb406f861",
+        "hfcache.job_models.JobPrincipal.identity":
+            "a3635c5cbff32042e29b163885fc1adc350f6433fc185d89363fb664d2b772ae",
+        "hfcache.job_models.JobTerminalSummary.outcome":
+            "3171bb71955126f33e07746fea13462861eddd4538095e78394d713dfa49b50d",
+        "hfcache.job_models.JobHeader.terminal_identity":
+            "79aac43d9ac7425e019865d732493055257ea355a5cafc4c236576fba0063b9c",
+        "hfcache.job_models.JobDetail.scope":
+            "4f49749f2ebdd26616f6f5ade3825fb6d17bb35c950e4d868be25b99d0f10795",
+        "hfcache.job_models.JobHistory.event_order":
+            "2cf4ec83ebc8339a48523d0b4a1bc4294201af0974b945bc0c4c8e0fea733a82",
+        "hfcache.job_models.JobAcceptance.creation":
+            "ef089f9dd991f864ed83cdab138abdb654e19b1f37dc60f62cb46a71a7a753f8",
         "hfcache.library_models.LibraryInterchange.unique":
             "becd55f1326b6518f508594dd6a949ae30e73feaecf8d22c52439cece6c1f68d",
         "hfcache.config.RepairConfig._check":

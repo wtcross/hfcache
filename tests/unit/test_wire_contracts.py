@@ -180,12 +180,13 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
         "host_actions",
         "configuration",
         "library",
+        "durable_jobs",
         "intent_routes",
     ):
         tree = ast.parse(Path(f"src/hfcache/api/{module}.py").read_text())
         prefix = {"catalog": "/api/v1/catalog", "indexed_reads": "/api/v2"}.get(module, "/api/v1")
 
-        def spelling(node, prefix=prefix):
+        def spelling(node, prefix=prefix, module=module):
             if isinstance(node, ast.Constant):
                 return node.value
             if isinstance(node, ast.BinOp):
@@ -193,7 +194,9 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
             assert isinstance(node, ast.Name)
             return {
                 "PREFIX": prefix,
-                "ROOT": "/api/v2/library",
+                "ROOT": "/api/v2/jobs" if module == "durable_jobs" else "/api/v2/library",
+                "SYNC": "/api/v2/jobs/syncs",
+                "PLAN": "/api/v2/jobs/plans",
                 "publication_path": "/api/v2/repositories/{repository_type}/{namespace}/{name}",
                 "ROUTE": prefix + "/catalog/refreshes",
                 "_APPLICATIONS": "/api/v1/config/applications",

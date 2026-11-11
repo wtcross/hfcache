@@ -19,6 +19,7 @@ import {
 } from "./host-actions-semantics";
 import { applyConfigSemantic, configSemanticIds } from "./config-semantics";
 import { applyCardSemantic, cardSemanticIds } from "./card-semantics";
+import { applyJobSemantic, jobSemanticIds } from "./job-semantics";
 import {
     applyIndexedSemantic,
     indexedSemanticIds,
@@ -280,9 +281,14 @@ export const implementedSemanticIds: readonly string[] = [
     ...cardSemanticIds,
     ...indexedSemanticIds,
     ...indexedContextSemanticIds,
+    ...jobSemanticIds,
 ];
 
 export function applySemantic(id: string, value: unknown): void {
+    if (jobSemanticIds.includes(id)) {
+        applyJobSemantic(id, value);
+        return;
+    }
     if (indexedSemanticIds.includes(id)) {
         applyIndexedSemantic(id, value);
         return;

@@ -1,0 +1,258 @@
+"""Strict jobs-v1 resources; they grant no worker or SQL capability (INV-025)."""
+
+import re
+from typing import Annotated, Literal, Self
+
+from pydantic import BeforeValidator, Field, model_validator
+
+from hfcache.config_models import SchemaOne, WholeSelector  # noqa: TC001 - Pydantic fields
+from hfcache.job_contract import (
+    ItemState,
+    JobModel,
+    JobState,
+    JobVersionedModel,
+    LibraryVersion,
+    ProductPolicy,
+)
+from hfcache.job_identity import JobCommand  # noqa: TC001 - Pydantic enum
+from hfcache.models import (
+    ArchiveIdField,
+    ArchivePath,
+    CommitShaField,
+    RepositoryIdField,
+    RunIdField,
+    Sha256,
+    Timestamp,
+    TransactionIdField,
+    as_tuple,
+)
+
+MAX_JOB_ITEMS = 100
+MAX_MANAGED_REPOSITORIES = 10000
+MAX_JOB_EVENTS_PAGE = 100
+_SAFE_INTEGER = 9007199254740991
+_TERMINAL = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED})
+
+
+class JobSubmission(JobModel):
+    schema_version: SchemaOne
+    namespace: Literal["jobs-v1"]
+    selectors: Annotated[
+        tuple[WholeSelector, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+    ] = ()
+
+    @model_validator(mode="after")
+    def canonical(self) -> Self:
+        object.__setattr__(self, "selectors", tuple(sorted(set(self.selectors))))
+        return self
+
+
+class FrozenLibraryIntent(JobVersionedModel):
+    schema_version: SchemaOne
+    namespace: Literal["jobs-v1"]
+    command: Literal["sync", "plan"]
+    request: JobSubmission
+    target_id: Literal["default"]
+    archive_id: ArchiveIdField
+    authority_digest: Sha256
+    policy_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    policy: ProductPolicy
+    entries: Annotated[
+        tuple[LibraryVersion, ...],
+        BeforeValidator(as_tuple),
+        Field(min_length=1, max_length=MAX_JOB_ITEMS),
+    ]
+    managed_repositories: Annotated[
+        tuple[RepositoryIdField, ...],
+        BeforeValidator(as_tuple),
+        Field(max_length=MAX_MANAGED_REPOSITORIES),
+    ]
+
+    @model_validator(mode="after")
+    def scope(self) -> Self:
+        selectors = tuple(entry.repository.selector for entry in self.entries)
+        managed = self.managed_repositories
+        if (
+            len(set(selectors)) != len(selectors)
+            or any(not entry.repository.enabled for entry in self.entries)
+            or managed != tuple(sorted(set(managed)))
+            or not {entry.repository.id for entry in self.entries}.issubset(managed)
+            or (self.request.selectors and set(selectors) != set(self.request.selectors))
+        ):
+            message = "invalid frozen Library job scope"
+            raise ValueError(message)
+        return self
+
+
+class JobPrincipal(JobModel):
+    authentication_method: Literal["bearer", "basic"]
+    credential_class: Literal["rest-reader", "rest-writer"]
+    subject: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def identity(self) -> Self:
+        if (
+            self.authentication_method == "bearer"
+            and self.subject != "credential-class:" + self.credential_class
+        ) or (
+            self.authentication_method == "basic"
+            and (
+                self.credential_class != "rest-writer"
+                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", self.subject) is None
+            )
+        ):
+            message = "invalid job principal identity"
+            raise ValueError(message)
+        return self
+
+
+class JobTerminalSummary(JobModel):
+    state: Literal["succeeded", "failed", "cancelled"]
+    completed_at: Timestamp
+    domain_run_id: RunIdField | None
+    exit_code: Annotated[int, Field(strict=True, ge=0, le=50)] | None
+    result_digest: Sha256 | None
+    report: ArchivePath | None = None
+    transaction_ids: Annotated[
+        tuple[TransactionIdField, ...], BeforeValidator(as_tuple), Field(max_length=1000)
+    ] = ()
+
+    @model_validator(mode="after")
+    def outcome(self) -> Self:
+        evidence = (self.domain_run_id, self.exit_code, self.result_digest)
+        present = tuple(value is not None for value in evidence)
+        if (
+            self.exit_code not in {None, 0, 10, 20, 30, 40, 50}
+            or (any(present) and not all(present))
+            or (self.state != "cancelled" and not all(present))
+            or (self.state == "succeeded" and self.exit_code != 0)
+            or (self.state == "failed" and self.exit_code == 0)
+            or (not all(present) and (self.report is not None or self.transaction_ids))
+        ):
+            message = "terminal job summary requires consistent domain evidence"
+            raise ValueError(message)
+        return self
+
+
+class JobHeader(JobModel):
+    job_id: RunIdField
+    command: JobCommand
+    state: JobState
+    principal: JobPrincipal
+    created_at: Timestamp
+    intent_digest: Sha256
+    policy_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    item_count: int = Field(strict=True, ge=0, le=MAX_JOB_ITEMS)
+    event_sequence: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    history_expired: bool
+    terminal: JobTerminalSummary | None
+
+    @model_validator(mode="after")
+    def terminal_identity(self) -> Self:
+        if (self.state in _TERMINAL) != (self.terminal is not None) or (
+            self.terminal is not None and self.terminal.state != self.state.value
+        ):
+            message = "job state differs from terminal summary"
+            raise ValueError(message)
+        return self
+
+
+class JobItem(JobModel):
+    ordinal: int = Field(strict=True, ge=0, lt=MAX_JOB_ITEMS)
+    configuration: LibraryVersion
+    state: ItemState
+    commit_sha: CommitShaField | None
+
+
+class JobDetail(JobModel):
+    job: JobHeader
+    intent: FrozenLibraryIntent
+    items: Annotated[
+        tuple[JobItem, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+    ]
+
+    @model_validator(mode="after")
+    def scope(self) -> Self:
+        expected = len(self.intent.entries) if self.intent.command == "sync" else 0
+        if (
+            self.job.command.value != self.intent.command
+            or self.job.policy_version != self.intent.policy_version
+            or self.job.item_count != expected
+            or len(self.items) != expected
+            or any(
+                item.ordinal != ordinal or item.configuration != self.intent.entries[ordinal]
+                for ordinal, item in enumerate(self.items)
+            )
+        ):
+            message = "job detail differs from immutable admission scope"
+            raise ValueError(message)
+        return self
+
+
+class JobPage(JobModel):
+    jobs: Annotated[
+        tuple[JobHeader, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+    ]
+    next_cursor: RunIdField | None = None
+
+
+class JobLookup(JobModel):
+    job: JobHeader
+
+
+class AdmissionEventData(JobModel):
+    command: JobCommand
+    item_count: int = Field(strict=True, ge=0, le=MAX_JOB_ITEMS)
+    selected_repositories: int = Field(strict=True, ge=1, le=MAX_JOB_ITEMS)
+    policy_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+
+
+class JobEvent(JobVersionedModel):
+    schema_version: SchemaOne
+    job_id: RunIdField
+    sequence: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    kind: Literal["admitted"]
+    at: Timestamp
+    data: AdmissionEventData
+
+
+class JobHistory(JobModel):
+    job_id: RunIdField
+    events: Annotated[
+        tuple[JobEvent, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_EVENTS_PAGE)
+    ]
+    expired: bool
+    summary: JobTerminalSummary | None
+
+    @model_validator(mode="after")
+    def event_order(self) -> Self:
+        sequences = tuple(event.sequence for event in self.events)
+        if sequences != tuple(sorted(set(sequences))) or any(
+            event.job_id != self.job_id for event in self.events
+        ):
+            message = "job history has inconsistent event identity or order"
+            raise ValueError(message)
+        return self
+
+
+class JobLinks(JobModel):
+    status: str = Field(min_length=1, max_length=2048)
+    history: str = Field(min_length=1, max_length=2048)
+
+
+class JobAcceptance(JobVersionedModel):
+    schema_version: SchemaOne
+    namespace: Literal["jobs-v1"]
+    request_id: str = Field(min_length=1, max_length=128)
+    archive_id: ArchiveIdField
+    job: JobHeader
+    created: bool
+    coalesced: bool
+    links: JobLinks
+
+    @model_validator(mode="after")
+    def creation(self) -> Self:
+        if self.created and self.coalesced:
+            message = "a new job cannot also be coalesced"
+            raise ValueError(message)
+        return self

@@ -24,6 +24,7 @@ for (const [relative, exportName] of [
     ["card-semantics.ts", "cardSemanticIds"],
     ["indexed-semantics.ts", "indexedSemanticIds"],
     ["indexed-semantics.ts", "indexedContextSemanticIds"],
+    ["job-semantics.ts", "jobSemanticIds"],
 ]) {
     if (relative === undefined || exportName === undefined)
         throw new Error("Missing semantic registry.");
@@ -415,6 +416,7 @@ const routes = array(ir.routes).map((entry) => {
             "read",
             "raw",
             "acceptance",
+            "job_acceptance",
             "operation_result",
             "ui_bootstrap",
             "indexed_read",

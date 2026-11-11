@@ -1,0 +1,689 @@
+"""SQL-owned admission and observation, without execution callbacks (INV-025)."""
+
+# SQL fragments and identifiers below are constants. Values are bound parameters.
+# ruff: noqa: S608
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from pydantic import ValidationError
+
+from hfcache.api.auth import Capability, require_capability
+from hfcache.errors import HfcacheError, OperationError, RequestError
+from hfcache.identity import new_run_id, parse_run_id
+from hfcache.job_contract import ItemState
+from hfcache.job_contract import JobState as Lifecycle
+from hfcache.job_identity import (
+    JobCommand,
+    key_digest,
+    principal_values,
+    request_digest,
+    specification_digest,
+)
+from hfcache.job_models import (
+    MAX_JOB_EVENTS_PAGE,
+    MAX_JOB_ITEMS,
+    AdmissionEventData,
+    FrozenLibraryIntent,
+    JobDetail,
+    JobEvent,
+    JobHeader,
+    JobHistory,
+    JobItem,
+    JobPage,
+    JobPrincipal,
+    JobSubmission,
+    JobTerminalSummary,
+)
+from hfcache.library_state import nonsecret_guard
+from hfcache.models import format_timestamp
+from hfcache.read_database import Statement
+from hfcache.reporting import Envelope
+
+if TYPE_CHECKING:
+    from hfcache.api.auth import Principal
+    from hfcache.library_state import LibraryState
+    from hfcache.read_database import ReadSnapshot, SQLRow
+
+_MIB = 1024 * 1024
+_BINDING_BYTES = 1024
+_HEADER_BYTES = 4096
+_SUMMARY_BYTES = 65536
+_HEADER_WIDTH = 13
+_SUPPORTED = frozenset({JobCommand.SYNC, JobCommand.PLAN})
+_TERMINAL = "('succeeded','failed','cancelled')"
+_HEADER = """j.job_id,j.command,j.state,j.principal_method,j.principal_class,
+    j.principal_subject,j.created_at,j.intent_digest,j.policy_version,j.item_count,
+    j.event_sequence,j.history_expired,j.terminal_summary"""
+_BINDING = """b.namespace='jobs-v1' AND b.principal_method=? AND b.principal_class=?
+    AND b.principal_subject=? AND b.key_digest=?"""
+_USAGE = f"""(
+    (SELECT COALESCE(SUM(CASE WHEN state NOT IN {_TERMINAL} THEN reserved_bytes
+        ELSE specification_bytes+{_HEADER_BYTES}+
+            COALESCE(length(CAST(terminal_summary AS BLOB)),0) END),0) FROM jobs)
+    +(SELECT COUNT(*)*{_BINDING_BYTES} FROM job_bindings)
+    +(SELECT COALESCE(SUM(length(CAST(e.event AS BLOB))),0) FROM job_events e
+        JOIN jobs j USING(job_id) WHERE j.state IN {_TERMINAL})
+    +(SELECT COALESCE(SUM(r.byte_count),0) FROM job_results r
+        JOIN jobs j USING(job_id) WHERE j.state IN {_TERMINAL})
+)"""
+_CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner o WHERE o.singleton=1
+        AND o.bootstrap_digest=? AND o.policy_version=?)
+    AND EXISTS(SELECT 1 FROM targets WHERE target_id='default' AND archive_id=? AND enabled=1)
+    AND NOT EXISTS(
+        SELECT 1 FROM json_each(?) captured
+        LEFT JOIN repositories r ON r.repository_type=captured.value->>'$.repository.type'
+            AND r.repository_id=captured.value->>'$.repository.id'
+        LEFT JOIN library_heads h USING(repository_key)
+        LEFT JOIN library_versions v ON v.repository_key=h.repository_key
+            AND v.version=h.current_version
+        WHERE r.repository_key IS NULL OR h.repository_key IS NULL OR v.version IS NULL
+            OR h.current_version<>captured.value->>'$.version'
+            OR v.enabled<>1 OR v.removed<>0
+            OR v.desired_revision<>captured.value->>'$.repository.revision'
+            OR (SELECT json_group_array(tag) FROM (SELECT tag FROM library_tags t
+                WHERE t.repository_key=r.repository_key AND t.version=v.version ORDER BY tag))
+                <>json(captured.value->'$.repository.tags')
+            OR (SELECT json_group_array(dependency_id) FROM
+                (SELECT dependency_id FROM library_dependencies d
+                 WHERE d.repository_key=r.repository_key AND d.version=v.version ORDER BY ordinal))
+                <>json(captured.value->'$.repository.declared_dependencies'))
+    AND (?=0 OR (SELECT COUNT(*) FROM library_heads h JOIN library_versions v
+        ON v.repository_key=h.repository_key AND v.version=h.current_version
+        WHERE v.enabled=1 AND v.removed=0)=?)
+    AND (SELECT json_group_array(repository_id) FROM
+        (SELECT DISTINCT r.repository_id FROM library_heads h JOIN library_versions v
+         ON v.repository_key=h.repository_key AND v.version=h.current_version
+         JOIN repositories r USING(repository_key) WHERE v.removed=0 ORDER BY r.repository_id))
+        =json(?)"""
+_COALESCE = """SELECT j.job_id FROM jobs j JOIN job_specifications s USING(job_id)
+    WHERE j.principal_method=? AND j.principal_class=? AND j.principal_subject=?
+        AND j.command=? AND j.intent_digest=? AND j.state='queued'
+        AND j.cancellation_requested=0 AND j.admission_sealed=1
+        AND s.schema_version=1 AND s.command=j.command AND s.intent_digest=j.intent_digest
+        AND s.specification=? ORDER BY j.job_number LIMIT 1"""
+
+
+def _json(value: object) -> str:
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+    )
+
+
+def _unsafe() -> OperationError:
+    return OperationError(
+        code="HFAPI023", status_code=503, message="Database job authority is unavailable or unsafe"
+    )
+
+
+def _capacity() -> OperationError:
+    return OperationError(
+        code="HFAPI005", status_code=503, message="Job admission capacity is full"
+    )
+
+
+def _conflict() -> RequestError:
+    return RequestError(code="HFAPI012", status_code=409, message="Job request key conflicts")
+
+
+def _snapshot_conflict() -> RequestError:
+    return RequestError(
+        code="HFAPI007", status_code=409, message="Library changed before job admission; retry"
+    )
+
+
+def _missing() -> RequestError:
+    return RequestError(code="HFAPI013", status_code=404, message="Job history was not found")
+
+
+def _identifier(value: str) -> str:
+    try:
+        return parse_run_id(value)
+    except HfcacheError, ValueError, TypeError:
+        raise RequestError(code="HFAPI006", status_code=422) from None
+
+
+@dataclass(frozen=True, slots=True)
+class JobLimits:
+    max_pending: int = 16
+    max_jobs: int = 10000
+    max_bindings: int = 100000
+    max_bytes: int = 256 * _MIB
+    max_specification_bytes: int = _MIB
+    max_result_bytes: int = 4 * _MIB
+    max_event_bytes: int = 65536
+    history_days: int = 30
+
+    def __post_init__(self) -> None:
+        values = (
+            self.max_pending,
+            self.max_jobs,
+            self.max_bindings,
+            self.max_bytes,
+            self.max_specification_bytes,
+            self.max_result_bytes,
+            self.max_event_bytes,
+            self.history_days,
+        )
+        if any(type(value) is not int or value < 1 for value in values) or (
+            self.max_specification_bytes > 8 * _MIB
+            or self.max_result_bytes > 4 * _MIB
+            or self.max_pending > self.max_jobs
+        ):
+            message = "invalid finite job limits"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class Admission:
+    job: JobHeader
+    created: bool
+    coalesced: bool
+
+
+def _header(row: SQLRow) -> JobHeader:
+    if len(row) != _HEADER_WIDTH or type(row[11]) is not int or row[11] not in {0, 1}:
+        raise _unsafe()
+    try:
+        return JobHeader(
+            job_id=row[0],
+            command=JobCommand(row[1]),
+            state=Lifecycle(row[2]),
+            principal=JobPrincipal(
+                authentication_method=row[3], credential_class=row[4], subject=row[5]
+            ),
+            created_at=row[6],
+            intent_digest=row[7],
+            policy_version=row[8],
+            item_count=row[9],
+            event_sequence=row[10],
+            history_expired=bool(row[11]),
+            terminal=JobTerminalSummary.model_validate_json(row[12])
+            if row[12] is not None
+            else None,
+        )
+    except ValidationError, ValueError, TypeError:
+        raise _unsafe() from None
+
+
+class JobState:
+    """Borrow the one controller write owner; runnable state lives only in SQL."""
+
+    def __init__(self, library: LibraryState, *, limits: JobLimits | None = None) -> None:
+        self.library = library
+        self.index = library.index
+        self.limits = limits if limits is not None else JobLimits()
+        with self.index.snapshot() as snapshot:
+            rows = snapshot.query(
+                "SELECT bootstrap_digest FROM configuration_owner WHERE singleton=1"
+            )
+            if rows != ((library.bootstrap_digest,),):
+                raise _unsafe()
+
+    def _binding(self, principal: Principal, digest: str) -> tuple[str, JobHeader] | None:
+        with self.index.snapshot() as snapshot:
+            rows = snapshot.query(
+                "SELECT b.request_digest," + _HEADER + " FROM job_bindings b JOIN jobs j "
+                "USING(job_id) WHERE " + _BINDING + " AND j.admission_sealed=1",
+                (*principal_values(principal), digest),
+            )
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise _unsafe()
+        return rows[0][0], _header(rows[0][1:])
+
+    def lookup(self, principal: Principal, key: str) -> JobHeader:
+        require_capability(principal, Capability.READ)
+        found = self._binding(principal, key_digest(principal, key))
+        if found is None:
+            raise _missing()
+        return found[1]
+
+    def admit(
+        self, command: JobCommand, request: JobSubmission, principal: Principal, key: str
+    ) -> Admission:
+        if not isinstance(command, JobCommand) or command not in _SUPPORTED:
+            raise RequestError(code="HFAPI006", status_code=422, message="Unsupported job command")
+        require_capability(
+            principal, Capability.WRITE if command is JobCommand.SYNC else Capability.READ
+        )
+        try:
+            request = JobSubmission.model_validate_json(request.model_dump_json())
+        except ValidationError, ValueError, TypeError, AttributeError:
+            raise RequestError(code="HFAPI006", status_code=422) from None
+        digest = key_digest(principal, key)
+        body = request.model_dump(mode="json")
+        requested = request_digest(command, body)
+        if found := self._binding(principal, digest):
+            if found[0] != requested:
+                raise _conflict()
+            return Admission(found[1], created=False, coalesced=False)
+        try:
+            with nonsecret_guard((key, body)):
+                pass
+            capture = self.library.capture(request.selectors, maximum=MAX_JOB_ITEMS)
+            try:
+                intent = FrozenLibraryIntent(
+                    schema_version=1,
+                    namespace="jobs-v1",
+                    command="sync" if command is JobCommand.SYNC else "plan",
+                    request=request,
+                    target_id="default",
+                    archive_id=capture.archive_id,
+                    authority_digest=self.library.bootstrap_digest,
+                    policy_version=capture.policy.version,
+                    policy=capture.policy.policy,
+                    entries=capture.entries,
+                    managed_repositories=capture.managed_repositories,
+                )
+                intent = FrozenLibraryIntent.model_validate_json(intent.model_dump_json())
+            except ValidationError, ValueError, TypeError:
+                raise _unsafe() from None
+            specification = _json(intent.model_dump(mode="json"))
+            if len(specification.encode()) > self.limits.max_specification_bytes:
+                raise RequestError(code="HFAPI006", status_code=413)
+            for _ in range(3):
+                admitted = self._commit(
+                    command=command,
+                    request=request,
+                    intent=intent,
+                    specification=specification,
+                    principal=principal,
+                    key=key,
+                    digest=digest,
+                    requested=requested,
+                )
+                if admitted is not None:
+                    return admitted
+            raise OperationError(
+                code="HFAPI009", status_code=503, message="Job identity unavailable"
+            )
+        except HfcacheError:
+            # A binding may have committed while this caller captured/validated
+            # current state or waited for the write lane. Observation wins.
+            if found := self._binding(principal, digest):
+                if found[0] != requested:
+                    raise _conflict() from None
+                return Admission(found[1], created=False, coalesced=False)
+            raise
+
+    def _commit(  # noqa: PLR0913 - explicit immutable transaction inputs
+        self,
+        *,
+        command: JobCommand,
+        request: JobSubmission,
+        intent: FrozenLibraryIntent,
+        specification: str,
+        principal: Principal,
+        key: str,
+        digest: str,
+        requested: str,
+    ) -> Admission | None:
+        job_id, now = new_run_id(), datetime.now(UTC)
+        timestamp = format_timestamp(now)
+        owner = principal_values(principal)
+        intent_body = intent.model_dump(mode="json")
+        intent_digest = specification_digest(intent_body)
+        item_count = len(intent.entries) if command is JobCommand.SYNC else 0
+        size = len(specification.encode())
+        reserved = (
+            size
+            + self.limits.max_result_bytes
+            + self.limits.max_event_bytes
+            + _SUMMARY_BYTES
+            + _HEADER_BYTES
+        )
+        captured = (
+            intent.authority_digest,
+            intent.policy_version,
+            intent.archive_id,
+            _json([entry.model_dump(mode="json") for entry in intent.entries]),
+            int(not request.selectors),
+            len(intent.entries),
+            _json(intent.managed_repositories),
+        )
+        coalesce = (*owner, command.value, intent_digest, specification)
+        binding = (*owner, digest)
+        event = JobEvent(
+            schema_version=1,
+            job_id=job_id,
+            sequence=1,
+            kind="admitted",
+            at=now,
+            data=AdmissionEventData(
+                command=command,
+                item_count=item_count,
+                selected_repositories=len(intent.entries),
+                policy_version=intent.policy_version,
+            ),
+        )
+        event_body = event.model_dump(mode="json")
+        event_json = _json(event_body)
+        if len(event_json.encode()) > self.limits.max_event_bytes:
+            raise _capacity()
+        missing_binding = "NOT EXISTS(SELECT 1 FROM job_bindings b WHERE " + _BINDING + ")"
+        new_job = "EXISTS(SELECT 1 FROM jobs WHERE job_id=? AND admission_sealed=0)"
+        units = (
+            Statement(
+                "INSERT INTO jobs(job_id,command,state,principal_method,principal_class,"
+                "principal_subject,authority_digest,target_id,policy_version,intent_digest,"
+                "created_at,item_count,specification_bytes,reserved_bytes) "
+                "SELECT ?,?,'queued',?,?,?,?,'default',?,?,?,?,?,? WHERE "
+                + missing_binding
+                + " AND NOT EXISTS("
+                + _COALESCE
+                + ") AND "
+                + _CAPTURE
+                + f" AND (SELECT COUNT(*) FROM jobs WHERE state NOT IN {_TERMINAL})<?"
+                " AND (SELECT COUNT(*) FROM jobs)<? AND (SELECT COUNT(*) FROM job_bindings)<?"
+                + " AND "
+                + _USAGE
+                + "+?+?<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE job_id=?)"
+                " RETURNING 'created',job_id",
+                (
+                    job_id,
+                    command.value,
+                    *owner,
+                    intent.authority_digest,
+                    intent.policy_version,
+                    intent_digest,
+                    timestamp,
+                    item_count,
+                    size,
+                    reserved,
+                    *binding,
+                    *coalesce,
+                    *captured,
+                    self.limits.max_pending,
+                    self.limits.max_jobs,
+                    self.limits.max_bindings,
+                    reserved,
+                    _BINDING_BYTES,
+                    self.limits.max_bytes,
+                    job_id,
+                ),
+            ),
+            Statement(
+                "INSERT INTO job_specifications(job_id,command,intent_digest,"
+                "schema_version,specification) "
+                "SELECT ?,?,?,1,? WHERE " + new_job,
+                (job_id, command.value, intent_digest, specification, job_id),
+            ),
+            Statement(
+                "INSERT INTO job_items(job_id,ordinal,repository_key,configuration_version,"
+                "desired_revision,state) SELECT ?,e.key,r.repository_key,e.value->>'version',"
+                "e.value->>'$.repository.revision','queued' FROM json_each(?) e "
+                "JOIN repositories r ON r.repository_type=e.value->>'$.repository.type' "
+                "AND r.repository_id=e.value->>'$.repository.id' "
+                "WHERE ?='sync' AND " + new_job,
+                (
+                    job_id,
+                    _json([entry.model_dump(mode="json") for entry in intent.entries]),
+                    command.value,
+                    job_id,
+                ),
+            ),
+            Statement(
+                "INSERT INTO job_bindings(principal_method,principal_class,principal_subject,"
+                "key_digest,request_digest,command,job_id,created_at,namespace) "
+                "SELECT ?,?,?,?,?,?,COALESCE((SELECT job_id FROM jobs WHERE job_id=? "
+                "AND admission_sealed=0),("
+                + _COALESCE
+                + ")),?,'jobs-v1' WHERE "
+                + missing_binding
+                + " AND "
+                + _CAPTURE
+                + " AND (SELECT COUNT(*) FROM job_bindings)<? AND "
+                + _USAGE
+                + "+?<=?"
+                + " AND ("
+                + new_job
+                + " OR EXISTS("
+                + _COALESCE
+                + ")) RETURNING 'bound',job_id",
+                (
+                    *owner,
+                    digest,
+                    requested,
+                    command.value,
+                    job_id,
+                    *coalesce,
+                    timestamp,
+                    *binding,
+                    *captured,
+                    self.limits.max_bindings,
+                    _BINDING_BYTES,
+                    self.limits.max_bytes,
+                    job_id,
+                    *coalesce,
+                ),
+            ),
+            Statement(
+                "INSERT INTO job_events(job_id,sequence,schema_version,kind,occurred_at,event) "
+                "SELECT ?,1,1,'admitted',?,? WHERE " + new_job,
+                (job_id, timestamp, event_json, job_id),
+            ),
+            Statement(
+                "SELECT 'observed',b.request_digest,"
+                + _HEADER
+                + " FROM job_bindings b JOIN jobs j USING(job_id) WHERE "
+                + _BINDING
+                + " AND j.admission_sealed=1",
+                binding,
+            ),
+            Statement(
+                "SELECT 'status',(" + _CAPTURE + "),EXISTS(SELECT 1 FROM jobs WHERE job_id=?)",
+                (*captured, job_id),
+            ),
+        )
+        payload = (
+            key,
+            request.model_dump(mode="json"),
+            intent_body,
+            event_body,
+            [statement.parameters for statement in units],
+        )
+        rows = self.index.submit(units, guard=lambda: nonsecret_guard(payload)).result()
+        observed = [row for row in rows if row[0] == "observed"]
+        if observed:
+            if len(observed) != 1 or observed[0][1] != requested:
+                raise _conflict()
+            header = _header(observed[0][2:])
+            created = any(row == ("created", header.job_id) for row in rows)
+            coalesced = not created and any(row == ("bound", header.job_id) for row in rows)
+            return Admission(header, created=created, coalesced=coalesced)
+        status = [row for row in rows if row[0] == "status"]
+        if len(status) != 1:
+            raise _unsafe()
+        if not status[0][1]:
+            raise _snapshot_conflict()
+        if status[0][2]:
+            return None
+        raise _capacity()
+
+    def _job_row(self, snapshot: ReadSnapshot, job_id: str) -> SQLRow:
+        rows = snapshot.query(
+            "SELECT " + _HEADER + " FROM jobs j WHERE j.job_id=? AND j.admission_sealed=1",
+            (_identifier(job_id),),
+        )
+        if not rows:
+            raise _missing()
+        return rows[0]
+
+    def get(self, job_id: str) -> JobDetail:
+        with self.index.snapshot() as snapshot:
+            header_row = self._job_row(snapshot, job_id)
+            specifications = snapshot.query(
+                "SELECT schema_version,command,intent_digest,specification FROM job_specifications "
+                "WHERE job_id=?",
+                (job_id,),
+            )
+            rows = snapshot.query(
+                "SELECT i.ordinal,r.repository_type,r.repository_id,i.configuration_version,"
+                "i.desired_revision,i.state,i.commit_sha FROM job_items i JOIN repositories r "
+                "USING(repository_key) WHERE i.job_id=? ORDER BY i.ordinal",
+                (job_id,),
+            )
+        header = _header(header_row)
+        try:
+            if len(specifications) != 1:
+                raise _unsafe()
+            spec = specifications[0]
+            intent = FrozenLibraryIntent.model_validate_json(spec[3])
+            if (
+                spec[:3] != (1, header.command.value, header.intent_digest)
+                or specification_digest(intent.model_dump(mode="json")) != header.intent_digest
+                or intent.archive_id != self.library.bootstrap.storage.archive_id
+                or intent.authority_digest != self.library.bootstrap_digest
+            ):
+                raise _unsafe()
+            items = []
+            for row in rows:
+                entry = intent.entries[row[0]]
+                if row[1:5] != (*entry.repository.key, entry.version, entry.repository.revision):
+                    raise _unsafe()
+                items.append(
+                    JobItem(
+                        ordinal=row[0],
+                        configuration=entry,
+                        state=ItemState(row[5]),
+                        commit_sha=row[6],
+                    )
+                )
+            return JobDetail(job=header, intent=intent, items=tuple(items))
+        except ValidationError, ValueError, TypeError, IndexError:
+            raise _unsafe() from None
+
+    def list(self, *, limit: int = 100, after: str | None = None) -> JobPage:
+        if type(limit) is not int or not 1 <= limit <= MAX_JOB_ITEMS:
+            raise RequestError(code="HFAPI006", status_code=422)
+        with self.index.snapshot() as snapshot:
+            number = None
+            if after is not None:
+                anchors = snapshot.query(
+                    "SELECT job_number FROM jobs WHERE job_id=? AND admission_sealed=1",
+                    (_identifier(after),),
+                )
+                if not anchors:
+                    raise _snapshot_conflict()
+                number = anchors[0][0]
+            rows = snapshot.query(
+                "SELECT " + _HEADER + " FROM jobs j WHERE j.admission_sealed=1 "
+                "AND (? IS NULL OR j.job_number<?) ORDER BY j.job_number DESC LIMIT ?",
+                (number, number, limit + 1),
+            )
+        jobs = tuple(_header(row) for row in rows[:limit])
+        return JobPage(jobs=jobs, next_cursor=jobs[-1].job_id if len(rows) > limit else None)
+
+    def history(self, job_id: str) -> JobHistory:
+        with self.index.snapshot() as snapshot:
+            header_row = self._job_row(snapshot, job_id)
+            rows = snapshot.query(
+                "SELECT event FROM job_events WHERE job_id=? ORDER BY sequence DESC LIMIT ?",
+                (job_id, MAX_JOB_EVENTS_PAGE),
+            )
+        header = _header(header_row)
+        try:
+            events = tuple(JobEvent.model_validate_json(row[0]) for row in reversed(rows))
+            return JobHistory(
+                job_id=header.job_id,
+                events=events,
+                expired=header.history_expired,
+                summary=header.terminal,
+            )
+        except ValidationError, ValueError, TypeError:
+            raise _unsafe() from None
+
+    def expire_history(self, *, now: datetime | None = None) -> int:
+        cutoff = format_timestamp(
+            (now or datetime.now(UTC)) - timedelta(days=self.limits.history_days)
+        )
+        with self.index.snapshot() as snapshot:
+            candidates = snapshot.query(
+                f"SELECT job_id FROM jobs WHERE state IN {_TERMINAL} "
+                "AND terminal_at<? AND history_expired=0 ORDER BY job_number LIMIT ?",
+                (cutoff, MAX_JOB_ITEMS),
+            )
+        approved = []
+        for (job_id,) in candidates:
+            detail, history = self.get(job_id), self.history(job_id)
+            terminal = detail.job.terminal
+            if terminal is None or history.summary != terminal or history.expired:
+                raise _unsafe()
+            if len(history.events) != detail.job.event_sequence or any(
+                event.sequence != index + 1 for index, event in enumerate(history.events)
+            ):
+                raise _unsafe()
+            with self.index.snapshot() as snapshot:
+                summaries = snapshot.query(
+                    "SELECT terminal_summary FROM jobs WHERE job_id=?", (job_id,)
+                )
+                results = snapshot.query(
+                    "SELECT result,digest,byte_count FROM job_results WHERE job_id=?", (job_id,)
+                )
+            try:
+                summary = summaries[0][0]
+                if JobTerminalSummary.model_validate_json(summary) != terminal:
+                    raise _unsafe()
+            except ValidationError, ValueError, TypeError, IndexError:
+                raise _unsafe() from None
+            if terminal.result_digest is None:
+                if results:
+                    raise _unsafe()
+            else:
+                if len(results) != 1:
+                    raise _unsafe()
+                body, digest, size = results[0]
+                try:
+                    encoded = body.encode("utf-8")
+                    result = Envelope.model_validate_json(body)
+                    if (
+                        size != len(encoded)
+                        or hashlib.sha256(encoded).hexdigest() != digest
+                        or digest != terminal.result_digest
+                        or result.run_id != terminal.domain_run_id
+                        or result.exit_code != terminal.exit_code
+                    ):
+                        raise _unsafe()
+                except ValidationError, ValueError, TypeError, AttributeError:
+                    raise _unsafe() from None
+            approved.append(
+                {
+                    "job_id": job_id,
+                    "sequence": detail.job.event_sequence,
+                    "summary": summary,
+                }
+            )
+        if not approved:
+            return 0
+        captured = _json(approved)
+        rows = self.index.submit(
+            (
+                Statement(
+                    f"UPDATE jobs SET history_expired=1 WHERE state IN {_TERMINAL} "
+                    "AND terminal_at<? AND history_expired=0 AND EXISTS(SELECT 1 "
+                    "FROM json_each(?) approved WHERE approved.value->>'job_id'=jobs.job_id "
+                    "AND approved.value->>'sequence'=jobs.event_sequence "
+                    "AND approved.value->>'summary'=jobs.terminal_summary) "
+                    "RETURNING job_id",
+                    (cutoff, captured),
+                ),
+                Statement(
+                    "DELETE FROM job_events WHERE job_id IN "
+                    "(SELECT j.job_id FROM jobs j JOIN json_each(?) approved "
+                    "ON approved.value->>'job_id'=j.job_id WHERE j.history_expired=1)",
+                    (captured,),
+                ),
+                Statement(
+                    "DELETE FROM job_results WHERE job_id IN "
+                    "(SELECT j.job_id FROM jobs j JOIN json_each(?) approved "
+                    "ON approved.value->>'job_id'=j.job_id WHERE j.history_expired=1)",
+                    (captured,),
+                ),
+            )
+        ).result()
+        return len(rows)

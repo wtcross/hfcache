@@ -704,3 +704,21 @@ stats/listing and Hub/helper construction while saving, then reconnects from a
 fresh HTTP client. It claims no installed Caddy, SELinux/NFS enforcement or
 production authority transition. The complete repository gate and integrated
 browser/build checks remain separate requirements.
+
+### Validate atomic job admission
+
+```bash
+uv run --locked --extra server --extra mcp pytest tests/unit/test_job_schema.py tests/unit/test_job_state.py tests/unit/test_durable_jobs_api.py
+```
+
+These owned fixtures use native SQLite COMMIT and real child-process exits before
+and after it, fresh-process reopening, one-owner concurrent requests, capacity and
+configuration races, immutable/retained evidence and actual TCP root/prefix reads.
+Lost-response checks prove one POST and authoritative subsequent observation.
+They do not prove worker execution, publication recovery or production cutover.
+
+New job enums use strict JSON input semantics. The audited browser exporter ports
+only the three pinned enums and the named job invariants; differential tests use
+hand-authored original models. Distinct job_acceptance responses cannot enter the
+legacy operation adapter. Run the complete applicable gate after focused checks;
+stage acceptance also requires built UI, migration/restore and worker drills.

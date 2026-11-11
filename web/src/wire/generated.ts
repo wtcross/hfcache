@@ -1,6 +1,6 @@
-/** Generated from source digest 8c9ec7d97c4cf7a6fa7ab3c741b967dcc68fd97b14199c3d4156ef2f1c0d34ec. Run generate:wire; do not edit. */
+/** Generated from source digest 2172fdcf06a51f947b71ffea1de8ef04799a038e07063d0c8a140e829d70f32b. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "8c9ec7d97c4cf7a6fa7ab3c741b967dcc68fd97b14199c3d4156ef2f1c0d34ec";
+    "2172fdcf06a51f947b71ffea1de8ef04799a038e07063d0c8a140e829d70f32b";
 import {
     wireObject,
     wireRequestObject,
@@ -29,6 +29,12 @@ export type Acceptance = {
     readonly ["operation"]: ClientOperation;
     readonly ["created"]: boolean;
     readonly ["links"]: ClientLinks;
+};
+export type AdmissionEventData = {
+    readonly ["command"]: JobCommand;
+    readonly ["item_count"]: number;
+    readonly ["selected_repositories"]: number;
+    readonly ["policy_version"]: number;
 };
 export type ApiProblem = ClientProblem;
 export type AreaFindingPayload = {
@@ -328,6 +334,19 @@ export type Finding = {
     readonly ["publication_id"]: string | null;
     readonly ["repository_id"]: string;
     readonly ["repository_type"]: "model" | "dataset";
+};
+export type FrozenLibraryIntent = {
+    readonly ["schema_version"]: 1;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["command"]: "sync" | "plan";
+    readonly ["request"]: JobSubmission;
+    readonly ["target_id"]: "default";
+    readonly ["archive_id"]: string;
+    readonly ["authority_digest"]: string;
+    readonly ["policy_version"]: number;
+    readonly ["policy"]: ProductPolicy;
+    readonly ["entries"]: readonly LibraryVersion[];
+    readonly ["managed_repositories"]: readonly string[];
 };
 export type FullVerificationSummary = {
     readonly ["completed_at"]: string;
@@ -832,6 +851,94 @@ export type InstalledValidationPayload = {
     readonly ["repositories"]: number;
     readonly ["token_source"]: string;
 };
+export type ItemState =
+    | "queued"
+    | "resolving"
+    | "transferring"
+    | "prepared"
+    | "publishing"
+    | "reconciling"
+    | "needs_attention"
+    | "succeeded"
+    | "failed"
+    | "cancelled";
+export type JobAcceptance = {
+    readonly ["schema_version"]: 1;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["request_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["job"]: JobHeader;
+    readonly ["created"]: boolean;
+    readonly ["coalesced"]: boolean;
+    readonly ["links"]: JobLinks;
+};
+export type JobCommand =
+    | "sync"
+    | "plan"
+    | "verify"
+    | "diagnostics"
+    | "catalog_refresh"
+    | "prune_preview"
+    | "prune_apply"
+    | "purge_preview"
+    | "purge_apply"
+    | "recovery_preview"
+    | "recovery_apply"
+    | "quarantine_preview"
+    | "quarantine_apply"
+    | "repair";
+export type JobDetail = {
+    readonly ["job"]: JobHeader;
+    readonly ["intent"]: FrozenLibraryIntent;
+    readonly ["items"]: readonly JobItem[];
+};
+export type JobEvent = {
+    readonly ["schema_version"]: 1;
+    readonly ["job_id"]: string;
+    readonly ["sequence"]: number;
+    readonly ["kind"]: "admitted";
+    readonly ["at"]: string;
+    readonly ["data"]: AdmissionEventData;
+};
+export type JobHeader = {
+    readonly ["job_id"]: string;
+    readonly ["command"]: JobCommand;
+    readonly ["state"]: JobState;
+    readonly ["principal"]: JobPrincipal;
+    readonly ["created_at"]: string;
+    readonly ["intent_digest"]: string;
+    readonly ["policy_version"]: number;
+    readonly ["item_count"]: number;
+    readonly ["event_sequence"]: number;
+    readonly ["history_expired"]: boolean;
+    readonly ["terminal"]: JobTerminalSummary | null;
+};
+export type JobHistory = {
+    readonly ["job_id"]: string;
+    readonly ["events"]: readonly JobEvent[];
+    readonly ["expired"]: boolean;
+    readonly ["summary"]: JobTerminalSummary | null;
+};
+export type JobItem = {
+    readonly ["ordinal"]: number;
+    readonly ["configuration"]: LibraryVersion;
+    readonly ["state"]: ItemState;
+    readonly ["commit_sha"]: string | null;
+};
+export type JobLinks = {
+    readonly ["status"]: string;
+    readonly ["history"]: string;
+};
+export type JobLookup = { readonly ["job"]: JobHeader };
+export type JobPage = {
+    readonly ["jobs"]: readonly JobHeader[];
+    readonly ["next_cursor"]: string | null;
+};
+export type JobPrincipal = {
+    readonly ["authentication_method"]: "bearer" | "basic";
+    readonly ["credential_class"]: "rest-reader" | "rest-writer";
+    readonly ["subject"]: string;
+};
 export type JobReadiness = {
     readonly ["schema_version"]: number;
     readonly ["archive_id"]: string;
@@ -841,6 +948,28 @@ export type JobReadiness = {
     readonly ["control"]: boolean | null;
     readonly ["archive_writable"]: boolean | null;
     readonly ["verification_available"]: boolean | null;
+};
+export type JobState =
+    | "queued"
+    | "running"
+    | "cancel_requested"
+    | "needs_attention"
+    | "succeeded"
+    | "failed"
+    | "cancelled";
+export type JobSubmission = {
+    readonly ["schema_version"]: 1;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["selectors"]: readonly string[];
+};
+export type JobTerminalSummary = {
+    readonly ["state"]: "succeeded" | "failed" | "cancelled";
+    readonly ["completed_at"]: string;
+    readonly ["domain_run_id"]: string | null;
+    readonly ["exit_code"]: number | null;
+    readonly ["result_digest"]: string | null;
+    readonly ["report"]: string | null;
+    readonly ["transaction_ids"]: readonly string[];
 };
 export type LibraryEntryView = {
     readonly ["version"]: number;
@@ -855,6 +984,10 @@ export type LibraryInterchange = {
 export type LibraryPage = {
     readonly ["entries"]: readonly LibraryEntryView[];
     readonly ["next_cursor"]: string | null;
+};
+export type LibraryVersion = {
+    readonly ["version"]: number;
+    readonly ["repository"]: RepositoryConfig;
 };
 export type ManagedAssessment = {
     readonly ["schema_version"]: 1;
@@ -1422,6 +1555,11 @@ export type RequestIntentRetirement = {
     readonly ["schema_version"]: number;
     readonly ["confirm"]: "retire_unknown";
 };
+export type RequestJobSubmission = {
+    readonly ["schema_version"]: 1;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["selectors"]?: readonly string[];
+};
 export type RequestLibraryInterchange = {
     readonly ["schema_version"]: 1;
     readonly ["policy"]: RequestProductPolicy;
@@ -1979,6 +2117,30 @@ export function decodeAcceptance(value: unknown): Acceptance {
         })(value),
         ["hfcache.client_models.Acceptance.identity"],
     );
+}
+export function decodeAdmissionEventData(value: unknown): AdmissionEventData {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "command",
+            "item_count",
+            "selected_repositories",
+            "policy_version",
+        ]);
+        return Object.freeze({
+            ["command"]: decodeJobCommand(object["command"]),
+            ["item_count"]: wireInteger(object["item_count"], "0", "100"),
+            ["selected_repositories"]: wireInteger(
+                object["selected_repositories"],
+                "1",
+                "100",
+            ),
+            ["policy_version"]: wireInteger(
+                object["policy_version"],
+                "1",
+                "9007199254740991",
+            ),
+        });
+    })(value);
 }
 export function decodeApiProblem(value: unknown): ApiProblem {
     return decodeClientProblem(value);
@@ -3441,6 +3603,71 @@ export function decodeFinding(value: unknown): Finding {
             });
         })(value),
         ["hfcache.reporting.Finding._check"],
+    );
+}
+export function decodeFrozenLibraryIntent(value: unknown): FrozenLibraryIntent {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "namespace",
+                "command",
+                "request",
+                "target_id",
+                "archive_id",
+                "authority_digest",
+                "policy_version",
+                "policy",
+                "entries",
+                "managed_repositories",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+                ["command"]: wireUnion<"sync" | "plan">(object["command"], [
+                    (member: unknown) => wireLiteral(member, "sync"),
+                    (member: unknown) => wireLiteral(member, "plan"),
+                ]),
+                ["request"]: decodeJobSubmission(object["request"]),
+                ["target_id"]: wireLiteral(object["target_id"], "default"),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["authority_digest"]: checked(
+                    wireString(object["authority_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["policy_version"]: wireInteger(
+                    object["policy_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["policy"]: decodeProductPolicy(object["policy"]),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeLibraryVersion(member),
+                    1,
+                    100,
+                ),
+                ["managed_repositories"]: wireArray(
+                    object["managed_repositories"],
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.identity.parse_repository_id",
+                        ]),
+                    null,
+                    10000,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.job_models.FrozenLibraryIntent.scope",
+        ],
     );
 }
 export function decodeFullVerificationSummary(
@@ -5858,6 +6085,328 @@ export function decodeInstalledValidationPayload(
         });
     })(value);
 }
+export function decodeItemState(value: unknown): ItemState {
+    return wireUnion<
+        | "queued"
+        | "resolving"
+        | "transferring"
+        | "prepared"
+        | "publishing"
+        | "reconciling"
+        | "needs_attention"
+        | "succeeded"
+        | "failed"
+        | "cancelled"
+    >(value, [
+        (member: unknown) => wireLiteral(member, "queued"),
+        (member: unknown) => wireLiteral(member, "resolving"),
+        (member: unknown) => wireLiteral(member, "transferring"),
+        (member: unknown) => wireLiteral(member, "prepared"),
+        (member: unknown) => wireLiteral(member, "publishing"),
+        (member: unknown) => wireLiteral(member, "reconciling"),
+        (member: unknown) => wireLiteral(member, "needs_attention"),
+        (member: unknown) => wireLiteral(member, "succeeded"),
+        (member: unknown) => wireLiteral(member, "failed"),
+        (member: unknown) => wireLiteral(member, "cancelled"),
+    ]);
+}
+export function decodeJobAcceptance(value: unknown): JobAcceptance {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "namespace",
+                "request_id",
+                "archive_id",
+                "job",
+                "created",
+                "coalesced",
+                "links",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+                ["request_id"]: wireString(object["request_id"], 1, 128, null),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["job"]: decodeJobHeader(object["job"]),
+                ["created"]: wireBoolean(object["created"]),
+                ["coalesced"]: wireBoolean(object["coalesced"]),
+                ["links"]: decodeJobLinks(object["links"]),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.job_models.JobAcceptance.creation",
+        ],
+    );
+}
+export function decodeJobCommand(value: unknown): JobCommand {
+    return wireUnion<
+        | "sync"
+        | "plan"
+        | "verify"
+        | "diagnostics"
+        | "catalog_refresh"
+        | "prune_preview"
+        | "prune_apply"
+        | "purge_preview"
+        | "purge_apply"
+        | "recovery_preview"
+        | "recovery_apply"
+        | "quarantine_preview"
+        | "quarantine_apply"
+        | "repair"
+    >(value, [
+        (member: unknown) => wireLiteral(member, "sync"),
+        (member: unknown) => wireLiteral(member, "plan"),
+        (member: unknown) => wireLiteral(member, "verify"),
+        (member: unknown) => wireLiteral(member, "diagnostics"),
+        (member: unknown) => wireLiteral(member, "catalog_refresh"),
+        (member: unknown) => wireLiteral(member, "prune_preview"),
+        (member: unknown) => wireLiteral(member, "prune_apply"),
+        (member: unknown) => wireLiteral(member, "purge_preview"),
+        (member: unknown) => wireLiteral(member, "purge_apply"),
+        (member: unknown) => wireLiteral(member, "recovery_preview"),
+        (member: unknown) => wireLiteral(member, "recovery_apply"),
+        (member: unknown) => wireLiteral(member, "quarantine_preview"),
+        (member: unknown) => wireLiteral(member, "quarantine_apply"),
+        (member: unknown) => wireLiteral(member, "repair"),
+    ]);
+}
+export function decodeJobDetail(value: unknown): JobDetail {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, ["job", "intent", "items"]);
+            return Object.freeze({
+                ["job"]: decodeJobHeader(object["job"]),
+                ["intent"]: decodeFrozenLibraryIntent(object["intent"]),
+                ["items"]: wireArray(
+                    object["items"],
+                    (member: unknown) => decodeJobItem(member),
+                    null,
+                    100,
+                ),
+            });
+        })(value),
+        ["hfcache.job_models.JobDetail.scope"],
+    );
+}
+export function decodeJobEvent(value: unknown): JobEvent {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "job_id",
+                "sequence",
+                "kind",
+                "at",
+                "data",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["job_id"]: checked(
+                    wireString(object["job_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["sequence"]: wireInteger(
+                    object["sequence"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["kind"]: wireLiteral(object["kind"], "admitted"),
+                ["at"]: checked(wireString(object["at"], null, null, null), [
+                    "timestamp.serialized",
+                ]),
+                ["data"]: decodeAdmissionEventData(object["data"]),
+            });
+        })(value),
+        ["hfcache.models.VersionedModel._check_schema_version"],
+    );
+}
+export function decodeJobHeader(value: unknown): JobHeader {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "job_id",
+                "command",
+                "state",
+                "principal",
+                "created_at",
+                "intent_digest",
+                "policy_version",
+                "item_count",
+                "event_sequence",
+                "history_expired",
+                "terminal",
+            ]);
+            return Object.freeze({
+                ["job_id"]: checked(
+                    wireString(object["job_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["command"]: decodeJobCommand(object["command"]),
+                ["state"]: decodeJobState(object["state"]),
+                ["principal"]: decodeJobPrincipal(object["principal"]),
+                ["created_at"]: checked(
+                    wireString(object["created_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["intent_digest"]: checked(
+                    wireString(object["intent_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["policy_version"]: wireInteger(
+                    object["policy_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["item_count"]: wireInteger(object["item_count"], "0", "100"),
+                ["event_sequence"]: wireInteger(
+                    object["event_sequence"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["history_expired"]: wireBoolean(object["history_expired"]),
+                ["terminal"]: wireUnion<JobTerminalSummary | null>(
+                    object["terminal"],
+                    [
+                        (member: unknown) => decodeJobTerminalSummary(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        ["hfcache.job_models.JobHeader.terminal_identity"],
+    );
+}
+export function decodeJobHistory(value: unknown): JobHistory {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "job_id",
+                "events",
+                "expired",
+                "summary",
+            ]);
+            return Object.freeze({
+                ["job_id"]: checked(
+                    wireString(object["job_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["events"]: wireArray(
+                    object["events"],
+                    (member: unknown) => decodeJobEvent(member),
+                    null,
+                    100,
+                ),
+                ["expired"]: wireBoolean(object["expired"]),
+                ["summary"]: wireUnion<JobTerminalSummary | null>(
+                    object["summary"],
+                    [
+                        (member: unknown) => decodeJobTerminalSummary(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        ["hfcache.job_models.JobHistory.event_order"],
+    );
+}
+export function decodeJobItem(value: unknown): JobItem {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "ordinal",
+            "configuration",
+            "state",
+            "commit_sha",
+        ]);
+        return Object.freeze({
+            ["ordinal"]: wireInteger(object["ordinal"], "0", "99"),
+            ["configuration"]: decodeLibraryVersion(object["configuration"]),
+            ["state"]: decodeItemState(object["state"]),
+            ["commit_sha"]: wireUnion<string | null>(object["commit_sha"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "hfcache.identity.parse_commit_sha",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+        });
+    })(value);
+}
+export function decodeJobLinks(value: unknown): JobLinks {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["status", "history"]);
+        return Object.freeze({
+            ["status"]: wireString(object["status"], 1, 2048, null),
+            ["history"]: wireString(object["history"], 1, 2048, null),
+        });
+    })(value);
+}
+export function decodeJobLookup(value: unknown): JobLookup {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["job"]);
+        return Object.freeze({ ["job"]: decodeJobHeader(object["job"]) });
+    })(value);
+}
+export function decodeJobPage(value: unknown): JobPage {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["jobs", "next_cursor"]);
+        return Object.freeze({
+            ["jobs"]: wireArray(
+                object["jobs"],
+                (member: unknown) => decodeJobHeader(member),
+                null,
+                100,
+            ),
+            ["next_cursor"]: wireUnion<string | null>(object["next_cursor"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "hfcache.identity.parse_run_id",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+        });
+    })(value);
+}
+export function decodeJobPrincipal(value: unknown): JobPrincipal {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "authentication_method",
+                "credential_class",
+                "subject",
+            ]);
+            return Object.freeze({
+                ["authentication_method"]: wireUnion<"bearer" | "basic">(
+                    object["authentication_method"],
+                    [
+                        (member: unknown) => wireLiteral(member, "bearer"),
+                        (member: unknown) => wireLiteral(member, "basic"),
+                    ],
+                ),
+                ["credential_class"]: wireUnion<"rest-reader" | "rest-writer">(
+                    object["credential_class"],
+                    [
+                        (member: unknown) => wireLiteral(member, "rest-reader"),
+                        (member: unknown) => wireLiteral(member, "rest-writer"),
+                    ],
+                ),
+                ["subject"]: wireString(object["subject"], 1, 128, null),
+            });
+        })(value),
+        ["hfcache.job_models.JobPrincipal.identity"],
+    );
+}
 export function decodeJobReadiness(value: unknown): JobReadiness {
     return ((input: unknown) => {
         const object = wireObject(input, [
@@ -5918,6 +6467,123 @@ export function decodeJobReadiness(value: unknown): JobReadiness {
         });
     })(value);
 }
+export function decodeJobState(value: unknown): JobState {
+    return wireUnion<
+        | "queued"
+        | "running"
+        | "cancel_requested"
+        | "needs_attention"
+        | "succeeded"
+        | "failed"
+        | "cancelled"
+    >(value, [
+        (member: unknown) => wireLiteral(member, "queued"),
+        (member: unknown) => wireLiteral(member, "running"),
+        (member: unknown) => wireLiteral(member, "cancel_requested"),
+        (member: unknown) => wireLiteral(member, "needs_attention"),
+        (member: unknown) => wireLiteral(member, "succeeded"),
+        (member: unknown) => wireLiteral(member, "failed"),
+        (member: unknown) => wireLiteral(member, "cancelled"),
+    ]);
+}
+export function decodeJobSubmission(value: unknown): JobSubmission {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "namespace",
+                "selectors",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+                ["selectors"]: wireArray(
+                    object["selectors"],
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.config_models._whole_selector",
+                        ]),
+                    null,
+                    100,
+                ),
+            });
+        })(value),
+        ["hfcache.job_models.JobSubmission.canonical"],
+    );
+}
+export function decodeJobTerminalSummary(value: unknown): JobTerminalSummary {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "state",
+                "completed_at",
+                "domain_run_id",
+                "exit_code",
+                "result_digest",
+                "report",
+                "transaction_ids",
+            ]);
+            return Object.freeze({
+                ["state"]: wireUnion<"succeeded" | "failed" | "cancelled">(
+                    object["state"],
+                    [
+                        (member: unknown) => wireLiteral(member, "succeeded"),
+                        (member: unknown) => wireLiteral(member, "failed"),
+                        (member: unknown) => wireLiteral(member, "cancelled"),
+                    ],
+                ),
+                ["completed_at"]: checked(
+                    wireString(object["completed_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["domain_run_id"]: wireUnion<string | null>(
+                    object["domain_run_id"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.identity.parse_run_id",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["exit_code"]: wireUnion<number | null>(object["exit_code"], [
+                    (member: unknown) => wireInteger(member, "0", "50"),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["result_digest"]: wireUnion<string | null>(
+                    object["result_digest"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_sha256",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["report"]: wireUnion<string | null>(object["report"], [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.models._archive_path",
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["transaction_ids"]: wireArray(
+                    object["transaction_ids"],
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.identity.parse_transaction_id",
+                        ]),
+                    null,
+                    1000,
+                ),
+            });
+        })(value),
+        ["hfcache.job_models.JobTerminalSummary.outcome"],
+    );
+}
 export function decodeLibraryEntryView(value: unknown): LibraryEntryView {
     return ((input: unknown) => {
         const object = wireObject(input, ["version", "repository", "removed"]);
@@ -5970,6 +6636,15 @@ export function decodeLibraryPage(value: unknown): LibraryPage {
                 (member: unknown) => wireString(member, null, 256, null),
                 (member: unknown) => wireNull(member),
             ]),
+        });
+    })(value);
+}
+export function decodeLibraryVersion(value: unknown): LibraryVersion {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["version", "repository"]);
+        return Object.freeze({
+            ["version"]: wireInteger(object["version"], "1", null),
+            ["repository"]: decodeRepositoryConfig(object["repository"]),
         });
     })(value);
 }
@@ -8815,6 +9490,41 @@ export function decodeRequestIntentRetirement(
             ["confirm"]: wireLiteral(object["confirm"], "retire_unknown"),
         });
     })(value);
+}
+export function decodeRequestJobSubmission(
+    value: unknown,
+): RequestJobSubmission {
+    return checked(
+        ((input: unknown) => {
+            const object = wireRequestObject(
+                input,
+                ["schema_version", "namespace"],
+                ["selectors"],
+            );
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+                ...(Object.hasOwn(object, "selectors")
+                    ? {
+                          ["selectors"]: wireArray(
+                              object["selectors"],
+                              (member: unknown) =>
+                                  checked(
+                                      wireString(member, null, null, null),
+                                      ["hfcache.config_models._whole_selector"],
+                                  ),
+                              null,
+                              100,
+                          ),
+                      }
+                    : {}),
+            });
+        })(value),
+        ["hfcache.job_models.JobSubmission.canonical"],
+    );
 }
 export function decodeRequestLibraryInterchange(
     value: unknown,
@@ -11854,6 +12564,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
     switch (name) {
         case "Acceptance":
             return decodeAcceptance(value);
+        case "AdmissionEventData":
+            return decodeAdmissionEventData(value);
         case "ApiProblem":
             return decodeApiProblem(value);
         case "AreaFindingPayload":
@@ -11928,6 +12640,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeFileProvenance(value);
         case "Finding":
             return decodeFinding(value);
+        case "FrozenLibraryIntent":
+            return decodeFrozenLibraryIntent(value);
         case "FullVerificationSummary":
             return decodeFullVerificationSummary(value);
         case "HashReuse":
@@ -12010,14 +12724,46 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeInspectionPayload(value);
         case "InstalledValidationPayload":
             return decodeInstalledValidationPayload(value);
+        case "ItemState":
+            return decodeItemState(value);
+        case "JobAcceptance":
+            return decodeJobAcceptance(value);
+        case "JobCommand":
+            return decodeJobCommand(value);
+        case "JobDetail":
+            return decodeJobDetail(value);
+        case "JobEvent":
+            return decodeJobEvent(value);
+        case "JobHeader":
+            return decodeJobHeader(value);
+        case "JobHistory":
+            return decodeJobHistory(value);
+        case "JobItem":
+            return decodeJobItem(value);
+        case "JobLinks":
+            return decodeJobLinks(value);
+        case "JobLookup":
+            return decodeJobLookup(value);
+        case "JobPage":
+            return decodeJobPage(value);
+        case "JobPrincipal":
+            return decodeJobPrincipal(value);
         case "JobReadiness":
             return decodeJobReadiness(value);
+        case "JobState":
+            return decodeJobState(value);
+        case "JobSubmission":
+            return decodeJobSubmission(value);
+        case "JobTerminalSummary":
+            return decodeJobTerminalSummary(value);
         case "LibraryEntryView":
             return decodeLibraryEntryView(value);
         case "LibraryInterchange":
             return decodeLibraryInterchange(value);
         case "LibraryPage":
             return decodeLibraryPage(value);
+        case "LibraryVersion":
+            return decodeLibraryVersion(value);
         case "ManagedAssessment":
             return decodeManagedAssessment(value);
         case "ManagedValidation":
@@ -12152,6 +12898,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestInstalledValidationSubmission(value);
         case "RequestIntentRetirement":
             return decodeRequestIntentRetirement(value);
+        case "RequestJobSubmission":
+            return decodeRequestJobSubmission(value);
         case "RequestLibraryInterchange":
             return decodeRequestLibraryInterchange(value);
         case "RequestLiteralCandidatePlan":
@@ -15968,6 +16716,178 @@ export const routeContracts = {
         decodeFailure: (value: unknown): EmptyPayload =>
             wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
         decodeBody: decodeRequestLibraryInterchange,
+    },
+    jobs_sync_default: {
+        method: "POST",
+        path: "/api/v2/jobs/syncs",
+        commands: ["sync"],
+        bindingIds: [],
+        responseKind: "job_acceptance",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobAcceptance,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: decodeRequestJobSubmission,
+    },
+    jobs_plan_default: {
+        method: "POST",
+        path: "/api/v2/jobs/plans",
+        commands: ["plan"],
+        bindingIds: [],
+        responseKind: "job_acceptance",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobAcceptance,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: decodeRequestJobSubmission,
+    },
+    jobs_list_default: {
+        method: "GET",
+        path: "/api/v2/jobs",
+        commands: ["jobs list"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): { readonly ["limit"]?: number; readonly ["after"]?: string } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(input, [], ["limit", "after"]);
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "100",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "after")
+                        ? {
+                              ["after"]: checked(
+                                  wireString(object["after"], 32, 32, null),
+                                  ["hfcache.identity.parse_run_id"],
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobPage,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    jobs_lookup_default: {
+        method: "GET",
+        path: "/api/v2/jobs/lookup",
+        commands: ["jobs lookup"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobLookup,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    jobs_detail_default: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}",
+        commands: ["jobs show"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobDetail,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    jobs_history_default: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}/history",
+        commands: ["jobs history"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobHistory,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
     },
     schedule_change_default: {
         method: "POST",
@@ -20181,6 +21101,140 @@ export const routeDefinitions = [
         request_body: "RequestLibraryInterchange",
         response_kind: "read",
         success: "LibraryInterchange",
+    },
+    {
+        binding_ids: [],
+        commands: ["sync"],
+        cursor: "none",
+        failure: [],
+        id: "jobs_sync",
+        method: "POST",
+        mode: "default",
+        path: "/api/v2/jobs/syncs",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestJobSubmission",
+        response_kind: "job_acceptance",
+        success: "JobAcceptance",
+    },
+    {
+        binding_ids: [],
+        commands: ["plan"],
+        cursor: "none",
+        failure: [],
+        id: "jobs_plan",
+        method: "POST",
+        mode: "default",
+        path: "/api/v2/jobs/plans",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestJobSubmission",
+        response_kind: "job_acceptance",
+        success: "JobAcceptance",
+    },
+    {
+        binding_ids: [],
+        commands: ["jobs list"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "jobs_list",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/jobs",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "100",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "after",
+                node: {
+                    kind: "string",
+                    max_codepoints: 32,
+                    min_codepoints: 32,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "read",
+        success: "JobPage",
+    },
+    {
+        binding_ids: [],
+        commands: ["jobs lookup"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "jobs_lookup",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/jobs/lookup",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "JobLookup",
+    },
+    {
+        binding_ids: [],
+        commands: ["jobs show"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "jobs_detail",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/jobs/{job_id}",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "JobDetail",
+    },
+    {
+        binding_ids: [],
+        commands: ["jobs history"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "jobs_history",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/jobs/{job_id}/history",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "JobHistory",
     },
     {
         binding_ids: [],

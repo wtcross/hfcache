@@ -2196,8 +2196,8 @@ verify the complete durable manifest from its canonical source when using bytes.
 The [durable job contract](jobs.md) defines the separate `jobs-v1` admission
 namespace and typed immutable intent. `job_contract.py` provides pure lifecycle
 and intent validators; it does not install a SQL schema or select authority.
-Append migrations to the four accepted read-index migrations instead of editing
-their checksums or repurposing generation-scoped `configured_intent`. The legacy
+Append migrations without editing accepted checksums or repurposing
+generation-scoped `configured_intent`. The legacy
 receipt/result/intent schemas remain unchanged and non-executable on import.
 
 ### Product configuration schema and interchange
@@ -2218,3 +2218,38 @@ constructed by the shared fixture builder. It excludes bootstrap/credentials,
 accepted jobs and authority metadata and is not a database backup. Current
 resource requests/views are strict independent DTOs, specified by the
 [API contract](api.md#sql-library-resource-requests).
+
+### Durable admission schema
+
+Migration6 appends jobs, immutable specifications, normalized items, permanent
+principal/key bindings, events, results and non-executable legacy fences. It retains
+all five prior checksums. A reciprocal deferred admission seal makes native COMMIT
+fail unless the job has its validated specification, complete item set, binding
+and matching first event. The persistent seal survives verbose-history retention.
+
+Job identity includes its original principal, command, intent digest, policy/target
+binding, creation time and capacity reservation. State/version transitions are
+monotone, terminal outcomes immutable and resolved item SHAs once-set. Replacement
+inserts cannot bypass immutability through SQLite's REPLACE behavior. Library heads
+publish only after their version children; later inserts and replacement of sealed
+configuration/audit evidence refuse. No accepted historical migration is rewritten.
+
+Schema1/jobs-v1 specifications retain selected Library versions and nonsecret
+policy, request identity, default archive/authority and managed dependency IDs.
+The strict JSON decoder accepts only the closed command model. Current adapters
+support Sync and saved-intent Plan; the SQL command vocabulary does not itself
+grant execution authority. New request digests, specification digests and key
+digests have separate domains. Basic subjects and bearer classes remain distinct.
+
+[library-job-intent.json](../tests/fixtures/schemas/library-job-intent.json) and
+[job-admission-event.json](../tests/fixtures/schemas/job-admission-event.json) are
+the deterministic golden shapes. SQL JSON fields use their JSON-mode decoder,
+including exact closed StrEnums; archive-file parsing remains unchanged.
+The controller verifies specification/result content digests and exact domain
+identity. SQL digest syntax or a progress event alone cannot prove an outcome.
+
+Verbose retention validates known terminal specifications, events and result bytes
+before a guarded deletion. Unknown/future/corrupt evidence is preserved. Compact
+terminal summaries, job/spec/item identities and principal bindings remain; no
+missing historical key becomes an implicit new admission. Database snapshots,
+restore fencing and authority selection remain separate required operations.

@@ -13,6 +13,7 @@ import re
 import unicodedata
 from collections.abc import Callable  # noqa: TC003 - exported runtime callable contract
 from dataclasses import asdict
+from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,8 @@ _KEYWORDS = frozenset(
         "default",
         "description",
         "enum",
+        "exclusiveMaximum",
+        "exclusiveMinimum",
         "format",
         "items",
         "maxLength",
@@ -81,6 +84,10 @@ _CORE_KEYS = frozenset(
         "pattern",
         "ge",
         "le",
+        "gt",
+        "lt",
+        "members",
+        "sub_type",
         "strict",
         "default",
         "default_factory",
@@ -109,6 +116,14 @@ _CORE_KEYS = frozenset(
 )
 
 
+def _check_exclusive_bound(node: Node, key: str, value: object) -> None:
+    if key in {"exclusiveMinimum", "exclusiveMaximum"} and (
+        node.get("type") != "integer" or type(value) is not int
+    ):
+        message = "Only integral exclusive bounds are audited"
+        raise ValueError(message)
+
+
 def check_json_schema(node: object) -> None:
     """Never silently lower a newly introduced validation keyword."""
     if not isinstance(node, dict):
@@ -119,6 +134,7 @@ def check_json_schema(node: object) -> None:
         message = f"Unaudited JSON Schema keywords: {sorted(unknown)}"
         raise ValueError(message)
     for key, value in node.items():
+        _check_exclusive_bound(node, key, value)
         if key == "format":
             if value not in {"date-time", "path"}:
                 message = f"Unaudited JSON Schema format {value}"
@@ -330,6 +346,30 @@ class Exporter:
                 if len(choices) == 1
                 else {"kind": "union", "choices": choices, "semantic_ids": []}
             )
+        if kind == "enum":
+            enum = schema["cls"]
+            if (
+                not isinstance(enum, type)
+                or not issubclass(enum, StrEnum)
+                or enum.__module__ + "." + enum.__qualname__
+                not in {
+                    "hfcache.job_identity.JobCommand",
+                    "hfcache.job_contract.JobState",
+                    "hfcache.job_contract.ItemState",
+                }
+                or schema.get("sub_type") != "str"
+                or schema["members"] != list(enum)
+            ):
+                message = "Unaudited enum authority"
+                raise ValueError(message)
+            return {
+                "kind": "union",
+                "choices": [
+                    {"kind": "literal", "value": member.value, "semantic_ids": []}
+                    for member in enum
+                ],
+                "semantic_ids": [],
+            }
         if kind in {"str", "datetime"}:
             if kind == "datetime":
                 message = "Datetime requires an audited timestamp serializer"
@@ -343,14 +383,32 @@ class Exporter:
                 "semantic_ids": semantics,
             }
         if kind in {"int", "float"}:
-            for key in ("ge", "le"):
+            for key in ("ge", "le", "gt", "lt"):
                 if key in schema and not math.isfinite(schema[key]):
                     message = "Nonfinite schema bound"
                     raise ValueError(message)
+            minimum, maximum = schema.get("ge"), schema.get("le")
+            for key in ("gt", "lt"):
+                if key in schema:
+                    if kind != "int" or type(schema[key]) is not int:
+                        message = "Only integral exclusive bounds are audited"
+                        raise ValueError(message)
+                    if key == "gt":
+                        minimum = (
+                            max(minimum, schema[key] + 1)
+                            if minimum is not None
+                            else schema[key] + 1
+                        )
+                    else:
+                        maximum = (
+                            min(maximum, schema[key] - 1)
+                            if maximum is not None
+                            else schema[key] - 1
+                        )
             return {
                 "kind": "integer" if kind == "int" else "number",
-                "minimum": str(schema["ge"]) if "ge" in schema else None,
-                "maximum": str(schema["le"]) if "le" in schema else None,
+                "minimum": str(minimum) if minimum is not None else None,
+                "maximum": str(maximum) if maximum is not None else None,
                 "semantic_ids": [],
             }
         if kind in {"bool", "none"}:
@@ -636,7 +694,14 @@ def _audit_metadata(schema: Node) -> None:
         message = "Unaudited JSON Schema metadata hook"
         raise ValueError(message)
     for function in metadata.get("pydantic_js_functions", ()):
-        identity, _ = hook_identity(function)
+        identity, held = hook_identity(function)
+        if identity == (
+            "pydantic._internal._generate_schema.GenerateSchema._enum_schema.<locals>.get_json_schema"
+        ):
+            if AUDITED_HOOKS.get(identity) != source_hash(held):
+                message = "Unaudited or changed enum JSON Schema hook"
+                raise ValueError(message)
+            continue
         if identity not in {
             "pydantic.main.BaseModel.__get_pydantic_json_schema__",
             "pydantic._internal._generate_schema.GenerateSchema._path_schema.<locals>.<lambda>",
@@ -674,6 +739,7 @@ def _parameter(name: str) -> Node:
         "publication_id": "hfcache.identity.parse_publication_id",
         "run_id": "hfcache.identity.parse_run_id",
         "operation_id": "hfcache.identity.parse_run_id",
+        "job_id": "hfcache.identity.parse_run_id",
         "repository_type": "hfcache.identity.parse_repository_type",
     }
     node = {
@@ -693,6 +759,7 @@ def _queries(group: str) -> list[Node]:
         "none": (),
         "page": ("limit", "cursor"),
         "library_entries": ("limit", "after"),
+        "jobs_list": ("limit", "after"),
         "library_entry": ("type", "id"),
         "inventory": ("limit", "cursor", "selector", "type"),
         "events": ("after", "limit"),
@@ -758,8 +825,12 @@ def _queries(group: str) -> list[Node]:
             }
             if name == "after":
                 node["maximum"] = "9999999999"
-        if group == "library_entries" and name == "limit":
+        if group in {"library_entries", "jobs_list"} and name == "limit":
             node["maximum"] = "100"
+        if group == "jobs_list" and name == "after":
+            node = _parameter("job_id")
+            node["min_codepoints"] = 32
+            node["max_codepoints"] = 32
         if group == "library_entries" and name == "after":
             node = _parameter("after")
             node["max_codepoints"] = 202

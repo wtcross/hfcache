@@ -60,7 +60,24 @@ from hfcache.hashing import ObjectIdentity
 from hfcache.host_actions_models import HostActionRequest, ObserverStopRequest
 from hfcache.identity import CommitSha, PublicationId, RunId, TransactionId
 from hfcache.indexed_wire_models import _Projection, _SchemaOne
-from hfcache.job_contract import ProductPolicy
+from hfcache.job_contract import ItemState, JobState, LibraryVersion, ProductPolicy
+from hfcache.job_identity import JobCommand
+from hfcache.job_models import (
+    AdmissionEventData,
+    FrozenLibraryIntent,
+    JobAcceptance,
+    JobDetail,
+    JobEvent,
+    JobHeader,
+    JobHistory,
+    JobItem,
+    JobLinks,
+    JobLookup,
+    JobPage,
+    JobPrincipal,
+    JobSubmission,
+    JobTerminalSummary,
+)
 from hfcache.library_models import (
     LibraryEntryView,
     LibraryInterchange,
@@ -181,6 +198,7 @@ def request_samples() -> dict[str, dict[str, Any]]:
             "policy": {"publication_mode": "copy"},
             "repositories": [{"type": "model", "id": examples.REPOSITORY_ID}],
         },
+        "JobSubmission": {"schema_version": 1, "namespace": "jobs-v1", "selectors": [selector]},
     }
     result = {}
     for name, model in request_authorities().items():
@@ -193,6 +211,7 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 RemoveLibraryEntry,
                 SaveProductPolicy,
                 LibraryInterchange,
+                JobSubmission,
             ),
         ):
             body = parsed.model_dump(mode="json")
@@ -262,6 +281,146 @@ def _library_samples() -> list[BaseModel]:
         ProductPolicyView(version=2, policy=policy),
         LibraryInterchange(schema_version=1, policy=policy, repositories=(repository,)),
     ]
+
+
+def _durable_job_samples() -> list[BaseModel]:
+    """Original typed resources for admission, observation and preserved outcomes."""
+    repository = RepositoryConfig(
+        type="model",
+        id=examples.REPOSITORY_ID,
+        revision="moving-branch",
+        tags=("coding",),
+        declared_dependencies=("org/optional-dependency",),
+    )
+    version = LibraryVersion(version=2, repository=repository)
+    policy = ProductPolicy(publication_mode="copy", maximum_revisions=5)
+    submission = JobSubmission(
+        schema_version=1, namespace="jobs-v1", selectors=(repository.selector,)
+    )
+    principal = JobPrincipal(
+        authentication_method="basic",
+        credential_class="rest-writer",
+        subject="wire-job-administrator",
+    )
+    intent = FrozenLibraryIntent(
+        schema_version=1,
+        namespace="jobs-v1",
+        command="sync",
+        request=submission,
+        target_id="default",
+        archive_id=examples.ARCHIVE_ID,
+        authority_digest="a" * 64,
+        policy_version=3,
+        policy=policy,
+        entries=(version,),
+        managed_repositories=tuple(sorted((repository.id, "org/optional-dependency"))),
+    )
+
+    def header(
+        command=JobCommand.SYNC, state=JobState.QUEUED, terminal=None, *, job_id=examples.RUN
+    ):
+        return JobHeader(
+            job_id=job_id,
+            command=command,
+            state=state,
+            principal=principal,
+            created_at=datetime(2026, 11, 11, 12, tzinfo=UTC),
+            intent_digest="b" * 64,
+            policy_version=3,
+            item_count=1 if command is JobCommand.SYNC else 0,
+            event_sequence=1,
+            history_expired=False,
+            terminal=terminal,
+        )
+
+    queued = header()
+    item = JobItem(ordinal=0, configuration=version, state=ItemState.QUEUED, commit_sha=None)
+    plan_intent = FrozenLibraryIntent.model_validate(intent.model_dump() | {"command": "plan"})
+    plan = header(JobCommand.PLAN, job_id=examples.PLAN)
+    event = JobEvent(
+        schema_version=1,
+        job_id=queued.job_id,
+        sequence=1,
+        kind="admitted",
+        at=datetime(2026, 11, 11, 12, tzinfo=UTC),
+        data=AdmissionEventData(
+            command=JobCommand.SYNC, item_count=1, selected_repositories=1, policy_version=3
+        ),
+    )
+    summaries = [
+        JobTerminalSummary(
+            state="succeeded",
+            completed_at=datetime(2026, 11, 11, 12, 1, tzinfo=UTC),
+            domain_run_id=examples.PLAN,
+            exit_code=0,
+            result_digest="c" * 64,
+            report="runs/owned-job-result.json",
+            transaction_ids=(examples.TRANSACTION,),
+        ),
+        JobTerminalSummary(
+            state="failed",
+            completed_at=datetime(2026, 11, 11, 12, 1, tzinfo=UTC),
+            domain_run_id=examples.PLAN,
+            exit_code=40,
+            result_digest="d" * 64,
+        ),
+        JobTerminalSummary(
+            state="cancelled",
+            completed_at=datetime(2026, 11, 11, 12, 1, tzinfo=UTC),
+            domain_run_id=None,
+            exit_code=None,
+            result_digest=None,
+        ),
+        JobTerminalSummary(
+            state="cancelled",
+            completed_at=datetime(2026, 11, 11, 12, 1, tzinfo=UTC),
+            domain_run_id=examples.PLAN,
+            exit_code=0,
+            result_digest="e" * 64,
+        ),
+    ]
+    samples: list[BaseModel] = [
+        JobDetail(job=queued, intent=intent, items=(item,)),
+        JobDetail(job=plan, intent=plan_intent, items=()),
+        JobSubmission(schema_version=1, namespace="jobs-v1"),
+        JobPrincipal(
+            authentication_method="bearer",
+            credential_class="rest-writer",
+            subject="credential-class:rest-writer",
+        ),
+        JobPrincipal(
+            authentication_method="bearer",
+            credential_class="rest-reader",
+            subject="credential-class:rest-reader",
+        ),
+        JobPage(jobs=(queued, plan), next_cursor=plan.job_id),
+        JobPage(jobs=(), next_cursor=None),
+        JobLookup(job=queued),
+        JobHistory(job_id=queued.job_id, events=(event,), expired=False, summary=None),
+    ]
+    for summary in summaries:
+        samples.append(header(state=JobState(summary.state), terminal=summary))
+        samples.append(JobHistory(job_id=queued.job_id, events=(), expired=True, summary=summary))
+    samples.extend(
+        header(state=state)
+        for state in (JobState.RUNNING, JobState.CANCEL_REQUESTED, JobState.NEEDS_ATTENTION)
+    )
+    for job in (queued, plan):
+        for created, coalesced in ((True, False), (False, True), (False, False)):
+            location = "/management/api/v2/jobs/" + job.job_id
+            samples.append(
+                JobAcceptance(
+                    schema_version=1,
+                    namespace="jobs-v1",
+                    request_id=examples.PLAN,
+                    archive_id=examples.ARCHIVE_ID,
+                    job=job,
+                    created=created,
+                    coalesced=coalesced,
+                    links=JobLinks(status=location, history=location + "/history"),
+                )
+            )
+    return samples
 
 
 def _operation(route: str = "/api/v1/syncs") -> ClientOperation:
@@ -718,6 +877,12 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
         model(value)
     for value in _library_samples():
         model(value)
+    durable_samples = _durable_job_samples()
+    for value in durable_samples:
+        model(value)
+    for authority in (JobCommand, JobState, ItemState):
+        for value in authority:
+            add(authority.__name__, TypeAdapter(authority).dump_python(value, mode="json"))
     for value in host_action_examples():
         model(value)
     model(examples.repository_card_read())
@@ -881,6 +1046,13 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
         if route.response_kind == "raw":
             assert route.success is not None
             add(route.success, first[route.success])
+        elif route.response_kind == "job_acceptance":
+            accepted = next(
+                value
+                for value in durable_samples
+                if isinstance(value, JobAcceptance) and value.job.command.value == route.commands[0]
+            )
+            add("JobAcceptance", accepted.model_dump(mode="json"))
         elif route.response_kind == "acceptance":
             accepted = Acceptance(
                 schema_version=1,
@@ -1008,6 +1180,12 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "library_policy_save",
         "library_export",
         "library_import",
+        "jobs_sync",
+        "jobs_plan",
+        "jobs_list",
+        "jobs_lookup",
+        "jobs_detail",
+        "jobs_history",
     }
     expected = {(name, "default") for name in defaults} | {
         ("operation_result", "by_original_operation"),
@@ -1058,6 +1236,7 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.config",
         "hfcache.job_contract",
         "hfcache.library_models",
+        "hfcache.job_models",
     ):
         for value in vars(import_module(module)).values():
             if isinstance(value, type) and issubclass(value, BaseModel):
@@ -1125,6 +1304,7 @@ def _malformed_candidates(name, value):
     """Independent JSON type substitutions, without consulting the exported IR."""
     yield from _indexed_malformed_candidates(name, value)
     yield from _library_malformed_candidates(name, value)
+    yield from _job_malformed_candidates(name, value)
     if name == "ClientOperation" and isinstance(value, dict):
         # Keep this original-result invariant represented under the fixed 2k budget.
         yield value | {"transaction_ids": [None]}
@@ -1140,6 +1320,85 @@ def _malformed_candidates(name, value):
         for field in value:
             for replacement in (None, False, [], {}):
                 yield value | {field: replacement}
+
+
+def _validate_original(model: type[BaseModel], value: object) -> BaseModel:
+    if model.__module__ == "hfcache.job_models":
+        return model.model_validate_json(json.dumps(value, allow_nan=False))
+    return model.model_validate(value)
+
+
+def _job_malformed_candidates(name, value):
+    """Hand mutations target each jobs-v1 semantic hook and strict format."""
+    if name in {"JobCommand", "JobState", "ItemState"}:
+        yield "shell"
+    if not isinstance(value, dict):
+        return
+    if name in {
+        "JobSubmission",
+        "RequestJobSubmission",
+        "FrozenLibraryIntent",
+        "JobEvent",
+        "JobAcceptance",
+    }:
+        yield {key: member for key, member in value.items() if key != "schema_version"}
+        yield value | {"schema_version": 1.0}
+    if name in {"JobSubmission", "RequestJobSubmission"}:
+        yield value | {"selectors": ["model:org/name@" + "a" * 40]}
+    if name == "FrozenLibraryIntent":
+        entry = value["entries"][0]
+        yield value | {"entries": [entry, entry]}
+        yield value | {
+            "entries": [entry | {"repository": entry["repository"] | {"enabled": False}}]
+        }
+        yield value | {"managed_repositories": []}
+        yield value | {"managed_repositories": list(reversed(value["managed_repositories"]))}
+        yield value | {"request": value["request"] | {"selectors": ["model:other/entry"]}}
+    if name == "JobPrincipal":
+        yield value | {"authentication_method": "basic", "credential_class": "rest-reader"}
+        yield value | {"subject": "invalid subject"}
+        yield value | {"authentication_method": "bearer", "subject": "wrong-bearer-subject"}
+    if name == "JobTerminalSummary":
+        yield value | {"exit_code": 1}
+        yield value | {"exit_code": 0.0}
+        yield value | {"state": "failed", "exit_code": 0}
+        yield value | {"domain_run_id": None}
+        yield value | {
+            "state": "cancelled",
+            "domain_run_id": None,
+            "exit_code": None,
+            "result_digest": None,
+            "report": "runs/unsupported-evidence.json",
+        }
+    if name == "JobHeader":
+        yield value | {"state": "succeeded", "terminal": None}
+        yield value | {
+            "state": "queued",
+            "terminal": {
+                "state": "cancelled",
+                "completed_at": value["created_at"],
+                "domain_run_id": None,
+                "exit_code": None,
+                "result_digest": None,
+                "report": None,
+                "transaction_ids": [],
+            },
+        }
+    if name == "JobDetail":
+        item = value["items"][0]
+        yield value | {"items": [item | {"ordinal": 1}]}
+        yield value | {"items": [item | {"configuration": item["configuration"] | {"version": 3}}]}
+        yield value | {"job": value["job"] | {"policy_version": 4}}
+        yield value | {"job": value["job"] | {"command": "plan"}}
+    if name == "JobHistory" and value["events"]:
+        event = value["events"][0]
+        yield value | {"events": [event, event]}
+        yield value | {"events": [event | {"job_id": "f" * 32}]}
+        yield value | {"events": [event | {"sequence": 2}, event]}
+    if name == "JobAcceptance":
+        yield value | {"created": True, "coalesced": True}
+    if name == "JobItem":
+        yield value | {"ordinal": 100}
 
 
 def malformed_serialized_corpus() -> list[dict[str, Any]]:
@@ -1178,7 +1437,7 @@ def malformed_serialized_corpus() -> list[dict[str, Any]]:
                 elif name in AUTHORITIES:
                     validate_payload(name, candidate)
                 else:
-                    models[name].model_validate(candidate)
+                    _validate_original(models[name], candidate)
             except ValueError, TypeError:
                 result.append(
                     {

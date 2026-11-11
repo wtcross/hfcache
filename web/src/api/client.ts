@@ -41,6 +41,7 @@ interface Contract<S, F> {
         | "indexed_read"
         | "raw"
         | "acceptance"
+        | "job_acceptance"
         | "operation_result"
         | "ui_bootstrap";
     readonly method: "GET" | "POST";
@@ -333,6 +334,7 @@ export class ApiClient {
                 case "indexed_read":
                 case "raw":
                 case "acceptance":
+                case "job_acceptance":
                 case "ui_bootstrap":
                     throw new WireError("schema");
             }

@@ -749,3 +749,35 @@ run/operation/request IDs, historical policy and classified partial/busy/integri
 results stay distinct. HTTP200 or202 does not replace a domain result. Original
 lookup, GET retries and stop-observing retain the existing finite session limits
 and never resubmit a POST, cancel an executor or clear protected pending state.
+
+### Typed durable Library jobs
+
+The initial SQL adapters have their own `DurableJobClient`; adding their URLs to
+the legacy operation route set would lose their distinct identity and outcome
+contract. The deployment authority profile is not yet selectable. With its
+controller-owned service, use the existing configured `ApiClient` transport:
+
+```python
+from hfcache.client_jobs import DurableJobClient
+from hfcache.job_models import JobSubmission
+
+jobs = DurableJobClient(api)
+request = JobSubmission(schema_version=1, namespace="jobs-v1", selectors=())
+submitted = jobs.submit("sync", request)
+current = jobs.detail(submitted.acceptance.job.job_id)
+```
+
+Submission generates or retains a key before exactly one POST. Lost or malformed
+acceptance raises `UncertainSubmission` with the original key/route; it never
+retries that POST. Read/list/detail/history/lookup reuse bounded authenticated GET
+transport, validate the job/archive/projected links and frozen specification
+digest, and retain the exact metadata Envelope through `JobRead.response`.
+Lookup uses the key header and the current principal; a fresh client can discover
+jobs with `list()` without any local registry. The client cache is bounded and
+never an authority for runnable work or outcome.
+
+Browser contracts identify durable202 responses as `job_acceptance`, separately
+from legacy `acceptance`. Legacy submit/read adapters refuse the wrong kind.
+Generated job decoders do not add a callable UI workflow or MCP tool. The audited
+wire grammar supports only the three pinned closed job enums; original JSON
+validation, rather than coercion, defines their input semantics.
