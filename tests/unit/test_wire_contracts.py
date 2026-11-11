@@ -63,8 +63,17 @@ def test_export_is_deterministic_closed_and_every_reference_resolves(contracts):
             assert contracts["semantics"][binding]["phase"] == "context"
 
 
-@pytest.mark.parametrize("module", ["hfcache.api.host_actions", "hfcache.api.host_routes"])
-def test_host_api_authorization_and_route_source_drift_refuses_export(monkeypatch, module):
+@pytest.mark.parametrize(
+    "module",
+    [
+        "hfcache.api.host_actions",
+        "hfcache.api.host_routes",
+        "hfcache.api.library",
+        "hfcache.library_models",
+        "hfcache.job_contract",
+    ],
+)
+def test_authorization_route_and_dto_source_drift_refuses_export(monkeypatch, module):
     # DTO-only pins would miss a changed original-key gate, limit or renderer.
     assert module in wire_schema.AUDITED_SOURCES
     monkeypatch.setitem(wire_schema.AUDITED_SOURCES, module, "0" * 64)
@@ -170,6 +179,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
         "host_status",
         "host_actions",
         "configuration",
+        "library",
         "intent_routes",
     ):
         tree = ast.parse(Path(f"src/hfcache/api/{module}.py").read_text())
@@ -183,6 +193,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
             assert isinstance(node, ast.Name)
             return {
                 "PREFIX": prefix,
+                "ROOT": "/api/v2/library",
                 "publication_path": "/api/v2/repositories/{repository_type}/{namespace}/{name}",
                 "ROUTE": prefix + "/catalog/refreshes",
                 "_APPLICATIONS": "/api/v1/config/applications",

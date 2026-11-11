@@ -726,3 +726,47 @@ jobs freeze nonsecret policy and versions. Root/UUID, endpoint trust, credential
 sources, listener and database location remain deployment authority. The profile
 is specified in [durable jobs](jobs.md) and is not yet selectable. Existing TOML
 validation and managed installation remain effective until explicit tested cutover.
+
+## SQL Library resources
+
+The database authority profile is not yet selectable by deployment configuration.
+Its implemented resource contract replaces whole-file installation only after an
+explicit authority transition; existing TOML/helper procedures above remain valid
+for the legacy profile. See [job authority](jobs.md) for that boundary.
+
+Each Library entry has a positive integer version. Creating a new entry supplies
+`expected_version=0`; replacing, disabling or removing an entry supplies its
+current version. A conflicting edit returns409 and commits no change: reload the
+entry, compare the retained draft, and submit an explicit reconciled replacement.
+Unrelated entries and product settings have independent versions. Removal keeps a
+versioned tombstone and all historical intent, tags, dependency order and audit
+records. Recreating a removed identity requires that tombstone's current version;
+zero cannot bypass it. Existing publications and read generations are untouched.
+
+Save replaces the complete repository intent using ordinary configuration defaults
+for omitted fields. Tags use the existing normalization rules. Save is local SQL
+only: unavailable Hub/storage does not prevent retaining intent, and Save does not
+imply sync readiness or publication. Sync is a separate durable admission. Supported
+policy values are publication mode, retention, reserve thresholds, sync settings,
+verification policy and repair grace. Mandatory hashing/algorithm and grace-floor
+validation remain effective. Endpoint trust, root/UUID, credential sources,
+listeners, database location and privileged bindings remain protected bootstrap.
+
+The controller stores immutable entry/policy versions with normalized tags and
+ordered dependencies. The current pointer, new version and audit commit together
+with FULL durability. Explicit import initializes only an empty product store and
+records provenance; it cannot overwrite saved intent. Export is a bounded schema-1
+interchange of current policy and nonremoved entries. It is not a backup of jobs,
+tombstones, history or execution authority. Neither import nor export installs TOML,
+contacts the Hub, writes artifacts or selects authority. Normal request/read budgets
+still apply; over-budget interchange refuses without a partial successful result.
+
+
+Before committing product data, the controller rejects known credential literals
+(including case-folded normalized tags) and recognized secret shapes in every
+persisted parameter. Rejection returns422/HFAPI006 with no version or audit change.
+The process credential registry is held stable through the local SQL commit;
+queued edits are checked against the latest registry. A bounded privacy-scan work
+refusal is503/HFAPI005. If later credential registration makes existing values
+unsafe to present, resource reads return503/HFAPI009 and preserve stored history;
+they do not rewrite the resource into redacted replacement intent.

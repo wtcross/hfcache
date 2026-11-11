@@ -11,6 +11,7 @@ from hfcache.api.auth import AdminCapability, require_admin_capability
 from hfcache.api.command_models import AcceptanceResponse
 from hfcache.api.commands import _accepted, _key, _no_query, offload_command
 from hfcache.api.host_authorization import authorize_request
+from hfcache.api.library import refuse_legacy_configuration
 from hfcache.api.models import ReadResponse
 from hfcache.api.operations import Admission, request_digest
 from hfcache.config_models import (
@@ -146,6 +147,7 @@ def _validation(reply: ConfigPrepared) -> ManagedValidation:
 async def managed_validation(
     request: Request, body: ValidationSubmission, render: Render
 ) -> Response:
+    refuse_legacy_configuration(request)
     _no_query(request)
     require_admin_capability(request.state.principal, AdminCapability.CONFIG_WRITE)
     if body.managed is None:
@@ -225,6 +227,7 @@ def _execute(
 
 
 async def managed_plan(request: Request, body: PlanSubmission, server: ServerConfig) -> Response:
+    refuse_legacy_configuration(request)
     _no_query(request)
     require_admin_capability(request.state.principal, AdminCapability.CONFIG_WRITE)
     if body.managed is None:
@@ -348,6 +351,7 @@ def _execute_application(
     snapshot: PolicySnapshot,
     context: ExecutionContext,
 ) -> ServiceResult:
+    refuse_legacy_configuration(request)
     require_admin_capability(request.state.principal, AdminCapability.CONFIG_WRITE)
     try:
         raw = _helper(request).config_prepare(
@@ -407,6 +411,7 @@ def _execute_application(
 async def _apply(
     request: Request, body: ConfigApplicationSubmission, server: ServerConfig
 ) -> Response:
+    refuse_legacy_configuration(request)
     _no_query(request)
     require_admin_capability(request.state.principal, AdminCapability.CONFIG_WRITE)
     await authorize_request(request, frozenset({"configuration"}))
@@ -492,6 +497,7 @@ def install_configuration_route(app: FastAPI, render: Render, server: ServerConf
 
     @app.get("/api/v1/config", response_model=ReadResponse)
     async def read_configuration(request: Request) -> Response:
+        refuse_legacy_configuration(request)
         _no_query(request)
         require_admin_capability(request.state.principal, AdminCapability.CONFIG_READ)
         try:

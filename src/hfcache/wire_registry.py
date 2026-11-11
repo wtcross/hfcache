@@ -43,6 +43,12 @@ from hfcache.host_actions_models import (
     ScheduleValidation,
 )
 from hfcache.host_models import HostStatus
+from hfcache.library_models import (
+    LibraryEntryView,
+    LibraryInterchange,
+    LibraryPage,
+    ProductPolicyView,
+)
 from hfcache.read_models import ReadProfile
 from hfcache.reporting import RunReport, VerificationReport
 
@@ -85,6 +91,10 @@ AUTHORITIES: dict[str, Any] = {
     "VerificationResultPayload": FlatExtension(VerificationReport),
     "VerificationReport": VerificationReport,
     "IndexedReportPayload": indexed_payloads.IndexedReportPayload,
+    "LibraryEntryView": LibraryEntryView,
+    "LibraryInterchange": LibraryInterchange,
+    "LibraryPage": LibraryPage,
+    "ProductPolicyView": ProductPolicyView,
 }
 AUTHORITIES.update(
     (name, value)
@@ -394,6 +404,15 @@ REQUEST_MODELS = (
     }
     | {"IntentRetirement": "hfcache.wire_models:IntentRetirement"}
     | {"ConfigApplicationSubmission": "hfcache.config_models:ConfigApplicationSubmission"}
+    | {
+        name: "hfcache.library_models:" + name
+        for name in (
+            "SaveLibraryEntry",
+            "RemoveLibraryEntry",
+            "SaveProductPolicy",
+            "LibraryInterchange",
+        )
+    }
     | {
         name: "hfcache.host_actions_models:" + name
         for name in ("ScheduleValidationRequest", "ScheduleChangeRequest", "ObserverStopRequest")
@@ -726,9 +745,92 @@ INDEXED_ROUTES = (
 )
 
 
+LIBRARY_RESOURCE_ROUTES = (
+    Route(
+        "library_entries",
+        "GET",
+        "/api/v2/library/entries",
+        "default",
+        "read",
+        ("library entries",),
+        "LibraryPage",
+        query_group="library_entries",
+    ),
+    Route(
+        "library_entry",
+        "GET",
+        "/api/v2/library/entry",
+        "default",
+        "read",
+        ("library entry",),
+        "LibraryEntryView",
+        query_group="library_entry",
+    ),
+    Route(
+        "library_save",
+        "POST",
+        "/api/v2/library/entries/save",
+        "default",
+        "read",
+        ("library save",),
+        "LibraryEntryView",
+        request_body="SaveLibraryEntry",
+    ),
+    Route(
+        "library_remove",
+        "POST",
+        "/api/v2/library/entries/remove",
+        "default",
+        "read",
+        ("library remove",),
+        "LibraryEntryView",
+        request_body="RemoveLibraryEntry",
+    ),
+    Route(
+        "library_policy",
+        "GET",
+        "/api/v2/library/policy",
+        "default",
+        "read",
+        ("library policy",),
+        "ProductPolicyView",
+    ),
+    Route(
+        "library_policy_save",
+        "POST",
+        "/api/v2/library/policy",
+        "default",
+        "read",
+        ("library policy save",),
+        "ProductPolicyView",
+        request_body="SaveProductPolicy",
+    ),
+    Route(
+        "library_export",
+        "GET",
+        "/api/v2/library/export",
+        "default",
+        "read",
+        ("library export",),
+        "LibraryInterchange",
+    ),
+    Route(
+        "library_import",
+        "POST",
+        "/api/v2/library/import",
+        "default",
+        "read",
+        ("library import",),
+        "LibraryInterchange",
+        request_body="LibraryInterchange",
+    ),
+)
+
+
 ROUTES = (
     READ_ROUTES
     + INDEXED_ROUTES
+    + LIBRARY_RESOURCE_ROUTES
     + job_routes()
     + (
         Route(

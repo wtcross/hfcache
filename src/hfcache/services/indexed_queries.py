@@ -123,8 +123,12 @@ class IndexedQueries:
         ):
             raise RequestError
         try:
-            raw = base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True)
-            if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != cursor:
+            encoded = cursor.replace(".", "_")
+            raw = base64.b64decode(
+                encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True
+            )
+            canonical = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+            if cursor not in {canonical, canonical.replace("_", ".")}:
                 raise ValueError  # noqa: TRY301 - fixed cursor refusal
             body, signature = raw[:-_CURSOR_MAC_BYTES], raw[-_CURSOR_MAC_BYTES:]
             version, held, position = json.loads(body)
@@ -153,7 +157,9 @@ class IndexedQueries:
             raise ReadIndexError.single(message, code="HFAPI009")
         body = _canonical((_CURSOR_FORMAT, identity, position))
         mac = hmac.digest(self._cursor_key, body, "sha256")[:_CURSOR_MAC_BYTES]
-        token = base64.urlsafe_b64encode(body + mac).decode("ascii").rstrip("=")
+        # INV-002/024: random MAC bytes must not create a credential-shaped hf_ token.
+        # Both complete alphabets decode canonically; mixed aliases never do.
+        token = base64.urlsafe_b64encode(body + mac).decode("ascii").rstrip("=").replace("_", ".")
         if len(token) > _CURSOR_BYTES:
             message = "indexed continuation exceeds its bound"
             raise ReadIndexError.single(message, code="HFAPI005")

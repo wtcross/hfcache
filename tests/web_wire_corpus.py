@@ -60,6 +60,16 @@ from hfcache.hashing import ObjectIdentity
 from hfcache.host_actions_models import HostActionRequest, ObserverStopRequest
 from hfcache.identity import CommitSha, PublicationId, RunId, TransactionId
 from hfcache.indexed_wire_models import _Projection, _SchemaOne
+from hfcache.job_contract import ProductPolicy
+from hfcache.library_models import (
+    LibraryEntryView,
+    LibraryInterchange,
+    LibraryPage,
+    ProductPolicyView,
+    RemoveLibraryEntry,
+    SaveLibraryEntry,
+    SaveProductPolicy,
+)
 from hfcache.metadata import QueryBounds
 from hfcache.paths import ArchiveLayout
 from hfcache.preflight import Check
@@ -156,11 +166,35 @@ def request_samples() -> dict[str, dict[str, Any]]:
         "NewVerification": {"mode": "new", "run_id": examples.RUN},
         "FullVerification": {"mode": "full"},
         "RevisionVerification": {"mode": "revision", "revision": selector + "@" + examples.SHA},
+        "SaveLibraryEntry": {
+            "expected_version": 0,
+            "repository": {"type": "model", "id": examples.REPOSITORY_ID, "tags": ["coding"]},
+        },
+        "RemoveLibraryEntry": {
+            "expected_version": 2,
+            "repository_type": "model",
+            "repository_id": examples.REPOSITORY_ID,
+        },
+        "SaveProductPolicy": {"expected_version": 1, "policy": {"maximum_revisions": 5}},
+        "LibraryInterchange": {
+            "schema_version": 1,
+            "policy": {"publication_mode": "copy"},
+            "repositories": [{"type": "model", "id": examples.REPOSITORY_ID}],
+        },
     }
     result = {}
     for name, model in request_authorities().items():
         parsed = model.model_validate(bodies[name])
-        if isinstance(parsed, IntentRetirement):
+        if isinstance(
+            parsed,
+            (
+                IntentRetirement,
+                SaveLibraryEntry,
+                RemoveLibraryEntry,
+                SaveProductPolicy,
+                LibraryInterchange,
+            ),
+        ):
             body = parsed.model_dump(mode="json")
         elif isinstance(parsed, (CommandModel, ConfigApplicationSubmission, HostActionRequest)):
             body = parsed.canonical_body()
@@ -208,6 +242,26 @@ def managed_request() -> ManagedEditRequest:
             ],
         }
     )
+
+
+def _library_samples() -> list[BaseModel]:
+    """Actual resource DTO serializers, with hand-authored product intent only."""
+    repository = RepositoryConfig(
+        type="model",
+        id=examples.REPOSITORY_ID,
+        tags=("coding",),
+        declared_dependencies=("organization/dependency",),
+    )
+    policy = ProductPolicy(publication_mode="copy", maximum_revisions=5)
+    entry = LibraryEntryView(version=2, repository=repository, removed=False)
+    return [
+        entry,
+        LibraryEntryView(version=3, repository=repository, removed=True),
+        LibraryPage(entries=(entry,), next_cursor=repository.selector),
+        LibraryPage(entries=(), next_cursor=None),
+        ProductPolicyView(version=2, policy=policy),
+        LibraryInterchange(schema_version=1, policy=policy, repositories=(repository,)),
+    ]
 
 
 def _operation(route: str = "/api/v1/syncs") -> ClientOperation:
@@ -662,6 +716,8 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     model(RecoveryReport.model_validate(recovery_fields))
     for value in _catalog_samples():
         model(value)
+    for value in _library_samples():
+        model(value)
     for value in host_action_examples():
         model(value)
     model(examples.repository_card_read())
@@ -779,6 +835,9 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     request_model(managed_request())
     request_model(ConfigPreviewReference(operation_id=examples.RUN, key="owned-preview"))
     request_model(ObserverStopRequest.model_validate({"expected": EXPECTED}).expected)
+    library_requests = request_samples()
+    for authority in (SaveLibraryEntry, RemoveLibraryEntry, SaveProductPolicy, LibraryInterchange):
+        request_model(authority.model_validate(library_requests["Request" + authority.__name__]))
     add("PlanResultPayload", examples.managed_assessment().model_dump(mode="json"))
     for name, report in (
         ("RunResultPayload", examples.run_report()),
@@ -941,6 +1000,14 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "indexed_files",
         "indexed_dependencies",
         "indexed_repository_card",
+        "library_entries",
+        "library_entry",
+        "library_save",
+        "library_remove",
+        "library_policy",
+        "library_policy_save",
+        "library_export",
+        "library_import",
     }
     expected = {(name, "default") for name in defaults} | {
         ("operation_result", "by_original_operation"),
@@ -989,6 +1056,8 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.host_actions_models",
         "hfcache.config_models",
         "hfcache.config",
+        "hfcache.job_contract",
+        "hfcache.library_models",
     ):
         for value in vars(import_module(module)).values():
             if isinstance(value, type) and issubclass(value, BaseModel):
@@ -1033,9 +1102,32 @@ def _indexed_malformed_candidates(name, value):
             }
 
 
+def _library_malformed_candidates(name, value):
+    """Mutate explicit Library format, immutability and policy constraints."""
+    if isinstance(value, dict):
+        if name in {"LibraryInterchange", "RequestLibraryInterchange"}:
+            yield {key: item for key, item in value.items() if key != "schema_version"}
+            yield value | {"schema_version": 1.0}
+            if value["repositories"]:
+                repository = value["repositories"][0]
+                yield value | {"repositories": [repository, repository | {"revision": "other"}]}
+        if name in {"VerificationConfig", "RequestVerificationConfig"}:
+            yield value | {"hash_new_content": False}
+        if name in {"RepairConfig", "RequestRepairConfig"}:
+            yield value | {"retired_instance_grace_hours": 167}
+        if name in {"ProductPolicy", "RequestProductPolicy"}:
+            yield value | {"maximum_revisions": 4}
+        if name == "LibraryPage" and value["entries"]:
+            yield value | {"entries": [value["entries"][0]] * 101}
+
+
 def _malformed_candidates(name, value):
     """Independent JSON type substitutions, without consulting the exported IR."""
     yield from _indexed_malformed_candidates(name, value)
+    yield from _library_malformed_candidates(name, value)
+    if name == "ClientOperation" and isinstance(value, dict):
+        # Keep this original-result invariant represented under the fixed 2k budget.
+        yield value | {"transaction_ids": [None]}
     yield from (None, False, [], {})
     if isinstance(value, dict):
         for field, original in value.items():

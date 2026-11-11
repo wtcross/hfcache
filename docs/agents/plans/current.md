@@ -4,10 +4,10 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) |
-| Current task | [DBJ-002](tasks/dbj-002-authoritative-configuration.md) |
+| Current task | [DBJ-003](tasks/dbj-003-durable-admission.md) |
 | Blocker | None |
 | Last completed plan | [Stage 1: Database-backed reads](2026-11-10-plan-database-backed-reads.md) (completed 2026-11-11) |
-| Last completed task | [DBJ-001](tasks/dbj-001-authority-contracts.md) |
+| Last completed task | [DBJ-002](tasks/dbj-002-authoritative-configuration.md) |
 | Branch | main |
 | Updated | 2026-11-11 |
 

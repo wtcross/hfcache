@@ -1606,3 +1606,27 @@ authority. Worker attempt/epoch leases constrain SQL reports and do not fence
 external publishers. Backups contain sensitive configuration/history and require
 protection. This profile is not yet selectable; existing host/helper and legacy
 recovery precautions remain effective.
+
+
+### Nonsecret product transactions
+
+The controller checks all persisted product SQL parameters against registered
+credentials and recognized secret shapes, including folded literal comparisons
+for normalized identifiers/tags. Registration is fenced from validation through
+actual local COMMIT. The guard performs bounded local work only; it cannot contact
+Hub, archive, helper or another database. A rejected edit commits neither a version
+nor an audit record, and the write owner remains usable. Raw keys, credentials,
+request-selected paths and endpoint trust never become editable fields.
+
+Resource presentation also checks current privacy under a stable registry. A
+late credential collision with existing data yields a classified unavailable
+response rather than an altered resource, while retaining historical bytes.
+The registry recognizes resolved known credentials and documented secret shapes;
+it cannot identify every unknown arbitrary secret. Backups remain sensitive.
+
+Library response encoding captures the credential-registry snapshot while the
+privacy guard is held. After the worker returns, the request handler checks that
+snapshot before returning the encoded response. A registration change withholds
+the response with503/HFAPI009. The registry lock never spans an async or network
+wait. A withheld Save response can follow a committed edit; read its resource
+version to establish the current state before making another replacement.

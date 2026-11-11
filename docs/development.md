@@ -687,3 +687,20 @@ initialization command, real mount, service, credential or Hub workload is used.
 | `scripts/` | Build, install, diagnostic, test and consumer helpers; [catalog](scripts.md) |
 | `examples/` | Archive policy, independent copy helper and protected-file MCP client |
 | `tests/` | Offline fixtures, explicit opt-in system tests and durable-format goldens |
+
+### Validate SQL Library resources
+
+Run the focused resource and real-listener checks with the locked development
+extras:
+
+```bash
+uv run --locked --extra server --extra mcp pytest tests/unit/test_library_state.py tests/unit/test_library_api.py
+```
+
+These owned fixtures exercise the real fourth-to-fifth SQLite migration, CAS
+concurrency, rollback, immutable history, exact publication preservation and
+TCP root/prefix administrator workflows. The TCP journey denies artifact opens,
+stats/listing and Hub/helper construction while saving, then reconnects from a
+fresh HTTP client. It claims no installed Caddy, SELinux/NFS enforcement or
+production authority transition. The complete repository gate and integrated
+browser/build checks remain separate requirements.

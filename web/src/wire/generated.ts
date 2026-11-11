@@ -1,6 +1,6 @@
-/** Generated from source digest 969b15b4c5430df202a2a90862a50916191e24f68fd801878c8115a9cabc1c86. Run generate:wire; do not edit. */
+/** Generated from source digest 8c9ec7d97c4cf7a6fa7ab3c741b967dcc68fd97b14199c3d4156ef2f1c0d34ec. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "969b15b4c5430df202a2a90862a50916191e24f68fd801878c8115a9cabc1c86";
+    "8c9ec7d97c4cf7a6fa7ab3c741b967dcc68fd97b14199c3d4156ef2f1c0d34ec";
 import {
     wireObject,
     wireRequestObject,
@@ -842,6 +842,20 @@ export type JobReadiness = {
     readonly ["archive_writable"]: boolean | null;
     readonly ["verification_available"]: boolean | null;
 };
+export type LibraryEntryView = {
+    readonly ["version"]: number;
+    readonly ["repository"]: RepositoryConfig;
+    readonly ["removed"]: boolean;
+};
+export type LibraryInterchange = {
+    readonly ["schema_version"]: 1;
+    readonly ["policy"]: ProductPolicy;
+    readonly ["repositories"]: readonly RepositoryConfig[];
+};
+export type LibraryPage = {
+    readonly ["entries"]: readonly LibraryEntryView[];
+    readonly ["next_cursor"]: string | null;
+};
 export type ManagedAssessment = {
     readonly ["schema_version"]: 1;
     readonly ["archive_id"]: string;
@@ -963,6 +977,19 @@ export type PlannedRepositoryPayload = {
         | "refused"
         | "unresolvable"
         | "unreachable";
+};
+export type ProductPolicy = {
+    readonly ["publication_mode"]: "hardlink" | "copy";
+    readonly ["maximum_revisions"]: number;
+    readonly ["minimum_free_space_gib"]: number;
+    readonly ["minimum_free_space_percent"]: number;
+    readonly ["sync"]: SyncConfig;
+    readonly ["verification"]: VerificationConfig;
+    readonly ["repair"]: RepairConfig;
+};
+export type ProductPolicyView = {
+    readonly ["version"]: number;
+    readonly ["policy"]: ProductPolicy;
 };
 export type ProtectedField = {
     readonly ["field"]: string;
@@ -1225,6 +1252,9 @@ export type RemediationPayload = {
     readonly ["state"]: string;
     readonly ["transaction_id"]: string;
 };
+export type RepairConfig = {
+    readonly ["retired_instance_grace_hours"]: number;
+};
 export type RepairPayload = {
     readonly ["commit_sha"]: string;
     readonly ["grace_expires_at"]: string;
@@ -1392,6 +1422,11 @@ export type RequestIntentRetirement = {
     readonly ["schema_version"]: number;
     readonly ["confirm"]: "retire_unknown";
 };
+export type RequestLibraryInterchange = {
+    readonly ["schema_version"]: 1;
+    readonly ["policy"]: RequestProductPolicy;
+    readonly ["repositories"]: readonly RequestRepositoryConfig[];
+};
 export type RequestLiteralCandidatePlan = {
     readonly ["selectors"]?: readonly string[];
     readonly ["candidate"]: string;
@@ -1432,6 +1467,15 @@ export type RequestPlanSubmission = {
     readonly ["managed"]?: RequestManagedEditRequest | null;
 };
 export type RequestProbeDiagnostics = { readonly ["read_only"]: false };
+export type RequestProductPolicy = {
+    readonly ["publication_mode"]?: "hardlink" | "copy";
+    readonly ["maximum_revisions"]?: number;
+    readonly ["minimum_free_space_gib"]?: number;
+    readonly ["minimum_free_space_percent"]?: number;
+    readonly ["sync"]?: RequestSyncConfig;
+    readonly ["verification"]?: RequestVerificationConfig;
+    readonly ["repair"]?: RequestRepairConfig;
+};
 export type RequestPruneSubmission = {
     readonly ["selectors"]?: readonly string[];
 };
@@ -1444,6 +1488,14 @@ export type RequestQuarantineSubmission = {
 };
 export type RequestReadOnlyDiagnostics = { readonly ["read_only"]: true };
 export type RequestRecoverySubmission = Readonly<Record<string, never>>;
+export type RequestRemoveLibraryEntry = {
+    readonly ["expected_version"]: number;
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+};
+export type RequestRepairConfig = {
+    readonly ["retired_instance_grace_hours"]?: number;
+};
 export type RequestRepairReplacement = {
     readonly ["retired_instance_grace_hours"]?: number | null;
 };
@@ -1473,6 +1525,14 @@ export type RequestRevisionVerification = {
     readonly ["revision"]: string;
     readonly ["run_id"]?: null;
 };
+export type RequestSaveLibraryEntry = {
+    readonly ["expected_version"]: number;
+    readonly ["repository"]: RequestRepositoryConfig;
+};
+export type RequestSaveProductPolicy = {
+    readonly ["expected_version"]: number;
+    readonly ["policy"]: RequestProductPolicy;
+};
 export type RequestScheduleChangeRequest = {
     readonly ["action"]: "pause" | "resume" | "replace" | "reset";
     readonly ["expected_revision"]: string;
@@ -1499,6 +1559,13 @@ export type RequestStorageReplacement = {
     readonly ["minimum_free_space_percent"]?: number | null;
     readonly ["maximum_revisions"]?: number | null;
 };
+export type RequestSyncConfig = {
+    readonly ["max_workers"]?: number;
+    readonly ["lock_wait_seconds"]?: number;
+    readonly ["continue_on_repository_error"]?: boolean;
+    readonly ["dependency_policy"]?: "warn";
+    readonly ["stale_staging_age_hours"]?: number;
+};
 export type RequestSyncReplacement = {
     readonly ["max_workers"]?: number | null;
     readonly ["lock_wait_seconds"]?: number | null;
@@ -1512,6 +1579,11 @@ export type RequestSyncSubmission = {
 export type RequestValidationSubmission = {
     readonly ["candidate"]?: string | null;
     readonly ["managed"]?: RequestManagedEditRequest | null;
+};
+export type RequestVerificationConfig = {
+    readonly ["algorithm"]?: "sha256";
+    readonly ["hash_new_content"]?: boolean;
+    readonly ["lock_wait_seconds"]?: number;
 };
 export type RequestVerificationReplacement = {
     readonly ["lock_wait_seconds"]?: number | null;
@@ -1666,6 +1738,13 @@ export type StatusPayload = {
     readonly ["archive"]: ReachableArchivePayload | UnreachableArchivePayload;
     readonly ["repositories"]: readonly RepositoryStatusPayload[];
 };
+export type SyncConfig = {
+    readonly ["max_workers"]: number;
+    readonly ["lock_wait_seconds"]: number;
+    readonly ["continue_on_repository_error"]: boolean;
+    readonly ["dependency_policy"]: "warn";
+    readonly ["stale_staging_age_hours"]: number;
+};
 export type UiAdminPermission = {
     readonly ["capability"]:
         | "config-read"
@@ -1781,6 +1860,11 @@ export type UpstreamIdentifiers = {
 export type VariantMember = {
     readonly ["path"]: string;
     readonly ["size_bytes"]: number;
+};
+export type VerificationConfig = {
+    readonly ["algorithm"]: "sha256";
+    readonly ["hash_new_content"]: boolean;
+    readonly ["lock_wait_seconds"]: number;
 };
 export type VerificationHealthPayload = {
     readonly ["degraded"]: boolean;
@@ -5834,6 +5918,61 @@ export function decodeJobReadiness(value: unknown): JobReadiness {
         });
     })(value);
 }
+export function decodeLibraryEntryView(value: unknown): LibraryEntryView {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["version", "repository", "removed"]);
+        return Object.freeze({
+            ["version"]: wireInteger(object["version"], "1", null),
+            ["repository"]: decodeRepositoryConfig(object["repository"]),
+            ["removed"]: wireBoolean(object["removed"]),
+        });
+    })(value);
+}
+export function decodeLibraryInterchange(value: unknown): LibraryInterchange {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "policy",
+                "repositories",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["policy"]: decodeProductPolicy(object["policy"]),
+                ["repositories"]: wireArray(
+                    object["repositories"],
+                    (member: unknown) => decodeRepositoryConfig(member),
+                    null,
+                    10000,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.library_models.LibraryInterchange.unique",
+        ],
+    );
+}
+export function decodeLibraryPage(value: unknown): LibraryPage {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["entries", "next_cursor"]);
+        return Object.freeze({
+            ["entries"]: wireArray(
+                object["entries"],
+                (member: unknown) => decodeLibraryEntryView(member),
+                null,
+                100,
+            ),
+            ["next_cursor"]: wireUnion<string | null>(object["next_cursor"], [
+                (member: unknown) => wireString(member, null, 256, null),
+                (member: unknown) => wireNull(member),
+            ]),
+        });
+    })(value);
+}
 export function decodeManagedAssessment(value: unknown): ManagedAssessment {
     return checked(
         ((input: unknown) => {
@@ -6482,6 +6621,54 @@ export function decodePlannedRepositoryPayload(
                 (member: unknown) => wireLiteral(member, "unresolvable"),
                 (member: unknown) => wireLiteral(member, "unreachable"),
             ]),
+        });
+    })(value);
+}
+export function decodeProductPolicy(value: unknown): ProductPolicy {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "publication_mode",
+            "maximum_revisions",
+            "minimum_free_space_gib",
+            "minimum_free_space_percent",
+            "sync",
+            "verification",
+            "repair",
+        ]);
+        return Object.freeze({
+            ["publication_mode"]: wireUnion<"hardlink" | "copy">(
+                object["publication_mode"],
+                [
+                    (member: unknown) => wireLiteral(member, "hardlink"),
+                    (member: unknown) => wireLiteral(member, "copy"),
+                ],
+            ),
+            ["maximum_revisions"]: checked(
+                wireInteger(object["maximum_revisions"], null, null),
+                ["hfcache.config_models._retention"],
+            ),
+            ["minimum_free_space_gib"]: wireInteger(
+                object["minimum_free_space_gib"],
+                "0",
+                "1048576",
+            ),
+            ["minimum_free_space_percent"]: wireInteger(
+                object["minimum_free_space_percent"],
+                "0",
+                "100",
+            ),
+            ["sync"]: decodeSyncConfig(object["sync"]),
+            ["verification"]: decodeVerificationConfig(object["verification"]),
+            ["repair"]: decodeRepairConfig(object["repair"]),
+        });
+    })(value);
+}
+export function decodeProductPolicyView(value: unknown): ProductPolicyView {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["version", "policy"]);
+        return Object.freeze({
+            ["version"]: wireInteger(object["version"], "1", null),
+            ["policy"]: decodeProductPolicy(object["policy"]),
         });
     })(value);
 }
@@ -7748,6 +7935,21 @@ export function decodeRemediationPayload(value: unknown): RemediationPayload {
         });
     })(value);
 }
+export function decodeRepairConfig(value: unknown): RepairConfig {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, ["retired_instance_grace_hours"]);
+            return Object.freeze({
+                ["retired_instance_grace_hours"]: wireInteger(
+                    object["retired_instance_grace_hours"],
+                    null,
+                    "8760",
+                ),
+            });
+        })(value),
+        ["hfcache.config.RepairConfig._check"],
+    );
+}
 export function decodeRepairPayload(value: unknown): RepairPayload {
     return ((input: unknown) => {
         const object = wireObject(input, [
@@ -8614,6 +8816,36 @@ export function decodeRequestIntentRetirement(
         });
     })(value);
 }
+export function decodeRequestLibraryInterchange(
+    value: unknown,
+): RequestLibraryInterchange {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "policy",
+                "repositories",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["policy"]: decodeRequestProductPolicy(object["policy"]),
+                ["repositories"]: wireArray(
+                    object["repositories"],
+                    (member: unknown) => decodeRequestRepositoryConfig(member),
+                    null,
+                    10000,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.library_models.LibraryInterchange.unique",
+        ],
+    );
+}
 export function decodeRequestLiteralCandidatePlan(
     value: unknown,
 ): RequestLiteralCandidatePlan {
@@ -8864,6 +9096,78 @@ export function decodeRequestProbeDiagnostics(
         });
     })(value);
 }
+export function decodeRequestProductPolicy(
+    value: unknown,
+): RequestProductPolicy {
+    return ((input: unknown) => {
+        const object = wireRequestObject(
+            input,
+            [],
+            [
+                "publication_mode",
+                "maximum_revisions",
+                "minimum_free_space_gib",
+                "minimum_free_space_percent",
+                "sync",
+                "verification",
+                "repair",
+            ],
+        );
+        return Object.freeze({
+            ...(Object.hasOwn(object, "publication_mode")
+                ? {
+                      ["publication_mode"]: wireUnion<"hardlink" | "copy">(
+                          object["publication_mode"],
+                          [
+                              (member: unknown) =>
+                                  wireLiteral(member, "hardlink"),
+                              (member: unknown) => wireLiteral(member, "copy"),
+                          ],
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "maximum_revisions")
+                ? {
+                      ["maximum_revisions"]: checked(
+                          wireInteger(object["maximum_revisions"], null, null),
+                          ["hfcache.config_models._retention"],
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "minimum_free_space_gib")
+                ? {
+                      ["minimum_free_space_gib"]: wireInteger(
+                          object["minimum_free_space_gib"],
+                          "0",
+                          "1048576",
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "minimum_free_space_percent")
+                ? {
+                      ["minimum_free_space_percent"]: wireInteger(
+                          object["minimum_free_space_percent"],
+                          "0",
+                          "100",
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "sync")
+                ? { ["sync"]: decodeRequestSyncConfig(object["sync"]) }
+                : {}),
+            ...(Object.hasOwn(object, "verification")
+                ? {
+                      ["verification"]: decodeRequestVerificationConfig(
+                          object["verification"],
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "repair")
+                ? { ["repair"]: decodeRequestRepairConfig(object["repair"]) }
+                : {}),
+        });
+    })(value);
+}
 export function decodeRequestPruneSubmission(
     value: unknown,
 ): RequestPruneSubmission {
@@ -8963,6 +9267,58 @@ export function decodeRequestRecoverySubmission(
         wireObject(input, []);
         return Object.freeze({});
     })(value);
+}
+export function decodeRequestRemoveLibraryEntry(
+    value: unknown,
+): RequestRemoveLibraryEntry {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "expected_version",
+            "repository_type",
+            "repository_id",
+        ]);
+        return Object.freeze({
+            ["expected_version"]: wireInteger(
+                object["expected_version"],
+                "1",
+                null,
+            ),
+            ["repository_type"]: checked(
+                wireUnion<"model" | "dataset">(object["repository_type"], [
+                    (member: unknown) => wireLiteral(member, "model"),
+                    (member: unknown) => wireLiteral(member, "dataset"),
+                ]),
+                ["hfcache.identity.parse_repository_type"],
+            ),
+            ["repository_id"]: checked(
+                wireString(object["repository_id"], null, null, null),
+                ["hfcache.identity.parse_repository_id"],
+            ),
+        });
+    })(value);
+}
+export function decodeRequestRepairConfig(value: unknown): RequestRepairConfig {
+    return checked(
+        ((input: unknown) => {
+            const object = wireRequestObject(
+                input,
+                [],
+                ["retired_instance_grace_hours"],
+            );
+            return Object.freeze({
+                ...(Object.hasOwn(object, "retired_instance_grace_hours")
+                    ? {
+                          ["retired_instance_grace_hours"]: wireInteger(
+                              object["retired_instance_grace_hours"],
+                              null,
+                              "8760",
+                          ),
+                      }
+                    : {}),
+            });
+        })(value),
+        ["hfcache.config.RepairConfig._check"],
+    );
 }
 export function decodeRequestRepairReplacement(
     value: unknown,
@@ -9132,6 +9488,36 @@ export function decodeRequestRevisionVerification(
         })(value),
         ["hfcache.api.command_models.VerificationSubmission.scope"],
     );
+}
+export function decodeRequestSaveLibraryEntry(
+    value: unknown,
+): RequestSaveLibraryEntry {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["expected_version", "repository"]);
+        return Object.freeze({
+            ["expected_version"]: wireInteger(
+                object["expected_version"],
+                "0",
+                null,
+            ),
+            ["repository"]: decodeRequestRepositoryConfig(object["repository"]),
+        });
+    })(value);
+}
+export function decodeRequestSaveProductPolicy(
+    value: unknown,
+): RequestSaveProductPolicy {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["expected_version", "policy"]);
+        return Object.freeze({
+            ["expected_version"]: wireInteger(
+                object["expected_version"],
+                "1",
+                null,
+            ),
+            ["policy"]: decodeRequestProductPolicy(object["policy"]),
+        });
+    })(value);
 }
 export function decodeRequestScheduleChangeRequest(
     value: unknown,
@@ -9380,6 +9766,65 @@ export function decodeRequestStorageReplacement(
         ["hfcache.config_models.SettingsTable.nonempty"],
     );
 }
+export function decodeRequestSyncConfig(value: unknown): RequestSyncConfig {
+    return ((input: unknown) => {
+        const object = wireRequestObject(
+            input,
+            [],
+            [
+                "max_workers",
+                "lock_wait_seconds",
+                "continue_on_repository_error",
+                "dependency_policy",
+                "stale_staging_age_hours",
+            ],
+        );
+        return Object.freeze({
+            ...(Object.hasOwn(object, "max_workers")
+                ? {
+                      ["max_workers"]: wireInteger(
+                          object["max_workers"],
+                          "1",
+                          "32",
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "lock_wait_seconds")
+                ? {
+                      ["lock_wait_seconds"]: wireInteger(
+                          object["lock_wait_seconds"],
+                          "0",
+                          "86400",
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "continue_on_repository_error")
+                ? {
+                      ["continue_on_repository_error"]: wireBoolean(
+                          object["continue_on_repository_error"],
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "dependency_policy")
+                ? {
+                      ["dependency_policy"]: wireLiteral(
+                          object["dependency_policy"],
+                          "warn",
+                      ),
+                  }
+                : {}),
+            ...(Object.hasOwn(object, "stale_staging_age_hours")
+                ? {
+                      ["stale_staging_age_hours"]: wireInteger(
+                          object["stale_staging_age_hours"],
+                          "1",
+                          "8760",
+                      ),
+                  }
+                : {}),
+        });
+    })(value);
+}
 export function decodeRequestSyncReplacement(
     value: unknown,
 ): RequestSyncReplacement {
@@ -9531,6 +9976,46 @@ export function decodeRequestValidationSubmission(
             });
         })(value),
         ["hfcache.api.command_models.ValidationSubmission.explicit_candidate"],
+    );
+}
+export function decodeRequestVerificationConfig(
+    value: unknown,
+): RequestVerificationConfig {
+    return checked(
+        ((input: unknown) => {
+            const object = wireRequestObject(
+                input,
+                [],
+                ["algorithm", "hash_new_content", "lock_wait_seconds"],
+            );
+            return Object.freeze({
+                ...(Object.hasOwn(object, "algorithm")
+                    ? {
+                          ["algorithm"]: wireLiteral(
+                              object["algorithm"],
+                              "sha256",
+                          ),
+                      }
+                    : {}),
+                ...(Object.hasOwn(object, "hash_new_content")
+                    ? {
+                          ["hash_new_content"]: wireBoolean(
+                              object["hash_new_content"],
+                          ),
+                      }
+                    : {}),
+                ...(Object.hasOwn(object, "lock_wait_seconds")
+                    ? {
+                          ["lock_wait_seconds"]: wireInteger(
+                              object["lock_wait_seconds"],
+                              "0",
+                              "604800",
+                          ),
+                      }
+                    : {}),
+            });
+        })(value),
+        ["hfcache.config.VerificationConfig._check"],
     );
 }
 export function decodeRequestVerificationReplacement(
@@ -10416,6 +10901,37 @@ export function decodeStatusPayload(value: unknown): StatusPayload {
         });
     })(value);
 }
+export function decodeSyncConfig(value: unknown): SyncConfig {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "max_workers",
+            "lock_wait_seconds",
+            "continue_on_repository_error",
+            "dependency_policy",
+            "stale_staging_age_hours",
+        ]);
+        return Object.freeze({
+            ["max_workers"]: wireInteger(object["max_workers"], "1", "32"),
+            ["lock_wait_seconds"]: wireInteger(
+                object["lock_wait_seconds"],
+                "0",
+                "86400",
+            ),
+            ["continue_on_repository_error"]: wireBoolean(
+                object["continue_on_repository_error"],
+            ),
+            ["dependency_policy"]: wireLiteral(
+                object["dependency_policy"],
+                "warn",
+            ),
+            ["stale_staging_age_hours"]: wireInteger(
+                object["stale_staging_age_hours"],
+                "1",
+                "8760",
+            ),
+        });
+    })(value);
+}
 export function decodeUiAdminPermission(value: unknown): UiAdminPermission {
     return checked(
         ((input: unknown) => {
@@ -10901,6 +11417,27 @@ export function decodeVariantMember(value: unknown): VariantMember {
             ),
         });
     })(value);
+}
+export function decodeVerificationConfig(value: unknown): VerificationConfig {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "algorithm",
+                "hash_new_content",
+                "lock_wait_seconds",
+            ]);
+            return Object.freeze({
+                ["algorithm"]: wireLiteral(object["algorithm"], "sha256"),
+                ["hash_new_content"]: wireBoolean(object["hash_new_content"]),
+                ["lock_wait_seconds"]: wireInteger(
+                    object["lock_wait_seconds"],
+                    "0",
+                    "604800",
+                ),
+            });
+        })(value),
+        ["hfcache.config.VerificationConfig._check"],
+    );
 }
 export function decodeVerificationHealthPayload(
     value: unknown,
@@ -11475,6 +12012,12 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeInstalledValidationPayload(value);
         case "JobReadiness":
             return decodeJobReadiness(value);
+        case "LibraryEntryView":
+            return decodeLibraryEntryView(value);
+        case "LibraryInterchange":
+            return decodeLibraryInterchange(value);
+        case "LibraryPage":
+            return decodeLibraryPage(value);
         case "ManagedAssessment":
             return decodeManagedAssessment(value);
         case "ManagedValidation":
@@ -11505,6 +12048,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodePlanResultPayload(value);
         case "PlannedRepositoryPayload":
             return decodePlannedRepositoryPayload(value);
+        case "ProductPolicy":
+            return decodeProductPolicy(value);
+        case "ProductPolicyView":
+            return decodeProductPolicyView(value);
         case "ProtectedField":
             return decodeProtectedField(value);
         case "PrunePayload":
@@ -11561,6 +12108,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRemediation(value);
         case "RemediationPayload":
             return decodeRemediationPayload(value);
+        case "RepairConfig":
+            return decodeRepairConfig(value);
         case "RepairPayload":
             return decodeRepairPayload(value);
         case "RepairProvenance":
@@ -11603,6 +12152,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestInstalledValidationSubmission(value);
         case "RequestIntentRetirement":
             return decodeRequestIntentRetirement(value);
+        case "RequestLibraryInterchange":
+            return decodeRequestLibraryInterchange(value);
         case "RequestLiteralCandidatePlan":
             return decodeRequestLiteralCandidatePlan(value);
         case "RequestLiteralCandidateValidation":
@@ -11623,6 +12174,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestPlanSubmission(value);
         case "RequestProbeDiagnostics":
             return decodeRequestProbeDiagnostics(value);
+        case "RequestProductPolicy":
+            return decodeRequestProductPolicy(value);
         case "RequestPruneSubmission":
             return decodeRequestPruneSubmission(value);
         case "RequestPurgeSubmission":
@@ -11633,6 +12186,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestReadOnlyDiagnostics(value);
         case "RequestRecoverySubmission":
             return decodeRequestRecoverySubmission(value);
+        case "RequestRemoveLibraryEntry":
+            return decodeRequestRemoveLibraryEntry(value);
+        case "RequestRepairConfig":
+            return decodeRequestRepairConfig(value);
         case "RequestRepairReplacement":
             return decodeRequestRepairReplacement(value);
         case "RequestRepairSubmission":
@@ -11645,6 +12202,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestRepositoryUpsert(value);
         case "RequestRevisionVerification":
             return decodeRequestRevisionVerification(value);
+        case "RequestSaveLibraryEntry":
+            return decodeRequestSaveLibraryEntry(value);
+        case "RequestSaveProductPolicy":
+            return decodeRequestSaveProductPolicy(value);
         case "RequestScheduleChangeRequest":
             return decodeRequestScheduleChangeRequest(value);
         case "RequestScheduleValidationRequest":
@@ -11655,12 +12216,16 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestSettingsReplacement(value);
         case "RequestStorageReplacement":
             return decodeRequestStorageReplacement(value);
+        case "RequestSyncConfig":
+            return decodeRequestSyncConfig(value);
         case "RequestSyncReplacement":
             return decodeRequestSyncReplacement(value);
         case "RequestSyncSubmission":
             return decodeRequestSyncSubmission(value);
         case "RequestValidationSubmission":
             return decodeRequestValidationSubmission(value);
+        case "RequestVerificationConfig":
+            return decodeRequestVerificationConfig(value);
         case "RequestVerificationReplacement":
             return decodeRequestVerificationReplacement(value);
         case "RequestVerificationSubmission":
@@ -11689,6 +12254,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeSourceObservation(value);
         case "StatusPayload":
             return decodeStatusPayload(value);
+        case "SyncConfig":
+            return decodeSyncConfig(value);
         case "UiAdminPermission":
             return decodeUiAdminPermission(value);
         case "UiAssetManifest":
@@ -11717,6 +12284,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeUpstreamIdentifiers(value);
         case "VariantMember":
             return decodeVariantMember(value);
+        case "VerificationConfig":
+            return decodeVerificationConfig(value);
         case "VerificationHealthPayload":
             return decodeVerificationHealthPayload(value);
         case "VerificationReport":
@@ -15162,6 +15731,243 @@ export const routeContracts = {
             throw new WireError("schema");
         },
         decodeBody: wireNull,
+    },
+    library_entries_default: {
+        method: "GET",
+        path: "/api/v2/library/entries",
+        commands: ["library entries"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): { readonly ["limit"]?: number; readonly ["after"]?: string } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(input, [], ["limit", "after"]);
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "100",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "after")
+                        ? {
+                              ["after"]: wireUnion<string>(object["after"], [
+                                  (member: unknown) => wireLiteral(member, ""),
+                                  (member: unknown) =>
+                                      checked(
+                                          wireString(member, 1, 202, null),
+                                          [
+                                              "hfcache.config_models._whole_selector",
+                                          ],
+                                      ),
+                              ]),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeLibraryPage,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    library_entry_default: {
+        method: "GET",
+        path: "/api/v2/library/entry",
+        commands: ["library entry"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(input, [], ["type", "id"]);
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "id")
+                        ? {
+                              ["id"]: checked(
+                                  wireString(object["id"], 1, 193, null),
+                                  ["hfcache.identity.parse_repository_id"],
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeLibraryEntryView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    library_save_default: {
+        method: "POST",
+        path: "/api/v2/library/entries/save",
+        commands: ["library save"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeLibraryEntryView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestSaveLibraryEntry,
+    },
+    library_remove_default: {
+        method: "POST",
+        path: "/api/v2/library/entries/remove",
+        commands: ["library remove"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeLibraryEntryView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestRemoveLibraryEntry,
+    },
+    library_policy_default: {
+        method: "GET",
+        path: "/api/v2/library/policy",
+        commands: ["library policy"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeProductPolicyView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    library_policy_save_default: {
+        method: "POST",
+        path: "/api/v2/library/policy",
+        commands: ["library policy save"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeProductPolicyView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestSaveProductPolicy,
+    },
+    library_export_default: {
+        method: "GET",
+        path: "/api/v2/library/export",
+        commands: ["library export"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeLibraryInterchange,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    library_import_default: {
+        method: "POST",
+        path: "/api/v2/library/import",
+        commands: ["library import"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeLibraryInterchange,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestLibraryInterchange,
     },
     schedule_change_default: {
         method: "POST",
@@ -19200,6 +20006,181 @@ export const routeDefinitions = [
         request_body: null,
         response_kind: "indexed_read",
         success: "RepositoryCardRead",
+    },
+    {
+        binding_ids: [],
+        commands: ["library entries"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_entries",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/library/entries",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "100",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "after",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "" },
+                        {
+                            kind: "string",
+                            max_codepoints: 202,
+                            min_codepoints: 1,
+                            pattern: null,
+                            semantic_ids: [
+                                "hfcache.config_models._whole_selector",
+                            ],
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "read",
+        success: "LibraryPage",
+    },
+    {
+        binding_ids: [],
+        commands: ["library entry"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_entry",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/library/entry",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 193,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_id"],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "read",
+        success: "LibraryEntryView",
+    },
+    {
+        binding_ids: [],
+        commands: ["library save"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_save",
+        method: "POST",
+        mode: "default",
+        path: "/api/v2/library/entries/save",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestSaveLibraryEntry",
+        response_kind: "read",
+        success: "LibraryEntryView",
+    },
+    {
+        binding_ids: [],
+        commands: ["library remove"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_remove",
+        method: "POST",
+        mode: "default",
+        path: "/api/v2/library/entries/remove",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestRemoveLibraryEntry",
+        response_kind: "read",
+        success: "LibraryEntryView",
+    },
+    {
+        binding_ids: [],
+        commands: ["library policy"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_policy",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/library/policy",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "ProductPolicyView",
+    },
+    {
+        binding_ids: [],
+        commands: ["library policy save"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_policy_save",
+        method: "POST",
+        mode: "default",
+        path: "/api/v2/library/policy",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestSaveProductPolicy",
+        response_kind: "read",
+        success: "ProductPolicyView",
+    },
+    {
+        binding_ids: [],
+        commands: ["library export"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_export",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/library/export",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "LibraryInterchange",
+    },
+    {
+        binding_ids: [],
+        commands: ["library import"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "library_import",
+        method: "POST",
+        mode: "default",
+        path: "/api/v2/library/import",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestLibraryInterchange",
+        response_kind: "read",
+        success: "LibraryInterchange",
     },
     {
         binding_ids: [],

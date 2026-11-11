@@ -6,8 +6,8 @@ arbitrary secrets. The registry is process-private and never serialized.
 """
 
 import re
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from threading import RLock
@@ -42,6 +42,17 @@ _SANITIZED_KEY_ENTRIES = 128
 _SANITIZED_VALUE_ENTRIES = 256
 _SANITIZED_MEMO_CHARACTERS = 256
 _PLAIN_JSON_TYPES = frozenset({dict, list, str, type(None), bool, int, float})
+
+
+@contextmanager
+def stable_registry() -> Generator[None]:
+    """Fence registration during bounded validation and a local authority commit.
+
+    Only controller-local work belongs inside this scope: no network, archive,
+    helper calls or event streaming. RLock permits the existing scanners to run.
+    """
+    with _registry_lock:
+        yield
 
 
 @dataclass(frozen=True, slots=True)

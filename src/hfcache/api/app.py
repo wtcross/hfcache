@@ -44,6 +44,8 @@ from hfcache.api.host_routes import OBSERVER_STOPS, SCHEDULE_CHANGES
 from hfcache.api.host_status import HostHelper, install_host_status_route, open_host_helper
 from hfcache.api.indexed_reads import install_indexed_routes
 from hfcache.api.intent_routes import install_intent_routes
+from hfcache.api.library import MUTATIONS as LIBRARY_MUTATIONS
+from hfcache.api.library import install_library_routes
 from hfcache.api.lifecycle import MetadataPool, instance_lock
 from hfcache.api.maintenance import install_maintenance_routes
 from hfcache.api.models import ApiProblem, OperationView, PageQuery, ReadResponse
@@ -95,6 +97,7 @@ if TYPE_CHECKING:
     from hfcache.api.auth import Principal
     from hfcache.api.basic import BasicProvider
     from hfcache.config import ApplicationConfig
+    from hfcache.library_state import LibraryState
     from hfcache.services.indexed_queries import IndexedQueries, IndexedResult
     from hfcache.services.mcp_queries import QueryPage
     from hfcache.services.queries import MetadataQueries
@@ -482,6 +485,7 @@ class Boundary:
         )
         administration = {
             PREFIX + "/config/applications": AdminCapability.CONFIG_WRITE,
+            **dict.fromkeys(LIBRARY_MUTATIONS, AdminCapability.CONFIG_WRITE),
             SCHEDULE_CHANGES: AdminCapability.SCHEDULE_WRITE,
             VALIDATIONS: AdminCapability.SCHEDULE_WRITE,
             OBSERVER_STOPS: AdminCapability.OBSERVER_STOP,
@@ -796,6 +800,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     verification_executor: VerificationDelegate | None = None,
     hub_token_file: Path | None = None,
     host_helper: HostHelper | None = None,
+    library_state: LibraryState | None = None,
 ) -> FastAPI:
     """Create routes only; lifespan owns all filesystem/startup effects."""
 
@@ -836,11 +841,22 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             application.state.indexed_queries = None
             application.state.read_profile = None
             read_index = None
+            owns_read_index = False
+            application.state.library_state = None
             try:
                 application.state.credentials = credentials or load_credentials(server)
                 basic = load_basic_provider(server.basic)
                 application.state.basic_provider = basic
                 application.state.policy = policy or InstalledPolicy.open(server)
+                if library_state is not None:
+                    bootstrap = library_state.bootstrap
+                    if (
+                        bootstrap.storage.archive_root != application.state.policy.root
+                        or bootstrap.storage.archive_id != application.state.policy.archive_id
+                    ):
+                        message = "Library bootstrap differs from the pinned archive"
+                        raise ConfigurationError.single(message, code="HFCFG005")
+                    application.state.library_state = library_state
                 application.state.hub_token_file = hub_token_file
                 owned_helper = host_helper or open_host_helper(server)
                 application.state.host_helper = owned_helper
@@ -864,17 +880,26 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         raise ConfigurationError.single(message, code="HFCFG005")
 
                     async def start_read_index() -> None:
-                        nonlocal read_index
+                        nonlocal read_index, owns_read_index
                         from hfcache.services.indexed_queries import (  # noqa: PLC0415 - opt-in reader
                             IndexedQueries,
                         )
 
-                        read_index = await asyncio.to_thread(
-                            ReadIndex,
-                            server.read_index,
-                            archive_root=archive_root,
-                            archive_id=application.state.policy.archive_id,
-                        )
+                        if library_state is not None:
+                            if library_state.index.config != server.read_index:
+                                message = (
+                                    "Library and read projection must share one controller profile"
+                                )
+                                raise ConfigurationError.single(message, code="HFCFG005")
+                            read_index = library_state.index
+                        else:
+                            read_index = await asyncio.to_thread(
+                                ReadIndex,
+                                server.read_index,
+                                archive_root=archive_root,
+                                archive_id=application.state.policy.archive_id,
+                            )
+                            owns_read_index = True
                         application.state.read_index = read_index
                         application.state.indexed_queries = await asyncio.to_thread(
                             IndexedQueries,
@@ -1011,8 +1036,9 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         await _finish_owned(drain())
             finally:
                 try:
-                    if read_index is not None:
+                    if read_index is not None and owns_read_index:
                         await _finish_owned(asyncio.to_thread(read_index.close))
+                    application.state.library_state = None
                     application.state.read_index = None
                     application.state.indexed_queries = None
                     application.state.read_profile = None
@@ -1443,6 +1469,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     install_catalog_routes(app, execute_catalog)
     install_host_status_route(app, render)
     install_configuration_route(app, render, server)
+    install_library_routes(app, render, server)
     install_host_action_routes(app, render, server)
 
     @app.get(PREFIX + "/version", response_model=ReadResponse)

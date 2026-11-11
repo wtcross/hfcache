@@ -37,6 +37,8 @@ def original_models():
         "hfcache.host_actions_models",
         "hfcache.config_models",
         "hfcache.config",
+        "hfcache.job_contract",
+        "hfcache.library_models",
         "hfcache.models",
         "hfcache.manifests",
         "hfcache.reporting",
@@ -54,10 +56,10 @@ def original_models():
 
 
 def test_original_serializer_corpus_covers_every_public_named_definition(corpus):
-    assert len(corpus) == 556
+    assert len(corpus) == 601
     assert len({entry["case_id"] for entry in corpus}) == len(corpus)
     names = {entry["definition"] for entry in corpus}
-    assert len(names) == 209
+    assert len(names) == 225
     assert names == build_contracts()["definitions"].keys()
     assert names.isdisjoint({"OperationReceipt", "ResultReference", "TransactionJournal"})
     for entry in corpus:
@@ -120,7 +122,7 @@ def test_every_serialized_example_still_validates_with_its_original_python_autho
 
 def test_mode_fixture_inventory_and_original_canonical_request_bodies_are_complete():
     modes = web_wire_corpus.covered_route_modes()
-    assert len(modes) == 78
+    assert len(modes) == 86
     assert modes == {(route.method, route.path, route.mode) for route in ROUTES}
     bodies = web_wire_corpus.request_samples()
     for name, model in request_authorities().items():
@@ -155,7 +157,7 @@ def test_factory_needs_no_network_or_archive_initialization_and_cleans_its_tree(
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
-    assert len(web_wire_corpus.serialized_corpus()) == 556
+    assert len(web_wire_corpus.serialized_corpus()) == 601
     assert len(created) == 1
     assert not any(tmp_path.iterdir())
 
@@ -203,3 +205,36 @@ def test_differential_negative_corpus_contains_only_original_authority_refusals(
         and entry["value"]["projection"] == 1
         for entry in entries
     )
+
+
+def test_library_semantic_negatives_remain_present_under_the_shared_corpus_budget():
+    entries = web_wire_corpus.malformed_serialized_corpus()
+    for definition, field, invalid in (
+        ("VerificationConfig", "hash_new_content", False),
+        ("RequestVerificationConfig", "hash_new_content", False),
+        ("RepairConfig", "retired_instance_grace_hours", 167),
+        ("RequestRepairConfig", "retired_instance_grace_hours", 167),
+        ("ProductPolicy", "maximum_revisions", 4),
+        ("RequestProductPolicy", "maximum_revisions", 4),
+    ):
+        assert any(
+            entry["definition"] == definition
+            and isinstance(entry["value"], dict)
+            and entry["value"].get(field) == invalid
+            for entry in entries
+        ), (definition, field)
+    for definition in ("LibraryInterchange", "RequestLibraryInterchange"):
+        assert any(
+            entry["definition"] == definition
+            and isinstance(entry["value"], dict)
+            and "schema_version" not in entry["value"]
+            for entry in entries
+        )
+        assert any(
+            entry["definition"] == definition
+            and isinstance(entry["value"], dict)
+            and isinstance(entry["value"].get("repositories"), list)
+            and len(entry["value"]["repositories"]) == 2
+            and entry["value"]["repositories"][0]["id"] == entry["value"]["repositories"][1]["id"]
+            for entry in entries
+        )

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 from starlette.routing import Route
@@ -92,10 +93,24 @@ ADMIN_READ_PATHS = (
     *NEW_HOST_READ_PATHS,
 )
 ADMIN_POST_PATHS = ("/config/applications", "/operations/intent/retire", *NEW_HOST_POST_PATHS)
+LIBRARY_READ_PATHS = (
+    "/api/v2/library/entries",
+    "/api/v2/library/entry",
+    "/api/v2/library/policy",
+    "/api/v2/library/export",
+)
+LIBRARY_POST_PATHS = (
+    "/api/v2/library/entries/save",
+    "/api/v2/library/entries/remove",
+    "/api/v2/library/policy",
+    "/api/v2/library/import",
+)
 ROUTES = (
     tuple(("GET", PREFIX + path) for path in READ_PATHS)
     + tuple(("GET", PREFIX + path) for path in ADMIN_READ_PATHS)
     + tuple(("POST", PREFIX + path) for path in (*READER_POSTS, *WRITER_POSTS, *ADMIN_POST_PATHS))
+    + tuple(("GET", path) for path in LIBRARY_READ_PATHS)
+    + tuple(("POST", path) for path in LIBRARY_POST_PATHS)
 )
 
 
@@ -199,13 +214,21 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (54 if docs_enabled else 53)
+    assert len(actual) == (62 if docs_enabled else 61)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
         if docs_enabled or row[0] != "GET /docs"
     }
-    assert documented == actual
+    document = (Path(__file__).resolve().parents[2] / "docs/api.md").read_text()
+    section = document.split("### SQL Library resource requests\n", 1)[1].split("\n## ", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("| ")]
+    assert lines[0] == "| Method/path | Request | Envelope data |"
+    library_documented = {
+        tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
+    }
+    assert len(library_documented) == 8
+    assert documented | library_documented == actual
     assert not archive.exists()
     assert not lock.exists()
 
@@ -410,12 +433,15 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                         extra=((b"idempotency-key", b"role-audit"),),
                     )
                     if method == "POST":
-                        refused = path.removeprefix(PREFIX) in ADMIN_POST_PATHS or (
-                            token == READER and path.removeprefix(PREFIX) in WRITER_POSTS
-                        )
+                        refused = (
+                            path in LIBRARY_POST_PATHS
+                            or path.removeprefix(PREFIX) in ADMIN_POST_PATHS
+                        ) or (token == READER and path.removeprefix(PREFIX) in WRITER_POSTS)
                         assert status == (403 if refused else 422), (token, path, payload)
                         assert received == (0 if refused else 1), (token, path)
-                    elif path.removeprefix(PREFIX) in ADMIN_READ_PATHS:
+                    elif (
+                        path in LIBRARY_READ_PATHS or path.removeprefix(PREFIX) in ADMIN_READ_PATHS
+                    ):
                         assert status == 403, (path, payload)
                         assert json.loads(payload)["code"] == "HFAPI002"
                         assert received == 1  # Existing GET framing validates an empty body.
@@ -503,3 +529,24 @@ def test_mixed_post_roles_refuse_reader_content_before_dto_or_admission(configur
 
     asyncio.run(exercise())
     assert not archive.exists()
+
+
+def test_library_post_inventory_has_independent_closed_request_models(configured):
+    server, archive, lock = configured
+    schema = create_app(server, instance_lock_path=lock).openapi()
+    models = {
+        "/api/v2/library/entries/save": "SaveLibraryEntry",
+        "/api/v2/library/entries/remove": "RemoveLibraryEntry",
+        "/api/v2/library/policy": "SaveProductPolicy",
+        "/api/v2/library/import": "LibraryInterchange",
+    }
+    assert set(models) == set(LIBRARY_POST_PATHS)
+    for path, model in models.items():
+        body = schema["paths"][path]["post"]["requestBody"]
+        assert (
+            body["content"]["application/json"]["schema"]["$ref"] == "#/components/schemas/" + model
+        )
+        assert schema["components"]["schemas"][model]["additionalProperties"] is False
+    assert "schema_version" in schema["components"]["schemas"]["LibraryInterchange"]["required"]
+    assert not archive.exists()
+    assert not lock.exists()

@@ -260,3 +260,23 @@ non-resumption and TOML-only product intent for that selected profile. Legacy
 receipts/fences, archive evidence authority, protected bootstrap/helper effects,
 private verification and global archive exclusion remain in force. The profile
 is not yet selectable; this amendment grants no migration or schedule activation.
+
+
+## Opaque cursor presentation refinement (2026-11-11)
+
+Random URL-safe Base64 MAC bytes can accidentally spell a recognized credential
+shape such as `hf_...`. The strict response privacy check correctly withholds that
+string but thereby refuses an otherwise valid indexed page. Emit the same bounded
+opaque token using `.` instead of `_`, retaining URL-unreserved characters and
+identical length. This structurally excludes that false-positive shape without
+weakening any privacy check or changing cursor body format, MAC or scope binding.
+
+The decoder accepts either complete canonical presentation (previous URL-safe or
+new dot form), rejecting mixed aliases, padding, malformed tokens and invalid MAC/
+scope. Clients continue treating cursors as opaque; schema2, query budgets,
+publication identities and fourteen MCP tools are unchanged. This is ephemeral
+continuation encoding, not a durable archive format or authority change. A restart
+still invalidates old in-memory signing authority as documented. Known credential
+collisions continue to refuse; no skip, retry or new random-signing loop is added.
+The [deterministic cursor privacy regression](../../tests/unit/test_indexed_cursor_privacy.py)
+exercises service, real REST/client and MCP continuation plus legacy decoding.

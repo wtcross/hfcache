@@ -692,6 +692,8 @@ def _queries(group: str) -> list[Node]:
     groups: dict[str, tuple[str, ...]] = {
         "none": (),
         "page": ("limit", "cursor"),
+        "library_entries": ("limit", "after"),
+        "library_entry": ("type", "id"),
         "inventory": ("limit", "cursor", "selector", "type"),
         "events": ("after", "limit"),
         "journal": ("source", "cursor", "limit"),
@@ -756,6 +758,22 @@ def _queries(group: str) -> list[Node]:
             }
             if name == "after":
                 node["maximum"] = "9999999999"
+        if group == "library_entries" and name == "limit":
+            node["maximum"] = "100"
+        if group == "library_entries" and name == "after":
+            node = _parameter("after")
+            node["max_codepoints"] = 202
+            node["min_codepoints"] = 1
+            node["semantic_ids"] = ["hfcache.config_models._whole_selector"]
+            node = {
+                "kind": "union",
+                "choices": [{"kind": "literal", "value": "", "semantic_ids": []}, node],
+                "semantic_ids": [],
+            }
+        if group == "library_entry" and name == "id":
+            node["min_codepoints"] = 1
+            node["max_codepoints"] = 193
+            node["semantic_ids"] = ["hfcache.identity.parse_repository_id"]
         repeated = name in {"selector", "tag_all", "tag_any"} or (
             group == "library" and name == "facet"
         )

@@ -1,10 +1,16 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "hfcache.library_models.LibraryInterchange.unique":
+            "becd55f1326b6518f508594dd6a949ae30e73feaecf8d22c52439cece6c1f68d",
+        "hfcache.config.RepairConfig._check":
+            "bdc17e6d9c513d7edb10fbdd517902bcc6d20c687a6c7c3c8386b0d13e99145d",
+        "hfcache.config.VerificationConfig._check":
+            "fa89578625b1b22f9d6bd9591f34ee4179f628620d2109c95560f88ee35f05b3",
         "hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity":
             "7ece53533f3dc58cb6dbb21aa1b5e99f0a94302a5cf93fe05d4d8c98c448db45",
         "indexed.response":
-            "85ebbed3caa9b14cadf7d297ecf9505c9166c8fa2caeea6f66b996de36174ee4",
+            "4081ae8fbf794d9ad550c31c4eaf88a77dacb695549c89cbfddd8c642b9a720e",
         "indexed.profile":
             "d93a09126d990e32a90022afe7845820f7ecfb3a2bc8096c510e8f2463944b82",
         "hfcache.indexed_wire_models.IndexedCollector.coherent_progress":

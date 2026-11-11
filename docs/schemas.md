@@ -2199,3 +2199,22 @@ and intent validators; it does not install a SQL schema or select authority.
 Append migrations to the four accepted read-index migrations instead of editing
 their checksums or repurposing generation-scoped `configured_intent`. The legacy
 receipt/result/intent schemas remain unchanged and non-executable on import.
+
+### Product configuration schema and interchange
+
+The fifth SQLite migration appends product configuration without changing any of
+the four accepted read-projection migration checksums. `configuration_owner` binds
+protected bootstrap identity and the current immutable policy version. Library
+heads reference immutable versions; tags and ordered dependencies reference exact
+entry versions. Audits retain actor identity, action, time and old/new versions.
+Removal appends a tombstone; it does not delete publication evidence, historical
+intent or version identity. SQL constraints reject history rewrites and head
+regression. Deployment authority selection remains a separate unimplemented step.
+
+Schema-1 LibraryInterchange contains only `policy` and unique `repositories` in
+addition to its version. Its deterministic golden fixture is
+[library-interchange.json](../tests/fixtures/schemas/library-interchange.json),
+constructed by the shared fixture builder. It excludes bootstrap/credentials,
+accepted jobs and authority metadata and is not a database backup. Current
+resource requests/views are strict independent DTOs, specified by the
+[API contract](api.md#sql-library-resource-requests).

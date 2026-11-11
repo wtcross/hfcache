@@ -161,6 +161,33 @@ export function buildRequestInput(route: string, value: unknown): unknown {
             },
         };
     }
+    if (
+        route === "/api/v2/library/entries/save" &&
+        isRecord(raw.repository) &&
+        Object.hasOwn(raw.repository, "tags")
+    ) {
+        return {
+            ...raw,
+            repository: {
+                ...raw.repository,
+                tags: normalizeManagedTags(raw.repository.tags),
+            },
+        };
+    }
+    if (route === "/api/v2/library/import" && Array.isArray(raw.repositories)) {
+        const repositories: readonly unknown[] = raw.repositories;
+        return {
+            ...raw,
+            repositories: repositories.map((repository) =>
+                isRecord(repository) && Object.hasOwn(repository, "tags")
+                    ? {
+                          ...repository,
+                          tags: normalizeManagedTags(repository.tags),
+                      }
+                    : repository,
+            ),
+        };
+    }
     if (Object.hasOwn(raw, "selectors") && Array.isArray(raw.selectors)) {
         const strip = ["/api/v1/syncs", "/api/v1/plans"].includes(route);
         const selectors: readonly unknown[] = raw.selectors;

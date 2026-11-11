@@ -1,7 +1,7 @@
 # Select one database authority for product intent and durable jobs
 
 - Decision identity: 168.
-- Status: Accepted contract; authority selection implementation pending.
+- Status: Accepted; SQL product resources implemented, authority selection pending.
 - Date: 2026-11-11.
 
 ## Context and decision
@@ -62,3 +62,45 @@ remain. Current [contract](../jobs.md) and [INV-025](../invariants.md#database-o
 own requirements. Pure types live in [job_contract.py](../../src/hfcache/job_contract.py)
 with [tests](../../tests/unit/test_job_contract.py). Contract acceptance does not
 claim selectable runtime authority, installed confinement or migration acceptance.
+
+
+## Product resource implementation
+
+[Library schema](../../src/hfcache/library_schema.py) appends normalized immutable
+intent/version/audit state without repurposing read generations. The
+[controller service](../../src/hfcache/library_state.py) uses conditional SQL audit
+admission and one transaction for version/pointer/children. Tombstones prevent ABA
+and policy versions are independent. [Resource adapters](../../src/hfcache/api/library.py)
+retain protected config grants, fail closed without the owner and never request
+Hub/archive/helper I/O for Save. [Real SQLite tests](../../tests/unit/test_library_state.py)
+and [real TCP/outage-boundary tests](../../tests/unit/test_library_api.py) cover
+these properties. This does not claim a selected deployment profile, durable job
+execution, fenced authoritative restore or installed acceptance.
+
+
+Known credential material is excluded from product persistence with a folded,
+bounded parameter scan under a stable process registry through actual SQL COMMIT.
+A trusted pure transaction guard belongs to the controller write lane; no external
+I/O or worker callback enters it. Refusal rolls back without poisoning the owner.
+Late collisions with registered credentials withhold resource presentation instead
+of rewriting intent. [Privacy race tests](../../tests/unit/test_library_privacy.py)
+exercise native commit, queued registration and exact/folded API refusal. This
+implements INV-002 within the selected authority design; no credential source or
+privileged capability changes.
+
+Prepared Library responses carry a private registry snapshot from guarded encoding
+through the worker handoff. The request handler refuses a stale snapshot after
+awaiting the worker, before returning its bytes. Encoding alone cannot establish
+privacy at that later boundary. This follows the indexed-read publication check
+without holding a registry lock across async/network waits. A committed Save is
+preserved if its acknowledgement becomes unavailable; subsequent resource reads
+establish the current version rather than silently replaying an edit.
+
+
+Product reads release coherent SQL row snapshots before per-entry DTO construction
+and interchange encoding. Holding a read lease across10,000 model constructions
+can exhaust the read deadline under coverage or load despite a completed query.
+Private immutable SQLite values retain snapshot truth after release; later edits
+cannot mutate them. The native query keeps its existing budget and row ceiling.
+[Lease-boundary tests](../../tests/unit/test_library_state.py) prove decoding has no
+active reader, alongside the actual10,000-entry/default-row-budget fixtures.

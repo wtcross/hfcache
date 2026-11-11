@@ -46,6 +46,21 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   worker/cutover/restore/UI and stage acceptance remain later stage2 work.
   No production/deployment/publication/schedule authority; stages3–5 remain draft.
 
+- [x] DBJ-002 Persist versioned Library configuration and preserve authority boundaries
+  (2026-11-11, this local commit — [task](plans/tasks/dbj-002-authoritative-configuration.md)).
+  Fifth checksummed SQLite migration, immutable versions/tombstones/audits,
+  per-resource CAS, bounded import/export and eight protected REST resources.
+  Actual SQL/10k/TCP/outage/privacy handoff tests pass; indexed cursor privacy
+  refinement preserves legacy tokens and all14MCP tools. Strict gate5 passes
+  11392backend tests/52opt-in excluded,4085web unit/4456component tests,16built
+  Chromium cases,zoom,real API root/prefix,owned indexed Caddy/Basic/SQLite,
+  three locked wheel profiles and16wheel/CLI/catalog smoke cases.1005source
+  inputs rehash unchanged.12human pages updated;824targets/23new link-heading
+  checks and221document/32helper alignment pass. All failed/interrupted attempts
+  remain in the task. No deployment selector or new browser Save yet; jobs,
+  cutover/restore, scheduling and integrated UI remain required stage2 work.
+  Local commit only; no production/publication/schedule authority. Stages3–5 draft.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts

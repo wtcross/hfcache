@@ -3,6 +3,18 @@
 AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.library_models.LibraryInterchange.unique",
+            "becd55f1326b6518f508594dd6a949ae30e73feaecf8d22c52439cece6c1f68d",
+        ),
+        (
+            "hfcache.config.RepairConfig._check",
+            "bdc17e6d9c513d7edb10fbdd517902bcc6d20c687a6c7c3c8386b0d13e99145d",
+        ),
+        (
+            "hfcache.config.VerificationConfig._check",
+            "fa89578625b1b22f9d6bd9591f34ee4179f628620d2109c95560f88ee35f05b3",
+        ),
+        (
             "hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity",
             "7ece53533f3dc58cb6dbb21aa1b5e99f0a94302a5cf93fe05d4d8c98c448db45",
         ),
@@ -560,6 +572,15 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
 # Pin helpers, serializers and routing too; review any authority change explicitly.
 AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
+        ("hfcache.api.library", "b223522952008cdd2520074ff4db970da0476ef9bd60d959ed5362bb50b4084a"),
+        (
+            "hfcache.library_models",
+            "5791b5f1dc95c769be931d8798d5b8ef33157508a8c656fda02ad9ba8223f1f6",
+        ),
+        (
+            "hfcache.job_contract",
+            "64b4d2a31e9be4351254a15ec8d146706aa268f130312ee18cdc46d16cb6dbaa",
+        ),
         (
             "hfcache.client_indexed",
             "9fe30cb0b98d2b14ba82919cf5966c850c3fd3b5a60761c5320814e22011e7f2",
@@ -578,7 +599,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.services.indexed_queries",
-            "5c705538f0448a18f0812b6dc79f9cefbcb4f406136bc4fcc13b3a864325f671",
+            "6598f8acd969dc8f3e889f18f88cf9d8270f5d007979f824d43129c2f1e3a21e",
         ),
         (
             "hfcache.api.indexed_reads",
@@ -620,7 +641,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.api.configuration",
-            "aaa353a05cf7c227dc9b70ad6080368a8a0db500c148f0282f4f269b8eb8ece6",
+            "1555bb417608177970a95175cc31c8ad6561f6b4b2a6125be3201e0f98792c68",
         ),
         (
             "hfcache.config_models",
@@ -648,7 +669,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.ui_models", "56f4aec7ff72687934575c364d590d53a67d7e51a17f5291001ec8d3d8e4307b"),
         (
             "hfcache.api.app",
-            "526fe97688a268416ebec5f9548bbbd6a67690016257930daff3130e2ea6de11",
+            "8b091b404d5950c23e1262cea67008778e1a38c31ece69adc8cd6af724c6b32f",
         ),
         (
             "hfcache.api.catalog",
@@ -664,7 +685,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.api.commands",
-            "2923693fedbde7ef8db8b4fa0e5aa808bfca31ea23f510ee324f4d15a40f7d6a",
+            "522f7689e1139ac5e91a9baa485f36fba26bb7649b66a0449538e97440ce2c4d",
         ),
         (
             "hfcache.api.maintenance",

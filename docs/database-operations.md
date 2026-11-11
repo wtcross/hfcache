@@ -161,3 +161,22 @@ Drain the indexed controller, select `profile="legacy"` and remove the inactive
 for diagnosis. Legacy reads still need archive access and retain their live
 filesystem checks. This switch never changes configuration/job authority, replays
 operations or moves payloads. Production rollout requires separate authorization.
+
+## Preserve database-owned configuration
+
+A database containing `configuration_owner` data holds saved intent and audit,
+even before deployment cutover. It is no longer disposable derived state. Do not
+replace it with an empty read index, rebuild from archive metadata, downgrade to a
+four-migration reader or export TOML as a substitute for its recovery history.
+The resource API does not select the deployment profile; that transition and its
+fenced restore commands are not yet available. Existing derived-index recipes
+above apply only to stores without owned configuration/jobs.
+
+Use database-aware consistent backups and retain the original owner-lock lineage,
+schema metadata, all authoritative tables and sidecars. Keep credentials in their
+separate protected sources. An export of current Library intent is administrative
+interchange only: it omits tombstones, audits, historical versions and jobs. Save
+and export do not prove artifact or scheduler drain. Any restore of owned state
+must remain execution-paused until stopped-owner/fencing and artifact reconciliation
+are established under a new deployment epoch. Do not use the derived-index
+same-lineage reopen drill as proof of authoritative restore safety.

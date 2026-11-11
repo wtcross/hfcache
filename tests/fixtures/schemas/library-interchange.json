@@ -1,0 +1,36 @@
+{
+  "policy": {
+    "maximum_revisions": 3,
+    "minimum_free_space_gib": 100,
+    "minimum_free_space_percent": 10,
+    "publication_mode": "hardlink",
+    "repair": {
+      "retired_instance_grace_hours": 168
+    },
+    "sync": {
+      "continue_on_repository_error": true,
+      "dependency_policy": "warn",
+      "lock_wait_seconds": 3600,
+      "max_workers": 4,
+      "stale_staging_age_hours": 24
+    },
+    "verification": {
+      "algorithm": "sha256",
+      "hash_new_content": true,
+      "lock_wait_seconds": 86400
+    }
+  },
+  "repositories": [
+    {
+      "declared_dependencies": [],
+      "enabled": true,
+      "id": "organization/model-name",
+      "revision": "main",
+      "tags": [
+        "coding"
+      ],
+      "type": "model"
+    }
+  ],
+  "schema_version": 1
+}

@@ -1677,3 +1677,32 @@ The profile is specified but not yet selectable. Pure contract enforcement:
 [contract tests](../tests/unit/test_job_contract.py). Existing INV-001/014/023/024
 remain effective for legacy configuration/admission/recovery and indexed reads;
 this profile's explicit cutover is the only application-authority supersession.
+
+
+Product resource enforcement: [appended normalized schema](../src/hfcache/library_schema.py),
+[transactional controller service](../src/hfcache/library_state.py),
+[protected REST resources](../src/hfcache/api/library.py),
+[real SQLite resource tests](../tests/unit/test_library_state.py),
+[actual authenticated TCP/outage checks](../tests/unit/test_library_api.py).
+The deployment selection/recovery portions of INV-025 remain required before
+this profile can be selected. The derived-index preservation recipe must never
+replace saved authoritative configuration or its version/audit history.
+
+Known credentials and recognized secret shapes are rejected before product SQL
+commit, including folded normalized values. The controller holds registration
+stable through COMMIT; refused units add no version/audit and do not poison later
+work. Resource encoding refuses unsafe current data rather than rewriting typed
+intent. [Real transaction/registration tests](../tests/unit/test_library_privacy.py)
+cover queued registration, actual COMMIT fencing and late read collisions.
+Prepared resource responses also retain their encoding registry snapshot and
+recheck it after the worker await before returning bytes. A withheld acknowledgement
+does not roll back or rewrite an already committed resource version.
+
+
+Indexed opaque cursor presentation must not randomly imitate recognized credential
+shapes. The same bounded signed body/scope uses a URL-unreserved presentation,
+with strict canonical compatibility for previous tokens. Raw credential and
+sanitization checks remain effective; no cursor grants content entitlement.
+[Decision167 refinement](adr/decision-167.md#opaque-cursor-presentation-refinement-2026-11-11)
+and [deterministic service/transport tests](../tests/unit/test_indexed_cursor_privacy.py)
+retain INV-024 and the fourteen-tool boundary.

@@ -80,6 +80,9 @@ export const configSemanticIds: readonly string[] = [
     "hfcache.config_models._whole_selector",
     "hfcache.config_models._retention",
     "hfcache.config_models.EditableConfig.unique_repositories",
+    "hfcache.library_models.LibraryInterchange.unique",
+    "hfcache.config.VerificationConfig._check",
+    "hfcache.config.RepairConfig._check",
     "hfcache.config_models.SettingsTable.nonempty",
     "hfcache.config_models.ManagedEditRequest.unique_edits",
     "hfcache.config_models.ProtectedField.fixed_description",
@@ -128,6 +131,7 @@ export function applyConfigSemantic(id: string, value: unknown): void {
         case "hfcache.config_models._retention":
             check(value === 3 || value === 5);
             return;
+        case "hfcache.library_models.LibraryInterchange.unique":
         case "hfcache.config_models.EditableConfig.unique_repositories":
             unique(list(record(value).repositories).map(repositoryKey));
             return;
@@ -226,6 +230,18 @@ export function applyConfigSemantic(id: string, value: unknown): void {
                         ].every((part) => part !== null),
                     );
                 }
+            return;
+        }
+        case "hfcache.config.VerificationConfig._check":
+            check((record(value).hash_new_content ?? true) === true);
+            return;
+        case "hfcache.config.RepairConfig._check": {
+            const hours = record(value).retired_instance_grace_hours ?? 168;
+            check(
+                typeof hours === "number" &&
+                    Number.isSafeInteger(hours) &&
+                    hours >= 168,
+            );
             return;
         }
         case "hfcache.config.RepositoryConfig._check":

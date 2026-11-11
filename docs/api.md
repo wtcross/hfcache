@@ -1063,12 +1063,69 @@ page after the stale-cursor response. Public policy/curation identities identify
 the imported version in that same authorized scope. Original archive digests
 stay in the underlying evidence.
 
+Indexed cursors remain bounded opaque strings. Their emitted URL-unreserved
+presentation excludes accidental recognized credential shapes in random MAC
+bytes; both previous and current complete canonical presentations decode with
+the same format/MAC/scope rules. Mixed or tampered encodings refuse. Clients must
+pass cursors unchanged and never decode them. This does not relax response privacy,
+change indexed schema2 or grant MCP mutation/job capability.
+
 ## Database job authority contract
 
 The [durable job contract](jobs.md) defines atomic admission, principal-bound
 idempotency, immutable execution intent, cancellation and sequenced observation
-for the database authority profile. That profile is not yet selectable and adds
-no callable route in this release. Legacy routes/receipts elsewhere in this reference retain their
+for the database authority profile. That profile is not yet selectable; durable job routes are not yet available.
+The SQL configuration resource adapter is described below. Legacy routes/receipts elsewhere in this reference retain their
 current schemas and non-resuming behavior. A later selected database profile must
 delegate every compatibility command admission to one owner or refuse it; it must
 not revive legacy request namespaces.
+
+### SQL Library resource requests
+
+The database authority deployment profile is not yet selectable. These routes
+require the controller-owned resource service; absent authority returns503 and
+never falls back to TOML. They preserve schema-1 ReadResponse/Envelope framing,
+return committed resource values rather than job admission, and add no MCP tools.
+GET requires `config-read`; POST requires `config-write` before body parsing.
+Ordinary bearer write capability does not grant either administrative capability.
+Basic requests retain the existing Origin/JSON/request-intent and body limits.
+
+| Method/path | Request | Envelope data |
+| --- | --- | --- |
+| GET `/api/v2/library/entries` | Optional `limit`1–100 and canonical whole-repository `after` selector | `entries`, `next_cursor` (selector or null) |
+| GET `/api/v2/library/entry` | Exactly `type` and `id` | `version`, `repository`, `removed` |
+| POST `/api/v2/library/entries/save` | `expected_version`, complete `repository` | Committed entry resource |
+| POST `/api/v2/library/entries/remove` | `expected_version`, `repository_type`, `repository_id` | Versioned removed entry |
+| GET `/api/v2/library/policy` | None | `version`, `policy` |
+| POST `/api/v2/library/policy` | `expected_version`, complete `policy` | Committed policy resource |
+| GET `/api/v2/library/export` | None | Schema-1 policy/repositories interchange |
+| POST `/api/v2/library/import` | Schema-1 policy/repositories interchange | Initial committed interchange |
+
+Entry replacement uses strict RepositoryConfig fields/defaults and normalized tags;
+unknown/protected fields and invalid types return422 without echoing invalid values.
+Interchange has at most10,000 unique repositories and8MiB before normal transport/
+SQL budgets, which may be lower. Import is initial-only; existing state returns409.
+Stale versions return409 without new versions/audit. Policy concurrency is separate
+from entry concurrency. A removed identity remains readable with its tombstone
+version and requires that version for recreation. Save has no hidden job/delete.
+
+Entry lists sort by `(type,id)` and use bounded live keyset paging. Pass `next_cursor`
+as the next request's `after`. Each page observes current intent; concurrent edits
+can change later pages. This configuration resource list does not replace the
+versioned indexed inventory/freshness contract. Duplicate or unknown query keys,
+SHA-qualified `after` and invalid limits refuse. Output keeps existing privacy and
+response-byte guards. Once the SQL owner is attached, legacy managed configuration
+reads/previews/installations refuse instead of presenting or installing stale TOML;
+original outcome GETs remain available. New generic archive/job admission through legacy routes is held until the
+same owner provides durable jobs; original operation observation remains available.
+
+A credential-registry change between encoding and the worker handoff withholds
+the resource response with503/HFAPI009. A Save can already have committed when its
+acknowledgement is withheld; read the resource to establish its current version
+before submitting a reconciled edit. The response never substitutes redacted
+values as replacement configuration.
+
+Protected host schedule/observer effects retain their independent fixed helper
+authority and outcomes. Their drain/freeze and application schedule handoff are
+required by the explicit migration contract; SQL resource attachment alone does
+not perform that transition.

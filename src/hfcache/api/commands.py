@@ -27,7 +27,7 @@ from hfcache.api.host_authorization import (
 from hfcache.api.intents import AdmissionUncertainError, IntentRefusalError
 from hfcache.api.models import OperationView, ReadResponse
 from hfcache.credentials import resolve_token
-from hfcache.errors import HfcacheError, RequestError
+from hfcache.errors import HfcacheError, OperationError, RequestError
 from hfcache.locking import remaining_wait_seconds
 from hfcache.redaction import redact_text, sanitize
 from hfcache.services.candidates import (
@@ -164,6 +164,13 @@ def admit_command(  # noqa: PLR0913 - explicit trusted route execution policy
 
         return _accepted(request, Admission(original, created=False), server)
 
+    if getattr(request.app.state, "library_state", None) is not None:
+        raise OperationError(
+            code="HFAPI009",
+            status_code=503,
+            message="Database job admission is not available yet; no work admitted",
+        )
+
     def budget(snapshot: PolicySnapshot) -> float:
         if authorization is not None:
             authorization.check_snapshot(snapshot)
@@ -201,7 +208,6 @@ def admit_command(  # noqa: PLR0913 - explicit trusted route execution policy
             AuthenticationError,
             AuthorizationError,
             ConfigurationError,
-            OperationError,
         )
 
         if isinstance(error, (OperationError, ConfigurationError)) and not isinstance(
@@ -383,6 +389,13 @@ def install_command_routes(app: FastAPI, server: ServerConfig, render: Render) -
             request.state.principal,
             Capability.WRITE if body.candidate is not None else Capability.READ,
         )
+
+        if body.candidate is None and getattr(app.state, "library_state", None) is not None:
+            raise RequestError(
+                code="HFAPI007",
+                status_code=409,
+                message="Read database Library policy instead of legacy TOML",
+            )
 
         def work() -> Response:
             snapshot = None

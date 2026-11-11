@@ -466,3 +466,21 @@ and authentication are also restart-only. Do not bypass this with an editable
 placeholder, alternate path, relaxed permission or automatic replay. See
 [candidate authority](../configuration.md#12-candidate-authority-validation-and-planning)
 and [deployment profiles](../deployment-centos-stream-10.md).
+
+## Save and Sync with database authority
+
+Database authority is not yet selectable, and the current browser editor still
+uses the managed-preview workflow above. The [SQL resource contract](../configuration.md#sql-library-resources)
+provides the replacement Save behavior: retain valid intent even when the Hub or
+storage is unavailable, then request Sync separately. Save commits one entry
+version, with no hidden transfer, publication or deletion. Settings and unrelated
+entries do not share a whole-file conflict token.
+
+For a stale-version conflict, keep the draft, reload the current resource and
+compare changes before saving a reconciled replacement. Disabling/removing intent
+preserves archived content; removed identities retain a version to prevent stale
+recreation. Whole-TOML installation and original helper-outcome procedures remain
+necessary for supported legacy deployments until their explicitly selected
+replacement is available. The [job reference](../jobs.md#save-and-sync) explains
+accepted intent and reconnect semantics; it does not assert a current browser Save
+button or production cutover.

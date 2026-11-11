@@ -27,6 +27,7 @@ from hfcache.catalog_storage import parse_record
 from hfcache.errors import ExitCode, HfcacheError, IntegrityError, SafetyError
 from hfcache.host_models import HostStatus
 from hfcache.job_contract import SyncIntent
+from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import FileProvenance, RevisionManifest
 from hfcache.models import (
     INDENT,
@@ -59,6 +60,7 @@ from tests.fixtures.examples import EXAMPLES, at
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
+    "library-interchange": LibraryInterchange,
     "sync-intent": SyncIntent,
     "intent-dispositions": IntentState,
     "host-status": HostStatus,

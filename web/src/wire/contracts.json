@@ -8195,6 +8195,128 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "LibraryEntryView": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "version",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repository",
+          "node": {
+            "kind": "ref",
+            "name": "RepositoryConfig",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "removed",
+          "node": {
+            "kind": "boolean",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "LibraryInterchange": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.config_models._one"
+            ],
+            "value": 1
+          },
+          "required": true
+        },
+        {
+          "name": "policy",
+          "node": {
+            "kind": "ref",
+            "name": "ProductPolicy",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repositories",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "RepositoryConfig",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.library_models.LibraryInterchange.unique"
+      ]
+    },
+    "LibraryPage": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "LibraryEntryView",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "next_cursor",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": 256,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "ManagedAssessment": {
       "extra": "forbid",
       "fields": [
@@ -9676,6 +9798,118 @@
               }
             ],
             "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "ProductPolicy": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "publication_mode",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "hardlink"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "copy"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "maximum_revisions",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": null,
+            "semantic_ids": [
+              "hfcache.config_models._retention"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "minimum_free_space_gib",
+          "node": {
+            "kind": "integer",
+            "maximum": "1048576",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "minimum_free_space_percent",
+          "node": {
+            "kind": "integer",
+            "maximum": "100",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "sync",
+          "node": {
+            "kind": "ref",
+            "name": "SyncConfig",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "verification",
+          "node": {
+            "kind": "ref",
+            "name": "VerificationConfig",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repair",
+          "node": {
+            "kind": "ref",
+            "name": "RepairConfig",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "ProductPolicyView": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "version",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "policy",
+          "node": {
+            "kind": "ref",
+            "name": "ProductPolicy",
             "semantic_ids": []
           },
           "required": true
@@ -12394,6 +12628,25 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "RepairConfig": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "retired_instance_grace_hours",
+          "node": {
+            "kind": "integer",
+            "maximum": "8760",
+            "minimum": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.config.RepairConfig._check"
+      ]
+    },
     "RepairPayload": {
       "extra": "forbid",
       "fields": [
@@ -14137,6 +14390,51 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "RequestLibraryInterchange": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.config_models._one"
+            ],
+            "value": 1
+          },
+          "required": true
+        },
+        {
+          "name": "policy",
+          "node": {
+            "kind": "ref",
+            "name": "RequestProductPolicy",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repositories",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "RequestRepositoryConfig",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.library_models.LibraryInterchange.unique"
+      ]
+    },
     "RequestLiteralCandidatePlan": {
       "extra": "forbid",
       "fields": [
@@ -14490,6 +14788,92 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "RequestProductPolicy": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "publication_mode",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "hardlink"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "copy"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "maximum_revisions",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": null,
+            "semantic_ids": [
+              "hfcache.config_models._retention"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "minimum_free_space_gib",
+          "node": {
+            "kind": "integer",
+            "maximum": "1048576",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "minimum_free_space_percent",
+          "node": {
+            "kind": "integer",
+            "maximum": "100",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "sync",
+          "node": {
+            "kind": "ref",
+            "name": "RequestSyncConfig",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "verification",
+          "node": {
+            "kind": "ref",
+            "name": "RequestVerificationConfig",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "repair",
+          "node": {
+            "kind": "ref",
+            "name": "RequestRepairConfig",
+            "semantic_ids": []
+          },
+          "required": false
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "RequestPruneSubmission": {
       "extra": "forbid",
       "fields": [
@@ -14603,6 +14987,77 @@
       "fields": [],
       "kind": "object",
       "semantic_ids": []
+    },
+    "RequestRemoveLibraryEntry": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "expected_version",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repository_type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "repository_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_id"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "RequestRepairConfig": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "retired_instance_grace_hours",
+          "node": {
+            "kind": "integer",
+            "maximum": "8760",
+            "minimum": null,
+            "semantic_ids": []
+          },
+          "required": false
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.config.RepairConfig._check"
+      ]
     },
     "RequestRepairReplacement": {
       "extra": "forbid",
@@ -14875,6 +15330,58 @@
       "semantic_ids": [
         "hfcache.api.command_models.VerificationSubmission.scope"
       ]
+    },
+    "RequestSaveLibraryEntry": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "expected_version",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repository",
+          "node": {
+            "kind": "ref",
+            "name": "RequestRepositoryConfig",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "RequestSaveProductPolicy": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "expected_version",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "policy",
+          "node": {
+            "kind": "ref",
+            "name": "RequestProductPolicy",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
     },
     "RequestScheduleChangeRequest": {
       "extra": "forbid",
@@ -15228,6 +15735,60 @@
         "hfcache.config_models.SettingsTable.nonempty"
       ]
     },
+    "RequestSyncConfig": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "max_workers",
+          "node": {
+            "kind": "integer",
+            "maximum": "32",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "lock_wait_seconds",
+          "node": {
+            "kind": "integer",
+            "maximum": "86400",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "continue_on_repository_error",
+          "node": {
+            "kind": "boolean",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "dependency_policy",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "warn"
+          },
+          "required": false
+        },
+        {
+          "name": "stale_staging_age_hours",
+          "node": {
+            "kind": "integer",
+            "maximum": "8760",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": false
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "RequestSyncReplacement": {
       "extra": "forbid",
       "fields": [
@@ -15411,6 +15972,42 @@
       "kind": "object",
       "semantic_ids": [
         "hfcache.api.command_models.ValidationSubmission.explicit_candidate"
+      ]
+    },
+    "RequestVerificationConfig": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "algorithm",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "sha256"
+          },
+          "required": false
+        },
+        {
+          "name": "hash_new_content",
+          "node": {
+            "kind": "boolean",
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "lock_wait_seconds",
+          "node": {
+            "kind": "integer",
+            "maximum": "604800",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": false
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.config.VerificationConfig._check"
       ]
     },
     "RequestVerificationReplacement": {
@@ -17234,6 +17831,60 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "SyncConfig": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "max_workers",
+          "node": {
+            "kind": "integer",
+            "maximum": "32",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "lock_wait_seconds",
+          "node": {
+            "kind": "integer",
+            "maximum": "86400",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "continue_on_repository_error",
+          "node": {
+            "kind": "boolean",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "dependency_policy",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "warn"
+          },
+          "required": true
+        },
+        {
+          "name": "stale_staging_age_hours",
+          "node": {
+            "kind": "integer",
+            "maximum": "8760",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "UiAdminPermission": {
       "extra": "forbid",
       "fields": [
@@ -18327,6 +18978,42 @@
       ],
       "kind": "object",
       "semantic_ids": []
+    },
+    "VerificationConfig": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "algorithm",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "sha256"
+          },
+          "required": true
+        },
+        {
+          "name": "hash_new_content",
+          "node": {
+            "kind": "boolean",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "lock_wait_seconds",
+          "node": {
+            "kind": "integer",
+            "maximum": "604800",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.config.VerificationConfig._check"
+      ]
     },
     "VerificationHealthPayload": {
       "extra": "forbid",
@@ -23050,6 +23737,227 @@
     {
       "binding_ids": [],
       "commands": [
+        "library entries"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_entries",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/library/entries",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "100",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "after",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": ""
+              },
+              {
+                "kind": "string",
+                "max_codepoints": 202,
+                "min_codepoints": 1,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.config_models._whole_selector"
+                ]
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "LibraryPage"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "library entry"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_entry",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/library/entry",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 193,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_id"
+            ]
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "LibraryEntryView"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "library save"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_save",
+      "method": "POST",
+      "mode": "default",
+      "path": "/api/v2/library/entries/save",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": "RequestSaveLibraryEntry",
+      "response_kind": "read",
+      "success": "LibraryEntryView"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "library remove"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_remove",
+      "method": "POST",
+      "mode": "default",
+      "path": "/api/v2/library/entries/remove",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": "RequestRemoveLibraryEntry",
+      "response_kind": "read",
+      "success": "LibraryEntryView"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "library policy"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_policy",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/library/policy",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "ProductPolicyView"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "library policy save"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_policy_save",
+      "method": "POST",
+      "mode": "default",
+      "path": "/api/v2/library/policy",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": "RequestSaveProductPolicy",
+      "response_kind": "read",
+      "success": "ProductPolicyView"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "library export"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_export",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/library/export",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "LibraryInterchange"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "library import"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "library_import",
+      "method": "POST",
+      "mode": "default",
+      "path": "/api/v2/library/import",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": "RequestLibraryInterchange",
+      "response_kind": "read",
+      "success": "LibraryInterchange"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
         "host schedule change"
       ],
       "cursor": "none",
@@ -23703,9 +24611,17 @@
       "phase": "field",
       "source_hash": "f9d584b9215192e3ac6ddc5f07356e67ff6863322af66e93dd59e39e3716859b"
     },
+    "hfcache.config.RepairConfig._check": {
+      "phase": "model",
+      "source_hash": "bdc17e6d9c513d7edb10fbdd517902bcc6d20c687a6c7c3c8386b0d13e99145d"
+    },
     "hfcache.config.RepositoryConfig._check": {
       "phase": "model",
       "source_hash": "56addf978960b1337ac92d481d352329621b801b0eeeb062e1b981287d7b2e73"
+    },
+    "hfcache.config.VerificationConfig._check": {
+      "phase": "model",
+      "source_hash": "fa89578625b1b22f9d6bd9591f34ee4179f628620d2109c95560f88ee35f05b3"
     },
     "hfcache.config._parse_archive_id": {
       "phase": "field",
@@ -23903,6 +24819,10 @@
       "phase": "field",
       "source_hash": "f35143d12f6ae77299dee117647aeff3748cb098f225036582bd6fc2d21ae1cf"
     },
+    "hfcache.library_models.LibraryInterchange.unique": {
+      "phase": "model",
+      "source_hash": "becd55f1326b6518f508594dd6a949ae30e73feaecf8d22c52439cece6c1f68d"
+    },
     "hfcache.manifests.FileProvenance._check": {
       "phase": "model",
       "source_hash": "3655a508361415b15abad0950506cf73b6be82766d97d5b03fb99ea63fecaedc"
@@ -24081,7 +25001,7 @@
     },
     "indexed.response": {
       "phase": "context",
-      "source_hash": "85ebbed3caa9b14cadf7d297ecf9505c9166c8fa2caeea6f66b996de36174ee4"
+      "source_hash": "4081ae8fbf794d9ad550c31c4eaf88a77dacb695549c89cbfddd8c642b9a720e"
     },
     "operation.events": {
       "phase": "context",
@@ -24128,5 +25048,5 @@
       "source_hash": "200a4288c5fe4fa2e8da08648205f6b6ba5b9591bb7a2e75f23476a6b6ba338d"
     }
   },
-  "source_digest": "969b15b4c5430df202a2a90862a50916191e24f68fd801878c8115a9cabc1c86"
+  "source_digest": "8c9ec7d97c4cf7a6fa7ab3c741b967dcc68fd97b14199c3d4156ef2f1c0d34ec"
 }

@@ -1107,3 +1107,30 @@ refuse startup rather than create replacement state or fall back to TOML.
 Protected bootstrap and worker/verifier confinement remain independent of
 editable product intent. Imported schedules remain disabled pending a separately
 authorized transition; no current timer behavior changes by reading this contract.
+
+### SQL product resource ownership
+
+The configuration resource adapter borrows the same local ReadIndex write owner;
+it cannot open a second controller or let a worker open SQL. Archive UUID/root
+and protected bootstrap digest must agree. Its transactions contain only bounded
+local SQL, never Hub, archive or helper I/O. Shutdown drains request ownership
+before releasing owned resources; a borrowed database is closed by its owner.
+
+The adapter has no deployment-config selection switch yet. Its absent-service
+response is503, and initialized saved state must be preserved as described in the
+[database runbook](database-operations.md#preserve-database-owned-configuration).
+When attached, the adapter freezes legacy managed configuration writes and new
+generic legacy archive/job command admission while preserving original observation/outcome routes.
+A complete selected authority requires the durable job and migration barriers in
+the [job contract](jobs.md); attachment alone is not production cutover evidence.
+
+Protected host schedule/observer effects retain their independent authorized
+helper lane and outcome evidence until the explicit scheduler transition; resource
+attachment does not claim host drain or schedule handoff.
+
+
+SQL product reads capture immutable scalar rows under one bounded snapshot, then
+release the lease before constructing entry/interchange DTOs or encoding a response.
+The full10,000-entry interchange fits the default row ceiling without keeping a
+reader open during Python model construction. The query deadline is unchanged.
+Registry protection during response encoding never nests an archive or SQL lease.

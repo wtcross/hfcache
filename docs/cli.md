@@ -858,7 +858,7 @@ condition; a retired condition retires its code.
 | `HFAPI003` | A configured API credential source is missing, unsafe, changes while read or contains a malformed token |
 | `HFAPI004` | The same API credential value is assigned to more than one capability class |
 | `HFAPI006` | Invalid API request or exceeded request/response bound; HTTP 422 or 413 |
-| `HFAPI007` | API resource/method is absent (HTTP 404/405), a page cursor is stale (HTTP 409), or admitted policy changed before execution |
+| `HFAPI007` | API resource/method is absent (HTTP 404/405), a page cursor or editable resource version is stale (HTTP 409), or admitted policy changed before execution |
 | `HFAPI010` | API Host/Origin/TLS/proxy security policy refuses a request; HTTP 400 or 403 |
 | `HFAPI012` | An idempotency key conflicts with its previously admitted route/request; HTTP 409 |
 | `HFAPI017` | Client configuration or endpoint/source selection is invalid |
@@ -904,7 +904,7 @@ result and does not override a domain Envelope's application exit classification
 | `HFAPI020` | Submission outcome is uncertain; retain the original key and do not replay under a new key |
 | `HFAPI021` | Basic authentication verification capacity or failure-window budget is exhausted; HTTP 429, no domain work is admitted |
 | `HFAPI022` | Fresh protected host authority is unavailable, unsafe, full or timed out; HTTP 503, no new Basic host-policy action is admitted |
-| `HFAPI023` | Local read index is unsafe, corrupt, incompatible or cannot complete a storage transaction; HTTP 503, preserve the index for diagnosis |
+| `HFAPI023` | Local SQLite read index or application authority is unsafe, corrupt, uninitialized, incompatible or cannot complete a storage transaction; HTTP 503, preserve the database for diagnosis |
 | `HFAPI024` | Local read index is initializing and has no usable generation; HTTP 503, retry the read after background reconciliation |
 
 ### 5.3 Hub and synchronization — exit `30`

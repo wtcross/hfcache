@@ -22,6 +22,8 @@ from tests.unit.test_mcp_transport import INITIALIZE
 from tests.unit.test_rest_security_gate import (
     ADMIN_POST_PATHS,
     ADMIN_READ_PATHS,
+    LIBRARY_POST_PATHS,
+    LIBRARY_READ_PATHS,
     ROUTES,
     WRITER_POSTS,
     concrete,
@@ -54,12 +56,14 @@ def assert_rest_role_outcome(method, path, token, outcome):
     status, payload, received, _ = outcome
     if method == "POST":
         writer_only = path.removeprefix("/api/v1") in WRITER_POSTS
-        denied = path.removeprefix("/api/v1") in ADMIN_POST_PATHS or (
-            token == READER and writer_only
+        denied = (
+            path in LIBRARY_POST_PATHS
+            or path.removeprefix("/api/v1") in ADMIN_POST_PATHS
+            or (token == READER and writer_only)
         )
         assert status == (403 if denied else 422), (path, payload)
         assert received == (0 if denied else 1)
-    elif path.removeprefix("/api/v1") in ADMIN_READ_PATHS:
+    elif path in LIBRARY_READ_PATHS or path.removeprefix("/api/v1") in ADMIN_READ_PATHS:
         # Optional MCP cannot promote either REST role to the internal Basic
         # configuration/host grants or touch their IPC. GET framing stays unchanged.
         assert status == 403, (path, payload)

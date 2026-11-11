@@ -16,13 +16,14 @@ import stat
 import threading
 import time
 from concurrent.futures import Future
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
 from uuid import UUID, uuid4
 
 from hfcache.api.lifecycle import open_directory
-from hfcache.errors import SafetyError
+from hfcache.errors import HfcacheError, SafetyError
+from hfcache.library_schema import LIBRARY_SCHEMA
 from hfcache.read_health_schema import HEALTH_SCHEMA
 from hfcache.read_ingest_schema import INGEST_SCHEMA
 from hfcache.read_projection_schema import PROJECTION_SCHEMA
@@ -30,6 +31,7 @@ from hfcache.storage import read_mount_table
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from hfcache.read_visibility import ReadVisibility
@@ -94,6 +96,7 @@ class _WriteUnit:
     statements: tuple[Statement, ...]
     future: Future[tuple[SQLRow, ...]]
     deadline: float | None
+    guard: Callable[[], AbstractContextManager[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +128,7 @@ MIGRATIONS = (
     Migration(PROJECTION_SCHEMA),
     Migration(INGEST_SCHEMA),
     Migration(HEALTH_SCHEMA),
+    Migration(LIBRARY_SCHEMA),
 )
 
 
@@ -590,20 +594,21 @@ class ReadIndex:
                     connection.set_progress_handler(
                         lambda until=deadline: int(time.monotonic() >= until), 1000
                     )
-                    connection.execute("BEGIN IMMEDIATE")
-                    connection.set_authorizer(_write_authorizer)
-                    result = ReadSnapshot(connection, self.config, deadline=deadline)
-                    rows = []
-                    for statement in unit.statements:
+                    with unit.guard() if unit.guard is not None else nullcontext():
+                        connection.execute("BEGIN IMMEDIATE")
+                        connection.set_authorizer(_write_authorizer)
+                        result = ReadSnapshot(connection, self.config, deadline=deadline)
+                        rows = []
+                        for statement in unit.statements:
+                            if time.monotonic() >= deadline:
+                                raise _failure(budget=True)
+                            rows.extend(result.query(statement.sql, statement.parameters))
+                        connection.set_authorizer(None)
                         if time.monotonic() >= deadline:
                             raise _failure(budget=True)
-                        rows.extend(result.query(statement.sql, statement.parameters))
-                    connection.set_authorizer(None)
-                    if time.monotonic() >= deadline:
-                        raise _failure(budget=True)
-                    connection.execute("COMMIT")
+                        connection.execute("COMMIT")
                     future.set_result(tuple(rows))
-                except (sqlite3.Error, ReadIndexError, OSError, ValueError, OverflowError) as error:
+                except (sqlite3.Error, HfcacheError, OSError, ValueError, OverflowError) as error:
                     connection.set_authorizer(None)
                     connection.set_progress_handler(None, 0)
                     if connection.in_transaction:
@@ -611,7 +616,7 @@ class ReadIndex:
                     future.set_exception(
                         _sql_failure(error)
                         if isinstance(error, sqlite3.Error)
-                        else (error if isinstance(error, ReadIndexError) else _failure())
+                        else (error if isinstance(error, HfcacheError) else _failure())
                     )
                 finally:
                     connection.set_authorizer(None)
@@ -646,13 +651,23 @@ class ReadIndex:
             connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def submit(
-        self, statements: tuple[Statement, ...], *, deadline: float | None = None
+        self,
+        statements: tuple[Statement, ...],
+        *,
+        deadline: float | None = None,
+        guard: Callable[[], AbstractContextManager[None]] | None = None,
     ) -> Future[tuple[SQLRow, ...]]:
-        """Controller-only bounded volatile import, never a durable job queue."""
+        """Controller-only bounded transaction, never worker SQL capability.
+
+        An optional pure guard fences local authority validation through commit.
+        It must not perform external I/O or acquire another SQL capability.
+        """
         if not isinstance(statements, tuple) or not 1 <= len(statements) <= MAX_STATEMENTS:
             raise _failure(budget=True)
         if deadline is not None and (not math.isfinite(deadline) or time.monotonic() >= deadline):
             raise _failure(budget=True)
+        if guard is not None and not callable(guard):
+            raise _failure()
         size = 0
         for statement in statements:
             if (
@@ -678,7 +693,7 @@ class ReadIndex:
             if self._closed:
                 raise _failure(unavailable=True)
             try:
-                self._queue.put_nowait(_WriteUnit(statements, future, deadline))
+                self._queue.put_nowait(_WriteUnit(statements, future, deadline, guard))
             except queue.Full:
                 raise _failure(unavailable=True) from None
         return future

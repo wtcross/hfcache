@@ -37,6 +37,7 @@ from hfcache.config_models import (
     ManagedValidation,
 )
 from hfcache.job_contract import LibraryVersion, ProductPolicy, SyncIntent
+from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import (
     DependencyObservation,
     FileEntry,
@@ -776,7 +777,16 @@ def sync_intent() -> SyncIntent:
     )
 
 
+def library_interchange() -> LibraryInterchange:
+    return LibraryInterchange(
+        schema_version=1,
+        policy=ProductPolicy(),
+        repositories=(RepositoryConfig(type="model", id=REPOSITORY_ID, tags=("coding",)),),
+    )
+
+
 EXAMPLES = {
+    "library-interchange": library_interchange,
     "sync-intent": sync_intent,
     "intent-dispositions": intent_dispositions,
     "host-status": host_status,
