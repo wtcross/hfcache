@@ -3,6 +3,21 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## Unreleased
+
+- Add opt-in local SQLite observations for Library, repository details and metadata
+  reads, with bounded background collection and explicit freshness and coverage.
+- Share indexed queries through versioned REST reads, matching reader clients and
+  the fourteen read-only MCP tools. Library uses one composed indexed response.
+- Keep exact publication provenance visible while archive access is unavailable.
+  Cold or over-budget queries return a classified refusal.
+
+Indexed setup requires matching read profiles and supported local SQLite storage.
+Configuration files, JSON operation stores and archive publication/recovery retain
+their authority. Follow the [read-index guide](docs/database-operations.md) for
+enablement, preservation and return to legacy reads. Binary rollback uses its
+preserved compatible configuration and paired client/UI artifacts.
+
 ## 0.3.4 — 2026-11-05
 
 Restore recognition of the exact successful committed prune-journal sequence

@@ -100,6 +100,12 @@ class MetadataReader:
 
     def entries(self, path: Path, *, missing_ok: bool = True) -> tuple[MetadataEntry, ...]:
         """List a pinned directory without following any entry's symlink."""
+        return self._list_entries(path, missing_ok=missing_ok, strict=False)
+
+    def _list_entries(
+        self, path: Path, *, missing_ok: bool = True, strict: bool = False
+    ) -> tuple[MetadataEntry, ...]:
+        """List a pinned directory, optionally refusing entries lost during enumeration."""
         try:
             descriptor = self.open(path, directory=True)
         except FileNotFoundError:
@@ -114,6 +120,8 @@ class MetadataReader:
                     try:
                         info = item.stat(follow_symlinks=False)
                     except FileNotFoundError:  # publication/retention may remove an entry
+                        if strict:
+                            raise
                         continue
                     found.append(MetadataEntry(path / item.name, info))
             return tuple(sorted(found, key=lambda item: item.path.name))

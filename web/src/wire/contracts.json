@@ -1378,6 +1378,80 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "ClientIndexedRead": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.read_models.IndexedRead.exact_read_version"
+            ],
+            "value": 2
+          },
+          "required": true
+        },
+        {
+          "name": "request_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "observation",
+          "node": {
+            "kind": "ref",
+            "name": "ReadObservation",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "envelope",
+          "node": {
+            "kind": "ref",
+            "name": "Envelope",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "next_cursor",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": 256,
+                "min_codepoints": 1,
+                "pattern": "^[!-~]+$",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.client_models.ClientIndexedRead.required_read_versions",
+        "hfcache.read_models.IndexedRead.usable",
+        "hfcache.client_models.ClientIndexedRead.coherent_envelope"
+      ]
+    },
     "ClientLinks": {
       "extra": "forbid",
       "fields": [
@@ -4800,6 +4874,2871 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "IndexedArchiveObserved": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "root",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "storage_observation",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedStorageObservation",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "verification",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "IndexedVerificationUnavailable",
+                "semantic_ids": []
+              },
+              {
+                "kind": "ref",
+                "name": "IndexedVerificationObserved",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "reachable",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "_Projection",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "available_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "available_gib",
+          "node": {
+            "kind": "number",
+            "maximum": null,
+            "minimum": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "headroom_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "reserve_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "total_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "deferred_cleanup",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "findings",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "AreaFindingPayload",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "unfinished_transactions",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "unknown_entries",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "quarantined_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedArchiveObserved.coherent_reachability"
+      ]
+    },
+    "IndexedArchiveUnobserved": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "root",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "storage_observation",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedStorageObservation",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "verification",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "IndexedVerificationUnavailable",
+                "semantic_ids": []
+              },
+              {
+                "kind": "ref",
+                "name": "IndexedVerificationObserved",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "reachable",
+          "node": {
+            "kind": "null",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedArchiveUnobserved.coherent_unobserved"
+      ]
+    },
+    "IndexedCollector": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "state",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "initializing"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "available"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "unavailable"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "incomplete"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "reason",
+          "node": {
+            "choices": [
+              {
+                "choices": [
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "initializing"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "import_failed"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "source_incomplete"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "source_unavailable"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "collection_timeout"
+                  }
+                ],
+                "kind": "union",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "phase",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "idle"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "collecting"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "staging"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "health"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "estimate"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "backoff"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "blocked"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "health_generation",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "heartbeat_generation",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "heartbeat_at",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "pending_domains",
+          "node": {
+            "items": {
+              "choices": [
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "inventory"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "metadata"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "reports"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "verification"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "policy"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "health"
+                }
+              ],
+              "kind": "union",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 6,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "pending_repository_count",
+          "node": {
+            "choices": [
+              {
+                "kind": "integer",
+                "maximum": "32",
+                "minimum": "0",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "failed_attempts",
+          "node": {
+            "kind": "integer",
+            "maximum": "64",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "writer_queue_depth",
+          "node": {
+            "kind": "integer",
+            "maximum": "128",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "last_attempt_at",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "last_complete_scan",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedCollector.coherent_progress"
+      ]
+    },
+    "IndexedEstimatePayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "estimated_duration_seconds",
+          "node": {
+            "choices": [
+              {
+                "kind": "number",
+                "maximum": null,
+                "minimum": "0",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "measured_throughput_bytes_per_second",
+          "node": {
+            "choices": [
+              {
+                "kind": "number",
+                "maximum": null,
+                "minimum": "0",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "mode",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "estimate"
+          },
+          "required": true
+        },
+        {
+          "name": "repositories",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "revisions",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "storage_maintenance",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "undetectable"
+          },
+          "required": true
+        },
+        {
+          "name": "unique_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "unique_objects",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "unreadable_objects",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "storage_observation",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedStorageObservation",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "IndexedHealthPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "archive",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "IndexedArchiveUnobserved",
+                "semantic_ids": []
+              },
+              {
+                "kind": "ref",
+                "name": "IndexedArchiveObserved",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "collector",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedCollector",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "IndexedLibraryPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "search",
+          "node": {
+            "kind": "ref",
+            "name": "CatalogSearchPayload",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "facets",
+          "node": {
+            "extra": "forbid",
+            "fields": [
+              {
+                "name": "format",
+                "node": {
+                  "kind": "ref",
+                  "name": "CatalogFacetPayload",
+                  "semantic_ids": []
+                },
+                "required": false
+              },
+              {
+                "name": "quantization",
+                "node": {
+                  "kind": "ref",
+                  "name": "CatalogFacetPayload",
+                  "semantic_ids": []
+                },
+                "required": false
+              },
+              {
+                "name": "quantization_method",
+                "node": {
+                  "kind": "ref",
+                  "name": "CatalogFacetPayload",
+                  "semantic_ids": []
+                },
+                "required": false
+              },
+              {
+                "name": "tag",
+                "node": {
+                  "kind": "ref",
+                  "name": "CatalogFacetPayload",
+                  "semantic_ids": []
+                },
+                "required": false
+              }
+            ],
+            "kind": "object",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "rows",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "IndexedLibraryRow",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedLibraryPayload.coherent_panels"
+      ]
+    },
+    "IndexedLibraryRow": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "repository_type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "repository_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "inventory",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "RepositoryPayload",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "status",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "IndexedLibraryStatus",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "current_revision",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "RevisionPayload",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "representative_revision",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "RevisionPayload",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity"
+      ]
+    },
+    "IndexedLibraryStatus": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "last_run_status",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "verification_state",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "verified"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "unverified"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "failed"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "IndexedManifestDependenciesPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "projection",
+          "node": {
+            "kind": "ref",
+            "name": "_Projection",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "manifest",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedManifestHeader",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "tree_base",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "archive-root/"
+          },
+          "required": true
+        },
+        {
+          "name": "collection",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "dependencies"
+          },
+          "required": true
+        },
+        {
+          "name": "entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "DependencyObservation",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "total_entries",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedManifestDependenciesPayload.coherent_dependencies"
+      ]
+    },
+    "IndexedManifestFilesPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "projection",
+          "node": {
+            "kind": "ref",
+            "name": "_Projection",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "manifest",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedManifestHeader",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "tree_base",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "archive-root/"
+          },
+          "required": true
+        },
+        {
+          "name": "collection",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "files"
+          },
+          "required": true
+        },
+        {
+          "name": "entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "FileEntry",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "total_entries",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedManifestFilesPayload.coherent_files"
+      ]
+    },
+    "IndexedManifestHeader": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "ref",
+            "name": "_SchemaOne",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "application_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_commit_sha"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "download_completed_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "download_started_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "file_count",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "first_observed_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "hub_endpoint",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "huggingface_hub_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "publication_generation",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "publication_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_publication_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "publication_mode",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "hardlink"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "copy"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "published_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "python_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repair",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "RepairProvenance",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repository_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "repository_type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "requested_revision",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "total_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "tree",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "verification",
+          "node": {
+            "kind": "ref",
+            "name": "VerificationSummary",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "verified_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.indexed_wire_models.IndexedManifestHeader.coherent_header"
+      ]
+    },
+    "IndexedManifestHeaderPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "projection",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "header"
+          },
+          "required": true
+        },
+        {
+          "name": "manifest",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedManifestHeader",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "tree_base",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "archive-root/"
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "IndexedRecoveryReportHeader": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "ref",
+            "name": "_SchemaOne",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "application_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "command",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "completed_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "config_fingerprint",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "errors",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "exit_code",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "hostname",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "huggingface_hub_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "invocation_mode",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "systemd"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "interactive"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "outcome",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "success"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "success_with_warnings"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "failed"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "python_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "run_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "started_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "warnings",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.reporting.RunEnvelope._check_envelope"
+      ]
+    },
+    "IndexedRecoveryReportPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "projection",
+          "node": {
+            "kind": "ref",
+            "name": "_Projection",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "total_entries",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "report_type",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "recovery"
+          },
+          "required": true
+        },
+        {
+          "name": "report",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedRecoveryReportHeader",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "collection",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "remediations"
+          },
+          "required": true
+        },
+        {
+          "name": "entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "Remediation",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedRecoveryReportPayload.coherent_recovery"
+      ]
+    },
+    "IndexedReportPayload": {
+      "choices": [
+        {
+          "kind": "ref",
+          "name": "IndexedRunReportPayload",
+          "semantic_ids": []
+        },
+        {
+          "kind": "ref",
+          "name": "IndexedRecoveryReportPayload",
+          "semantic_ids": []
+        },
+        {
+          "kind": "ref",
+          "name": "IndexedVerificationReportPayload",
+          "semantic_ids": []
+        }
+      ],
+      "kind": "union",
+      "semantic_ids": []
+    },
+    "IndexedRunReportHeader": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "ref",
+            "name": "_SchemaOne",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "application_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "command",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "completed_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "config_fingerprint",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "errors",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "exit_code",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "hostname",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "huggingface_hub_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "invocation_mode",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "systemd"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "interactive"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "outcome",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "success"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "success_with_warnings"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "failed"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "python_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "run_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "started_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "warnings",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "totals",
+          "node": {
+            "kind": "ref",
+            "name": "RunTotals",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.reporting.RunEnvelope._check_envelope"
+      ]
+    },
+    "IndexedRunReportPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "projection",
+          "node": {
+            "kind": "ref",
+            "name": "_Projection",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "total_entries",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "report_type",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "run"
+          },
+          "required": true
+        },
+        {
+          "name": "report",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedRunReportHeader",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "collection",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "repositories"
+          },
+          "required": true
+        },
+        {
+          "name": "entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "RepositoryRunResult",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedRunReportPayload.coherent_run"
+      ]
+    },
+    "IndexedStatusPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "archive",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "IndexedArchiveUnobserved",
+                "semantic_ids": []
+              },
+              {
+                "kind": "ref",
+                "name": "IndexedArchiveObserved",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repositories",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "RepositoryStatusPayload",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "IndexedStorageObservation": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "state",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "available"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "stale"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "unavailable"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "reason",
+          "node": {
+            "choices": [
+              {
+                "choices": [
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "source_incomplete"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "source_unavailable"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "collection_timeout"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "not_observed"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "withheld"
+                  }
+                ],
+                "kind": "union",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "observed_at",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "attempt_at",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "catalog_generation",
+          "node": {
+            "choices": [
+              {
+                "kind": "integer",
+                "maximum": null,
+                "minimum": "1",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedStorageObservation.coherent_storage"
+      ]
+    },
+    "IndexedVerificationObserved": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "state",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "available"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "stale"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "generated_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "degraded",
+          "node": {
+            "kind": "boolean",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "last_full_verification",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "FullVerificationSummary",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "outstanding_failures",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "IndexedVerificationReportHeader": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "ref",
+            "name": "_SchemaOne",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "application_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "command",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "completed_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "config_fingerprint",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "errors",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "exit_code",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "hostname",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "huggingface_hub_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "invocation_mode",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "systemd"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "interactive"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "outcome",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "success"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "success_with_warnings"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "failed"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "python_version",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "run_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "started_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "warnings",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": null,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "mode",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "new"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "full"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "revision"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "scope",
+          "node": {
+            "kind": "ref",
+            "name": "VerificationScope",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "throughput_bytes_per_second",
+          "node": {
+            "kind": "number",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "verification_outcome",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "clean"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "failed"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.reporting.RunEnvelope._check_envelope"
+      ]
+    },
+    "IndexedVerificationReportPayload": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "projection",
+          "node": {
+            "kind": "ref",
+            "name": "_Projection",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "source_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "total_entries",
+          "node": {
+            "kind": "integer",
+            "maximum": null,
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "report_type",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "verification"
+          },
+          "required": true
+        },
+        {
+          "name": "report",
+          "node": {
+            "kind": "ref",
+            "name": "IndexedVerificationReportHeader",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "collection",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "findings"
+          },
+          "required": true
+        },
+        {
+          "name": "entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "Finding",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 10000,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models.IndexedVerificationReportPayload.coherent_verification"
+      ]
+    },
+    "IndexedVerificationUnavailable": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "state",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "unavailable"
+          },
+          "required": true
+        },
+        {
+          "name": "degraded",
+          "node": {
+            "kind": "null",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "last_full_verification",
+          "node": {
+            "kind": "null",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "InitializationPayload": {
       "extra": "forbid",
       "fields": [
@@ -6008,6 +8947,128 @@
       "semantic_ids": [
         "hfcache.catalog_query_models.ObservationSummary._ordered"
       ]
+    },
+    "ObservationTimes": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "inventory",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "metadata",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "reports",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "health",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "policy",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
     },
     "ObserverExpected": {
       "extra": "forbid",
@@ -8230,6 +11291,334 @@
             "maximum": null,
             "minimum": "0",
             "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "ReadCapability": {
+      "choices": [
+        {
+          "kind": "literal",
+          "semantic_ids": [],
+          "value": "library"
+        },
+        {
+          "kind": "literal",
+          "semantic_ids": [],
+          "value": "catalog"
+        },
+        {
+          "kind": "literal",
+          "semantic_ids": [],
+          "value": "inventory"
+        },
+        {
+          "kind": "literal",
+          "semantic_ids": [],
+          "value": "publications"
+        },
+        {
+          "kind": "literal",
+          "semantic_ids": [],
+          "value": "reports"
+        },
+        {
+          "kind": "literal",
+          "semantic_ids": [],
+          "value": "status"
+        },
+        {
+          "kind": "literal",
+          "semantic_ids": [],
+          "value": "estimate"
+        }
+      ],
+      "kind": "union",
+      "semantic_ids": []
+    },
+    "ReadObservation": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "controller_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "target_id",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "default"
+          },
+          "required": true
+        },
+        {
+          "name": "catalog_generation",
+          "node": {
+            "choices": [
+              {
+                "kind": "integer",
+                "maximum": null,
+                "minimum": "1",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "policy_fingerprint",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.models._parse_sha256"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "curation_fingerprint",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.models._parse_sha256"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "state",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "initializing"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current_as_observed"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "refresh_pending"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "stale"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "unavailable"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "coverage",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "complete"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "incomplete"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "last_complete_reconciliation",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "timestamp.serialized"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "observed_at",
+          "node": {
+            "kind": "ref",
+            "name": "ObservationTimes",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.read_models.ReadObservation.consistent"
+      ]
+    },
+    "ReadProfile": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.read_models.ReadProfile.exact_profile_version"
+            ],
+            "value": 2
+          },
+          "required": true
+        },
+        {
+          "name": "profile",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "indexed"
+          },
+          "required": true
+        },
+        {
+          "name": "read_schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.read_models.ReadProfile.exact_profile_version"
+            ],
+            "value": 2
+          },
+          "required": true
+        },
+        {
+          "name": "controller_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "target_id",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "default"
+          },
+          "required": true
+        },
+        {
+          "name": "capabilities",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "ReadCapability",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 7,
+            "min_items": 7,
+            "semantic_ids": [
+              "hfcache.read_models.ReadProfile.exact_capabilities"
+            ]
           },
           "required": true
         }
@@ -14142,6 +17531,25 @@
           "required": true
         },
         {
+          "name": "read_profile",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "ReadProfile",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
           "name": "wire_source_digest",
           "node": {
             "kind": "string",
@@ -15764,6 +19172,20 @@
       ],
       "kind": "object",
       "semantic_ids": []
+    },
+    "_Projection": {
+      "kind": "literal",
+      "semantic_ids": [
+        "hfcache.indexed_wire_models._true"
+      ],
+      "value": true
+    },
+    "_SchemaOne": {
+      "kind": "literal",
+      "semantic_ids": [
+        "hfcache.client_models.exact_version"
+      ],
+      "value": 1
     }
   },
   "operation_results": [
@@ -17862,6 +21284,1770 @@
       "success": "CatalogVariantsPayload"
     },
     {
+      "binding_ids": [
+        "indexed.profile"
+      ],
+      "commands": [],
+      "cursor": "none",
+      "failure": [],
+      "id": "indexed_read_profile",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/read-profile",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "raw",
+      "success": "ReadProfile"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "catalog.library"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_library",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/library",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "q",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "tag_all",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 128,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 64,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "tag_any",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 128,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 64,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "tag_source",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current_or_last_observed"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current_only"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "archived"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "configured"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "all"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "revision_scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "retained"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "format",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "quantization",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "quantization_method",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "bits",
+          "node": {
+            "kind": "integer",
+            "maximum": "64",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "max_variant_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": "9223372036854775807",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "facet",
+          "node": {
+            "items": {
+              "choices": [
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "tag"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "format"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "quantization_method"
+                },
+                {
+                  "kind": "literal",
+                  "semantic_ids": [],
+                  "value": "quantization"
+                }
+              ],
+              "kind": "union",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 4,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedLibraryPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "catalog.search"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_catalog_search",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/catalog/search",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "q",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "tag_all",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 128,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 64,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "tag_any",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 128,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 64,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "tag_source",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current_or_last_observed"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current_only"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "archived"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "configured"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "all"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "revision_scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "retained"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "format",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "quantization",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "quantization_method",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "bits",
+          "node": {
+            "kind": "integer",
+            "maximum": "64",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "max_variant_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": "9223372036854775807",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "CatalogSearchPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "catalog.facets"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_catalog_facets",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/catalog/facets",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "q",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "tag_all",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 128,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 64,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "tag_any",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 128,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 64,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "tag_source",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current_or_last_observed"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current_only"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "archived"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "configured"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "all"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "revision_scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "retained"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "format",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "quantization",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "quantization_method",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "bits",
+          "node": {
+            "kind": "integer",
+            "maximum": "64",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "max_variant_bytes",
+          "node": {
+            "kind": "integer",
+            "maximum": "9223372036854775807",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "facet",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "tag"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "format"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "quantization_method"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "quantization"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "CatalogFacetPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "catalog.detail"
+      ],
+      "cursor": "none",
+      "failure": [],
+      "id": "indexed_catalog_detail",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/catalog/repositories/{repository_type}/{namespace}/{name}",
+      "path_parameters": [
+        {
+          "name": "repository_type",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          }
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        }
+      ],
+      "query_parameters": [
+        {
+          "name": "revision_scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "retained"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_commit_sha"
+            ]
+          },
+          "repeated": false
+        },
+        {
+          "name": "publication_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_publication_id"
+            ]
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "CatalogDetailPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "catalog.variants"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_catalog_variants",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/catalog/repositories/{repository_type}/{namespace}/{name}/variants",
+      "path_parameters": [
+        {
+          "name": "repository_type",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          }
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        }
+      ],
+      "query_parameters": [
+        {
+          "name": "revision_scope",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "retained"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_commit_sha"
+            ]
+          },
+          "repeated": false
+        },
+        {
+          "name": "publication_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 64,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_publication_id"
+            ]
+          },
+          "repeated": false
+        },
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "CatalogVariantsPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "status"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_status",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/status",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "selector",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 256,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedStatusPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "list"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_repositories",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/repositories",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "selector",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 256,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "RepositoriesPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "list"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_revisions",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/repositories/revisions",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "selector",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": 256,
+              "min_codepoints": 0,
+              "pattern": null,
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "repeated": true
+        },
+        {
+          "name": "type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "RevisionsPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "health"
+      ],
+      "cursor": "none",
+      "failure": [],
+      "id": "indexed_health",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/health",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedHealthPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "verify --estimate"
+      ],
+      "cursor": "none",
+      "failure": [],
+      "id": "indexed_estimate",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/verification/estimate",
+      "path_parameters": [],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedEstimatePayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "runs"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_runs",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/runs",
+      "path_parameters": [],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "RunsPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "runs read"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_report",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/runs/{run_id}",
+      "path_parameters": [
+        {
+          "name": "run_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedReportPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "reference read"
+      ],
+      "cursor": "none",
+      "failure": [],
+      "id": "indexed_reference",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/repositories/{repository_type}/{namespace}/{name}/references/{revision}",
+      "path_parameters": [
+        {
+          "name": "repository_type",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          }
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "revision",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "current"
+              },
+              {
+                "kind": "string",
+                "max_codepoints": 256,
+                "min_codepoints": 1,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.identity.parse_commit_sha"
+                ]
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "ReferencePayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "manifest read"
+      ],
+      "cursor": "none",
+      "failure": [],
+      "id": "indexed_manifest",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/repositories/{repository_type}/{namespace}/{name}/manifests/{commit_sha}/{publication_id}",
+      "path_parameters": [
+        {
+          "name": "repository_type",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          }
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_commit_sha"
+            ]
+          }
+        },
+        {
+          "name": "publication_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_publication_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedManifestHeaderPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "manifest read"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_files",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/files",
+      "path_parameters": [
+        {
+          "name": "repository_type",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          }
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_commit_sha"
+            ]
+          }
+        },
+        {
+          "name": "publication_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_publication_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedManifestFilesPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "manifest read"
+      ],
+      "cursor": "opaque",
+      "failure": [],
+      "id": "indexed_dependencies",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/dependencies",
+      "path_parameters": [
+        {
+          "name": "repository_type",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          }
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_commit_sha"
+            ]
+          }
+        },
+        {
+          "name": "publication_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_publication_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "10000",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "cursor",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 0,
+            "pattern": null,
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "IndexedManifestDependenciesPayload"
+    },
+    {
+      "binding_ids": [
+        "indexed.response"
+      ],
+      "commands": [
+        "card read"
+      ],
+      "cursor": "none",
+      "failure": [],
+      "id": "indexed_repository_card",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/card",
+      "path_parameters": [
+        {
+          "name": "repository_type",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          }
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "name",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 96,
+            "min_codepoints": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "semantic_ids": []
+          }
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_commit_sha"
+            ]
+          }
+        },
+        {
+          "name": "publication_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_publication_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "indexed_read",
+      "success": "RepositoryCardRead"
+    },
+    {
       "binding_ids": [],
       "commands": [
         "host schedule change"
@@ -18335,19 +23521,19 @@
   "semantics": {
     "api.problem.classification": {
       "phase": "context",
-      "source_hash": "309cd7071a070ee8ec6cc19d1ca2e22c0f47019bdc8d3526d20e27615d78eed4"
+      "source_hash": "6f30941bc6baf8200c861cf7a92971307f7d1daa94f0d104ce0927657caef4ec"
     },
     "catalog.facet": {
       "phase": "context",
-      "source_hash": "f4a756a1d6b5b777c4d4397ac7d3fe01a565968f307ed1305b69059d74774417"
+      "source_hash": "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5"
     },
     "catalog.publication": {
       "phase": "context",
-      "source_hash": "16f857c857d547e81ec1f1b51d9b9ab8ed7c28b20676c69dda6b407e8e381c60"
+      "source_hash": "46fe80b6bd2e014a510720baf2e3163d13099059c01ad24915e80ae36e5c7ee8"
     },
     "catalog.response": {
       "phase": "context",
-      "source_hash": "f4a756a1d6b5b777c4d4397ac7d3fe01a565968f307ed1305b69059d74774417"
+      "source_hash": "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5"
     },
     "hfcache.api.command_models.CatalogRefreshSubmission.canonical": {
       "phase": "model",
@@ -18488,6 +23674,14 @@
     "hfcache.client_models.ClientEvent.timestamp": {
       "phase": "model",
       "source_hash": "60b8664d3b00ec9c12b7b57322b8221d361bd873122ab1b4f4adc50981192875"
+    },
+    "hfcache.client_models.ClientIndexedRead.coherent_envelope": {
+      "phase": "model",
+      "source_hash": "7b7e69662f36f02fc6784e4c2e79af8731f8af92a9398de4059dafbbe4b010c6"
+    },
+    "hfcache.client_models.ClientIndexedRead.required_read_versions": {
+      "phase": "model",
+      "source_hash": "2569f116adbcf05e38fdcdf3d5effc43503d8576f0314a56f027b7f46e379523"
     },
     "hfcache.client_models.ClientOperation.evidence": {
       "phase": "model",
@@ -18657,6 +23851,58 @@
       "phase": "field",
       "source_hash": "01bddb8996b13819dc3ab81c8561f86f0dccb631bddc65a56e7ca17d44ecabb1"
     },
+    "hfcache.indexed_wire_models.IndexedArchiveObserved.coherent_reachability": {
+      "phase": "model",
+      "source_hash": "676081b0c170ee283aed65c74898270bb7849b04cb046bc909cf2fb410a3b916"
+    },
+    "hfcache.indexed_wire_models.IndexedArchiveUnobserved.coherent_unobserved": {
+      "phase": "model",
+      "source_hash": "f367f2f21b21b7861a22b79390f70a28f183cc95bf227516c5882f1c59dd9b46"
+    },
+    "hfcache.indexed_wire_models.IndexedCollector.coherent_progress": {
+      "phase": "model",
+      "source_hash": "18817b4aeb5a82d6fea5fa47261c6bc676ac1221df093e276b9428ddb5752d1f"
+    },
+    "hfcache.indexed_wire_models.IndexedLibraryPayload.coherent_panels": {
+      "phase": "model",
+      "source_hash": "23d0bb37d5cc1684fc24464accf462507afcbb1ecbb302681ba055c117ffcc83"
+    },
+    "hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity": {
+      "phase": "model",
+      "source_hash": "7ece53533f3dc58cb6dbb21aa1b5e99f0a94302a5cf93fe05d4d8c98c448db45"
+    },
+    "hfcache.indexed_wire_models.IndexedManifestDependenciesPayload.coherent_dependencies": {
+      "phase": "model",
+      "source_hash": "b2433943e6ce9b225762850f7c4f8ceabfb7c2d1139c2742944c09a6311bada8"
+    },
+    "hfcache.indexed_wire_models.IndexedManifestFilesPayload.coherent_files": {
+      "phase": "model",
+      "source_hash": "46b8b666c1dbfd3a935a5ccddf47f4df0ae0f6f053bb97ed442dad73e5ec7bad"
+    },
+    "hfcache.indexed_wire_models.IndexedManifestHeader.coherent_header": {
+      "phase": "model",
+      "source_hash": "89f5d5ce0d011b61ecddb6c36dc4696ee5f12aab19e7b35f5b65e85c6a578626"
+    },
+    "hfcache.indexed_wire_models.IndexedRecoveryReportPayload.coherent_recovery": {
+      "phase": "model",
+      "source_hash": "4359fbcab07d564e31d679d062a0da7852d54b9d4fbe758b6ec8bf50e58c091b"
+    },
+    "hfcache.indexed_wire_models.IndexedRunReportPayload.coherent_run": {
+      "phase": "model",
+      "source_hash": "2bf39db7934c1f294d63c337e4c0c763d80e931c396dfad4ca43f854059067f9"
+    },
+    "hfcache.indexed_wire_models.IndexedStorageObservation.coherent_storage": {
+      "phase": "model",
+      "source_hash": "bd2048408434edb22e6f69abaca7e00197cb83c7ce1f9f7ae8640b49be467a9b"
+    },
+    "hfcache.indexed_wire_models.IndexedVerificationReportPayload.coherent_verification": {
+      "phase": "model",
+      "source_hash": "105c5bc772cbb748036d120c9b0a367b4636b104cebb8ba5f66fe9123636d3a1"
+    },
+    "hfcache.indexed_wire_models._true": {
+      "phase": "field",
+      "source_hash": "f35143d12f6ae77299dee117647aeff3748cb098f225036582bd6fc2d21ae1cf"
+    },
     "hfcache.manifests.FileProvenance._check": {
       "phase": "model",
       "source_hash": "3655a508361415b15abad0950506cf73b6be82766d97d5b03fb99ea63fecaedc"
@@ -18705,6 +23951,26 @@
       "phase": "field",
       "source_hash": "35bad86fd9602fdc299d7254ce01c35f586a1a301dcd24bd2ae9e294034f23a5"
     },
+    "hfcache.read_models.IndexedRead.exact_read_version": {
+      "phase": "field",
+      "source_hash": "daaf6b882cf23855bc20af827b82c139616711942703bcd0d69fef2c6d4c5224"
+    },
+    "hfcache.read_models.IndexedRead.usable": {
+      "phase": "model",
+      "source_hash": "3146ffb4b3623b00c86ab32c022e603fdedb4e4757235821e1b98cfb92c617be"
+    },
+    "hfcache.read_models.ReadObservation.consistent": {
+      "phase": "model",
+      "source_hash": "cf98f9648dd266851d64c5afb61413b1417ce0702192871421d93aae03366a08"
+    },
+    "hfcache.read_models.ReadProfile.exact_capabilities": {
+      "phase": "field",
+      "source_hash": "5a0185d760a286d1a6b84ad9945759b9bd775978b3fc2c96608f087211eb9146"
+    },
+    "hfcache.read_models.ReadProfile.exact_profile_version": {
+      "phase": "field",
+      "source_hash": "907e7d55314e6130e41091135f6ea03d92de3465d72a78958406918361ed1795"
+    },
     "hfcache.reporting.Envelope._check": {
       "phase": "model",
       "source_hash": "21b1c60d53920a550ad61f46afe644a2e87dc4462b5a92adb3956c80d0ef702c"
@@ -18751,7 +24017,7 @@
     },
     "hfcache.ui_models.UiBootstrap._bootstrap": {
       "phase": "model",
-      "source_hash": "81b74a12497e074f981cea37677c081cc5e38ddbde3b05d6b68a4f35f37b7179"
+      "source_hash": "5d2063f6dcfb9e6f2bbbf191175e09e95c453dde6007316da7f1ad31b7ee005b"
     },
     "hfcache.ui_models.UiPaths._paths": {
       "phase": "model",
@@ -18809,21 +24075,29 @@
       "phase": "context",
       "source_hash": "a23bbbb6fc75b3b1fa0646009a003fe2ee34bd442905b81fcadc8b270a58b1be"
     },
+    "indexed.profile": {
+      "phase": "context",
+      "source_hash": "d93a09126d990e32a90022afe7845820f7ecfb3a2bc8096c510e8f2463944b82"
+    },
+    "indexed.response": {
+      "phase": "context",
+      "source_hash": "85ebbed3caa9b14cadf7d297ecf9505c9166c8fa2caeea6f66b996de36174ee4"
+    },
     "operation.events": {
       "phase": "context",
-      "source_hash": "9feafe4e9e08e49cb05933232a7bfbee63e9dbd2fe2bf1cba2b2494dac5f694c"
+      "source_hash": "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e"
     },
     "operation.identity": {
       "phase": "context",
-      "source_hash": "9feafe4e9e08e49cb05933232a7bfbee63e9dbd2fe2bf1cba2b2494dac5f694c"
+      "source_hash": "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e"
     },
     "operation.result": {
       "phase": "context",
-      "source_hash": "9feafe4e9e08e49cb05933232a7bfbee63e9dbd2fe2bf1cba2b2494dac5f694c"
+      "source_hash": "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e"
     },
     "publication.card": {
       "phase": "context",
-      "source_hash": "2eb2cd6eff8f910b3109fff1b2dc50ac7499b30f7b803bff367e9bf356f5a539"
+      "source_hash": "4b136b027d42f90dc9214719ba1e8b6edf0e8af27f7d8bed6b86df48fa43b830"
     },
     "publication.manifest": {
       "phase": "context",
@@ -18835,7 +24109,7 @@
     },
     "run.report": {
       "phase": "context",
-      "source_hash": "2bf3d9b55a9f8183d894036ea6a5b2a6da358c2672cc8ca717bff2d5138d2b05"
+      "source_hash": "d7bfeb25369518ac06a6af49a2499292cd4ed6a30d93819e97db149c0bb945e6"
     },
     "timestamp.serialized": {
       "phase": "field",
@@ -18847,12 +24121,12 @@
     },
     "ui.bootstrap": {
       "phase": "context",
-      "source_hash": "448ed463bc818a08453e2f1238da12a1ad32977a8e99941bb1bbfceeb19c9abb"
+      "source_hash": "a2641cfd568ff330d9b04c7d607b4c2fe9aa62e12c228d0f95508c7078571c84"
     },
     "ui.html": {
       "phase": "context",
-      "source_hash": "dff0773c84838ccad3236d517d37a71717ba41c0d3b78c53276fb29fd9ee1c61"
+      "source_hash": "200a4288c5fe4fa2e8da08648205f6b6ba5b9591bb7a2e75f23476a6b6ba338d"
     }
   },
-  "source_digest": "53ac5ba8d3d043d8e08a0a49d2a766150f68122d85887304063f9c2d2fb890ed"
+  "source_digest": "969b15b4c5430df202a2a90862a50916191e24f68fd801878c8115a9cabc1c86"
 }

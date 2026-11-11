@@ -1505,8 +1505,11 @@ placeholders, and raw HTML/MDX outside supported code is unsupported. Absent REA
 normal; unsafe/oversize/failed capture emits bounded `HFWRN011` without undoing
 valid publication success or changing old observation counts.
 
-The card read API accepts only exact validated repository/SHA/publication identity
-and rechecks retained authority after reading the adjunct. Missing capture is
+The card read API accepts only exact validated repository/SHA/publication identity.
+Legacy reads recheck retained authority after reading the adjunct. Indexed reads
+validate the selected SQL generation's observed retained membership and exact
+evidence from local tables. Its [observation scope](discovery.md#indexed-observations)
+records last-observed retention. Missing capture is
 explicit without a write; vanished identity is404, and unknown/unsafe/corrupt
 records refuse. It never opens README/payloads, resolves Hub credentials, contacts
 Hub, acquires the writer lock or refreshes. Ordinary read authentication, bounded

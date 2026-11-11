@@ -654,3 +654,19 @@ test("historical operation identity survives a changed installed fingerprint wit
     fetcher.mockResolvedValueOnce(jsonResponse(different));
     expect((await api.readOperation(id)).kind).toBe("protocol_failure");
 });
+
+test.each([
+    [20, "api_problem"],
+    [10, "protocol_failure"],
+] as const)(
+    "read-index refusal preserves strict safety classification %s",
+    async (exit, kind) => {
+        const fetcher = vi
+            .fn<typeof fetch>()
+            .mockResolvedValue(
+                jsonResponse(problemWire("HFAPI023", exit), 503),
+            );
+        expect((await client(fetcher).readVersion()).kind).toBe(kind);
+        expect(fetcher).toHaveBeenCalledOnce();
+    },
+);

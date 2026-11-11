@@ -388,7 +388,7 @@ capability against the real dataset before the capability is relied upon. The
 application never `chmod`s a hardlinked file, because that would mutate the
 shared cache inode; read access is granted by directory mode and the export.
 
-### AD-12 — Durable state is JSON on the filesystem; there is no database
+### AD-12 — Durable archive authority is JSON on the filesystem
 
 **Decision.** Manifests, references, catalog, run reports, verification reports,
 and transaction journals are versioned JSON files written atomically. There is no
@@ -415,6 +415,19 @@ snapshots and derived exact-publication observations. Snapshots preserve only
 last-observed configured labels, which are not reconstructible from current
 config. They cannot authorize archive membership or integrity. Observations
 remain subordinate to retained references/manifests; see [discovery](discovery.md).
+
+**Indexed observation amendment (2026-11-10, decision 167).** A separately
+versioned local SQLite projection may serve last-observed metadata. Its file and
+sidecars must be on supported local storage outside the archive. One controller
+owns writes; isolated bounded collectors read filesystem authority. A validated
+replacement generation becomes visible atomically, preserving prior usable rows
+on failure. Indexed responses declare observation times, coverage and generation;
+they cannot certify current physical existence or authorize commands. Existing
+configuration files, JSON operation stores, publication/recovery algorithms and
+global archive mutation exclusion remain authoritative. See
+[indexed observations](discovery.md#indexed-observations) and
+[decision 167](adr/decision-167.md). Legacy live reads retain their fresh-byte
+validation rules.
 
 ### AD-13 — Repair replaces a damaged instance without changing what the revision *is*
 

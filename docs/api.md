@@ -964,3 +964,101 @@ original expected value. File and manager evidence prove no effect; the pending
 guard is absent. This known failed result leaves the host lane usable while
 retaining the original receipt/key. Unknown or possibly transmitted effects
 remain interrupted and blocking, with original-key observation only.
+
+## Indexed read profile
+
+The indexed contract uses `/api/v2` and an independent schema-2 wrapper. It must
+be negotiated explicitly; strict v1 clients continue using the legacy routes.
+This section defines the indexed transport boundary; enabling it requires the
+matching server and client implementation. No v1 command, configuration,
+operation or diagnostic route changes authority.
+
+| Indexed GET path | Result |
+| --- | --- |
+| `/read-profile` | Schema/profile capabilities and startup-pinned scope; no archive I/O |
+| `/library` | One SQL snapshot of search rows, requested facets, counts and coverage |
+| `/catalog/search`, `/catalog/facets` | Same indexed predicates and scoped coverage |
+| `/catalog/repositories/{type}/{namespace}/{name}` and `/variants` | Exact observed catalog detail and bounded variants |
+| `/status`, `/repositories`, `/repositories/revisions` | Last-observed status and configured/archived inventory |
+| `/health` | Collector/target observations, never live mount proof |
+| `/verification/estimate` | Previously computed estimate and assumptions, or explicit unavailable |
+| `/runs`, `/runs/{run_id}` | Imported original report identities and bounded entries |
+| `/repositories/{type}/{namespace}/{name}/references/{revision}` | Observed current or retained SHA reference |
+| `/repositories/{type}/{namespace}/{name}/manifests/{sha}/{publication}` | Exact imported manifest evidence |
+| `/repositories/{type}/{namespace}/{name}/publications/{sha}/{publication}/files` and `/dependencies` | Separate bounded immutable collections |
+| `/repositories/{type}/{namespace}/{name}/publications/{sha}/{publication}/card` | Exact imported inert card observation |
+
+The `/read-profile` handshake returns exactly `schema_version=2`,
+`profile="indexed"`, `read_schema_version=2`, `controller_id`, `archive_id`,
+`target_id="default"` and `capabilities`. Capabilities is the fixed ordered array
+`["library","catalog","inventory","publications","reports","status","estimate"]`.
+Both UUIDs use canonical lowercase spelling. The handshake describes supported
+read contracts, not projection readiness or archive availability. It is available
+before the first import and performs no archive I/O. Unknown fields, versions or
+capabilities refuse in strict clients.
+
+The authenticated UI bootstrap includes `read_profile`, containing that exact
+descriptor in indexed mode and null in legacy mode. It binds the configured
+archive identity before any metadata read. `paths.api_base` and
+`rest_api_schema_version=1` continue identifying command and observer routes.
+Indexed metadata uses the same trusted effective prefix followed by `/api/v2`.
+
+`type`, `sha` and `publication` retain their existing domain grammars. Existing
+strict filter, page-size, query/body/path, auth and response-byte limits apply.
+Every metadata success has `schema_version=2`, `request_id`, `observation`,
+`envelope`, and nullable `next_cursor`. Observation fields are controller/archive
+UUID, target `default`, positive `catalog_generation`, imported policy and curation
+SHA-256 identities, `last_complete_reconciliation` and `observed_at` times for
+inventory, metadata, reports, health and policy. Nullable times mean unobserved.
+Freshness `state` is `initializing`, `current_as_observed`, `refresh_pending`,
+`stale` or `unavailable`; coverage is separately `complete` or `incomplete`.
+Every usable generation requires imported policy/curation identity, successful
+inventory/policy observation times and a complete coherent reconciliation time.
+A completed reconciliation can still expose incomplete technical evidence; it is
+not a claim that every optional artifact was present or supported. Health/report
+times may remain null. These states do not authorize archive mutation or certify
+physical file existence.
+
+Before initial collection produces a usable generation, reads return
+503/HFAPI024. An unavailable index returns503/HFAPI009. Missing usable data
+never becomes a successful empty response. Failed scans preserve previous rows with stale
+or incomplete qualification. Unknown read versions refuse. One SQL read transaction
+binds each result's rows/counts/facets/coverage to a generation. Cursors bind route,
+normalized query, target, ordering and generation; an obsolete generation returns
+409/HFAPI007. Encoding is bounded and malformed continuations refuse. No request
+hashes the full catalog or performs archive/Hub work. Health changes alone do not
+invalidate catalog cursors. Rows withheld by current visibility cannot contribute
+to matches, counts or cursor positions. The token contains an authenticated
+binding to the normalized query and a visible position.
+
+The Library result data has `search`, `facets` and `rows`. `search` carries the normal
+catalog page, whole-scope coverage and total matches. `facets` maps requested
+facet names to bounded first panels from that same SQL snapshot. Each panel's
+`total_matches` describes all visible facet values. Request another facet page
+through `/catalog/facets`. The Library continuation advances its search page.
+Select up to four distinct panels with repeated `facet` arguments, for example
+`/api/v2/library?facet=tag&facet=format&limit=25`.
+
+`rows` has one entry in the same order for every `search.entries` identity.
+Each row carries `repository_type`, `repository_id`, nullable `inventory`, compact
+`status`, `current_revision` and `representative_revision`. Status contains only
+`last_run_status` and `verification_state`. Inventory preserves configured/enabled
+and retained-count facts. Revision facts bind their exact SHA/publication and
+generation, including when a retained representative differs from current.
+Null means unavailable or withheld. These compact facts share the Library SQL
+snapshot and contain no retained-publication collection.
+
+Manifest metadata is an exact header projection with `source_digest` and
+`tree_base`. Files and dependencies are separate bounded collection pages with
+the original manifest header, collection name, entries and total. Run pages
+retain original `source_name` and `source_digest`. Requests for withheld exact
+evidence return a classified refusal. These pages are metadata
+observations. Use the [consumer verification workflow](consumers.md) to obtain
+and verify the complete durable manifest.
+
+An indexed continuation is scoped to the authenticated reader, generation,
+normalized filters and effective page size. The controller also rejects tokens
+issued by an earlier server lifespan or visibility scope. Restart from the first
+page after the stale-cursor response. Public policy/curation identities identify
+the imported version in that same authorized scope. Original archive digests
+stay in the underlying evidence.

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from pydantic import AnyHttpUrl, BeforeValidator, ConfigDict, Field, model_validator
 
 from hfcache.models import ArchiveIdField, CommitShaField, DurableModel, Sha256, as_tuple
+from hfcache.read_models import ReadProfile  # noqa: TC001 - Pydantic runtime field
 from hfcache.url_paths import uri_path
 
 MAX_PREFIX_BYTES = 1024
@@ -319,6 +320,7 @@ class UiBootstrap(UiModel):
     kind: Literal["hfcache_ui_bootstrap"]
     ui_contract_version: SchemaOne
     rest_api_schema_version: SchemaOne
+    read_profile: ReadProfile | None
     wire_source_digest: Sha256
     instance_id: Annotated[str, BeforeValidator(_instance)]
     authority_epoch: Annotated[str, BeforeValidator(_instance)]
@@ -337,6 +339,10 @@ class UiBootstrap(UiModel):
             or self.wire_source_digest != self.build.metadata.wire_source_digest
             or self.ui_contract_version != self.build.metadata.ui_contract_version
             or self.rest_api_schema_version != self.build.metadata.rest_api_schema_version
+            or (
+                self.read_profile is not None
+                and self.read_profile.archive_id != self.configured_archive_id
+            )
         ):
             message = "UI bootstrap authority and contract identities must agree"
             raise ValueError(message)

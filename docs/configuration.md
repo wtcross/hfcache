@@ -27,8 +27,10 @@ See [server](server.md), [client](api-client.md) and [runtime](containers.md).
   always means the operator wrote the wrong thing.
 - **Models are frozen.** Each loaded configuration snapshot is immutable; no
   code path mutates it. Explicit local validation keeps one snapshot for its invocation.
-  A long-lived server freezes archive policy afresh for each request/admission,
-  while server transport/auth settings require restart (§11).
+  A long-lived server freezes archive policy afresh for legacy metadata reads and
+  command admission. [Indexed reads](server.md#indexed-read-profile) use the
+  selected SQL observation and its imported policy identity without request-time
+  archive-policy I/O. Server transport/auth settings require restart (§11).
 - **All filesystem paths are absolute** and are normalized before use.
 - **No secret is ever a literal value.** There is no field anywhere in this schema
   that accepts a token. A token reaches the process only through a systemd

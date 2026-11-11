@@ -1646,6 +1646,7 @@ REST `Envelope` and strict `/capabilities` contract:
 | --- | --- |
 | `schema_version` / `kind` | Integer `1` / `hfcache_ui_bootstrap` |
 | `ui_contract_version` / `rest_api_schema_version` | Integer `1`, agreeing with `build.metadata` |
+| `read_profile` | Required null for legacy, or the exact seven-field indexed descriptor from `/api/v2/read-profile`; its archive UUID equals `configured_archive_id` |
 | `wire_source_digest` | Installed backend authority, agreeing with `build.metadata` |
 | `instance_id` / `authority_epoch` | Same current 32-lowercase-hex process-lifespan identity |
 | `configured_archive_id` | Canonical UUID from installed configuration, with no sentinel/health probe |
@@ -1662,6 +1663,12 @@ the public prefix, or is empty for a native Unix request. `ui_base`, `bootstrap`
 `/ui/bootstrap.json`, `/api/v1`, `/mcp/` endpoints; `mcp_base` is `null` when that
 transport is unavailable. Never accept a foreign origin or infer paths from a
 request header. The browser enforces 32768 bytes, depth 16, 2048 tokens and 128 keys.
+
+The indexed descriptor declares schema2 read support before projection readiness.
+Its controller/archive/target identity is startup-pinned. Command and observer
+paths retain `/api/v1`; indexed metadata uses the same effective prefix with
+`/api/v2`. A visibility change that would alter strict bootstrap identity
+refuses the response. [Indexed read profile](api.md#indexed-read-profile).
 
 `user` has exactly `subject`, `display_name` (equal to stable subject),
 `authentication_method`=`basic`, `credential_class`=`rest-writer`,
@@ -2124,3 +2131,62 @@ readers refuse the extended objects. The implementation supplies executable sour
 [runtime2](../tests/fixtures/schemas/deployment/rootless-runtime2.json) goldens;
 exact 0.3.1 parser refusals are owned source evidence with modeled protected
 metadata; actual installed rollback evidence remains separately scoped.
+
+
+## 19. Local read index
+
+The SQLite index is private, derived state. It is not a portable archive format,
+consumer manifest or operation store. See [operator setup and recovery](database-operations.md)
+for its supported location and ownership. SQLite application ID `0x48464352`,
+`user_version` and the ordered migration-checksum ledger distinguish it from other
+local files. Unknown identities or migration versions refuse; migrations never
+rewrite archive metadata.
+
+| Record family | Identity and meaning |
+| --- | --- |
+| Target | Named local projection scope bound to the configured archive UUID. Only `default` is enabled. A target row is not proof of a mounted archive. |
+| Repository and upstream | `(type, ID)` preserves model/dataset collisions. Upstream endpoint is a separate key; a configuration endpoint change cannot rewrite historical manifest provenance. |
+| Catalog generation | One target, imported policy and curation identities, domain observation times and declared coverage. Staging or failed generations cannot be selected. |
+| Placement, intent and tags | One repository in one target/catalog generation. Configured, disabled, archived, unpublished and unknown retain distinct meaning. Configured empty tags and unknown tags differ. |
+| Immutable publication evidence | Target, repository, full SHA and publication ID, with original manifest digest, locator and header. A repair may share the predecessor's SHA and publication generation. |
+| Retained and current membership | Bound to that exact evidence and catalog generation. Only one retained instance per SHA and one current instance per repository; explicit current reference selects it and retains its own observed timestamp. |
+| Files and dependencies | Separate exact-publication rows. Files follow binary path order; dependencies preserve original ordinal, including equal sort keys. |
+| Technical observation | Exact generation/publication/manifest digest, extractor and observation time. `missing`, `usable`, `partial`, `unsupported` and `failed` remain distinguishable. |
+| Variants and dataset formats | Exact publication and observation generation. One eligible model variant supplies all technical predicates. Dataset formats do not create model variants. |
+| Cards and verification | Evidence keyed by exact publication and source digest, separately linked from a catalog generation. Ingestion hashing does not establish verification confidence. |
+| Reports | Target and original run ID, canonical source filename, original header, source digest and ordinal collection rows. Generation membership controls visibility. Ordering follows the reverse filename, even for reports in the same second. |
+| Health | Separate target observation generation and timestamp. A health update does not select a catalog or invalidate a catalog cursor. |
+| Collector progress | Separate heartbeat generation, phase, pending domains, scoped count, local writer queue depth, attempt time and last complete scan. The in-memory hints are advisory. |
+| Storage observations | Separate capacity and estimate attempts and last successful payloads. A success retains its observed time and catalog generation. A failed attempt preserves that payload with its older provenance. |
+
+Scope-qualified foreign keys prevent a placement or observation from borrowing
+another target's publication. Generation cleanup may remove derived membership,
+tags and supplemental projections; it does not cascade to immutable manifest,
+card, verification or report evidence and has no filesystem mutation authority.
+Immutable evidence refuses in-place updates. The selected generation cannot be
+removed, demoted or moved backward. Reconciliation must validate
+evidence and coverage before selecting a replacement in one transaction.
+Private import checkpoints keep the normalized source fingerprint and optional
+domain coverage. A failed optional domain can carry forward an earlier
+observation for the same immutable identity with its original time and digest.
+Per-record failure markers distinguish carried evidence from an observed missing
+source. An exact repair predecessor may be present without retained or current
+membership while its committed retirement record and original instance validate.
+
+Unbounded manifest byte counts and publication generation ordinals use canonical
+nonnegative decimal text in SQL, with integer reconstruction in Python. Sort
+unbounded numbers by length then binary text; never extract large integers through
+SQLite floating-point JSON numeric conversion. Variant bytes fit the existing
+signed-64-bit domain. Headers and normalized JSON entries preserve exact integer
+values without rounding. Public browser transport retains its explicit exact
+integer limit and refuses unsafe numeric input rather than approximating it.
+Digests of source files identify their original validated bytes, not a digest of
+reserialized headers. Indexed import refuses ambiguous keys, invalid Unicode
+strings and nonfinite numbers before splitting evidence. Private evidence
+fingerprints do not become public cursors.
+
+Indexed responses use exact JSON integer values. Capacity and verification
+observations are tied to their observation times and catalog generation. File
+and dependency pages are projections of the original manifest. A page preserves
+the manifest digest and collection order, including exact byte counts. Consumers
+verify the complete durable manifest from its canonical source when using bytes.

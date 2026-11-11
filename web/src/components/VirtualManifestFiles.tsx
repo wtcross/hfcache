@@ -10,6 +10,7 @@ const MAX_VISIBLE = 16;
 interface Props {
     readonly identity: string;
     readonly files: readonly FileEntry[];
+    readonly extent?: { readonly offset: number; readonly total: number };
     readonly renderDetails: (file: FileEntry) => ReactNode;
 }
 
@@ -18,7 +19,7 @@ export function VirtualManifestFiles(props: Props) {
     return <ManifestWindow key={props.identity} {...props} />;
 }
 
-function ManifestWindow({ files, renderDetails }: Props) {
+function ManifestWindow({ files, extent, renderDetails }: Props) {
     const viewport = useRef<HTMLDivElement>(null);
     const detailsHeading = useRef<HTMLHeadingElement>(null);
     const pendingFocus = useRef<number | null>(null);
@@ -203,15 +204,21 @@ function ManifestWindow({ files, renderDetails }: Props) {
     return (
         <section aria-label="Virtualized manifest files">
             <p id={instructions}>
-                Large manifest: the table mounts a finite window of file
-                metadata. Scroll, or use Arrow Up/Down, Page Up/Down, Home and
-                End while the table has focus. Inspect one file for its full
-                path, hashes and provenance. No file payload is fetched.
+                {extent === undefined
+                    ? "Large manifest: the table mounts a finite window of file metadata."
+                    : "This table contains only the loaded indexed file page. File numbers and keyboard navigation refer to this page."}{" "}
+                Scroll, or use Arrow Up/Down, Page Up/Down, Home and End while
+                the table has focus. Inspect one file for its full path, hashes
+                and provenance. No file payload is fetched.
             </p>
             <p role="status">
                 {files.length === 0
-                    ? "No files in this loaded manifest."
-                    : `File window ${String(firstVisible + 1)}–${String(Math.min(firstVisible + visibleCount, files.length))} of ${files.length.toLocaleString("en-US")} files in this loaded manifest.`}
+                    ? extent === undefined
+                        ? "No files in this loaded manifest."
+                        : extent.total === 0
+                          ? "No files in this indexed manifest collection."
+                          : "No file rows were loaded for this indexed page."
+                    : `File window ${String(firstVisible + 1)}–${String(Math.min(firstVisible + visibleCount, files.length))} of ${files.length.toLocaleString("en-US")} files in this loaded ${extent === undefined ? "manifest" : "indexed page"}.`}
             </p>
             <div
                 className="repository-table-scroll virtual-manifest-scroll"

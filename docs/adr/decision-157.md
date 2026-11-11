@@ -68,3 +68,11 @@ exercise these constraints. The implementation was introduced in `c199c4a`.
 Domain timing comparisons above do not establish browser latency, retained memory
 or native/rootless installed performance; those require measurements against
 the selected artifact and declared fixture.
+
+## Indexed observation profile amendment (2026-11-10)
+
+[Decision 167](decision-167.md) introduces separately versioned last-observed
+reads. This record continues to govern legacy live reads and their parser memo;
+it does not require indexed requests to reopen archive evidence. The collector
+validates authoritative bytes before import. Indexed responses expose their
+observation provenance and cannot imply a fresh filesystem validation.

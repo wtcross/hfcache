@@ -1,0 +1,163 @@
+# Operate the local read index
+
+The read index stores last-observed metadata on local disk. Archive manifests,
+references, configuration files and existing operation stores remain authoritative.
+An index result does not certify that storage is reachable now. Start with
+[indexed freshness](discovery.md#indexed-observations) and the
+[read-profile contract](api.md#indexed-read-profile).
+
+## Prepare local storage
+
+Choose a dedicated local ext4, XFS, Btrfs or ZFS path outside both the archive and
+operation state. Provision its parent for the service account using your normal
+host procedure. Do not use an NFS share, network filesystem, container overlay or
+RAM-backed filesystem. The database and WAL/shared-memory sidecars stay together.
+The application requires its leaf directory0700 and ordinary single-link files0600,
+owned by its effective service identity. It refuses unsafe preexisting state rather
+than changing permissions or removing files.
+
+Select the restart-only settings in the separate server TOML:
+
+```toml
+[read_index]
+profile = "indexed"
+directory = "/var/lib/hfcache/read-index"
+```
+
+Use a matching indexed client/artifact before enabling indexed browsing. Selecting
+local persistence alone does not prove that import or transport activation is ready.
+The [server reference](server.md#read-index-settings) defines resource limits.
+No archive initialization, mount changes or new job authority follows from selection.
+Existing deployment templates retain the legacy default. A container needs an
+approved writable mount from local persistent storage at the selected directory.
+
+## Import or refresh the index
+
+Start the indexed controller with its installed archive policy and the configured
+NFS mount available. Collection starts in the background after service startup.
+It checks the exact mount, archive UUID and metadata identity, then stages and
+selects a catalog.
+The first indexed read stays unavailable until a coherent inventory is selected.
+After that, the controller checks for changes at the configured interval. Browse
+normally while it works. A read never starts or waits for a collection attempt.
+
+Restart with the same index directory to request a startup reconciliation. The
+existing selected catalog remains usable while a replacement is staged. An
+unchanged scan advances the observation times without restarting catalog paging.
+Completed commands sent through the server normally prompt an earlier scan.
+The command result remains the source for execution status. A missed notification,
+direct CLI operation or external edit is discovered by periodic reconciliation.
+Reconciliation imports available metadata. It cannot repair an artifact or raise
+verification confidence. Use the [recovery runbook](recovery.md) for archive repair.
+
+## Diagnose stale or incomplete data
+
+Compare the last inventory, supplemental metadata and report observation times.
+An unavailable mount, changing source, unresolved transaction or exhausted budget
+can leave the previous catalog visible with qualified freshness. A malformed
+supplemental record can make its domain incomplete while the coherent inventory
+remains usable. Earlier observations retain their original evidence and times.
+Do not infer retirement, report deletion or verification success from the gap.
+
+Read-index health describes collection and the most recent successful observation.
+Capacity and verification estimates can have different timestamps from inventory.
+An estimate uses observed file metadata and the last measured throughput when
+available. Use the existing live readiness and diagnostics procedures to check
+whether the archive is safe for commands now.
+
+Check the configured archive identity, normal mount diagnostics, and the read-index
+limits if repeated attempts cannot finish. Resolve unfinished archive work through
+the existing operator workflow. For a blocked storage call, indexed browsing can
+continue while the single collector waits for the call to return. A late result is
+discarded. Repeated failures delay the next attempt. See the
+[server limits](server.md#read-index-settings) and
+[archive recovery](recovery.md).
+
+Repeated SQL or response-budget refusals need different diagnostics from a failed
+background collection. Record the selected read profile, observation generation,
+requested filters/facets and page size with the configured limits. A refused query
+does not establish that its matching archive scope is empty. Compare the request
+with the bounded indexed-read fixtures in the [development guide](development.md).
+Keep original error evidence when investigating writer or checkpoint failures.
+
+Library, search, facets, repository detail, variants and exact manifest
+header/file/dependency pages can reuse immutable generation-scoped results in
+bounded controller memory. Each read still opens a current SQL snapshot, loads
+health and checks its current authenticated visibility scope. A cache hit can
+therefore display a newer stale or unavailable observation around the same retained
+facts. Health, capacity and estimates retain their independent observation paths.
+Failed reads are not cached. Performance diagnostics must report hit/miss counts
+and uncached/cold measurements with warm timings.
+Use [Measure indexed browsing](read-index-performance.md) for reproducible owned
+commands, resource limits and artifact interpretation.
+
+An indexed response must fit its byte budget and remain visible under the current
+credential registry before delivery. A newly learned secret can make presentation
+unavailable even when the catalog is unchanged. Preserve the refusal and retry
+through the normal authenticated client. Do not treat it as an empty archive or
+increase collection limits to address a presentation refusal.
+
+## Verify the runtime
+
+Inspect the linked library using the exact release interpreter. For example,
+inside the matching application image:
+
+```bash
+/opt/hfcache/.venv/bin/python -c 'import sqlite3; print(sqlite3.sqlite_version)'
+```
+
+The indexed profile requires SQLite3.51.3 or newer, including the upstream
+[WAL-reset fix](https://www.sqlite.org/wal.html). The reviewed pinned development
+runtime links3.53.1; inspect every built runtime independently. Python's version
+alone does not establish its SQLite library. Startup verifies WAL, foreign keys,
+FULL synchronous, bounded busy handling and controller-owned checkpoints. Unknown
+schema/application identities, migration checksums and wrong archive UUID refuse.
+A second controller is refused even if its daemon lock is different. Preserve
+the original owner-lock inode with the directory; replacing it is not recovery.
+
+## Preserve a refused index
+
+Stop and fully drain the owning service using its normal procedure. Preserve the
+entire index directory and all sidecars for diagnosis; never copy just the database
+while its writer is active. Do not delete unknown files or overwrite a future schema
+to make startup pass. An interrupted forward migration rolls back its transaction.
+A failed first import can leave staged rows. Startup reconciliation retries from
+authoritative metadata and removes only unselected derived membership in bounded
+batches. If the index itself is refused, preserve its directory and select a new
+empty owned index directory for a separately requested rebuild. That index stays
+unavailable until it has its own usable catalog.
+An incompatible WAL remains intact on refusal; SQLite may update transient
+shared-memory read marks. Archive evidence and existing operation stores must
+remain untouched.
+
+For a consistent live backup use the SQLite [backup API](https://www.sqlite.org/backup.html)
+through an explicitly owned maintenance path; copying one live main file omits WAL
+state. No automatic backup, restore, downgrade or cleanup is performed at startup.
+
+### Check a derived-index backup
+
+Use a private backup destination and a read-only source transaction with SQLite's
+backup API to retain one logical image while the controller continues writing.
+Keep its archive/controller identities, schema history and observation clocks
+together. Protect the resulting image as metadata evidence.
+
+For a same-lineage reopen, first drain the original controller and retain its exact
+owner-lock inode. Preserve the original known database and sidecars as diagnostic
+evidence before selecting the complete backup image in that original directory.
+The owner-lock binding deliberately refuses a copy opened under a fresh lock.
+Unknown files and incompatible schemas require the preservation procedure above.
+Archive snapshotting and authoritative operation recovery continue through their
+existing separately coordinated runbooks.
+
+The owned [database resilience tests](../tests/unit/test_read_resilience.py) exercise
+online backup with concurrent readers/promotion, interrupted backup, exact reopen
+and refusal under a fresh lock. Reproduce that local drill with the locked
+development environment before changing an installed recovery procedure.
+
+## Return to legacy reads
+
+Drain the indexed controller, select `profile="legacy"` and remove the inactive
+`directory` setting, then restart with matching legacy clients. Preserve the index
+for diagnosis. Legacy reads still need archive access and retain their live
+filesystem checks. This switch never changes configuration/job authority, replays
+operations or moves payloads. Production rollout requires separate authorization.

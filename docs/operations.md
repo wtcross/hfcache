@@ -72,6 +72,10 @@ individual requests. Neither substitutes for a domain run ID. The equivalent
 HTTP resources are `GET /api/v1/runs` and `GET /api/v1/runs/{run_id}`.
 See [metadata reads](api.md#metadata-reads) and [report formats](schemas.md).
 
+For the separately selected indexed read profile, see [local database operations](database-operations.md)
+and [observation freshness](discovery.md#indexed-observations). Legacy status and
+metadata reads above retain live archive checks.
+
 ## Resolve uncertain work before starting more
 
 Each deliberate job has one nonsecret idempotency key. The CLI prints that key

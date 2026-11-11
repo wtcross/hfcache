@@ -1,10 +1,12 @@
 /** INV-018/021: catalog evidence is joined by authority and exact identity, never position. */
 import { canonicalHex, repositorySegments } from "../api/identity";
 import type { ApiScope } from "../api/identity";
+import type { IndexedReadResponse } from "../api/client";
 import type { ReadResponse } from "../api/types";
 import { sameApiScope } from "../state/authority";
 import type {
     CatalogEntry,
+    IndexedLibraryPayload,
     CatalogSearchPayload,
     RepositoriesPayload,
     RepositoryPayload,
@@ -27,7 +29,10 @@ export interface LibraryRow {
     readonly key: string;
     readonly entry: CatalogEntry;
     readonly inventory: RepositoryPayload | null;
-    readonly status: RepositoryStatusPayload | null;
+    readonly status: Pick<
+        RepositoryStatusPayload,
+        "last_run_status" | "verification_state"
+    > | null;
     /** Exact inventory current pair; null never means zero bytes or verified absence. */
     readonly currentRevision: RevisionPayload | null;
     /** Exact representative pair and generation; it can be a different retained revision. */
@@ -261,6 +266,46 @@ export function joinLibraryRows(
                         ? "complete"
                         : "partial",
             });
+        }),
+    );
+}
+
+/** The composed schema-2 page supplies all row facts from one SQL observation. */
+export function joinIndexedLibraryRows(
+    scope: ApiScope,
+    response: IndexedReadResponse<IndexedLibraryPayload>,
+): readonly LibraryRow[] {
+    if (
+        scope.archiveId === null ||
+        response.observation.archive_id !== scope.archiveId
+    )
+        throw new LibraryJoinError("authority");
+    const payload = response.envelope.data;
+    const rows = index(payload.rows, libraryRepositoryKey);
+    index(payload.search.entries, libraryRepositoryKey);
+    if (rows.size !== payload.search.entries.length)
+        throw new LibraryJoinError("identity");
+    return Object.freeze(
+        payload.search.entries.map((entry) => {
+            const key = libraryRepositoryKey(entry),
+                row = rows.get(key);
+            if (row === undefined) throw new LibraryJoinError("identity");
+            const complete =
+                row.inventory !== null &&
+                row.status !== null &&
+                (row.inventory.current_commit_sha === null ||
+                    row.current_revision !== null) &&
+                (entry.representative_variant === null ||
+                    row.representative_revision !== null);
+            return Object.freeze({
+                key,
+                entry,
+                inventory: row.inventory,
+                status: row.status,
+                currentRevision: row.current_revision,
+                representativeRevision: row.representative_revision,
+                enrichment: complete ? "complete" : "partial",
+            } satisfies LibraryRow);
         }),
     );
 }

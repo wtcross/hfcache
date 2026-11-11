@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from hfcache.models import dump
+from hfcache.read_models import READ_CAPABILITIES, ReadProfile
 from hfcache.ui_models import (
     UiAdminPermission,
     UiAssetManifest,
@@ -103,6 +104,26 @@ def test_bootstrap_rejects_unbound_or_unsafe_identity(field, value):
     payload[field] = value
     with pytest.raises(ValidationError):
         UiBootstrap.model_validate(payload)
+
+
+def test_indexed_bootstrap_descriptor_binds_configured_archive():
+    payload = ui_bootstrap().model_dump(mode="json")
+    profile = ReadProfile(
+        schema_version=2,
+        profile="indexed",
+        read_schema_version=2,
+        controller_id="2927cd8b-86d3-46ae-9991-8b3e34ca18ad",
+        archive_id=payload["configured_archive_id"],
+        target_id="default",
+        capabilities=READ_CAPABILITIES,
+    ).model_dump(mode="json")
+    indexed = UiBootstrap.model_validate(payload | {"read_profile": profile})
+    assert indexed.read_profile is not None
+    assert indexed.read_profile.read_schema_version == 2
+    assert indexed.paths.api_base == "/management/api/v1"
+    profile["archive_id"] = "2927cd8b-86d3-46ae-9991-8b3e34ca18ad"
+    with pytest.raises(ValidationError):
+        UiBootstrap.model_validate(payload | {"read_profile": profile})
 
 
 @pytest.mark.parametrize(

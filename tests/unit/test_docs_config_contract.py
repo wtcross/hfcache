@@ -21,6 +21,7 @@ from hfcache.config import (
 from hfcache.server_config import (
     HostHelperConfig,
     ListenerConfig,
+    ReadIndexConfig,
     ServerConfig,
     ServerLimits,
     VerificationExecutorConfig,
@@ -337,3 +338,11 @@ def test_obsolete_image_listener_or_readiness_facts_fail(old, new):
     text = (ROOT / "docs/containers.md").read_text()
     with pytest.raises(AssertionError):
         assert_runtime_facts(text.replace(old, new))
+
+
+def test_read_index_settings_defaults_and_bounds_match_reference():
+    documented = rows((ROOT / "docs/server.md").read_text(), "### Read-index settings")
+    assert_defaults(documented, ReadIndexConfig())
+    for key, schema in ReadIndexConfig.model_json_schema()["properties"].items():
+        if "minimum" in schema:
+            assert_numeric_bounds(documented[key], schema)

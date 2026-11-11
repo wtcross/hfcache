@@ -37,14 +37,23 @@ from hfcache.client_errors import (
     UncertainSubmission,
     retain_operation,
 )
+from hfcache.client_indexed import (
+    indexed_payload,
+    indexed_route,
+    paged_evidence,
+    parse_read_profile,
+    read_binding,
+)
 from hfcache.client_models import (
     JOB_ROUTES,
     Acceptance,
     Capabilities,
     ClientEvents,
+    ClientIndexedRead,
     ClientOperation,
     ClientProblem,
     ClientRead,
+    MetadataRead,
     Submission,
 )
 from hfcache.errors import ConfigurationError, HfcacheError
@@ -58,10 +67,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from hfcache.client_config import ClientConfig
+    from hfcache.read_models import ReadProfile
     from hfcache.services.requests import CatalogRefreshRequest
 
 _KEY = re.compile(r"[A-Za-z0-9._~+-]{1,128}")
-_PATH = re.compile(r"/api/v1(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
+_PATH = re.compile(r"/api/v[12](?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
 _MAX_DEPTH = 32
 _MAX_HEADER_BYTES = 32768
 _MAX_LENGTH_DIGITS = 20
@@ -190,6 +200,7 @@ class ApiClient:
         )
         self._archive_id = config.expected_archive_id
         self._capabilities: Capabilities | None = None
+        self._read_profile: ReadProfile | None = None
         self._operations: dict[str, ClientOperation] = {}
         self._operation_requests: dict[str, str] = {}
 
@@ -383,27 +394,54 @@ class ApiClient:
 
     def read(
         self, path: str, params: Mapping[str, Any] | None = None, *, _deadline: float | None = None
-    ) -> ClientRead:
+    ) -> MetadataRead:
+        if not isinstance(path, str):
+            raise ClientProtocolError
+        logical = "/api/v1" + path[7:] if path.startswith("/api/v2/") else path
+        indexed = self.config.read_profile == "indexed" and indexed_route(logical) is not None
+        if path.startswith("/api/v2/") and not indexed:
+            raise ClientProtocolError
         if params is not None and any(
             key
             not in (
                 _CATALOG_FILTERS
-                if path.startswith("/api/v1/catalog/")
+                if logical.startswith("/api/v1/catalog/") or logical == "/api/v1/library"
                 else {"limit", "cursor", "selector", "type", "after"}
             )
             or redact_text(str(value)) != str(value)
             for key, value in params.items()
         ):
             raise ClientProtocolError
-        payload, _ = self._exchange("GET", path, params=params, deadline=_deadline)
+        if indexed:
+            profile = self.read_profile(_deadline=_deadline)
+            actual = indexed_route(logical)
+            if actual is None:
+                raise ClientProtocolError
+        else:
+            actual = logical
+        payload, _ = self._exchange("GET", actual, params=params, deadline=_deadline)
         try:
-            result = ClientRead.model_validate(payload)
+            result = (
+                ClientIndexedRead.model_validate(payload)
+                if indexed
+                else ClientRead.model_validate(payload)
+            )
         except ValueError, HfcacheError:
             raise ClientProtocolError from None
+        if isinstance(result, ClientIndexedRead):
+            indexed_payload(result)
+            profile = self._read_profile
+            if profile is None or (
+                result.observation.controller_id != profile.controller_id
+                or result.observation.archive_id != profile.archive_id
+                or result.observation.target_id != profile.target_id
+            ):
+                raise ClientProtocolError
         self._identity(result.archive_id)
         if (
-            path not in _PAGE_ROUTES | _CATALOG_PAGE_ROUTES
-            and not _CATALOG_VARIANTS.fullmatch(path)
+            logical not in _PAGE_ROUTES | _CATALOG_PAGE_ROUTES | {"/api/v1/library"}
+            and not _CATALOG_VARIANTS.fullmatch(logical)
+            and not (indexed and paged_evidence(actual))
             and result.next_cursor is not None
         ):
             raise ClientProtocolError
@@ -411,8 +449,32 @@ class ApiClient:
             raise ClientConnectionError
         return result
 
+    def read_profile(self, *, _deadline: float | None = None) -> ReadProfile:
+        """Negotiate only the explicitly selected indexed contract, with pinned authority."""
+        if self.config.read_profile != "indexed":
+            raise ClientProtocolError
+        if self._read_profile is None:
+            try:
+                payload, _ = self._exchange("GET", "/api/v2/read-profile", deadline=_deadline)
+            except RemoteApiError as error:
+                if error.status_code == HTTPStatus.NOT_FOUND:
+                    raise ClientProtocolError from None
+                raise
+            profile = parse_read_profile(payload)
+            self._identity(profile.archive_id)
+            self._read_profile = profile
+        return self._read_profile
+
+    def _legacy_read(
+        self, path: str, params: Mapping[str, Any] | None = None, *, _deadline: float | None = None
+    ) -> ClientRead:
+        response = self.read(path, params, _deadline=_deadline)
+        if not isinstance(response, ClientRead):
+            raise ClientProtocolError
+        return response
+
     def capabilities(self) -> Capabilities:
-        result = self.read("/api/v1/capabilities")
+        result = self._legacy_read("/api/v1/capabilities")
         if result.envelope.exit_code != 0:
             raise ClientProtocolError
         try:
@@ -437,7 +499,7 @@ class ApiClient:
 
     def iter_pages(
         self, path: str, field: str, params: Mapping[str, Any] | None = None
-    ) -> Iterator[ClientRead]:
+    ) -> Iterator[MetadataRead]:
         if path not in _PAGE_ROUTES:
             raise ClientProtocolError
         query = dict(params or {})
@@ -446,7 +508,7 @@ class ApiClient:
         identity = None
         for _ in range(self.config.max_pages):
             page = self.read(path, query)
-            current = (page.archive_id, page.config_fingerprint, page.envelope.command)
+            current = read_binding(page)
             if identity is None:
                 identity = current
             if page.envelope.exit_code != 0:
@@ -585,7 +647,7 @@ class ApiClient:
         """Validate exact operation identity without rewrapping server metadata."""
         identifier = self._identifier(operation_id)
         try:
-            result = self.read("/api/v1/operations/" + identifier, _deadline=_deadline)
+            result = self._legacy_read("/api/v1/operations/" + identifier, _deadline=_deadline)
             self._operation(result, identifier)
         except KeyboardInterrupt:
             raise retain_operation(ClientConnectionError(), operation_id=identifier) from None
@@ -609,7 +671,9 @@ class ApiClient:
         known = self._operations.get(identifier)
         if known is None or known.state in {"queued", "waiting_lock", "running"}:
             known = self.operation(identifier, _deadline=_deadline)
-        result = self.read("/api/v1/operations/" + identifier + "/result", _deadline=_deadline)
+        result = self._legacy_read(
+            "/api/v1/operations/" + identifier + "/result", _deadline=_deadline
+        )
         if (
             known.state not in {"succeeded", "failed"}
             or (result.archive_id, result.config_fingerprint, result.envelope.run_id)
@@ -639,7 +703,7 @@ class ApiClient:
         known = self._operations.get(identifier)
         if known is None:
             known = self.operation(identifier, _deadline=_deadline)
-        result = self.read(
+        result = self._legacy_read(
             "/api/v1/operations/" + identifier + "/events",
             {"after": after} | ({"limit": limit} if limit is not None else {}),
             _deadline=_deadline,
@@ -763,9 +827,9 @@ class ApiClient:
         return self.observe(operation_id, timeout=timeout)
 
     def version(self) -> ClientRead:
-        return self.read("/api/v1/version")
+        return self._legacy_read("/api/v1/version")
 
-    def health(self) -> ClientRead:
+    def health(self) -> MetadataRead:
         return self.read("/api/v1/health")
 
     @staticmethod

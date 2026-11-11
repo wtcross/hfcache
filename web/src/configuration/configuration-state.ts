@@ -5,6 +5,7 @@ import type {
 } from "../state/session-controller";
 import type { ObservationSnapshot } from "../state/operation-observation";
 import type { QueryHandle } from "../state/query-state";
+import { legacyQueryResult } from "../state/query-state";
 import type { ReadResult } from "../api/types";
 import type {
     ConfigRead,
@@ -292,7 +293,7 @@ export function createConfigurationStore(controller: SessionController) {
                 authGeneration !== controller.snapshot().generation
             )
                 return;
-            const result = handle.snapshot().result;
+            const result = legacyQueryResult(handle.snapshot().result);
             if (result?.kind === "success") {
                 if (
                     result.payload.archive_id !==

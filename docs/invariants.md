@@ -31,6 +31,7 @@ Read only the affected areas:
 | Configuration, credentials, authorization | [Configuration and security](#configuration-and-security) |
 | JSON, CLI, verification confidence | [Durable formats and reporting](#durable-formats-and-reporting) |
 | Downstream copies and serving | [Consumer boundary](#consumer-boundary) |
+| Indexed read model and freshness | [Indexed metadata observations](#indexed-metadata-observations) |
 | Browser management | [Browser UI](#replacement-browser-ui-design) |
 | Dependencies, tests, implementation model | [Framework and engineering](#framework-and-engineering) |
 
@@ -125,7 +126,9 @@ refuses POST retries without hiding original operation observation.
   `manifest` paths resolve relative to `published/`; other durable artifact
   paths resolve relative to the archive root.
 - **`FS-16`, `AD-12`** — Manifests and references are authority; catalogs are
-  derived, rebuildable indexes, never a database or an independent authority.
+  derived, rebuildable indexes, never an independent archive authority. A local
+  SQLite observation projection is permitted by [decision 167](adr/decision-167.md);
+  no database or sidecars may reside on NFS.
   Historical tag snapshots have the narrow last-observed-label authority (`INV-018`); they cannot establish archive membership or integrity.
 
 Contract: [architecture §3, §5.2–§7.3](architecture.md#3-architecture-decisions),
@@ -1450,8 +1453,10 @@ rollback prerequisites and preservation of unknown original outcomes.
   fresh. No second unbounded cache or read/retention/concurrency bound increase
   follows. Authentication, route departure and newer generations fence late work.
   Recognized type-aware detail routes accept only bounded paired publication/tab
-  fragments. Selection changes invalidate late old responses. Whole manifest
+  fragments. Selection changes invalidate late old responses. Legacy whole-manifest
   reads retain existing byte/integer bounds despite locally paged file tables.
+  Indexed details use bounded exact header/file/dependency projections with
+  [explicit observation scope](#indexed-metadata-observations).
   Large file tables virtualize their accepted metadata with at most24 file rows
   mounted, plus inert spacers. Keyboard navigation and explicit file-number
   jumps reach every loaded row; focused rows remain mounted across scrolling.
@@ -1598,3 +1603,48 @@ installed confinement requires the selected profile's validation.
   recovery on Administration without implicit resubmission. Existing
   bearer/MCP/receipt schemas remain unchanged. See [decision156](adr/decision-156.md)
   and [host administration](host-administration.md).
+
+## Indexed metadata observations
+
+- **`INV-024` — Indexed reads declare observation truth.** A controller-owned
+  local SQLite projection is rebuildable and subordinate to archive evidence.
+  One write lane, validated coherent generation promotion and bounded read
+  transactions separate ingestion from requests. Requests perform no archive/Hub
+  I/O, never trigger refresh and never fall back to live reads. Missing usable
+  generations refuse; incomplete scans cannot authorize deletion or empty success.
+  The collector revalidates inventory and transaction state before replacement.
+  It holds neither the SQL writer nor the archive mutation lock while reading.
+  An overdue source worker keeps its slot and its late result cannot promote.
+  Terminal command hints are volatile and cannot affect command results.
+  Collector health and estimate observations are independent of catalog selection.
+  Freshness, domain times, scope, coverage and imported policy accompany indexed
+  results. SQL consistency never certifies current physical existence. Query
+  predicates, facets and cursor identities enforce current redaction. Existing
+  configuration/job authority, mutation exclusion and consumer verification remain.
+  Bounded result memoization binds the same immutable generation and authenticated
+  visibility cohort, including exact manifest header/file/dependency pages. Each
+  hit reads current SQL health and rechecks output budgets and current visibility.
+  Each observation comes from the current SQL snapshot. Health observations and
+  failed results stay outside it. Indexed REST seals a size-checked body and
+  rechecks the raw credential registry before delivery. Existing legacy streaming
+  and final MCP transport guards remain in force.
+
+Contract: [indexed discovery](discovery.md#indexed-observations),
+[decision 167](adr/decision-167.md). Contract enforcement:
+[observation models](../src/hfcache/read_models.py),
+[local SQLite ownership](../src/hfcache/read_database.py),
+[bounded read-lease tests](../tests/unit/test_read_database_pool.py),
+[target and evidence constraints](../src/hfcache/read_projection_schema.py),
+[validated evidence normalization](../src/hfcache/read_projection.py),
+[indexed query capability](../src/hfcache/services/indexed_queries.py),
+[bounded catalog retention](../src/hfcache/services/indexed_cache.py),
+[request-time visibility predicates](../src/hfcache/read_visibility.py),
+[session-owned indexed query evidence](../web/src/state/indexed-observation.ts),
+[composed Library state](../web/src/library/indexed-library-state.ts),
+[exact indexed repository pages](../web/src/repository/indexed-repository-state.ts),
+[explicit versioned REST routes](../src/hfcache/api/indexed_reads.py),
+[fourteen indexed MCP adapters](../src/hfcache/api/indexed_mcp_reads.py),
+[authenticated source-denial tests](../tests/unit/test_indexed_api.py),
+[strict MCP profile tests](../tests/unit/test_indexed_mcp.py),
+[real-file lifecycle tests](../tests/unit/test_read_database.py),
+[contract regressions](../tests/unit/test_read_models.py).

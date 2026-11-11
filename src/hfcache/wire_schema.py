@@ -406,6 +406,25 @@ class Exporter:
                 "extra": "forbid",
                 "semantic_ids": [],
             }
+        if kind == "dict" and path == "IndexedLibraryPayload.facets":
+            expected = {"tag", "format", "quantization_method", "quantization"}
+            keys = schema["keys_schema"]
+            if keys.get("type") != "literal" or set(keys.get("expected", ())) != expected:
+                message = "Indexed facet keys changed; review finite panel lowering"
+                raise ValueError(message)
+            return {
+                "kind": "object",
+                "fields": [
+                    {
+                        "name": name,
+                        "node": self.node(schema["values_schema"], path=path + "." + name),
+                        "required": False,
+                    }
+                    for name in sorted(expected)
+                ],
+                "extra": "forbid",
+                "semantic_ids": [],
+            }
         if kind == "lax-or-strict" and "json_schema" in schema.get("strict_schema", {}):
             # Pydantic's standard pathlib adapter; custom input grammar remains audited.
             strict = schema["strict_schema"]["json_schema"]
@@ -473,7 +492,14 @@ def build_contracts() -> dict[str, Any]:
         ]
         row["query_parameters"] = _queries(query)
         routes.append(row)
-    for name in ("wire_models", "wire_registry", "wire_schema", "wire_audit", "wire_unicode"):
+    for name in (
+        "wire_models",
+        "indexed_wire_models",
+        "wire_registry",
+        "wire_schema",
+        "wire_audit",
+        "wire_unicode",
+    ):
         path = Path(__file__).with_name(name + ".py")
         exporter.sources["src/hfcache/" + name + ".py"] = hashlib.sha256(
             path.read_bytes()
@@ -573,6 +599,21 @@ def _audit_sources(exporter: Exporter) -> None:
             "hfcache.api.auth",
         ),
         "ui.html": ("hfcache.api.ui_assets", "hfcache.ui_models"),
+        "indexed.profile": (
+            "hfcache.read_models",
+            "hfcache.api.indexed_reads",
+            "hfcache.client_indexed",
+        ),
+        "indexed.response": (
+            "hfcache.client_indexed",
+            "hfcache.read_models",
+            "hfcache.indexed_wire_models",
+            "hfcache.client_models",
+            "hfcache.services.indexed_queries",
+            "hfcache.services.indexed_repository",
+            "hfcache.services.indexed_reports",
+            "hfcache.services.indexed_catalog",
+        ),
     }
     for identifier, names in contexts.items():
         digest = hashlib.sha256(
@@ -673,6 +714,7 @@ def _queries(group: str) -> list[Node]:
         "exact": ("revision_scope", "commit_sha", "publication_id"),
     }
     groups["facets"] = (*groups["catalog"], "facet")
+    groups["library"] = groups["facets"]
     groups["variants"] = (*groups["exact"], "limit", "cursor")
     result = []
     choices = {
@@ -714,7 +756,9 @@ def _queries(group: str) -> list[Node]:
             }
             if name == "after":
                 node["maximum"] = "9999999999"
-        repeated = name in {"selector", "tag_all", "tag_any"}
+        repeated = name in {"selector", "tag_all", "tag_any"} or (
+            group == "library" and name == "facet"
+        )
         if group == "journal" and name == "cursor":
             node["max_codepoints"] = 2048
             node["min_codepoints"] = 1
@@ -726,7 +770,7 @@ def _queries(group: str) -> list[Node]:
                 "kind": "array",
                 "items": node,
                 "min_items": None,
-                "max_items": 100 if name == "selector" else 64,
+                "max_items": 4 if name == "facet" else (100 if name == "selector" else 64),
                 "semantic_ids": [],
             }
         result.append({"name": name, "node": node, "repeated": repeated})

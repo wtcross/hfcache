@@ -251,6 +251,11 @@ export function applyUiSemantic(id: string, value: unknown): void {
                     data.rest_api_schema_version ===
                         metadata.rest_api_schema_version,
             );
+            if (data.read_profile !== null)
+                check(
+                    record(data.read_profile).archive_id ===
+                        data.configured_archive_id,
+                );
             return;
         }
         default:

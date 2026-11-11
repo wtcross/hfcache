@@ -10,6 +10,7 @@ from hfcache import cli, cli_client
 from hfcache.client import ApiClient
 from hfcache.client_config import ClientConfig
 from hfcache.client_errors import ClientProtocolError
+from hfcache.reporting import Envelope
 from tests.api_cli import api_cli
 from tests.unit.test_api_client_adversarial import _read
 from tests.unit.test_api_commands import configured as command_archive  # noqa: F401 - fixture
@@ -236,6 +237,7 @@ def test_revision_join_preserves_empty_rows_and_pins_current_publication(tmp_pat
                 cli_client.inventory(client, {}, revisions=True)
         else:
             result = cli_client.inventory(client, {}, revisions=True)
+            assert isinstance(result, Envelope)
             assert result.data["repositories"][0]["revisions"] == []
             assert result.data["repositories"][1]["revisions"][0]["publication_id"] == "b" * 32
 

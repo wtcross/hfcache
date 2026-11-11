@@ -80,6 +80,7 @@ def ui_bootstrap() -> UiBootstrap:
         {
             "schema_version": 1,
             "kind": "hfcache_ui_bootstrap",
+            "read_profile": None,
             "ui_contract_version": 1,
             "rest_api_schema_version": 1,
             "wire_source_digest": "c" * 64,

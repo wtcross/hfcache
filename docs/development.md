@@ -28,7 +28,8 @@ checks below.
 
 Use `scripts/check.sh --require-web --with-build` for web interface
 validation. `--require-web` first requires the web package manifest, frozen
-pnpm lock, TypeScript configuration, Node and pnpm. It checks the authoritative
+pnpm lock, TypeScript configuration, Node, pnpm, Caddy, NSS `certutil` and
+OpenSSL. It checks the authoritative
 Python contract export after locked Python synchronization, then retains every
 backend check above. Its web stage runs frozen
 installation, then `check:wire`, lint, types, deliberately
@@ -38,7 +39,12 @@ a production build, the built source-fixture browser workflows and an actual
 owned profile and extension with the provisioned full Chromium binary; it
 confirms browser zoom through the browser API and closes its exact owned process.
 It changes no product read bound, persistent preference or user browser profile.
-The real API React read fixture follows those checks.
+The real API React read fixture follows those checks, then the indexed Library
+and repository workflow runs through owned Caddy/TLS and actual API Basic
+authentication at both URL prefixes. Provision Caddy and NSS `certutil` on PATH,
+or select their absolute executable paths with `HFCACHE_WEB_INDEXED_CADDY` and
+`HFCACHE_WEB_INDEXED_CERTUTIL`. Keep the provisioned Chromium cache available
+through `PLAYWRIGHT_BROWSERS_PATH`. These tools are validation prerequisites.
 Any failed stage or missing required browser fails the gate. Backend-only mode
 prints an explicit web omission; that result does not validate the web interface.
 
@@ -261,7 +267,9 @@ produce a classified protocol failure. The [API reference](api.md#browser-wire-b
 lists the independent browser byte/work ceilings. Do not add a rounded-number or
 unchecked JSON.parse fallback to support an older engine.
 
-The Library composes these existing typed GETs through the shared query store.
+Indexed Library loads use the composed v2 Library response through the shared
+query store. Legacy profiles compose their existing typed GETs. Both paths
+retain the selected profile and observation scope across explicit pages.
 Its bounded filter fragments stay under the fixed shell route; only allowlisted
 catalog predicates enter API query strings. Preserve raw bounded Unicode search
 for server matching, exact repository type/ID joins, full publication-qualified
@@ -277,8 +285,8 @@ follow the [human guide](web-ui/library.md) through the real Caddy/API, includin
 filter bookmarks and explicit paging, while retaining network/closure proof.
 Design-reference screenshots and synthetic fixture labels are illustrative;
 they are never measurements or installed acceptance by themselves. No hidden
-all-page collector, new endpoint, writer/Hub dispatch or runtime dependency is
-needed for this composition.
+all-page collector, writer/Hub dispatch or runtime dependency accompanies this
+composition.
 
 Path collision rules use the pinned Python Unicode 16 authority, even when an
 engine carries a newer Unicode release. The [pure table exporter](../src/hfcache/wire_unicode.py)
@@ -317,6 +325,101 @@ before normal authenticated static serving. It establishes the wire/presentation
 boundary only; it does not replace same-Caddy/TLS, Basic or installed native/
 rootless acceptance. The [troubleshooting guide](web-ui/troubleshooting.md)
 explains the visible read states.
+
+### Indexed browsing fixture
+
+Run the [indexed browser fixture](../scripts/check-web-indexed-fixture.py) with
+the locked development environment after provisioning Caddy, NSS `certutil`,
+OpenSSL and Chromium. It builds the production UI and starts real SQLite/API
+and Caddy instances using generated private credentials and an owned synthetic
+archive. Both root and `/management` workflows cover initial import, a complete
+catalog, incomplete metadata, exact publication files, blocked reconciliation,
+auth retirement, keyboard navigation, accessibility and actual 200% zoom at
+320 CSS pixels. Ordinary Library transitions must issue one composed GET.
+
+```bash
+uv run --locked --extra server --extra mcp python scripts/check-web-indexed-fixture.py \
+  --caddy /absolute/path/to/caddy --certutil /absolute/path/to/certutil \
+  --browser-cache /absolute/path/to/provisioned/playwright
+```
+
+The fixture creates private TLS trust only in its owned browser home. Request
+tripwires reject archive and Hub access outside the background collector. It
+retains source/build identities, browser reports, request counts and exact
+process/source drain evidence under a new `.scratch/` workspace. A deep checkout
+can select an existing short local directory with `--runtime-parent` or gate
+variable `HFCACHE_WEB_INDEXED_RUNTIME_PARENT`. The runner creates and removes
+only its positively owned temporary leaf there. This avoids the Unix-socket
+pathname limit for Chromium's profile. Help is side-effect-free.
+
+This source-level fixture establishes owned browsing acceptance. Installed
+native/rootless and production rollout actions follow their existing separately
+authorized procedures.
+
+Use `--large-catalog` for the additional production-built browser journey over
+10000 synthetic repository records and more than one million file rows. It seeds
+validated metadata through the application's existing writer while the actual
+collector remains blocked. The browser retains stale/incomplete status and exact
+publication evidence. The generated payload files are represented by metadata in
+this fixture. Corpus counts and validation provenance accompany its browser proof.
+An initial cold Library query can reach its SQL deadline. The large-catalog
+journey checks the visible HFAPI005 refusal and absent rows, then exercises
+explicit **Refresh library** recovery with at most three total attempts. Every
+attempt is retained. Successful stale data and the remaining browsing, request
+count, authorization and accessibility assertions still have to pass.
+
+### Isolate indexed reads from storage
+
+The [namespace fixture](../scripts/check-indexed-isolation.py) exercises actual
+REST, reader CLI and all fourteen MCP tools in an independent Linux user/mount
+namespace. Provision util-linux `unshare` and `mount` with unprivileged namespace
+support, then run from the locked server/MCP environment.
+
+```bash
+uv run --locked --extra server --extra mcp python scripts/check-indexed-isolation.py --with-periodic
+uv run --locked --extra server --extra mcp python scripts/check-indexed-isolation.py --prefix /management
+```
+
+The optional periodic phase measures the real configured 60-second observation
+window after an owned configuration edit with zero refresh hints. The child then
+covers only its fresh synthetic archive with an empty read-only mount. Requests
+must retain exact indexed scope and visible stale status while the source is
+physically inaccessible at its configured path. The fixture records timings,
+namespace and inode identities, source/request counts and process/thread drain.
+The parent archive bytes, inodes and mount namespace are compared after child exit.
+Its private child environment contains generated fixture credentials and fixed
+loopback proxy settings. Artifacts stay in a new owned `.scratch/` leaf.
+
+### Measure indexed read performance
+
+Follow [Measure indexed browsing](read-index-performance.md) for the large
+four-CPU/eight-GiB concurrent workload, cold-file verification and result
+interpretation. Smaller diagnostics retain their own scope. Regular unit checks
+assert query shape, cache/predicate bounds and accounting without hardware-sensitive
+latency thresholds.
+
+When changing indexed result reuse, run the [cache tests](../tests/unit/test_indexed_cache.py)
+and [query tests](../tests/unit/test_indexed_queries.py). Reuse is limited to Library,
+search, facets, detail, variants and exact manifest header/file/dependency pages.
+Every request still reads current SQL health and generation, validates its cursor
+and checks visibility and the complete response budget. Cache hits reuse an already
+projected immutable payload and its recorded exact ASCII JSON size. They do not
+reuse an observation. Uncached queries retain their existing deadline.
+
+The [bounded JSON encoder](../src/hfcache/json_encoding.py) proves compact ASCII
+JSON size before allocating the final encoded body. Its [tests](../tests/unit/test_json_encoding.py)
+compare native JSON sizes and rejection behavior. Indexed REST captures the raw
+credential registry before query execution, seals the body in the metadata worker
+and rechecks the capture after encoding and after worker completion. The [API tests](../tests/unit/test_indexed_api.py)
+cover late secret registration and immutable delivery. Keep the existing legacy
+streaming encoder and MCP's final transport redaction/byte guards intact. See
+[decision 167](adr/decision-167.md#bounded-result-reuse-and-delivery) for the design.
+The [sanitization equivalence tests](../tests/unit/test_sanitized_json.py) compare
+the request-local predicate with canonical copying across generated trees,
+the typed wire corpus, registry changes and exceptional inputs.
+The [cached body-encoding tests](../tests/unit/test_indexed_body_encoding.py) check
+faithful payload copies, exact ASCII size proofs and metadata rejection before
+allocation at response-budget boundaries.
 
 ### Browser authentication fixture
 

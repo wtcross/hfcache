@@ -8,7 +8,7 @@ import re
 import stat
 import tomllib
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -98,6 +98,7 @@ class ClientConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
     schema_version: Annotated[int, BeforeValidator(_version)]
+    read_profile: Literal["legacy", "indexed"] = "legacy"
     api_url: str | None = None
     api_socket: AbsolutePath | None = None
     api_token_file: AbsolutePath | None = None
@@ -200,6 +201,7 @@ def resolve_client_config(
     api_url: str | None = None,
     api_socket: Path | None = None,
     api_token_file: Path | None = None,
+    read_profile: Literal["legacy", "indexed"] | None = None,
 ) -> ClientConfig:
     """Explicit endpoint choices replace the entire configured endpoint group."""
     if api_url is not None and api_socket is not None:
@@ -222,6 +224,8 @@ def resolve_client_config(
             values |= {"api_url": api_url, "api_socket": api_socket}
         if api_token_file is not None:
             values["api_token_file"] = api_token_file
+        if read_profile is not None:
+            values["read_profile"] = read_profile
         config = ClientConfig.model_validate(values)
         if config.api_url is None and config.api_socket is None:
             config = config.model_copy(update={"api_socket": DEFAULT_API_SOCKET})

@@ -1,6 +1,50 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity":
+            "7ece53533f3dc58cb6dbb21aa1b5e99f0a94302a5cf93fe05d4d8c98c448db45",
+        "indexed.response":
+            "85ebbed3caa9b14cadf7d297ecf9505c9166c8fa2caeea6f66b996de36174ee4",
+        "indexed.profile":
+            "d93a09126d990e32a90022afe7845820f7ecfb3a2bc8096c510e8f2463944b82",
+        "hfcache.indexed_wire_models.IndexedCollector.coherent_progress":
+            "18817b4aeb5a82d6fea5fa47261c6bc676ac1221df093e276b9428ddb5752d1f",
+        "hfcache.indexed_wire_models.IndexedArchiveObserved.coherent_reachability":
+            "676081b0c170ee283aed65c74898270bb7849b04cb046bc909cf2fb410a3b916",
+        "hfcache.indexed_wire_models.IndexedArchiveUnobserved.coherent_unobserved":
+            "f367f2f21b21b7861a22b79390f70a28f183cc95bf227516c5882f1c59dd9b46",
+        "hfcache.indexed_wire_models.IndexedStorageObservation.coherent_storage":
+            "bd2048408434edb22e6f69abaca7e00197cb83c7ce1f9f7ae8640b49be467a9b",
+        "hfcache.indexed_wire_models.IndexedManifestDependenciesPayload.coherent_dependencies":
+            "b2433943e6ce9b225762850f7c4f8ceabfb7c2d1139c2742944c09a6311bada8",
+        "hfcache.indexed_wire_models.IndexedManifestFilesPayload.coherent_files":
+            "46b8b666c1dbfd3a935a5ccddf47f4df0ae0f6f053bb97ed442dad73e5ec7bad",
+        "hfcache.indexed_wire_models.IndexedManifestHeader.coherent_header":
+            "89f5d5ce0d011b61ecddb6c36dc4696ee5f12aab19e7b35f5b65e85c6a578626",
+        "hfcache.indexed_wire_models.IndexedLibraryPayload.coherent_panels":
+            "23d0bb37d5cc1684fc24464accf462507afcbb1ecbb302681ba055c117ffcc83",
+        "hfcache.indexed_wire_models.IndexedVerificationReportPayload.coherent_verification":
+            "105c5bc772cbb748036d120c9b0a367b4636b104cebb8ba5f66fe9123636d3a1",
+        "hfcache.indexed_wire_models.IndexedRecoveryReportPayload.coherent_recovery":
+            "4359fbcab07d564e31d679d062a0da7852d54b9d4fbe758b6ec8bf50e58c091b",
+        "hfcache.indexed_wire_models._true":
+            "f35143d12f6ae77299dee117647aeff3748cb098f225036582bd6fc2d21ae1cf",
+        "hfcache.indexed_wire_models.IndexedRunReportPayload.coherent_run":
+            "2bf39db7934c1f294d63c337e4c0c763d80e931c396dfad4ca43f854059067f9",
+        "hfcache.read_models.ReadProfile.exact_capabilities":
+            "5a0185d760a286d1a6b84ad9945759b9bd775978b3fc2c96608f087211eb9146",
+        "hfcache.read_models.ReadProfile.exact_profile_version":
+            "907e7d55314e6130e41091135f6ea03d92de3465d72a78958406918361ed1795",
+        "hfcache.read_models.ReadObservation.consistent":
+            "cf98f9648dd266851d64c5afb61413b1417ce0702192871421d93aae03366a08",
+        "hfcache.read_models.IndexedRead.exact_read_version":
+            "daaf6b882cf23855bc20af827b82c139616711942703bcd0d69fef2c6d4c5224",
+        "hfcache.client_models.ClientIndexedRead.required_read_versions":
+            "2569f116adbcf05e38fdcdf3d5effc43503d8576f0314a56f027b7f46e379523",
+        "hfcache.read_models.IndexedRead.usable":
+            "3146ffb4b3623b00c86ab32c022e603fdedb4e4757235821e1b98cfb92c617be",
+        "hfcache.client_models.ClientIndexedRead.coherent_envelope":
+            "7b7e69662f36f02fc6784e4c2e79af8731f8af92a9398de4059dafbbe4b010c6",
         "hfcache.host_actions_models.HostJournalPage.bounded_page":
             "6f7cf998b55f5dc9f4fd5d0c8ffbc3f5b7b820d07bc364263b895a26ed70ec39",
         "hfcache.host_actions_models.HostObserverStatus.coherent_authority":
@@ -79,13 +123,13 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "host.status":
             "1948d56757a403c06863478fa0dd356ea753a37d647f3fa81c47576eb75d01e3",
         "ui.html":
-            "dff0773c84838ccad3236d517d37a71717ba41c0d3b78c53276fb29fd9ee1c61",
+            "200a4288c5fe4fa2e8da08648205f6b6ba5b9591bb7a2e75f23476a6b6ba338d",
         // Decision150 exposes host status reads to granted administrators. Bootstrap
         // advertises that fixed read without consulting the helper or archive.
         // WEB013 registers strict repository presentation routes in the reviewed
         // server context; bootstrap JSON, permissions and decoder rules are unchanged.
         "ui.bootstrap":
-            "448ed463bc818a08453e2f1238da12a1ad32977a8e99941bb1bbfceeb19c9abb",
+            "a2641cfd568ff330d9b04c7d607b4c2fe9aa62e12c228d0f95508c7078571c84",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":
@@ -105,7 +149,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.ui_models.UiPaths._paths":
             "85750ccdedf6fee63abd3a8e287e4276b8f54da93163d1f432877adfcb971990",
         "hfcache.ui_models.UiBootstrap._bootstrap":
-            "81b74a12497e074f981cea37677c081cc5e38ddbde3b05d6b68a4f35f37b7179",
+            "5d2063f6dcfb9e6f2bbbf191175e09e95c453dde6007316da7f1ad31b7ee005b",
         "hfcache.ui_models.UiAssetMember._member":
             "4b932c1228c4b47235ee23773c7364e0157eba07521332262e38d137d45ae950",
         "hfcache.ui_models.UiAssetManifest._members":
@@ -113,29 +157,29 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.ui_models.UiAdminPermission._permission":
             "a7120e9d18e2d04e4c902a4b4264b9be90327769397e99d8825a40b1259120dd",
         "api.problem.classification":
-            "309cd7071a070ee8ec6cc19d1ca2e22c0f47019bdc8d3526d20e27615d78eed4",
+            "6f30941bc6baf8200c861cf7a92971307f7d1daa94f0d104ce0927657caef4ec",
         "catalog.facet":
-            "f4a756a1d6b5b777c4d4397ac7d3fe01a565968f307ed1305b69059d74774417",
+            "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5",
         "catalog.publication":
-            "16f857c857d547e81ec1f1b51d9b9ab8ed7c28b20676c69dda6b407e8e381c60",
+            "46fe80b6bd2e014a510720baf2e3163d13099059c01ad24915e80ae36e5c7ee8",
         "catalog.response":
-            "f4a756a1d6b5b777c4d4397ac7d3fe01a565968f307ed1305b69059d74774417",
+            "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5",
         "operation.events":
-            "9feafe4e9e08e49cb05933232a7bfbee63e9dbd2fe2bf1cba2b2494dac5f694c",
+            "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e",
         "operation.identity":
-            "9feafe4e9e08e49cb05933232a7bfbee63e9dbd2fe2bf1cba2b2494dac5f694c",
+            "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e",
         "operation.result":
-            "9feafe4e9e08e49cb05933232a7bfbee63e9dbd2fe2bf1cba2b2494dac5f694c",
+            "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e",
         // WEB009 adds a separate card namespace; existing manifest/reference
         // path construction and public validation behavior are unchanged.
         "publication.manifest":
             "6bdf0f476fb7047211bd0f147c5df79e3b9c50a99d51ee20c61713ff7501ad39",
         "publication.card":
-            "2eb2cd6eff8f910b3109fff1b2dc50ac7499b30f7b803bff367e9bf356f5a539",
+            "4b136b027d42f90dc9214719ba1e8b6edf0e8af27f7d8bed6b86df48fa43b830",
         "publication.reference":
             "217f940bf4a5e067372a49632c127608ac117a542543335dda12278ad939e09a",
         "run.report":
-            "2bf3d9b55a9f8183d894036ea6a5b2a6da358c2672cc8ca717bff2d5138d2b05",
+            "d7bfeb25369518ac06a6af49a2499292cd4ed6a30d93819e97db149c0bb945e6",
         "hfcache.api.command_models.CatalogRefreshSubmission.canonical":
             "8267cec4ab3f2c8106415d0ccb3855dbe4e556c7b97ba282ee44ef644025e91e",
         "hfcache.api.command_models.PlanSubmission.explicit_candidate":

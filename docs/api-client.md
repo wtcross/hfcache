@@ -45,6 +45,9 @@ Protected token loading separately checks every path component/inode as document
 by the [server credential contract](server.md#credentials-and-capabilities).
 A missing/unsafe selected credential retains HFAPI003 / exit 10.
 
+`read_profile` defaults to `"legacy"` and accepts exactly `"legacy"` or
+`"indexed"`. Select indexed metadata explicitly as described below.
+
 | Setting | Default | Range / purpose |
 | --- | --- | --- |
 | `connect_timeout` | `5.0` seconds | Finite `(0, 300]`; connect/pool budget |
@@ -85,6 +88,35 @@ protected writer API source; it gains no authority to bypass server/domain gates
 The base wheel supplies HTTPX/client support without the `server` extra. Never
 put a literal bearer in TOML or URL. These setup examples do not start a listener,
 change installed writer configuration or perform archive operations.
+
+### Select indexed metadata reads
+
+Use `read_profile = "indexed"` in client TOML, or select it for one invocation.
+
+```bash
+hfcache --client-config /etc/hfcache/client.toml --read-profile indexed status
+hfcache --client-config /etc/hfcache/client.toml --read-profile indexed --json list
+```
+
+The authenticated `/api/v2/read-profile` handshake pins the controller, archive
+and target before reading indexed metadata. Unknown or mixed wrappers refuse.
+Each page declares its generation, freshness, coverage and observation times.
+Complete page walks retain that identity and refuse a generation change. Restart
+from the first page after an obsolete-continuation response. No negotiation
+failure selects another profile or accesses a local archive.
+
+Indexed metadata `--json` output retains the schema-2 observation wrapper.
+Human output includes its freshness and coverage. `runs show` reconstructs the
+complete bounded report from pages pinned to the original source name, digest,
+header and generation, then validates its durable report schema. Its JSON
+envelope retains the existing full-report data shape inside the observation
+wrapper. Commands, configuration,
+operation receipts and original-operation observers continue using their
+existing v1 endpoints. Explicit live diagnostics retain their own contracts.
+The legacy profile selects the existing v1 metadata routes. Server restart
+selection and rollback are described in the read-index operations guide.
+[Indexed API contract](api.md#indexed-read-profile),
+[read-index operations](database-operations.md).
 
 ## Transport and compatibility
 

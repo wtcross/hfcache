@@ -18,6 +18,7 @@ from hfcache.client_models import ClientOperation
 from hfcache.errors import ConfigurationError
 from hfcache.identity import RepositoryIdentity, new_run_id
 from hfcache.models import ArchiveIdField
+from hfcache.reporting import Envelope
 from hfcache.services.catalog_queries import CatalogQueries
 from hfcache.services.context import ExecutionContext
 from tests.fixtures import examples
@@ -225,6 +226,7 @@ def test_facet_and_variant_pages_and_exact_detail_have_typed_payloads(
         client.iter_catalog_facets("quantization", CatalogQuery(limit=1)),
         maximum_bytes=client.config.max_response_bytes,
     )
+    assert isinstance(combined, Envelope)
     assert len(combined.data["entries"]) == 2
     assert requests[0].url.params["facet"] == "quantization"
     variants = queries.variants(domain.MODEL, limit=1)
@@ -234,6 +236,7 @@ def test_facet_and_variant_pages_and_exact_detail_have_typed_payloads(
         client.iter_catalog_variants(domain.MODEL, limit=1),
         maximum_bytes=client.config.max_response_bytes,
     )
+    assert isinstance(combined, Envelope)
     assert len(combined.data["entries"]) == 2
     detail = queries.detail(domain.MODEL)
     client, requests = client_factory([wire(config, detail)])

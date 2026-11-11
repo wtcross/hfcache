@@ -8,6 +8,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 
 from hfcache.identity import parse_run_id, parse_transaction_id
 from hfcache.models import as_tuple, parse_timestamp
+from hfcache.read_models import INDEXED_READ_SCHEMA, IndexedRead
 from hfcache.reporting import Envelope  # noqa: TC001 - Pydantic nested validation at runtime
 
 JOB_ROUTES = frozenset(
@@ -88,6 +89,49 @@ class ClientRead(WireModel):
             message = "inconsistent envelope evidence"
             raise ValueError(message)
         return self
+
+
+class ClientIndexedRead(IndexedRead):
+    """An explicitly negotiated observation, independently strict from schema 1."""
+
+    request_id: Identifier
+    next_cursor: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"^[!-~]+$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def required_read_versions(cls, value: object) -> object:
+        if (
+            not isinstance(value, dict)
+            or set(value)
+            != {"schema_version", "request_id", "observation", "envelope", "next_cursor"}
+            or type(value.get("schema_version")) is not int
+            or value["schema_version"] != INDEXED_READ_SCHEMA
+            or not isinstance(value.get("envelope"), dict)
+        ):
+            message = "missing indexed read schema or envelope"
+            raise ValueError(message)
+        exact_version(value["envelope"].get("schema_version"))
+        return value
+
+    @model_validator(mode="after")
+    def coherent_envelope(self) -> Self:
+        started = parse_timestamp(self.envelope.started_at)
+        completed = parse_timestamp(self.envelope.completed_at)
+        if completed < started or (self.envelope.exit_code == 0 and self.envelope.errors):
+            message = "inconsistent indexed envelope evidence"
+            raise ValueError(message)
+        return self
+
+    @property
+    def archive_id(self) -> str:
+        return self.observation.archive_id
+
+    @property
+    def config_fingerprint(self) -> str | None:
+        return self.observation.policy_fingerprint
+
+
+type MetadataRead = ClientRead | ClientIndexedRead
 
 
 class ClientOperation(WireModel):

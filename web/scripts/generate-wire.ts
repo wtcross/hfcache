@@ -22,6 +22,8 @@ for (const [relative, exportName] of [
     ["host-actions-semantics.ts", "hostActionSemanticIds"],
     ["config-semantics.ts", "configSemanticIds"],
     ["card-semantics.ts", "cardSemanticIds"],
+    ["indexed-semantics.ts", "indexedSemanticIds"],
+    ["indexed-semantics.ts", "indexedContextSemanticIds"],
 ]) {
     if (relative === undefined || exportName === undefined)
         throw new Error("Missing semantic registry.");
@@ -196,6 +198,8 @@ const nodeFields: Readonly<Record<string, readonly string[]>> = {
 // These audited ASCII patterns have identical Rust/Python/ECMAScript
 // character semantics; runtime.ts supplies true end-of-input behavior.
 const auditedPatterns = new Set([
+    "^[!-~]+$",
+    "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
     "^HF[A-Z]{2,6}[0-9]{3}$",
     "^[A-Za-z0-9][A-Za-z0-9._-]*$",
     "^[a-f0-9]{64}$",
@@ -402,7 +406,7 @@ const routes = array(ir.routes).map((entry) => {
     if (
         !["GET", "POST"].includes(string(route.method)) ||
         !(
-            /^\/api\/v1\/[A-Za-z0-9_{}\/-]+$/u.test(string(route.path)) ||
+            /^\/api\/v[12]\/[A-Za-z0-9_{}\/-]+$/u.test(string(route.path)) ||
             (route.path === "/ui/bootstrap.json" &&
                 route.response_kind === "ui_bootstrap" &&
                 route.method === "GET")
@@ -413,6 +417,7 @@ const routes = array(ir.routes).map((entry) => {
             "acceptance",
             "operation_result",
             "ui_bootstrap",
+            "indexed_read",
         ].includes(string(route.response_kind)) ||
         !["none", "opaque"].includes(string(route.cursor))
     )

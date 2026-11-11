@@ -11,7 +11,8 @@ import ipaddress
 import json
 import logging
 import math
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 from urllib.parse import urlsplit
@@ -41,6 +42,7 @@ from hfcache.api.configuration import install_configuration_route
 from hfcache.api.host_actions import VALIDATIONS, install_host_action_routes
 from hfcache.api.host_routes import OBSERVER_STOPS, SCHEDULE_CHANGES
 from hfcache.api.host_status import HostHelper, install_host_status_route, open_host_helper
+from hfcache.api.indexed_reads import install_indexed_routes
 from hfcache.api.intent_routes import install_intent_routes
 from hfcache.api.lifecycle import MetadataPool, instance_lock
 from hfcache.api.maintenance import install_maintenance_routes
@@ -72,9 +74,11 @@ from hfcache.errors import (
     SafetyError,
 )
 from hfcache.identity import CommitSha, PublicationId, RepositoryIdentity, RunId
+from hfcache.json_encoding import JsonLimitError, bounded_json_bytes, bounded_json_size
 from hfcache.logging import configure_daemon
 from hfcache.metadata import QueryBounds
-from hfcache.redaction import sanitize
+from hfcache.read_models import READ_CAPABILITIES, IndexedRead, ReadProfile
+from hfcache.redaction import RedactionSnapshot, is_sanitized_json, sanitize
 from hfcache.reporting import Envelope, RuntimeVersions
 from hfcache.server_config import InstalledPolicy, PolicySnapshot, ServerConfig
 from hfcache.services.catalog_queries import CatalogQueries
@@ -91,6 +95,7 @@ if TYPE_CHECKING:
     from hfcache.api.auth import Principal
     from hfcache.api.basic import BasicProvider
     from hfcache.config import ApplicationConfig
+    from hfcache.services.indexed_queries import IndexedQueries, IndexedResult
     from hfcache.services.mcp_queries import QueryPage
     from hfcache.services.queries import MetadataQueries
     from hfcache.verification_protocol import VerificationDelegate
@@ -105,6 +110,33 @@ _MAX_SELECTORS = 100
 _MAX_SELECTOR_BYTES = 256
 _MAX_OFFSET_DIGITS = 10
 _MAX_JSON_DEPTH = 32
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedIndexedRead:
+    payload: IndexedRead
+    body: bytes
+    redaction: RedactionSnapshot
+
+
+def _indexed_body_bytes(body: dict[str, Any], *, payload_bytes: int | None, limit: int) -> bytes:
+    """Reuse the exact size of a faithfully copied immutable cached payload."""
+    if payload_bytes is None:
+        return bounded_json_bytes(body, limit=limit)
+    if type(payload_bytes) is not int or payload_bytes < len("{}"):
+        message = "Indexed payload size proof is invalid"
+        raise ValueError(message)
+    # ServiceResult.data and Pydantic JSON mode preserve the cache's closed,
+    # finite JSON leaves. This worker owns the rendered body until it is sealed.
+    metadata = {**body, "envelope": {**body["envelope"], "data": None}}
+    metadata_bytes = bounded_json_size(metadata, limit=max(0, limit - payload_bytes + 4))
+    encoded = json.dumps(body, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode(
+        "ascii"
+    )
+    if len(encoded) != metadata_bytes + payload_bytes - 4:
+        message = "Indexed payload changed while encoding"
+        raise ValueError(message)
+    return encoded
 
 
 def _unique_pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -212,6 +244,7 @@ def _problem(context: ExecutionContext, error: HfcacheError) -> JSONResponse:
             "HFAPI007": 404,
             "HFAPI008": 500,
             "HFAPI009": 503,
+            "HFAPI024": 503,
             "HFAPI011": 503,
             "HFARG004": 404,
             "HFARG001": 422,
@@ -239,6 +272,7 @@ def _problem(context: ExecutionContext, error: HfcacheError) -> JSONResponse:
             "HFAPI013": "Operation history is missing or expired; execution is unknown",
             "HFAPI014": "Operation history is unavailable or full",
             "HFAPI015": "Operation state is incomplete or uncertain",
+            "HFAPI024": "Read index is initializing",
         }.get(problem.code, messages.get(status, "Invalid request")),
         exit_code=int(error.exit_code),
     )
@@ -285,8 +319,8 @@ class Boundary:
 
         def interface(value: str) -> bool:
             return (
-                value == PREFIX
-                or value.startswith(PREFIX + "/")
+                value in {PREFIX, "/api/v2"}
+                or value.startswith((PREFIX + "/", "/api/v2/"))
                 or (value == "/mcp" or value.startswith("/mcp/"))
                 or (value == "/ui" or value.startswith("/ui/"))
             )
@@ -777,6 +811,15 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             ),
         )
 
+    def notify_read_index(receipt: OperationReceipt, envelope: Envelope) -> None:
+        reconciler = app.state.read_reconciler
+        if reconciler is None:
+            return
+        from hfcache.read_hints import command_hint  # noqa: PLC0415 - indexed completion only
+
+        if (hint := command_hint(receipt, envelope)) is not None:
+            reconciler.hint(hint)
+
     @asynccontextmanager
     async def rest_lifespan(application: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0912, PLR0915 - explicit partial-startup and owned-worker cleanup boundary
         with instance_lock(instance_lock_path or Path("/run/hfcache/api.lock")):
@@ -789,6 +832,10 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             application.state.ui_streams = None
             owned_helper = None
             application.state.host_helper = None
+            application.state.read_index = None
+            application.state.indexed_queries = None
+            application.state.read_profile = None
+            read_index = None
             try:
                 application.state.credentials = credentials or load_credentials(server)
                 basic = load_basic_provider(server.basic)
@@ -804,6 +851,49 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                 ):
                     message = "operation state and archive storage must not overlap"
                     raise ConfigurationError.single(message, code="HFCFG005")
+                if server.read_index.profile == "indexed":
+                    from hfcache.read_database import ReadIndex  # noqa: PLC0415 - opt-in lifecycle
+
+                    index_root = server.read_index.directory
+                    if (
+                        index_root is None
+                        or index_root.is_relative_to(state_root)
+                        or state_root.is_relative_to(index_root)
+                    ):
+                        message = "read index and operation state must not overlap"
+                        raise ConfigurationError.single(message, code="HFCFG005")
+
+                    async def start_read_index() -> None:
+                        nonlocal read_index
+                        from hfcache.services.indexed_queries import (  # noqa: PLC0415 - opt-in reader
+                            IndexedQueries,
+                        )
+
+                        read_index = await asyncio.to_thread(
+                            ReadIndex,
+                            server.read_index,
+                            archive_root=archive_root,
+                            archive_id=application.state.policy.archive_id,
+                        )
+                        application.state.read_index = read_index
+                        application.state.indexed_queries = await asyncio.to_thread(
+                            IndexedQueries,
+                            read_index,
+                            archive_root,
+                            server.limits.max_page_size,
+                            server.limits.max_response_bytes,
+                        )
+                        application.state.read_profile = ReadProfile(
+                            schema_version=2,
+                            profile="indexed",
+                            read_schema_version=2,
+                            controller_id=cast("str", read_index.runtime["controller_id"]),
+                            archive_id=application.state.policy.archive_id,
+                            target_id="default",
+                            capabilities=READ_CAPABILITIES,
+                        )
+
+                    await _finish_owned(start_read_index())
                 if server.web.enabled:
                     from hfcache.wire_schema import (  # noqa: PLC0415 - enabled UI startup only
                         installed_source_digest,
@@ -865,6 +955,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                             application.state.policy,
                             max_pending=limits.max_queued_operations,
                             check_verification_available=application.state.verifier.check_available,
+                            on_complete=(
+                                notify_read_index
+                                if server.read_index.profile == "indexed"
+                                else None
+                            ),
                         )
                         application.state.runner = runner
                         host_runner = OperationRunner(
@@ -916,44 +1011,67 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         await _finish_owned(drain())
             finally:
                 try:
-                    try:
-                        if ui_streams is not None:
-                            ui_streams.stop_admission()
-                            await _finish_owned(ui_streams.aclose())
-                    finally:
-                        if capture is not None:
-                            capture.close()
-                        application.state.ui_capture = None
-                        application.state.ui_streams = None
+                    if read_index is not None:
+                        await _finish_owned(asyncio.to_thread(read_index.close))
+                    application.state.read_index = None
+                    application.state.indexed_queries = None
+                    application.state.read_profile = None
                 finally:
                     try:
-                        if basic is not None:
-                            basic.stop_admission()
-                            await _finish_owned(basic.aclose())
+                        try:
+                            if ui_streams is not None:
+                                ui_streams.stop_admission()
+                                await _finish_owned(ui_streams.aclose())
+                        finally:
+                            if capture is not None:
+                                capture.close()
+                            application.state.ui_capture = None
+                            application.state.ui_streams = None
                     finally:
-                        application.state.basic_provider = None
-                        application.state.credentials = None
-                        if owned_helper is not None:
+                        try:
+                            if basic is not None:
+                                basic.stop_admission()
+                                await _finish_owned(basic.aclose())
+                        finally:
+                            application.state.basic_provider = None
+                            application.state.credentials = None
+                            if owned_helper is not None:
 
-                            async def close_helper() -> None:
-                                if not await asyncio.to_thread(owned_helper.close):
-                                    raise HostAdministrationUnavailableError
+                                async def close_helper() -> None:
+                                    if not await asyncio.to_thread(owned_helper.close):
+                                        raise HostAdministrationUnavailableError
 
-                            await _finish_owned(close_helper())
-                            application.state.host_helper = None
+                                await _finish_owned(close_helper())
+                                application.state.host_helper = None
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        application.state.read_reconciler = None
         try:
-            async with rest_lifespan(application):
+            async with AsyncExitStack() as startup:
+                await startup.enter_async_context(rest_lifespan(application))
                 if server.mcp_enabled:
                     from hfcache.mcp import mcp_diagnostics  # noqa: PLC0415 - optional startup only
 
-                    with mcp_diagnostics():
-                        async with application.state.mcp_app.lifespan(application.state.mcp_app):
-                            yield
-                else:
+                    startup.enter_context(mcp_diagnostics())
+                    await startup.enter_async_context(
+                        application.state.mcp_app.lifespan(application.state.mcp_app)
+                    )
+                if application.state.read_index is not None:
+                    from hfcache.read_reconcile import ReadReconciler  # noqa: PLC0415
+
+                    application.state.read_reconciler = ReadReconciler(
+                        application.state.read_index, application.state.policy
+                    )
+                try:
                     yield
+                finally:
+                    reconciler = application.state.read_reconciler
+                    if reconciler is not None:
+                        try:
+                            await _finish_owned(asyncio.to_thread(reconciler.close))
+                        finally:
+                            application.state.read_reconciler = None
         finally:
             application.state.credentials = None
 
@@ -998,6 +1116,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                 request.state.principal,
                 instance_id=app.state.instance_id,
                 effective_prefix=prefix,
+                read_profile=app.state.read_profile,
             )
             return UiResponse(body, mime="application/json", policy="ui_bootstrap", streams=streams)
         if member in {"", "library", "operations", "maintenance", "administration"} or (
@@ -1037,6 +1156,94 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             max_response_bytes=limits.max_response_bytes,
         )
 
+    async def indexed_payload(
+        request: Request, read: Callable[[IndexedQueries], IndexedResult]
+    ) -> _PreparedIndexedRead:
+        pool = getattr(app.state, "pool", None)
+        queries = getattr(app.state, "indexed_queries", None)
+        if pool is None or pool.closed or queries is None:
+            message = "Indexed metadata service is unavailable"
+            raise SafetyError.single(message, code="HFAPI009")
+        principal = request.state.principal
+        authority = (
+            f"{principal.authentication_method.value}:{principal.credential_class.value}:"
+            f"{principal.subject}"
+        )
+        context = request.state.execution_context
+
+        def work() -> _PreparedIndexedRead:
+            redaction = RedactionSnapshot.capture()
+            page = read(queries.for_authority(authority))
+            payload = IndexedRead(
+                request_id=context.request_id or "",
+                observation=page.observation,
+                envelope=page.result.envelope(context),
+                next_cursor=page.next_cursor,
+            )
+            if page.payload_ascii_bytes is None:
+                body = payload.model_dump(mode="json")
+            else:
+                # Reuse this worker's fresh admitted JSON tree while metadata
+                # takes the normal typed serializer path.
+                envelope = payload.envelope.model_copy(update={"data": {}})
+                body = payload.model_copy(update={"envelope": envelope}).model_dump(mode="json")
+                body["envelope"]["data"] = payload.envelope.data
+            presentation = body
+            if page.payload_redaction is not None and page.payload_redaction.current():
+                presentation = {**body, "envelope": {**body["envelope"], "data": None}}
+            if not is_sanitized_json(presentation):
+                message = "Indexed presentation became unavailable"
+                raise SafetyError.single(message, code="HFAPI009")
+            try:
+                encoded = _indexed_body_bytes(
+                    body,
+                    payload_bytes=page.payload_ascii_bytes,
+                    limit=server.limits.max_response_bytes,
+                )
+            except JsonLimitError:
+                raise RequestError(status_code=413) from None
+            if not redaction.current():
+                message = "Indexed presentation became unavailable"
+                raise SafetyError.single(message, code="HFAPI009")
+            return _PreparedIndexedRead(payload, encoded, redaction)
+
+        lease = pool.submit(work)
+        request.state.metadata_leases.append(lease)
+        prepared = await lease.future
+        if not prepared.redaction.current():
+            message = "Indexed presentation became unavailable"
+            raise SafetyError.single(message, code="HFAPI009")
+        return prepared
+
+    async def execute_indexed(
+        request: Request, read: Callable[[IndexedQueries], IndexedResult]
+    ) -> Response:
+        prepared = await indexed_payload(request, read)
+        return Response(prepared.body, media_type="application/json")
+
+    def read_profile(_request: Request) -> Response:
+        profile = getattr(app.state, "read_profile", None)
+        if profile is None:
+            message = "Indexed metadata service is unavailable"
+            raise SafetyError.single(message, code="HFAPI009")
+        body = profile.model_dump(mode="json")
+        if sanitize(body) != body:
+            message = "Indexed profile is unavailable"
+            raise SafetyError.single(message, code="HFAPI009")
+        if sum(len(chunk) for chunk in _encoded(body)) > server.limits.max_response_bytes:
+            raise RequestError(status_code=413)
+        return JSONResponse(body)
+
+    if server.read_index.profile == "indexed":
+        install_indexed_routes(
+            app,
+            execute_indexed,
+            lambda request, *, repositories: _page_query(
+                request, server, repositories=repositories
+            ),
+            read_profile,
+        )
+
     if server.mcp_enabled:
         # Optional import is deliberately below the enabled branch: base/server
         # installations and disabled credentials have no MCP dependency.
@@ -1047,6 +1254,10 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
 
             from hfcache.api.catalog_mcp_reads import (  # noqa: PLC0415 - optional facade
                 CatalogReadAdapter,
+            )
+            from hfcache.api.indexed_mcp_reads import (  # noqa: PLC0415 - optional facade
+                IndexedCatalogReadAdapter,
+                IndexedMetadataReadAdapter,
             )
             from hfcache.api.mcp_reads import (  # noqa: PLC0415 - optional adapter
                 MetadataReadAdapter,
@@ -1119,17 +1330,30 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             request.state.metadata_leases.append(lease)
             return await lease.future
 
+        async def execute_mcp_indexed(
+            read: Callable[[IndexedQueries], IndexedResult],
+        ) -> IndexedRead:
+            prepared = await indexed_payload(get_http_request(), read)
+            return prepared.payload
+
+        indexed = server.read_index.profile == "indexed"
         app.state.mcp_app = create_mcp_app(
             lambda: getattr(app.state, "credentials", None),
-            MetadataReadAdapter(execute_mcp),
-            catalog_reads=CatalogReadAdapter(execute_mcp_catalog),
+            IndexedMetadataReadAdapter(execute_mcp_indexed)
+            if indexed
+            else MetadataReadAdapter(execute_mcp),
+            catalog_reads=IndexedCatalogReadAdapter(execute_mcp_indexed)
+            if indexed
+            else CatalogReadAdapter(execute_mcp_catalog),
             max_page_size=server.limits.max_page_size,
+            indexed=indexed,
         )
         app.state.mcp_server = app.state.mcp_app.state.fastmcp_server
         app.state.mcp_transport = BoundedMCPTransport(
             app.state.mcp_app,
             capacity=server.limits.metadata_workers + server.limits.metadata_queue,
             maximum=server.limits.max_response_bytes,
+            indexed=indexed,
         )
         app.mount("/mcp", app.state.mcp_transport, name="mcp")
 

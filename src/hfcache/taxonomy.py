@@ -71,6 +71,8 @@ _API_SAFETY_CODES: Final = frozenset(
         "HFAPI020",
         "HFAPI021",
         "HFAPI022",
+        "HFAPI023",
+        "HFAPI024",
     }
 )
 """Five letters of prefix and three digits, e.g. `HFVER001`."""

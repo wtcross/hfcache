@@ -6,6 +6,7 @@ import type { ReadResult } from "../api/types";
 import { Panel } from "../primitives";
 import { bootstrapScope } from "../bootstrap";
 import type { SessionController } from "../state/session-controller";
+import { legacyQueryResult } from "../state/query-state";
 import type {
     EmptyPayload,
     HostPermissionReasons,
@@ -326,7 +327,8 @@ export function SessionHostAdministration({
         )
             void query.refresh();
     }, [query, session.connection, session.generation]);
-    const observation = state.result === null ? null : { result: state.result };
+    const legacy = legacyQueryResult(state.result);
+    const observation = legacy === null ? null : { result: legacy };
     return (
         <Panel title="Host administration">
             <p>

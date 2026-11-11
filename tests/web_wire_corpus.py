@@ -6,13 +6,14 @@ IR names are used solely to select/measure coverage, never to create values.
 """
 
 import json
+import time
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from hfcache.api.command_models import CommandModel
 from hfcache.api.intent_routes import projection
@@ -24,6 +25,7 @@ from hfcache.catalog_query_models import (
     CatalogEntry,
     CatalogFacetPayload,
     CatalogFacetValue,
+    CatalogQuery,
     CatalogSearchPayload,
     CatalogVariantsPayload,
     ObservationSummary,
@@ -41,6 +43,7 @@ from hfcache.client_models import (
     Capabilities,
     ClientEvent,
     ClientEvents,
+    ClientIndexedRead,
     ClientLinks,
     ClientOperation,
     ClientProblem,
@@ -56,8 +59,22 @@ from hfcache.errors import Problem
 from hfcache.hashing import ObjectIdentity
 from hfcache.host_actions_models import HostActionRequest, ObserverStopRequest
 from hfcache.identity import CommitSha, PublicationId, RunId, TransactionId
+from hfcache.indexed_wire_models import _Projection, _SchemaOne
+from hfcache.metadata import QueryBounds
+from hfcache.paths import ArchiveLayout
 from hfcache.preflight import Check
 from hfcache.quarantine import QuarantineCleanupPlan, QuarantineFile
+from hfcache.read_collection import collect_archive
+from hfcache.read_database import ReadIndex
+from hfcache.read_health import (
+    CollectorProgress,
+    read_index_health,
+    record_collector_progress,
+    record_storage_observation,
+)
+from hfcache.read_health_source import collect_storage_health, collect_verification_estimate
+from hfcache.read_ingest import import_catalog, record_health
+from hfcache.read_models import READ_CAPABILITIES, ReadCapability, ReadProfile
 from hfcache.recovery import (
     ArchiveHealth,
     AreaFinding,
@@ -67,11 +84,13 @@ from hfcache.recovery import (
 )
 from hfcache.repair import RepairOutcome
 from hfcache.reporting import PrunedRevision, RecoveryReport, Remediation
+from hfcache.server_config import InstalledPolicy, ReadIndexConfig
 from hfcache.services.bootstrap import validate_config
 from hfcache.services.candidates import validate_candidate
 from hfcache.services.commands import _planned
 from hfcache.services.context import ExecutionContext, ServiceResult
-from hfcache.services.queries import LocalQueries, RepositoryQuery
+from hfcache.services.indexed_queries import IndexedQueries
+from hfcache.services.queries import LocalQueries, PublicationQuery, RepositoryQuery
 from hfcache.verification import VerificationEstimate
 from hfcache.wire_models import (
     IntentRetirement,
@@ -83,7 +102,9 @@ from hfcache.wire_registry import AUTHORITIES, ROUTES, request_authorities, vali
 from hfcache.wire_schema import build_contracts
 from tests.fixtures import examples
 from tests.fixtures.host_actions_examples import EXPECTED, host_action_examples
+from tests.unit import test_read_ingest as ingest
 from tests.unit.test_hub import Entry, FakeApi, client
+from tests.web_functional_fixture import seed_archive, write_model
 
 
 def request_samples() -> dict[str, dict[str, Any]]:
@@ -478,7 +499,106 @@ def _source_payloads(root: Path) -> dict[str, Any]:
     }
 
 
-def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0915 - explicit independent source factories
+def _indexed_samples(root: Path) -> list[tuple[str, BaseModel | dict[str, Any]]]:
+    """Use one fresh owned source and real SQLite to serialize indexed projections."""
+    workspace = root / "indexed-source"
+    workspace.mkdir(mode=0o700)
+    seeded = seed_archive(workspace, fixture_root=root)
+    policy = InstalledPolicy(
+        Path(seeded["archive_config"]), Path(seeded["archive_root"]), seeded["archive_id"]
+    )
+    bounds = QueryBounds(4096, 1024 * 1024, 8 * 1024 * 1024)
+    settings = ReadIndexConfig.model_validate(
+        {"profile": "indexed", "directory": str(root / "indexed-database")}
+    )
+    samples: list[tuple[str, BaseModel | dict[str, Any]]] = []
+    with ReadIndex(settings, archive_root=policy.root, archive_id=policy.archive_id) as index:
+        initial = read_index_health(index).observation
+        samples.append((type(initial).__name__, initial))
+        profile = ReadProfile(
+            schema_version=2,
+            profile="indexed",
+            read_schema_version=2,
+            controller_id=initial.controller_id,
+            archive_id=initial.archive_id,
+            target_id="default",
+            capabilities=READ_CAPABILITIES,
+        )
+        samples.append(("ReadProfile", profile))
+        queries = IndexedQueries(index, policy.root, 100, 8 * 1024 * 1024)
+
+        def adopt():
+            catalog = collect_archive(
+                policy, bounds, deadline=time.monotonic() + 10, require_nfs=False
+            )
+            generation = import_catalog(index, catalog)
+            record_health(index, "available", observed_at=catalog.observed_at)
+            record_collector_progress(
+                index, CollectorProgress("idle", last_complete_scan=catalog.observed_at)
+            )
+            return generation, catalog
+
+        def record(name, response):
+            samples.append((name, response.result.data))
+            context = ExecutionContext(RunId(examples.RUN), datetime(2026, 10, 20, 12, tzinfo=UTC))
+            envelope = response.result.envelope(
+                context, completed_at=datetime(2026, 10, 20, 12, 1, tzinfo=UTC)
+            )
+            wrapper = ClientIndexedRead.model_validate(
+                {
+                    "schema_version": 2,
+                    "request_id": examples.PLAN,
+                    "observation": response.observation.to_payload(),
+                    "envelope": envelope.to_payload(),
+                    "next_cursor": response.next_cursor,
+                }
+            )
+            samples.append(("ClientIndexedRead", wrapper))
+
+        adopt()
+        record("IndexedHealthPayload", queries.health())
+        evidence, _, _ = ingest._seed_adjuncts(policy)
+        recovery = RecoveryReport.model_validate(
+            examples.run_report().model_dump(mode="json", exclude={"repositories", "totals"})
+            | {"run_id": "3" * 32, "command": "recover --apply", "remediations": []}
+        )
+        source = recovery.started_at.strftime("%Y%m%dT%H%M%SZ") + f"-{recovery.run_id}.json"
+        write_model(ArchiveLayout(policy.root).runs / source, recovery)
+        generation, catalog = adopt()
+        request = PublicationQuery(
+            ingest.MODEL, CommitSha(evidence.commit_sha), PublicationId(evidence.publication_id)
+        )
+        for kind, observe in (
+            ("health", collect_storage_health),
+            ("estimate", collect_verification_estimate),
+        ):
+            observation = observe(
+                policy, catalog, bounds, deadline=time.monotonic() + 10, require_nfs=False
+            )
+            record_storage_observation(index, kind, generation, observation=observation)
+        record(
+            "IndexedLibraryPayload", queries.library(CatalogQuery(scope="all"), ("tag", "format"))
+        )
+        record("IndexedManifestHeaderPayload", queries.manifest(request))
+        record("IndexedManifestFilesPayload", queries.manifest_collection(request, "files"))
+        record(
+            "IndexedManifestDependenciesPayload",
+            queries.manifest_collection(request, "dependencies"),
+        )
+        for run_id in ("1" * 32, "2" * 32, "3" * 32):
+            record("IndexedReportPayload", queries.read_report(run_id))
+        record("IndexedHealthPayload", queries.health())
+        record("IndexedStatusPayload", queries.inventory(RepositoryQuery(), mode="status"))
+        record("IndexedEstimatePayload", queries.estimate())
+        record_health(
+            index, "unavailable", observed_at=catalog.observed_at, reason="collection_timeout"
+        )
+        record("IndexedHealthPayload", queries.health())
+        record("IndexedEstimatePayload", queries.estimate())
+    return samples
+
+
+def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - explicit source factories
     """Return strictly validated original serialized values for named decoders."""
     entries: list[dict[str, Any]] = []
     serial = 0
@@ -617,6 +737,17 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0915 - explicit ind
             decoded = validate_payload(name, value)
             add(name, value)
             model(decoded)
+        for name, value in _indexed_samples(Path(temporary)):
+            if isinstance(value, BaseModel):
+                model(value)
+            else:
+                add(name, value)
+                model(validate_payload(name, value))
+        for capability in READ_CAPABILITIES:
+            add("ReadCapability", TypeAdapter(ReadCapability).validate_python(capability))
+        projection_flag = True
+        add("_Projection", TypeAdapter(_Projection).validate_python(projection_flag))
+        add("_SchemaOne", TypeAdapter(_SchemaOne).validate_python(1))
         context = ExecutionContext(RunId(examples.RUN), datetime(2026, 10, 20, 12, tzinfo=UTC))
         envelope = ServiceResult(
             "version", payloads["VersionPayload"], warnings=(Problem("HFWRN003", "fixture"),)
@@ -712,17 +843,30 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0915 - explicit ind
                 context, completed_at=datetime(2026, 10, 20, 12, 1, tzinfo=UTC)
             )
             assert isinstance(payload, dict)
-            response = ClientRead.model_validate(
-                {
-                    "schema_version": 1,
-                    "request_id": examples.PLAN,
-                    "archive_id": examples.ARCHIVE_ID,
-                    "config_fingerprint": examples.FINGERPRINT,
-                    "envelope": envelope.model_dump(mode="json"),
-                    "next_cursor": None,
-                }
-            )
-            add("ClientRead", response.model_dump(mode="json"))
+            body = {
+                "schema_version": 1,
+                "request_id": examples.PLAN,
+                "archive_id": examples.ARCHIVE_ID,
+                "config_fingerprint": examples.FINGERPRINT,
+                "envelope": envelope.model_dump(mode="json"),
+                "next_cursor": None,
+            }
+            if route.response_kind == "indexed_read":
+                observation = ClientIndexedRead.model_validate(
+                    first["ClientIndexedRead"]
+                ).observation
+                response = ClientIndexedRead.model_validate(
+                    {
+                        "schema_version": 2,
+                        "request_id": examples.PLAN,
+                        "observation": observation.to_payload(),
+                        "envelope": envelope.to_payload(),
+                        "next_cursor": None,
+                    }
+                )
+            else:
+                response = ClientRead.model_validate(body)
+            add(type(response).__name__, response.model_dump(mode="json"))
     # Selection is metadata-only; no sample's fields or values come from the IR.
     allowed = build_contracts()["definitions"].keys()
     return [entry for entry in entries if entry["definition"] in allowed]
@@ -779,6 +923,24 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "repair",
         "initialization",
         "catalog_refresh",
+        "indexed_read_profile",
+        "indexed_library",
+        "indexed_catalog_search",
+        "indexed_catalog_facets",
+        "indexed_catalog_detail",
+        "indexed_catalog_variants",
+        "indexed_status",
+        "indexed_repositories",
+        "indexed_revisions",
+        "indexed_health",
+        "indexed_estimate",
+        "indexed_runs",
+        "indexed_report",
+        "indexed_reference",
+        "indexed_manifest",
+        "indexed_files",
+        "indexed_dependencies",
+        "indexed_repository_card",
     }
     expected = {(name, "default") for name in defaults} | {
         ("operation_result", "by_original_operation"),
@@ -816,6 +978,8 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.catalog_query_models",
         "hfcache.catalog_refresh_models",
         "hfcache.client_models",
+        "hfcache.read_models",
+        "hfcache.indexed_wire_models",
         "hfcache.models",
         "hfcache.manifests",
         "hfcache.reporting",
@@ -836,8 +1000,42 @@ def _original_models() -> dict[str, type[BaseModel]]:
     return result
 
 
-def _malformed_candidates(value):
+def _indexed_malformed_candidates(name, value):
+    """Mutate exact indexed provenance using source-known fields."""
+    if isinstance(value, dict):
+        if name.startswith("Indexed") and value.get("projection") is True:
+            yield value | {"projection": 1}
+        for field in ("manifest", "report"):
+            header = value.get(field)
+            if name.startswith("Indexed") and isinstance(header, dict):
+                yield value | {
+                    field: {key: item for key, item in header.items() if key != "schema_version"}
+                }
+        if name == "ReadProfile":
+            yield {key: item for key, item in value.items() if key != "schema_version"}
+            yield value | {"capabilities": list(reversed(value["capabilities"]))}
+        if name == "ClientIndexedRead":
+            yield value | {"schema_version": 1}
+        if name == "IndexedManifestFilesPayload" and len(value["entries"]) > 1:
+            entries = [dict(entry) for entry in value["entries"]]
+            entries[0]["path"], entries[1]["path"] = "SAME.txt", "same.txt"
+            entries.sort(key=lambda entry: entry["path"])
+            yield value | {"entries": entries}
+        if name == "IndexedArchiveUnobserved":
+            yield value | {
+                "storage_observation": {
+                    "state": "available",
+                    "reason": None,
+                    "catalog_generation": 1,
+                    "observed_at": "2026-11-10T12:00:00.000000Z",
+                    "attempt_at": "2026-11-10T12:00:00.000000Z",
+                }
+            }
+
+
+def _malformed_candidates(name, value):
     """Independent JSON type substitutions, without consulting the exported IR."""
+    yield from _indexed_malformed_candidates(name, value)
     yield from (None, False, [], {})
     if isinstance(value, dict):
         for field, original in value.items():
@@ -863,7 +1061,7 @@ def malformed_serialized_corpus() -> list[dict[str, Any]]:
         originals.setdefault(entry["definition"], entry["value"])
     models = _original_models()
     candidates = {
-        name: iter(_malformed_candidates(value)) for name, value in sorted(originals.items())
+        name: iter(_malformed_candidates(name, value)) for name, value in sorted(originals.items())
     }
     result = []
     seen = set()
@@ -878,7 +1076,14 @@ def malformed_serialized_corpus() -> list[dict[str, Any]]:
                 continue
             seen.add(identity)
             try:
-                if name in AUTHORITIES:
+                if name in {"ReadCapability", "_Projection", "_SchemaOne"}:
+                    alias = {
+                        "ReadCapability": ReadCapability,
+                        "_Projection": _Projection,
+                        "_SchemaOne": _SchemaOne,
+                    }[name]
+                    TypeAdapter(alias).validate_python(candidate)
+                elif name in AUTHORITIES:
                     validate_payload(name, candidate)
                 else:
                     models[name].model_validate(candidate)

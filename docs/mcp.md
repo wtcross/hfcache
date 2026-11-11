@@ -12,7 +12,8 @@ bearer. It grants metadata access across the entire archive, including restricte
 repositories; every client must be entitled to that scope. REST and Hugging Face
 credentials are separate and cannot substitute for it. Requests use authenticated
 Streamable HTTP with finite JSON responses and no OAuth login/token issuance.
-Off-host connections require verified HTTPS.
+Off-host connections require verified HTTPS. The [indexed read profile](#indexed-read-profile)
+uses versioned last-observed results; legacy mode retains live filesystem reads.
 
 ## Connect
 
@@ -52,6 +53,7 @@ string that could identify a local executable.
 | `--max-pages` | `1000`; integer 1–10,000 across all metadata tool reads, including current and both manifest collections, not silent truncation |
 | `--timeout` | `30` seconds; finite `(0, 300]` overall deadline including negotiation and page reads |
 | `--mode` | `auto` or `legacy`; normal supported negotiation or explicit initialize-handshake compatibility |
+| `--read-profile` | `legacy` or `indexed`; explicit application read contract, independently of MCP protocol negotiation |
 | `--type`, `--repository` | Both together select one repository for exact current/manifest discovery; omitted means inventory only |
 
 The example walks repository inventory and prints one JSON object with
@@ -61,7 +63,7 @@ This is example output, not a domain Envelope or receipt.
 Optional repository discovery reads current once, then walks both manifest
 collections at its exact full SHA/publication ID, adding `manifest_files` and
 `manifest_dependencies` counts. It pins archive UUID and fresh
-policy identity across the walk, checks typed schema-1 responses, exact artifact
+policy identity across the walk, checks the selected typed read schema, exact artifact
 headers and cursor continuity, and rejects repeated cursors/inconsistent or
 unfinished walks. `metadata_pages` counts all metadata calls, including the unpaged
 current reference. It returns counts, not file content or an authoritative durable
@@ -69,6 +71,13 @@ manifest. Reconstructing and independently verifying a complete consumer copy
 remains the [consumer workflow](consumers.md#mcp-metadata-discovery).
 No archive mount/config, Hub credential, REST writer token or local mutation
 fallback is required or used.
+
+For an indexed server, add `--read-profile indexed` to the example command.
+The client pins controller, archive, target and catalog generation as well as
+the imported policy and curation identities. Its summary includes freshness
+and coverage. A schema mismatch, changed generation or incomplete page walk
+fails the invocation. Choose `--read-profile legacy` for the explicit legacy
+server profile. This selection does not change MCP protocol negotiation.
 
 Each received response is capped at 16 MiB by the example, under one deadline;
 the server's smaller configured cap still applies. It disables redirects,
@@ -123,17 +132,23 @@ scope=archived and revision_scope=current. Catalog entry/variants use scope=all.
 Quantization/size constraints imply models and must match the same complete
 supported primary variant. Dataset search has no such parameters. See
 [discovery](discovery.md) for normalized tags, scopes and technical coverage.
-Catalog responses retain independent schema-1 payloads inside the unchanged
-metadata wrapper. Incomplete coverage emits HFWRN011 even for empty results;
-unknown metadata never proves absence. Current configured labels and actual
-last-observed labels retain distinct provenance. No tool refreshes metadata. Inventory selector lists are at most 64
+Legacy catalog responses retain independent schema-1 payloads inside their
+metadata wrapper. The [indexed profile](#indexed-read-profile) declares its own
+versioned wrapper and observation scope. Incomplete coverage emits HFWRN011 even
+for empty results. Unknown metadata never proves absence. Current configured labels
+and actual last-observed labels retain distinct provenance. No tool refreshes metadata.
+Inventory selector lists are at most 64
 strings of at most 256 characters each; no selector is a filesystem locator.
 Selectors retain shared inventory semantics: a valid full-SHA suffix is accepted
 but ignored for repository scope. Cursor scope uses sorted unique canonical
 TYPE:ID identities, so suffix/order/duplicates do not change logical selection;
 returned source ordering is unchanged.
 
-| Tool | Inputs | Read source, result and cost |
+The table describes each result and the legacy source cost. Indexed equivalents
+use bounded SQL observations, including stored health and verification estimates,
+without request-time archive scans or file-stat estimation.
+
+| Tool | Inputs | Result and legacy source cost |
 | --- | --- | --- |
 | `get_archive_status` | `selectors=None`, `repository_type=None`, limit/cursor | Shared status/health metadata, including configured empty repositories and archived unmanaged data; scans bounded metadata, never probes or repairs |
 | `list_repositories` | Same inventory arguments | Authoritative archived repository inventory including unmanaged entries; domain order, bounded page |
@@ -232,7 +247,7 @@ and [verified-copy procedure](consumers.md) to obtain payload bytes.
 
 ### Metadata output and pages
 
-Every successful tool returns strict frozen `MetadataRead`: independent integer
+In legacy mode, every successful tool returns strict frozen `MetadataRead`: independent integer
 `schema_version=1`, server `request_id`, `archive_id`, fresh installed
 `config_fingerprint`, the existing typed `envelope`, and nullable `next_cursor`.
 The envelope preserves the shared service's classified outcome/warnings/errors.
@@ -323,18 +338,22 @@ private verification worker the MCP source or use the REST token as a workaround
 
 ## Resource costs and troubleshooting
 
-A small page limits output entries, not the work required to validate underlying
-metadata. Each page uses fresh policy and bounded authoritative readers; a large
+A small page limits output entries, not every underlying query cost. In legacy
+mode, each page uses fresh policy and bounded authoritative readers. A large
 inventory scan or a fully parsed immutable manifest/report can cost substantial
-filesystem I/O even for `limit=1`. None of this verifies archived payload hashes
-or increases confidence. Prefer sequential bounded walks; do not increase
-concurrency merely because tools have read-only hints.
+filesystem I/O even for `limit=1`. Indexed pages read current SQL health and
+selected generation, with bounded SQL work and response encoding. They never
+access archive/Hub paths and never initiate collection. Background collection has
+its own [read-index limits](server.md#read-index-settings). Neither profile
+verifies archived payload hashes or increases confidence. Prefer sequential
+bounded walks. Do not increase concurrency merely because tools have read-only hints.
 
 | Server limit | Default and consequence |
 | --- | --- |
 | Request bytes | 1 MiB strict JSON; unknown argument fields still refuse |
 | Page entries | Omitted limit resolves to 100; configured maximum is 1000, within the allowed 1–10,000 range |
-| Metadata scan | 10,000 aggregate entries and 64 MiB per-artifact/aggregate bytes; smaller pages cannot bypass a full-source validation budget |
+| Legacy metadata scan | 10,000 aggregate entries and 64 MiB per-artifact/aggregate bytes; smaller pages cannot bypass a full-source validation budget |
+| Indexed SQL reads | Eight concurrent short read transactions, a 1000 ms query deadline and aggregate result row/byte limits, separately configured under `read_index` |
 | Encoded response | 8 MiB before headers, checked again after sanitization; even one large header/entry may refuse |
 | Shared metadata work | Four workers plus 32 pending slots, shared with REST metadata |
 | MCP in-flight transport | Separate 36-request default ceiling, reserved after auth before body collection; active canceled observers may retain ownership until real completion |
@@ -529,3 +548,22 @@ arguments use the defaults and bounds above. Names absent here are rejected.
 | `get_catalog_entry` | `["repository_type", "repository_id"]` | `["revision_scope", "commit_sha", "publication_id"]` |
 | `list_model_variants` | `["repository_id"]` | `["revision_scope", "commit_sha", "publication_id", "limit", "cursor"]` |
 | `get_catalog_facets` | `["facet"]` | `["repository_type", "q", "tags_all", "tags_any", "tag_source", "scope", "revision_scope", "format", "quantization", "quantization_method", "bits", "max_variant_bytes", "limit", "cursor"]` |
+
+## Indexed read profile
+
+The explicitly selected indexed profile keeps the exact fourteen tool names and
+whole-archive read authorization. Each tool delegates to the same indexed services
+as [REST schema 2](api.md#indexed-read-profile). Its independent metadata wrapper
+has `schema_version=2` and observation scope, generation, freshness and coverage;
+it cannot be accepted as the legacy live schema-1 `MetadataRead`. Clients select
+and validate the expected read schema and refuse unsupported versions. This is
+application metadata compatibility, not a change to MCP protocol negotiation.
+
+All fourteen indexed tools must remain bounded without archive/Hub access. Status
+and estimates are last observations, never request-time probes. Missing imported
+reports or estimates mean unavailable evidence, not that no execution occurred.
+A missing usable index fails explicitly. Stale known rows remain useful with
+visible qualification. No tool starts reconciliation, refreshes, writes, accesses
+arbitrary paths or serves payloads. Legacy mode retains schema 1 and its fresh-byte
+filesystem checks. Matching server/client activation is required before selecting
+the indexed profile.

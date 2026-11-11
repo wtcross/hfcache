@@ -1,7 +1,7 @@
 # Inspect an exact model or dataset publication
 
-Repository details combine the existing local metadata APIs through the
-authenticated HTTPS interface. Check [interface availability](README.md) before
+Repository details read last-observed indexed metadata through the
+authenticated HTTPS interface when the server selects the indexed profile. Check [interface availability](README.md) before
 using an installed release. These reads do not contact the Hub, refresh metadata,
 transfer payload files or submit a job. The bounded [README view](readme-cards.md)
 is available for captured cards. Use [Configuration and tags](configuration-and-tags.md)
@@ -66,16 +66,23 @@ investigating; do not replace them with latest merely to make the page load.
 
 Changing tabs or publication invalidates superseded requests. A response for the
 previous selection cannot supply a new selection's variants, card metadata,
-manifest, sizes or integrity. Independently read panels are not one atomic global
-snapshot; changed or contradictory identity remains explicit.
+manifest, sizes or integrity. Indexed panels retain one observation scope and
+catalog generation across the displayed chain. A changed scope or contradictory
+immutable header is withheld, with an explained fresh read when appropriate.
 
 Use **Load more variants**, **Load more revisions** or **Load more runs** only
-when you want the next bounded collection page. **Inspect report** reads the
-selected original report from the currently loaded run IDs. Collection pages
+when you want the next bounded collection page. **Inspect report** reads a
+bounded page of the selected report from the currently loaded run IDs. Collection pages
 contain at most25 rows and replace the previous page; each walk has at most32
 positions. A stale cursor resets once, then remains an explicit refusal if it
 drifts again. Loaded extent stays visible; these controls do not silently fetch
 all history or submit work.
+
+**Index is starting** and **Indexed data is unavailable** retain their explicit
+read states. **Stale indexed data** can keep exact last-known publication evidence
+usable during an archive outage. Its last-reconciled time stays visible. Open
+**Observation details** for individual times and scope. Incomplete metadata never
+establishes that a publication or history is absent.
 
 ## Keep provenance and unknown values visible
 
@@ -115,19 +122,23 @@ is unavailable rather than replaced with zero counts.
 
 ## Inspect files within the read budget
 
-The manifest is a complete bounded artifact. The browser presents its accepted
-file metadata locally; a smaller rendered window does not reduce the server's
-underlying manifest scan or the browser's artifact read. Existing REST manifest
-URLs do not accept file-table `limit` or `cursor` parameters.
+The indexed profile reads an exact manifest header with its original source
+SHA256. Open **Files & manifest** for file entries, or **Overview** →
+**Declared dependencies** for dependency entries. Use **Load more files** or
+**Load more dependencies** for the next bounded collection page for that same
+full SHA/publication ID. Each collection page retains the original header,
+source digest and total entry count. A changed header or observation scope
+refuses the join.
 
-Up to100 files use local25-row pages with **Next files** and **Previous files**.
-Larger manifests use a scrollable virtualized table: only a finite window is
-mounted, with the actual file count and row positions preserved. Focus the table
-and use Arrow Up/Down, Page Up/Down, Home or End, or enter **File number** and choose
-**Go to file**. The next/previous buttons move the window without another read.
-Scrolling retains a focused row rather than silently removing its control.
+Each next-page action reads at most25 entries and replaces the displayed page.
+The visible positions and total distinguish the loaded extent from the whole
+manifest. Each walk retains at most32 page positions. A stale continuation has
+one explained restart, with repeated drift remaining a refusal. Scrolling the
+loaded table performs no extra read. The [legacy profile reference](#legacy-read-profile-reference)
+describes its whole-manifest/local-window behavior.
 
-Choose **Inspect metadata** to focus one file's complete path and metadata below
+The **File number** control selects within the currently loaded page. Choose
+**Inspect metadata** to focus one file's complete path and metadata below
 the table. Open **Hashes and provenance** for its exact evidence; **Return to
 selected file** restores the table control. Long paths are shortened visually
 only in the table and remain complete in selected metadata. Choosing another
@@ -160,10 +171,10 @@ to the base you need; the labels are part of the locator's meaning.
 - The browser does not know your local consumer mount point. A copied locator
   is metadata, not a filesystem path guaranteed to exist on your workstation.
 
-The manifest-file digest is displayed only from available exact card-read
-provenance, including `not_captured`. It is not a hash of the HTTP response or
-browser-reformatted JSON. If that read refuses, the digest remains unavailable;
-an independently valid manifest need not disappear with it.
+The indexed manifest-file digest comes from the exact imported manifest header
+projection. It remains available independently of README capture. It identifies
+the original source artifact, without hashing HTTP or browser-reformatted JSON.
+Card provenance retains its separate source-copy and presentation identities.
 
 Follow [copy and verify](../consumers.md#2-the-contract-in-one-paragraph) for actual
 payload consumption. The copy helper selects current only, reading its own reference once per copy
@@ -202,8 +213,25 @@ Observing history submits no job and cannot cancel accepted work. Use
 [original-operation recovery](operations.md) for an existing key or operation ID,
 or [Jobs](operations.md#choose-a-job-and-its-effects) for a deliberately new operation.
 Within a selected report, qualified repository entries match the selected type,
-ID, SHA, publication ID and generation. Their local pages and report diagnostics
-remain bounded; a newer publication cannot inherit a predecessor's report entry.
+ID, SHA, publication ID and generation. Indexed report pages retain the original
+source name/digest, report header, collection and total. **Load more report entries**
+loads another bounded page within the32-position limit. A changed original header
+or source identity refuses the walk. A newer publication cannot inherit a
+predecessor's report entry.
 
 For a vanished publication, refused artifact, unavailable supplemental panel or
 changed session, see [detail troubleshooting](troubleshooting.md#repository-details).
+
+## Legacy read profile reference
+
+The explicitly selected legacy profile combines independent v1 metadata reads
+and retains their source-read limits. Its manifest response is a complete bounded
+artifact. File table `limit` or `cursor` parameters do not reduce that source
+read. Up to100 files use local25-row pages; larger manifests use the existing
+virtualized table with Arrow/Page/Home/End controls and **File number** jumps.
+These local windows, scrolling and inspection do not reread or transfer payloads.
+The exact manifest-file digest in this mode requires available card-read
+provenance, including `not_captured`; it stays unavailable if that read refuses.
+
+A profile change requires an explicit interface reload. Preserve original
+operation handles while following the [read-result guidance](troubleshooting.md#read-results).

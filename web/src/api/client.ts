@@ -28,11 +28,21 @@ import { buildRequestInput, serializeRequestJson } from "./request";
 import { uriPath } from "./url-paths";
 import { timestampParts } from "../wire/semantics";
 import { validateCardDigest } from "../wire/card-semantics";
+import {
+    validateIndexedProfile,
+    validateIndexedRead,
+} from "../wire/indexed-semantics";
+import type { IndexedBinding } from "../wire/indexed-semantics";
 
 type Decoder<T> = (value: unknown) => T;
 interface Contract<S, F> {
     readonly responseKind:
-        "read" | "raw" | "acceptance" | "operation_result" | "ui_bootstrap";
+        | "read"
+        | "indexed_read"
+        | "raw"
+        | "acceptance"
+        | "operation_result"
+        | "ui_bootstrap";
     readonly method: "GET" | "POST";
     readonly path: string;
     readonly commands: readonly string[];
@@ -46,6 +56,41 @@ interface Contract<S, F> {
 type Query<K extends keyof typeof wire.routeContracts> = ReturnType<
     (typeof wire.routeContracts)[K]["decodeQuery"]
 >;
+export type IndexedRoute = {
+    [
+        K in keyof typeof wire.routeContracts
+    ]: (typeof wire.routeContracts)[K]["responseKind"] extends "indexed_read"
+        ? K
+        : never;
+}[keyof typeof wire.routeContracts];
+export type IndexedReadResponse<T> = Omit<
+    wire.ClientIndexedRead,
+    "envelope"
+> & {
+    readonly envelope: Omit<wire.ClientIndexedRead["envelope"], "data"> & {
+        readonly data: T;
+    };
+};
+export type IndexedReadResult<T> =
+    | {
+          readonly kind: "success";
+          readonly response: IndexedReadResponse<T>;
+          readonly payload: T;
+      }
+    | {
+          readonly kind: "api_problem";
+          readonly status: number;
+          readonly problem: wire.ClientProblem;
+      }
+    | {
+          readonly kind: "protocol_failure";
+          readonly reason: WireError["reason"];
+      }
+    | {
+          readonly kind: "transport_failure";
+          readonly reason: "timeout" | "network";
+      }
+    | { readonly kind: "aborted" };
 export type PageQuery = Query<"status_default">;
 export type CatalogQuery = Query<"catalog_search_default">;
 export type JournalQuery = Omit<Query<"host_journal_default">, "source"> & {
@@ -285,6 +330,7 @@ export class ApiClient {
                 case "read":
                 case "operation_result":
                     break;
+                case "indexed_read":
                 case "raw":
                 case "acceptance":
                 case "ui_bootstrap":
@@ -483,6 +529,202 @@ export class ApiClient {
             options.signal?.removeEventListener("abort", abort);
             controller.abort();
         }
+    }
+    /** Explicit profile selection; schema-1 read methods retain their strict decoder. */
+    readIndexed<K extends IndexedRoute>(
+        route: K,
+        path: ReturnType<(typeof wire.routeContracts)[K]["decodePath"]>,
+        query: ReturnType<(typeof wire.routeContracts)[K]["decodeQuery"]>,
+        profileInput: wire.ReadProfile,
+        options?: ReadOptions,
+    ): Promise<
+        IndexedReadResult<
+            ReturnType<(typeof wire.routeContracts)[K]["decodeSuccess"]>
+        >
+    >;
+    async readIndexed(
+        route: IndexedRoute,
+        path: unknown,
+        query: unknown,
+        profileInput: wire.ReadProfile,
+        options: ReadOptions = {},
+    ): Promise<IndexedReadResult<JsonObject>> {
+        const contract: Contract<JsonObject, never> =
+            wire.routeContracts[route];
+        const controller = new AbortController(),
+            deadline = { expired: false };
+        const abort = () => {
+            controller.abort();
+        };
+        options.signal?.addEventListener("abort", abort, { once: true });
+        if (options.signal?.aborted === true) controller.abort();
+        const timer = setTimeout(() => {
+            deadline.expired = true;
+            controller.abort();
+        }, this.timeoutMs);
+        try {
+            if (contract.responseKind !== "indexed_read")
+                throw new WireError("schema");
+            const profile = wire.decodeReadProfile(
+                canonicalInput(profileInput),
+            );
+            validateIndexedProfile(profile, this.scope.archiveId);
+            const parameters: Readonly<Record<string, string>> =
+                contract.decodePath(canonicalInput(path));
+            const decodedQuery = contract.decodeQuery(canonicalInput(query));
+            if (!isRecord(decodedQuery)) throw new WireError("schema");
+            const type = parameters.repository_type;
+            if (type !== undefined && type !== "model" && type !== "dataset")
+                throw new WireError("semantic");
+            const context: IndexedBinding = {
+                profile,
+                ...(typeof decodedQuery.limit === "number"
+                    ? { limit: decodedQuery.limit }
+                    : {}),
+                ...(contract.commands.includes("catalog.library")
+                    ? {
+                          requestedFacets: Array.isArray(decodedQuery.facet)
+                              ? decodedQuery.facet.filter(
+                                    (item): item is string =>
+                                        typeof item === "string",
+                                )
+                              : [],
+                      }
+                    : {}),
+                ...(type === undefined ? {} : { repositoryType: type }),
+                ...(parameters.namespace === undefined ||
+                parameters.name === undefined
+                    ? {}
+                    : {
+                          repositoryId:
+                              parameters.namespace + "/" + parameters.name,
+                      }),
+                ...(parameters.commit_sha === undefined
+                    ? {}
+                    : { commitSha: parameters.commit_sha }),
+                ...(parameters.publication_id === undefined
+                    ? {}
+                    : { publicationId: parameters.publication_id }),
+                ...(parameters.revision === undefined
+                    ? {}
+                    : { revision: parameters.revision }),
+                ...(parameters.run_id === undefined
+                    ? {}
+                    : { runId: parameters.run_id }),
+                ...(typeof decodedQuery.facet === "string"
+                    ? { facet: decodedQuery.facet }
+                    : {}),
+                ...(typeof decodedQuery.commit_sha === "string"
+                    ? { commitSha: decodedQuery.commit_sha }
+                    : {}),
+                ...(typeof decodedQuery.publication_id === "string"
+                    ? { publicationId: decodedQuery.publication_id }
+                    : {}),
+            };
+            const requestedLimit = options.responseByteLimit;
+            const routeLimits = contract.commands.includes("card read")
+                ? CARD_JSON_LIMITS
+                : NORMAL_JSON_LIMITS;
+            if (
+                requestedLimit !== undefined &&
+                (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1)
+            )
+                throw new WireError("bounds");
+            if (controller.signal.aborted) return { kind: "aborted" };
+            const fetched = await this.fetcher(
+                this.url(contract, parameters, decodedQuery),
+                {
+                    method: "GET",
+                    headers: { Accept: "application/json" },
+                    credentials: "same-origin",
+                    mode: "same-origin",
+                    redirect: "error",
+                    cache: "no-store",
+                    referrerPolicy: "no-referrer",
+                    signal: controller.signal,
+                },
+            );
+            const raw = await readBoundedJson(fetched, {
+                signal: controller.signal,
+                limits: {
+                    ...routeLimits,
+                    maxBytes: Math.min(
+                        routeLimits.maxBytes,
+                        requestedLimit ?? routeLimits.maxBytes,
+                    ),
+                },
+            });
+            if (fetched.status >= 400 && fetched.status <= 599) {
+                const problem = wire.decodeClientProblem(raw);
+                validateApiProblem(problem);
+                return { kind: "api_problem", status: fetched.status, problem };
+            }
+            if (fetched.status !== 200) throw new WireError("schema");
+            const top = wireObject(raw, [
+                "schema_version",
+                "request_id",
+                "observation",
+                "envelope",
+                "next_cursor",
+            ]);
+            const envelope = wireObject(top.envelope, envelopeFields);
+            const response = wire.decodeClientIndexedRead({
+                ...top,
+                envelope: { ...envelope, data: {} },
+            });
+            if (
+                response.envelope.exit_code !== 0 ||
+                !contract.commands.includes(response.envelope.command)
+            )
+                throw new WireError("semantic");
+            if (
+                wire.routeContracts[route].cursor === "none" &&
+                response.next_cursor !== null
+            )
+                throw new WireError("semantic");
+            const payload = contract.decodeSuccess(envelope.data);
+            const complete = Object.freeze({
+                ...response,
+                envelope: Object.freeze({
+                    ...response.envelope,
+                    data: payload,
+                }),
+            });
+            validateIndexedRead(complete, context);
+            if (contract.commands.includes("card read"))
+                await validateCardDigest(payload);
+            if (wasAborted(controller.signal)) throw new WireError("semantic");
+            return { kind: "success", response: complete, payload };
+        } catch (error) {
+            if (options.signal?.aborted === true) return { kind: "aborted" };
+            if (deadline.expired)
+                return { kind: "transport_failure", reason: "timeout" };
+            if (error instanceof WireError)
+                return { kind: "protocol_failure", reason: error.reason };
+            return { kind: "transport_failure", reason: "network" };
+        } finally {
+            clearTimeout(timer);
+            options.signal?.removeEventListener("abort", abort);
+            controller.abort();
+        }
+    }
+    async readIndexedProfile(options: ReadOptions = {}) {
+        const result = await this.rawRead(
+            wire.routeContracts.indexed_read_profile_default,
+            options,
+        );
+        if (result.kind === "success") {
+            try {
+                validateIndexedProfile(result.payload, this.scope.archiveId);
+            } catch (error) {
+                return {
+                    kind: "protocol_failure",
+                    reason:
+                        error instanceof WireError ? error.reason : "schema",
+                } as const;
+            }
+        }
+        return result;
     }
     readVersion(options: ReadOptions = {}) {
         return this.read(wire.routeContracts.version_default, {}, {}, options);

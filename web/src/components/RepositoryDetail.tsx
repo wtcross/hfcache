@@ -9,6 +9,8 @@ import {
 import type { ReactNode } from "react";
 import { Notice, Panel } from "../primitives";
 import { ReadmeCard } from "../readme/ReadmeCard";
+import { IndexedObservation } from "./IndexedObservation";
+import { RepositoryIndexedReport } from "./RepositoryIndexedReport";
 import { VirtualManifestFiles } from "./VirtualManifestFiles";
 import {
     parseRepositoryFragment,
@@ -38,7 +40,11 @@ import type {
 } from "../wire/generated";
 
 function payload<T>(page: RepositoryPage<T>): T | null {
-    return page.result?.kind === "success" ? page.result.payload : null;
+    return page.phase === "ready" &&
+        (page.result?.kind === "success" ||
+            page.result?.kind === "indexed_success")
+        ? page.result.payload
+        : null;
 }
 function number(value: number): string {
     return value.toLocaleString("en-US");
@@ -87,6 +93,8 @@ const messages: Readonly<Record<Exclude<RepositoryNotice, null>, string>> = {
         "The server repeated a continuation. Paging stopped; refresh before continuing.",
     stale_cursor:
         "The metadata page changed. Its cursor was restarted once; repeated refusal remains visible.",
+    generation_changed:
+        "The catalog changed between repository reads. Incompatible panels are withheld. Refresh the selected publication to read one matching generation.",
     join_unavailable:
         "Some evidence could not be joined to the selected publication. Contradictory supplemental fields are withheld.",
 };
@@ -688,9 +696,17 @@ export function RepositoryDetail({
         addressError === null &&
         state.retained === true &&
         state.phase === "ready";
-    const manifest = qualified
+    const legacyManifest = qualified
         ? (payload(state.manifest)?.manifest ?? null)
         : null;
+    const manifest = qualified
+        ? (legacyManifest ?? payload(state.manifestHeader)?.manifest ?? null)
+        : null;
+    const dependencyPage = qualified ? payload(state.dependencies) : null;
+    const dependencies = state.indexed
+        ? (dependencyPage?.entries ?? [])
+        : (legacyManifest?.dependencies ?? []);
+    const filePage = qualified ? payload(state.files) : null;
     const catalog =
         sameTarget &&
         ownerValidated &&
@@ -736,6 +752,7 @@ export function RepositoryDetail({
         (reference === null ? null : "published/" + reference.manifest);
     const observations = catalog?.observations ?? [];
     const selectedReport = qualified ? payload(state.report) : null;
+    const indexedReport = qualified ? payload(state.indexedReport) : null;
     const current = sameTarget
         ? (payload(state.current)?.reference ?? null)
         : null;
@@ -1035,11 +1052,25 @@ export function RepositoryDetail({
                                     </Fact>
                                 </dl>
                             </details>
-                            {manifest.dependencies.length > 0 && (
+                            {state.indexed && dependencyPage === null && (
+                                <ReadState
+                                    page={state.dependencies}
+                                    name="Declared dependencies"
+                                />
+                            )}
+                            {dependencies.length > 0 && (
                                 <details>
                                     <summary>
                                         Declared dependencies (
-                                        {number(manifest.dependencies.length)})
+                                        {number(dependencies.length)}
+                                        {state.indexed
+                                            ? " loaded of " +
+                                              String(
+                                                  dependencyPage?.total_entries ??
+                                                      "unknown",
+                                              )
+                                            : ""}
+                                        )
                                     </summary>
                                     <p>
                                         These are captured metadata
@@ -1047,7 +1078,7 @@ export function RepositoryDetail({
                                         automatically downloaded or executed.
                                     </p>
                                     <LocalCollection
-                                        items={manifest.dependencies}
+                                        items={dependencies}
                                         identity={identity}
                                         name="dependencies"
                                         render={(visible) => (
@@ -1089,6 +1120,41 @@ export function RepositoryDetail({
                                         )}
                                     />
                                 </details>
+                            )}
+                            {state.indexed && dependencyPage !== null && (
+                                <>
+                                    {dependencies.length === 0 && (
+                                        <p>
+                                            {dependencyPage.total_entries === 0
+                                                ? "No declared dependencies in this indexed collection."
+                                                : "No dependency rows were returned for this indexed page."}
+                                        </p>
+                                    )}
+                                    <p>
+                                        Dependency page{" "}
+                                        {state.pagination.dependencies
+                                            .pageIndex + 1}
+                                        ; {dependencyPage.entries.length} loaded
+                                        entries of{" "}
+                                        {dependencyPage.total_entries} indexed
+                                        entries.
+                                    </p>
+                                    <button
+                                        type="button"
+                                        disabled={
+                                            state.refreshing ||
+                                            !state.pagination.dependencies
+                                                .hasNext
+                                        }
+                                        onClick={() => {
+                                            request(() =>
+                                                store.nextDependenciesPage(),
+                                            );
+                                        }}
+                                    >
+                                        Load more dependencies
+                                    </button>
+                                </>
                             )}
                         </Panel>
                     </>
@@ -1182,63 +1248,147 @@ export function RepositoryDetail({
             case "files":
                 return (
                     <Panel title="Files & manifest">
-                        <p>
-                            The whole manifest was read under the existing
-                            artifact limit. Local paging and virtualization do
-                            not reduce that read limit. Files are metadata; this
-                            interface serves no file payload.
-                        </p>
-                        {manifest.files.length > 100 ? (
-                            <VirtualManifestFiles
-                                identity={identity}
-                                files={manifest.files}
-                                renderDetails={(file) => (
-                                    <FileDetails file={file} />
+                        {state.indexed ? (
+                            <>
+                                <p>
+                                    File metadata is loaded in bounded indexed
+                                    pages. These logical sizes do not measure
+                                    physical disk usage. No file payload is
+                                    fetched.
+                                </p>
+                                {filePage === null ? (
+                                    <ReadState
+                                        page={state.files}
+                                        name="Manifest files"
+                                    />
+                                ) : (
+                                    <>
+                                        <p>
+                                            {filePage.entries.length} loaded
+                                            files · positions{" "}
+                                            {filePage.entries.length === 0
+                                                ? 0
+                                                : state.pagination.files
+                                                      .pageIndex *
+                                                      25 +
+                                                  1}
+                                            –
+                                            {state.pagination.files.pageIndex *
+                                                25 +
+                                                filePage.entries.length}{" "}
+                                            of {filePage.total_entries} indexed
+                                            files · page{" "}
+                                            {state.pagination.files.pageIndex +
+                                                1}
+                                            .
+                                        </p>
+                                        <VirtualManifestFiles
+                                            identity={
+                                                identity +
+                                                ":" +
+                                                String(
+                                                    state.pagination.files
+                                                        .pageIndex,
+                                                )
+                                            }
+                                            files={filePage.entries}
+                                            extent={{
+                                                offset:
+                                                    state.pagination.files
+                                                        .pageIndex * 25,
+                                                total: filePage.total_entries,
+                                            }}
+                                            renderDetails={(file) => (
+                                                <FileDetails file={file} />
+                                            )}
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={
+                                                state.refreshing ||
+                                                !state.pagination.files.hasNext
+                                            }
+                                            onClick={() => {
+                                                request(() =>
+                                                    store.nextFilesPage(),
+                                                );
+                                            }}
+                                        >
+                                            Load more files
+                                        </button>
+                                    </>
                                 )}
-                            />
+                            </>
                         ) : (
-                            <LocalCollection
-                                items={manifest.files}
-                                identity={identity}
-                                name="files"
-                                render={(visible) => (
-                                    <div
-                                        className="repository-table-scroll"
-                                        tabIndex={0}
-                                        role="region"
-                                        aria-label="Manifest file table, scroll horizontally on narrow screens"
-                                    >
-                                        <table aria-label="Manifest files">
-                                            <thead>
-                                                <tr>
-                                                    <th>Path</th>
-                                                    <th>Logical bytes</th>
-                                                    <th>Evidence</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {visible.map((file) => (
-                                                    <tr key={file.path}>
-                                                        <th scope="row">
-                                                            <code>
-                                                                {file.path}
-                                                            </code>
-                                                        </th>
-                                                        <td>
-                                                            {number(file.size)}
-                                                        </td>
-                                                        <td>
-                                                            <FileDetails
-                                                                file={file}
-                                                            />
-                                                        </td>
-                                                    </tr>
-                                                ))}
-                                            </tbody>
-                                        </table>
-                                    </div>
+                            <>
+                                <p>
+                                    The whole manifest was read under the
+                                    existing artifact limit. Local paging and
+                                    virtualization do not reduce that read
+                                    limit. Files are metadata; this interface
+                                    serves no file payload.
+                                </p>
+                                {(legacyManifest?.files ?? []).length > 100 ? (
+                                    <VirtualManifestFiles
+                                        identity={identity}
+                                        files={legacyManifest?.files ?? []}
+                                        renderDetails={(file) => (
+                                            <FileDetails file={file} />
+                                        )}
+                                    />
+                                ) : (
+                                    <LocalCollection
+                                        items={legacyManifest?.files ?? []}
+                                        identity={identity}
+                                        name="files"
+                                        render={(visible) => (
+                                            <div
+                                                className="repository-table-scroll"
+                                                tabIndex={0}
+                                                role="region"
+                                                aria-label="Manifest file table, scroll horizontally on narrow screens"
+                                            >
+                                                <table aria-label="Manifest files">
+                                                    <thead>
+                                                        <tr>
+                                                            <th>Path</th>
+                                                            <th>
+                                                                Logical bytes
+                                                            </th>
+                                                            <th>Evidence</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {visible.map((file) => (
+                                                            <tr key={file.path}>
+                                                                <th scope="row">
+                                                                    <code>
+                                                                        {
+                                                                            file.path
+                                                                        }
+                                                                    </code>
+                                                                </th>
+                                                                <td>
+                                                                    {number(
+                                                                        file.size,
+                                                                    )}
+                                                                </td>
+                                                                <td>
+                                                                    <FileDetails
+                                                                        file={
+                                                                            file
+                                                                        }
+                                                                    />
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        )}
+                                    />
                                 )}
-                            />
+                            </>
                         )}
                         <dl className="repository-facts">
                             <Fact name="Manifest path (archive-root-relative)">
@@ -1251,9 +1401,9 @@ export function RepositoryDetail({
                             </Fact>
                         </dl>
                         <p>
-                            Manifest-file digest comes from the exact manifest
-                            read boundary exposed by card provenance. It is not
-                            a digest of reserialized HTTP JSON.
+                            {state.indexed
+                                ? "Manifest-file digest identifies the original indexed immutable manifest bytes. The header and collection pages are projections, not that complete artifact."
+                                : "Manifest-file digest comes from the exact manifest read boundary exposed by card provenance. It is not a digest of reserialized HTTP JSON."}
                         </p>
                     </Panel>
                 );
@@ -1523,7 +1673,30 @@ export function RepositoryDetail({
                                 </button>
                             </>
                         )}
-                        {state.reportRunId !== null &&
+                        {state.indexed &&
+                            state.reportRunId !== null &&
+                            (indexedReport === null ? (
+                                <ReadState
+                                    page={state.indexedReport}
+                                    name="Selected report"
+                                />
+                            ) : (
+                                <RepositoryIndexedReport
+                                    value={indexedReport}
+                                    selected={selected}
+                                    generation={state.publicationGeneration}
+                                    pageIndex={
+                                        state.pagination.report.pageIndex
+                                    }
+                                    hasNext={state.pagination.report.hasNext}
+                                    pending={state.refreshing}
+                                    onNext={() => {
+                                        request(() => store.nextReportPage());
+                                    }}
+                                />
+                            ))}
+                        {!state.indexed &&
+                            state.reportRunId !== null &&
                             (selectedReport === null ? (
                                 <ReadState
                                     page={state.report}
@@ -1561,6 +1734,12 @@ export function RepositoryDetail({
                     Open on Hugging Face ↗
                 </a>
             </div>
+            {sameTarget && state.indexed && (
+                <IndexedObservation
+                    observation={state.observation}
+                    availability={state.availability}
+                />
+            )}
             <div className="repository-actions">
                 <button
                     type="button"

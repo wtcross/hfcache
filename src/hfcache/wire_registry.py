@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, create_model
 
+from hfcache import indexed_wire_models as indexed_payloads
 from hfcache import ui_models
 from hfcache import wire_models as payloads
 from hfcache.card_models import RepositoryCardRead
@@ -20,7 +21,14 @@ from hfcache.catalog_query_models import (
     CatalogVariantsPayload,
 )
 from hfcache.catalog_refresh_models import CatalogRefreshResult
-from hfcache.client_models import Acceptance, Capabilities, ClientEvents, ClientProblem, ClientRead
+from hfcache.client_models import (
+    Acceptance,
+    Capabilities,
+    ClientEvents,
+    ClientIndexedRead,
+    ClientProblem,
+    ClientRead,
+)
 from hfcache.config_models import (
     ConfigApplicationOutcome,
     ConfigRead,
@@ -35,6 +43,7 @@ from hfcache.host_actions_models import (
     ScheduleValidation,
 )
 from hfcache.host_models import HostStatus
+from hfcache.read_models import ReadProfile
 from hfcache.reporting import RunReport, VerificationReport
 
 
@@ -48,6 +57,8 @@ class FlatExtension:
 
 AUTHORITIES: dict[str, Any] = {
     "ClientRead": ClientRead,
+    "ClientIndexedRead": ClientIndexedRead,
+    "ReadProfile": ReadProfile,
     "Acceptance": Acceptance,
     "ApiProblem": ClientProblem,
     "Capabilities": Capabilities,
@@ -73,7 +84,16 @@ AUTHORITIES: dict[str, Any] = {
     "RunResultPayload": FlatExtension(RunReport),
     "VerificationResultPayload": FlatExtension(VerificationReport),
     "VerificationReport": VerificationReport,
+    "IndexedReportPayload": indexed_payloads.IndexedReportPayload,
 }
+AUTHORITIES.update(
+    (name, value)
+    for name, value in vars(indexed_payloads).items()
+    if name.startswith("Indexed")
+    and isinstance(value, type)
+    and issubclass(value, BaseModel)
+    and value.__module__ == indexed_payloads.__name__
+)
 AUTHORITIES.update(
     (name, value)
     for name, value in vars(payloads).items()
@@ -574,8 +594,141 @@ def job_routes() -> tuple[Route, ...]:
     return tuple(result)
 
 
+def _indexed(  # noqa: PLR0913 - one explicit route projection
+    name: str,
+    path: str,
+    command: str,
+    model: str,
+    *,
+    paged: bool = False,
+    query: str = "none",
+) -> Route:
+    return Route(
+        "indexed_" + name,
+        "GET",
+        "/api/v2" + path,
+        "default",
+        "indexed_read",
+        (command,),
+        model,
+        (),
+        "opaque" if paged else "none",
+        ("indexed.response",),
+        query_group=query,
+    )
+
+
+_INDEXED_REPOSITORY = "/repositories/{repository_type}/{namespace}/{name}"
+_INDEXED_PUBLICATION = _INDEXED_REPOSITORY + "/publications/{commit_sha}/{publication_id}"
+INDEXED_ROUTES = (
+    Route(
+        "indexed_read_profile",
+        "GET",
+        "/api/v2/read-profile",
+        "default",
+        "raw",
+        (),
+        "ReadProfile",
+        (),
+        binding_ids=("indexed.profile",),
+    ),
+    _indexed(
+        "library",
+        "/library",
+        "catalog.library",
+        "IndexedLibraryPayload",
+        paged=True,
+        query="library",
+    ),
+    _indexed(
+        "catalog_search",
+        "/catalog/search",
+        "catalog.search",
+        "CatalogSearchPayload",
+        paged=True,
+        query="catalog",
+    ),
+    _indexed(
+        "catalog_facets",
+        "/catalog/facets",
+        "catalog.facets",
+        "CatalogFacetPayload",
+        paged=True,
+        query="facets",
+    ),
+    _indexed(
+        "catalog_detail",
+        "/catalog/repositories/{repository_type}/{namespace}/{name}",
+        "catalog.detail",
+        "CatalogDetailPayload",
+        query="exact",
+    ),
+    _indexed(
+        "catalog_variants",
+        "/catalog/repositories/{repository_type}/{namespace}/{name}/variants",
+        "catalog.variants",
+        "CatalogVariantsPayload",
+        paged=True,
+        query="variants",
+    ),
+    _indexed("status", "/status", "status", "IndexedStatusPayload", paged=True, query="inventory"),
+    _indexed(
+        "repositories",
+        "/repositories",
+        "list",
+        "RepositoriesPayload",
+        paged=True,
+        query="inventory",
+    ),
+    _indexed(
+        "revisions",
+        "/repositories/revisions",
+        "list",
+        "RevisionsPayload",
+        paged=True,
+        query="inventory",
+    ),
+    _indexed("health", "/health", "health", "IndexedHealthPayload"),
+    _indexed("estimate", "/verification/estimate", "verify --estimate", "IndexedEstimatePayload"),
+    _indexed("runs", "/runs", "runs", "RunsPayload", paged=True, query="page"),
+    _indexed(
+        "report", "/runs/{run_id}", "runs read", "IndexedReportPayload", paged=True, query="page"
+    ),
+    _indexed(
+        "reference",
+        _INDEXED_REPOSITORY + "/references/{revision}",
+        "reference read",
+        "ReferencePayload",
+    ),
+    _indexed(
+        "manifest",
+        _INDEXED_REPOSITORY + "/manifests/{commit_sha}/{publication_id}",
+        "manifest read",
+        "IndexedManifestHeaderPayload",
+    ),
+    _indexed(
+        "files",
+        _INDEXED_PUBLICATION + "/files",
+        "manifest read",
+        "IndexedManifestFilesPayload",
+        paged=True,
+        query="page",
+    ),
+    _indexed(
+        "dependencies",
+        _INDEXED_PUBLICATION + "/dependencies",
+        "manifest read",
+        "IndexedManifestDependenciesPayload",
+        paged=True,
+        query="page",
+    ),
+    _indexed("repository_card", _INDEXED_PUBLICATION + "/card", "card read", "RepositoryCardRead"),
+)
+
+
 ROUTES = (
     READ_ROUTES
+    + INDEXED_ROUTES
     + job_routes()
     + (
         Route(

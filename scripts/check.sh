@@ -60,7 +60,9 @@ require_web() {
     web/scripts/check-auth-sandbox-tests.ts web/test/auth-api/sandbox.test.mjs \
     web/scripts/check-functional-driver-tests.ts web/test/functional-api/driver.test.mjs \
     web/test/auth-api/sandbox.mjs \
-    scripts/export-web-contracts.py scripts/check-web-read-fixture.py; do
+    scripts/export-web-contracts.py scripts/check-web-read-fixture.py \
+    scripts/check-web-indexed-fixture.py web/test/indexed-api/run.ts \
+    web/test/indexed-api/indexed-api.spec.ts web/test/indexed-api/playwright.config.ts; do
     if [[ ! -f $required ]]; then
       printf 'Web gate required: missing %s; see docs/development.md\n' "$required" >&2
       exit 69
@@ -68,6 +70,13 @@ require_web() {
   done
   if [[ -z $PNPM_BIN ]] || ! command -v node > /dev/null 2>&1; then
     printf 'Web gate required: node and pnpm must be available; see docs/development.md\n' >&2
+    exit 69
+  fi
+  INDEXED_CADDY_BIN="${HFCACHE_WEB_INDEXED_CADDY:-$(command -v caddy || true)}"
+  INDEXED_CERTUTIL_BIN="${HFCACHE_WEB_INDEXED_CERTUTIL:-$(command -v certutil || true)}"
+  INDEXED_BROWSER_CACHE="${PLAYWRIGHT_BROWSERS_PATH:-$PWD/web/.cache/ms-playwright}"
+  if [[ $INDEXED_CADDY_BIN != /* || ! -x $INDEXED_CADDY_BIN || $INDEXED_CERTUTIL_BIN != /* || ! -x $INDEXED_CERTUTIL_BIN || $INDEXED_BROWSER_CACHE != /* ]]; then
+    printf 'Web gate required: indexed fixture needs local Caddy, certutil and an absolute browser cache; use HFCACHE_WEB_INDEXED_CADDY, HFCACHE_WEB_INDEXED_CERTUTIL and PLAYWRIGHT_BROWSERS_PATH; see docs/development.md\n' >&2
     exit 69
   fi
 }
@@ -133,6 +142,10 @@ if [[ $REQUIRE_WEB -eq 1 ]]; then
   done
   step 'real API React read fixture'
   uv run --locked --extra server --extra mcp python scripts/check-web-read-fixture.py
+  step 'production-built indexed UI through owned Caddy, Basic and SQLite'
+  uv run --locked --extra server --extra mcp python scripts/check-web-indexed-fixture.py \
+    --caddy "$INDEXED_CADDY_BIN" --certutil "$INDEXED_CERTUTIL_BIN" \
+    --browser-cache "$INDEXED_BROWSER_CACHE"
 elif [[ -d web ]]; then
   printf '\nNOTE: web/ exists but its gate is OMITTED; use --require-web. This run does not establish web UI acceptance (docs/development.md).\n' >&2
 fi

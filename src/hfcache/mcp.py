@@ -132,8 +132,9 @@ class OpaqueTokenVerifier(TokenVerifier):
 class BoundedMCPTransport:
     """Bound finite stateless responses before headers, without retained sessions."""
 
-    def __init__(self, app: ASGIApp, *, capacity: int, maximum: int) -> None:
+    def __init__(self, app: ASGIApp, *, capacity: int, maximum: int, indexed: bool = False) -> None:
         self.app, self.capacity, self.maximum = app, capacity, maximum
+        self.indexed = indexed
         self.inflight = 0
 
     def acquire(self) -> None:
@@ -180,7 +181,10 @@ class BoundedMCPTransport:
                 _check_numeric_secrets(payload)
                 if isinstance(payload, dict) and "error" in payload:
                     payload["error"] = _protocol_error(payload["error"])
-                rendered = json.dumps(sanitize(payload), ensure_ascii=True).encode()
+                visible = sanitize(payload)
+                if self.indexed and visible != payload:
+                    raise unavailable()
+                rendered = json.dumps(visible, ensure_ascii=True).encode()
             else:
                 rendered = (
                     b"MCP request failed"
@@ -234,6 +238,7 @@ def create_mcp_app(
     *,
     max_page_size: int = 1000,
     catalog_reads: CatalogReadPort | None = None,
+    indexed: bool = False,
 ) -> StarletteWithLifespan:
     """Create an inert optional app; its public lifespan is composed by REST."""
     server = FastMCP(
@@ -260,7 +265,11 @@ def create_mcp_app(
             raise unavailable()
 
         reads = MetadataReadAdapter(unavailable_read)
-    install_read_tools(server, reads, max_page_size=max_page_size)
+    from hfcache.read_models import IndexedRead  # noqa: PLC0415 - selected output contract
+    from hfcache.services.mcp_queries import MetadataRead  # noqa: PLC0415 - selected legacy model
+
+    output_model = IndexedRead if indexed else MetadataRead
+    install_read_tools(server, reads, max_page_size=max_page_size, output_model=output_model)
     if catalog_reads is None:
         from hfcache.api.catalog_mcp_reads import CatalogReadAdapter  # noqa: PLC0415 - fallback
 
@@ -268,7 +277,9 @@ def create_mcp_app(
             raise unavailable()
 
         catalog_reads = CatalogReadAdapter(unavailable_catalog)
-    install_catalog_tools(server, catalog_reads, max_page_size=max_page_size)
+    install_catalog_tools(
+        server, catalog_reads, max_page_size=max_page_size, output_model=output_model
+    )
     application = server.http_app(
         path="/",
         transport="streamable-http",

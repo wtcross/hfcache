@@ -1,4 +1,7 @@
 /** WEB012: one bounded displayed read chain; all transport and retention stay in QueryStore. */
+import { createIndexedLibraryStore } from "./indexed-library-state";
+import type { ReadObservation } from "../wire/generated";
+import type { IndexedAvailability } from "../state/indexed-observation";
 import type { ReadResponse, ReadOptions, ReadResult } from "../api/types";
 import type {
     QueryHandle,
@@ -43,11 +46,13 @@ export type LibraryNotice =
     | null;
 type Page<T> = QuerySnapshot<T, EmptyPayload>;
 type Handle<T> = QueryHandle<T, EmptyPayload>;
-type Controller = Pick<
+export type LibraryController = Pick<
     SessionController,
     "snapshot" | "subscribe" | "queries" | "apiReads"
 >;
 export interface LibrarySnapshot {
+    readonly observation: ReadObservation | null;
+    readonly availability: IndexedAvailability | null;
     readonly generation: number;
     readonly authGeneration: number;
     readonly connected: boolean;
@@ -58,6 +63,7 @@ export interface LibrarySnapshot {
     readonly catalog: Page<CatalogSearchPayload>;
     readonly facets: Readonly<Record<LibraryFacet, Page<CatalogFacetPayload>>>;
     readonly facetCompatible: Readonly<Record<LibraryFacet, boolean>>;
+    readonly facetHasNext: Readonly<Record<LibraryFacet, boolean>>;
     readonly inventory: Page<RepositoriesPayload>;
     readonly status: Page<StatusPayload>;
     readonly revisions: Page<RevisionsPayload>;
@@ -74,7 +80,7 @@ interface Slot<T> {
 interface FacetSlot extends Slot<CatalogFacetPayload> {
     readonly filters: LibraryFilters;
     readonly authGeneration: number;
-    readonly port: Controller["apiReads"];
+    readonly port: LibraryController["apiReads"];
 }
 interface Supplements {
     readonly signature: string;
@@ -117,7 +123,7 @@ function normalized(input: LibraryFilters): LibraryFilters {
     return value;
 }
 
-export function createLibraryStore(controller: Controller) {
+function createLegacyLibraryStore(controller: LibraryController) {
     let filters = DEFAULT_LIBRARY_FILTERS;
     let api = controller.apiReads;
     let authGeneration = controller.snapshot().generation;
@@ -159,7 +165,9 @@ export function createLibraryStore(controller: Controller) {
         }
     }
     function slot<T>(
-        routeId: Parameters<Controller["queries"]["query"]>[0]["routeId"],
+        routeId: Parameters<
+            LibraryController["queries"]["query"]
+        >[0]["routeId"],
         query: Readonly<Record<string, unknown>>,
         load: (options: ReadOptions) => Promise<ReadResult<T, EmptyPayload>>,
     ): Slot<T> {
@@ -407,6 +415,8 @@ export function createLibraryStore(controller: Controller) {
                 ? main.result.response.next_cursor
                 : null;
         cached = Object.freeze({
+            observation: null,
+            availability: null,
             generation,
             authGeneration,
             connected: connected && !disposed,
@@ -417,6 +427,15 @@ export function createLibraryStore(controller: Controller) {
             catalog: main,
             facets: Object.freeze(facetPages),
             facetCompatible: Object.freeze(compatibility),
+            facetHasNext: Object.freeze({
+                tag: success(facetPages.tag)?.next_cursor != null,
+                format: success(facetPages.format)?.next_cursor != null,
+                quantization_method:
+                    success(facetPages.quantization_method)?.next_cursor !=
+                    null,
+                quantization:
+                    success(facetPages.quantization)?.next_cursor != null,
+            }),
             inventory,
             status,
             revisions,
@@ -763,6 +782,89 @@ export function createLibraryStore(controller: Controller) {
             resetPages();
             connected = false;
             notice = "authentication";
+            emit();
+            listeners.clear();
+        },
+    });
+}
+/** Profile changes retire the previous owner before creating the selected strict store. */
+export function createLibraryStore(controller: LibraryController) {
+    const listeners = new Set<() => void>();
+    let stopped = false,
+        pageActive = true;
+    const profileKey = () =>
+        JSON.stringify(controller.snapshot().bootstrap.read_profile);
+    let selected = profileKey();
+    const make = () =>
+        controller.snapshot().bootstrap.read_profile === null
+            ? createLegacyLibraryStore(controller)
+            : createIndexedLibraryStore(controller);
+    let owner = make();
+    function emit() {
+        for (const listener of listeners) {
+            try {
+                listener();
+            } catch {
+                /* Detached views cannot interrupt clearing. */
+            }
+        }
+    }
+    let detach = owner.subscribe(emit);
+    function choose() {
+        if (stopped || selected === profileKey()) return;
+        detach();
+        owner.dispose();
+        selected = profileKey();
+        owner = make();
+        owner.setPageActive(pageActive);
+        detach = owner.subscribe(emit);
+        emit();
+    }
+    const disconnect = controller.subscribe(choose);
+    return Object.freeze({
+        snapshot() {
+            choose();
+            return owner.snapshot();
+        },
+        subscribe(listener: () => void) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        setFilters(next: LibraryFilters) {
+            choose();
+            return owner.setFilters(next);
+        },
+        refresh() {
+            choose();
+            return owner.refresh();
+        },
+        nextPage() {
+            choose();
+            return owner.nextPage();
+        },
+        previousPage() {
+            choose();
+            return owner.previousPage();
+        },
+        nextFacetPage(facet: LibraryFacet) {
+            choose();
+            return owner.nextFacetPage(facet);
+        },
+        pause() {
+            owner.pause();
+        },
+        setPageActive(value: boolean) {
+            pageActive = value;
+            owner.setPageActive(value);
+        },
+        dispose() {
+            if (stopped) return;
+            stopped = true;
+            disconnect();
+            detach();
+            owner.dispose();
             emit();
             listeners.clear();
         },

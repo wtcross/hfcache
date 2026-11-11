@@ -61,7 +61,7 @@ export function ModelRoundtrip() {
                 await readBoundedJson(response, { signal: controller.signal }),
                 ["originals", "incorrect"],
             );
-            const cases = (value: unknown) =>
+            const cases = (value: unknown, maximum: number) =>
                 wireArray(
                     value,
                     (item) => {
@@ -82,10 +82,10 @@ export function ModelRoundtrip() {
                         };
                     },
                     1,
-                    512,
+                    maximum,
                 );
-            const originals = cases(root.originals),
-                incorrect = cases(root.incorrect);
+            const originals = cases(root.originals, 1024),
+                incorrect = cases(root.incorrect, 4);
             for (const item of originals)
                 decodeNamed(item.definition, item.value);
             for (const item of incorrect) {

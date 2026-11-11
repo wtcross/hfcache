@@ -15,7 +15,8 @@ from hfcache.catalog_query_models import (
 )
 from hfcache.catalog_refresh_models import CatalogRefreshResult
 from hfcache.client_errors import ClientProtocolError
-from hfcache.client_models import ClientRead, exact_version
+from hfcache.client_indexed import merge_read, read_binding, reader_result
+from hfcache.client_models import ClientRead, MetadataRead, exact_version
 from hfcache.errors import HfcacheError
 from hfcache.models import serialize
 from hfcache.redaction import redact_text
@@ -23,7 +24,7 @@ from hfcache.redaction import redact_text
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from hfcache.reporting import Envelope
+    from hfcache.client_indexed import ReaderResult
 
 type CollectionPayload = CatalogSearchPayload | CatalogFacetPayload | CatalogVariantsPayload
 
@@ -32,7 +33,7 @@ type CollectionPayload = CatalogSearchPayload | CatalogFacetPayload | CatalogVar
 class CatalogRead[PayloadT: CatalogPayload]:
     """Keep exact server evidence alongside its independently validated typed data."""
 
-    response: ClientRead
+    response: MetadataRead
     payload: PayloadT | None
 
 
@@ -45,7 +46,7 @@ class RefreshRead:
 
 
 def validate_catalog[PayloadT: CatalogPayload](
-    response: ClientRead,
+    response: MetadataRead,
     model: type[PayloadT],
     command: str,
 ) -> CatalogRead[PayloadT]:
@@ -134,27 +135,23 @@ def walk_catalog[PayloadT: CollectionPayload](  # noqa: PLR0912 - complete bound
     cursor = None
     seen: set[str] = set()
     identity = None
+    binding = None
     previous = None
     count = budget = 0
     for _ in range(maximum_pages):
         page = fetch(cursor)
         response, payload = page.response, page.payload
         if response.envelope.exit_code:
-            if (
-                identity is not None
-                and (response.archive_id, response.config_fingerprint, response.envelope.command)
-                != identity[1:4]
-            ):
+            if binding is not None and read_binding(response) != binding:
                 raise ClientProtocolError
             yield page
             return
         if payload is None or len(payload.entries) > page_size:
             raise ClientProtocolError
+        current_binding = read_binding(response)
         current = (
             type(payload),
-            response.archive_id,
-            response.config_fingerprint,
-            response.envelope.command,
+            current_binding,
             payload.catalog_identity,
             payload.coverage,
             payload.total_matches,
@@ -162,6 +159,7 @@ def walk_catalog[PayloadT: CollectionPayload](  # noqa: PLR0912 - complete bound
         )
         if identity is None:
             identity = current
+            binding = current_binding
         if current != identity:
             raise ClientProtocolError
         budget += len(json.dumps(response.envelope.data["entries"], ensure_ascii=True).encode())
@@ -192,19 +190,19 @@ def collect_catalog[PayloadT: CollectionPayload](
     pages: Iterator[CatalogRead[PayloadT]],
     *,
     maximum_bytes: int,
-) -> Envelope:
+) -> ReaderResult:
     """Only completed collections become output; preserve the first invocation metadata."""
-    first = None
+    first: MetadataRead | None = None
     rows = []
     for page in pages:
         if page.response.envelope.exit_code:
-            return page.response.envelope
-        if first is None:
-            first = page.response.envelope
+            return reader_result(page.response)
+        first = page.response if first is None else merge_read(first, page.response)
         rows.extend(page.response.envelope.data["entries"])
     if first is None:
         raise ClientProtocolError
-    result = first.model_copy(update={"data": first.data | {"entries": rows}})
+    envelope = first.envelope.model_copy(update={"data": first.envelope.data | {"entries": rows}})
+    result = reader_result(first, envelope, complete=True)
     if len(serialize(result.to_payload()).encode()) > maximum_bytes:
         raise ClientProtocolError
     return result

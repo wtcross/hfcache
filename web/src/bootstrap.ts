@@ -254,6 +254,9 @@ export function releaseChanged(
         previous.build.asset_manifest_sha256 !==
             next.build.asset_manifest_sha256 ||
         previous.wire_source_digest !== next.wire_source_digest ||
+        previous.read_profile?.profile !== next.read_profile?.profile ||
+        previous.read_profile?.read_schema_version !==
+            next.read_profile?.read_schema_version ||
         previous.build.metadata.source_snapshot_sha256 !==
             next.build.metadata.source_snapshot_sha256
     );

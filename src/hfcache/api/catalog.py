@@ -57,13 +57,18 @@ class ExecuteCatalog(Protocol):
     ) -> Response: ...
 
 
-def _arguments(request: Request, allowed: frozenset[str]) -> dict[str, Any]:
+def _arguments(
+    request: Request,
+    allowed: frozenset[str],
+    *,
+    repeated: dict[str, str] = REPEATED,
+) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for name, value in request.query_params.multi_items():
         if name not in allowed:
             raise RequestError
-        key = REPEATED.get(name, "repository_type" if name == "type" else name)
-        if name in REPEATED:
+        key = repeated.get(name, "repository_type" if name == "type" else name)
+        if name in repeated:
             values.setdefault(key, []).append(value)
         elif key in values:
             raise RequestError

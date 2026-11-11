@@ -78,6 +78,7 @@ export async function sourceFixture(
     const bootstrap = {
         schema_version: 1,
         kind: "hfcache_ui_bootstrap",
+        read_profile: null,
         ui_contract_version: 1,
         rest_api_schema_version: 1,
         wire_source_digest: text(build.wire_source_digest),

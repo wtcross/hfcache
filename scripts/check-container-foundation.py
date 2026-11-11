@@ -60,7 +60,98 @@ _MODULES = (
     "fastmcp",
     "hfcache",
 )
-_PAYLOAD = r"""
+_MIN_SQLITE = (3, 51, 3)
+_PRIVATE_FILE_MODE = 0o600
+_CHECKPOINT_FIELDS = 3
+_SQLITE_KEYS = frozenset(
+    {
+        "version",
+        "source_id",
+        "threadsafety",
+        "journal_mode",
+        "foreign_keys",
+        "synchronous",
+        "busy_timeout_ms",
+        "wal_autocheckpoint",
+        "trusted_schema",
+        "read_only",
+        "read_only_write_refused",
+        "committed_row_visible",
+        "read_connection",
+        "directory_mode",
+        "database_mode",
+        "sidecar_modes",
+        "checkpoint",
+    }
+)
+# Decision 167: execute this same fragment inside the selected image and in the
+# owned real-SQLite unit fixture. The latter is not built-image acceptance.
+_SQLITE_PAYLOAD = r"""
+import json,os,re,sqlite3,stat,tempfile
+from pathlib import Path
+assert sqlite3.sqlite_version_info>=(3,51,3) and sqlite3.threadsafety==3
+with tempfile.TemporaryDirectory(prefix='hfcache-sqlite-',dir='/tmp') as temporary:
+ directory=Path(temporary)
+ directory_info=directory.stat()
+ assert directory_info.st_uid==os.geteuid() and stat.S_IMODE(directory_info.st_mode)==0o700
+ database=directory/'probe.sqlite'
+ descriptor=os.open(database,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+ os.close(descriptor)
+ writer=sqlite3.connect(database,timeout=0.25,isolation_level=None)
+ reader=None
+ try:
+  assert writer.execute('PRAGMA journal_mode=WAL').fetchone()==('wal',)
+  for statement in ('PRAGMA foreign_keys=ON','PRAGMA synchronous=FULL',
+    'PRAGMA busy_timeout=250','PRAGMA wal_autocheckpoint=0','PRAGMA trusted_schema=OFF'):
+   writer.execute(statement)
+  settings={name:writer.execute('PRAGMA '+name).fetchone()[0] for name in (
+   'journal_mode','foreign_keys','synchronous','busy_timeout','wal_autocheckpoint','trusted_schema')}
+  assert settings=={'journal_mode':'wal','foreign_keys':1,'synchronous':2,
+   'busy_timeout':250,'wal_autocheckpoint':0,'trusted_schema':0}
+  source_id=writer.execute('SELECT sqlite_source_id()').fetchone()[0]
+  assert re.fullmatch(
+   r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9a-f]{64}',source_id)
+  writer.execute('CREATE TABLE observations ('
+   'identity INTEGER PRIMARY KEY, value TEXT NOT NULL) STRICT')
+  writer.execute('BEGIN IMMEDIATE')
+  writer.execute('INSERT INTO observations VALUES (1,?)',('observed',))
+  writer.execute('COMMIT')
+  reader=sqlite3.connect(database.as_uri()+'?mode=ro',uri=True,timeout=0.25,isolation_level=None)
+  for statement in ('PRAGMA foreign_keys=ON','PRAGMA trusted_schema=OFF','PRAGMA busy_timeout=250'):
+   reader.execute(statement)
+  assert reader.execute('SELECT identity,value FROM observations').fetchall()==[(1,'observed')]
+  reader.execute('PRAGMA query_only=OFF')
+  try: reader.execute('INSERT INTO observations VALUES (2,?)',('refuse',))
+  except sqlite3.OperationalError as error: assert error.sqlite_errorcode==sqlite3.SQLITE_READONLY
+  else: raise AssertionError
+  reader.execute('PRAGMA query_only=ON')
+  read_settings={name:reader.execute('PRAGMA '+name).fetchone()[0] for name in (
+   'query_only','foreign_keys','trusted_schema','busy_timeout')}
+  assert read_settings=={'query_only':1,'foreign_keys':1,'trusted_schema':0,'busy_timeout':250}
+  modes={}
+  for name,path in (('database',database),('wal',Path(str(database)+'-wal')),
+    ('shm',Path(str(database)+'-shm'))):
+   info=path.lstat()
+   assert stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1
+   modes[name]=stat.S_IMODE(info.st_mode)
+   assert modes[name]==0o600
+  checkpoint=list(writer.execute('PRAGMA wal_checkpoint(PASSIVE)').fetchone())
+  assert checkpoint[0]==0 and checkpoint[1]>=0 and checkpoint[1]==checkpoint[2]
+  sqlite_result={'version':sqlite3.sqlite_version,'source_id':source_id,
+   'threadsafety':sqlite3.threadsafety,'journal_mode':settings['journal_mode'],
+   'foreign_keys':settings['foreign_keys'],'synchronous':settings['synchronous'],
+   'busy_timeout_ms':settings['busy_timeout'],'wal_autocheckpoint':settings['wal_autocheckpoint'],
+   'trusted_schema':settings['trusted_schema'],'read_only':True,'read_only_write_refused':True,
+   'committed_row_visible':True,'read_connection':read_settings,
+   'directory_mode':stat.S_IMODE(directory_info.st_mode),
+   'database_mode':modes['database'],'sidecar_modes':{'wal':modes['wal'],'shm':modes['shm']},
+   'checkpoint':checkpoint}
+ finally:
+  if reader is not None: reader.close()
+  writer.close()
+"""
+_PAYLOAD = (
+    r"""
 import hashlib,importlib,importlib.util,ipaddress,json,os,platform,pwd,grp
 import shutil,signal,socket,ssl,sys
 signal.signal(signal.SIGTERM,lambda *_:sys.exit(20))
@@ -114,6 +205,9 @@ import caio
 assert caio.linux_uring is None
 assert caio.linux_aio is not None and caio.thread_aio is not None
 assert caio.preferred in (caio.linux_aio,caio.thread_aio)
+"""
+    + _SQLITE_PAYLOAD
+    + r"""
 glibc=os.confstr('CS_GNU_LIBC_VERSION')
 assert glibc.startswith('glibc ')
 result={'schema_version':1,'python_version':platform.python_version(),
@@ -123,11 +217,12 @@ result={'schema_version':1,'python_version':platform.python_version(),
  'credential_masks':True,'ambient_sources_absent':True,'package_managers_absent':True,
  'node_absent':True,'compilers_absent':True,'browsers_absent':True,
  'ca_sha256':hashlib.sha256(body).hexdigest(),'trusted_ca_count':context.cert_store_stats()['x509_ca'],
- 'openssl':ssl.OPENSSL_VERSION,'glibc':glibc,'imported':list(modules),
+ 'openssl':ssl.OPENSSL_VERSION,'glibc':glibc,'imported':list(modules),'sqlite':sqlite_result,
  'caio':{'linux_aio_available':True,'thread_aio_available':True,
  'linux_uring_available':False,'preferred':caio.preferred.__name__}}
 print(json.dumps(result,sort_keys=True))
 """
+)
 
 
 def engine(*arguments):
@@ -214,6 +309,7 @@ def run_arguments(image, name, marker, pins):
 
 
 def validate_result(result, pins):
+    validate_sqlite(result.get("sqlite"))
     backend = result.get("caio", {})
     if (
         backend.get("linux_aio_available") is not True
@@ -245,6 +341,68 @@ def validate_result(result, pins):
         )
     ):
         _BUILD.refuse("actual foundation output does not establish pinned runtime proof")
+
+
+def validate_sqlite(result):
+    """Require actual fixed-runtime/transaction/settings evidence, not a version label."""
+    if not isinstance(result, dict) or set(result) != _SQLITE_KEYS:
+        _BUILD.refuse("actual SQLite runtime proof is incomplete")
+    version = result.get("version")
+    source = result.get("source_id")
+    if (
+        type(version) is not str
+        or not re.fullmatch(
+            r"(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})", version
+        )
+        or tuple(int(part) for part in version.split(".")) < _MIN_SQLITE
+        or type(source) is not str
+        or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9a-f]{64}", source
+        )
+    ):
+        _BUILD.refuse("actual SQLite runtime version or source identity is unsupported")
+    expected = {
+        "threadsafety": 3,
+        "journal_mode": "wal",
+        "foreign_keys": 1,
+        "synchronous": 2,
+        "busy_timeout_ms": 250,
+        "wal_autocheckpoint": 0,
+        "trusted_schema": 0,
+        "read_only": True,
+        "read_only_write_refused": True,
+        "committed_row_visible": True,
+        "directory_mode": 0o700,
+        "database_mode": 0o600,
+    }
+    if any(
+        type(result.get(key)) is not type(value) or result[key] != value
+        for key, value in expected.items()
+    ):
+        _BUILD.refuse("actual SQLite settings or transaction proof is incomplete")
+    modes, checkpoint = result.get("sidecar_modes"), result.get("checkpoint")
+    if (
+        not isinstance(modes, dict)
+        or set(modes) != {"wal", "shm"}
+        or any(type(mode) is not int or mode != _PRIVATE_FILE_MODE for mode in modes.values())
+        or type(checkpoint) is not list
+        or len(checkpoint) != _CHECKPOINT_FIELDS
+        or any(type(value) is not int or value < 0 for value in checkpoint)
+        or checkpoint[0] != 0
+        or checkpoint[1] != checkpoint[2]
+    ):
+        _BUILD.refuse("actual SQLite sidecar or checkpoint proof is incomplete")
+    read_connection = result.get("read_connection")
+    read_expected = {"query_only": 1, "foreign_keys": 1, "trusted_schema": 0, "busy_timeout": 250}
+    if (
+        not isinstance(read_connection, dict)
+        or set(read_connection) != set(read_expected)
+        or any(
+            type(read_connection[key]) is not int or read_connection[key] != value
+            for key, value in read_expected.items()
+        )
+    ):
+        _BUILD.refuse("actual SQLite read-connection settings proof is incomplete")
 
 
 def prove(image, workspace, images, *, build_record=None):

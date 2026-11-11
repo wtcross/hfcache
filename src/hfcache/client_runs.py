@@ -5,7 +5,14 @@ import re
 from typing import TYPE_CHECKING
 
 from hfcache.client_errors import ClientProtocolError
-from hfcache.client_models import Capabilities, ClientRead, exact_version
+from hfcache.client_indexed import collect_report, observation_notice
+from hfcache.client_models import (
+    Capabilities,
+    ClientIndexedRead,
+    ClientRead,
+    MetadataRead,
+    exact_version,
+)
 from hfcache.errors import ConfigurationError, HfcacheError
 from hfcache.redaction import redact_text
 from hfcache.reporting import RecoveryReport, RunReport, VerificationReport
@@ -40,6 +47,8 @@ def validate_run_page_arguments(limit: int | None, cursor: str | None) -> None:
 
 def _read_capabilities(client: ApiClient) -> Capabilities | ClientRead:
     response = client.read("/api/v1/capabilities")
+    if not isinstance(response, ClientRead):
+        raise ClientProtocolError
     if response.envelope.exit_code:
         return response
     try:
@@ -51,7 +60,7 @@ def _read_capabilities(client: ApiClient) -> Capabilities | ClientRead:
     return capabilities
 
 
-def _successful_read(response: ClientRead, command: str) -> None:
+def _successful_read(response: MetadataRead, command: str) -> None:
     if (
         response.envelope.command != command
         or response.archive_id is None
@@ -62,7 +71,7 @@ def _successful_read(response: ClientRead, command: str) -> None:
 
 def read_runs_page(
     client: ApiClient, *, limit: int | None = None, cursor: str | None = None
-) -> ClientRead:
+) -> MetadataRead:
     """Return one original page; a failed capability/page Envelope stays intact."""
     validate_run_page_arguments(limit, cursor)
     capabilities = _read_capabilities(client)
@@ -94,7 +103,7 @@ def read_runs_page(
     return response
 
 
-def read_run_report(client: ApiClient, run_id: str) -> ClientRead:
+def read_run_report(client: ApiClient, run_id: str) -> MetadataRead:
     """Bind requested, wrapper and durable identities without rewriting report data."""
     checked = validate_report_run_id(run_id)
     capabilities = _read_capabilities(client)
@@ -104,6 +113,14 @@ def read_run_report(client: ApiClient, run_id: str) -> ClientRead:
     if response.envelope.exit_code:
         return response
     _successful_read(response, "runs read")
+    if isinstance(response, ClientIndexedRead):
+        response = collect_report(
+            response,
+            checked,
+            lambda cursor: client.read("/api/v1/runs/" + checked, {"cursor": cursor}),
+            maximum_pages=client.config.max_pages,
+            maximum_bytes=client.config.max_response_bytes,
+        )
     payload = response.envelope.data.get("report")
     if set(response.envelope.data) != {"report"} or not isinstance(payload, dict):
         raise ClientProtocolError
@@ -128,13 +145,15 @@ def read_run_report(client: ApiClient, run_id: str) -> ClientRead:
     return response
 
 
-def run_read_metadata(response: ClientRead) -> str | None:
+def run_read_metadata(response: MetadataRead) -> str | None:
     """Render only bounded nonsecret read correlation, separate from the Envelope."""
     if response.envelope.exit_code:
         return None
     if response.envelope.command not in {"runs", "runs read"}:
         raise ClientProtocolError
     _successful_read(response, response.envelope.command)
+    if isinstance(response, ClientIndexedRead):
+        return observation_notice(response)
     cursor = response.next_cursor
     if cursor is not None and not _CURSOR.fullmatch(cursor):
         raise ClientProtocolError

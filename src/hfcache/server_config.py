@@ -295,6 +295,33 @@ class HostHelperConfig(_Strict):
         return self
 
 
+class ReadIndexConfig(_Strict):
+    """Restart-only local projection ownership; legacy mode opens no database."""
+
+    profile: Literal["legacy", "indexed"] = "legacy"
+    directory: AbsolutePath | None = None
+    readers: int = Field(default=8, ge=1, le=32)
+    writer_queue: int = Field(default=8, ge=1, le=128)
+    busy_timeout_ms: int = Field(default=250, ge=1, le=5000)
+    query_timeout_ms: int = Field(default=1000, ge=1, le=10000)
+    startup_timeout_ms: int = Field(default=30000, ge=1, le=300000)
+    max_result_rows: int = Field(default=10001, ge=1, le=100001)
+    max_result_bytes: int = Field(default=8388608, ge=1024, le=67108864)
+    wal_limit_bytes: int = Field(default=67108864, ge=1048576, le=1073741824)
+    reconcile_interval_seconds: int = Field(default=60, ge=1, le=3600)
+    collection_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    import_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    collection_max_entries: int = Field(default=100000, ge=1, le=1000000)
+    collection_max_artifact_bytes: int = Field(default=67108864, ge=1024, le=1073741824)
+    collection_max_total_bytes: int = Field(default=268435456, ge=1024, le=1073741824)
+
+    @model_validator(mode="after")
+    def explicit_directory(self) -> Self:
+        if (self.profile == "indexed") != (self.directory is not None):
+            _invalid("indexed profile requires an explicit local read-index directory")
+        return self
+
+
 class ServerConfig(_Strict):
     schema_version: Annotated[Literal[1], BeforeValidator(_schema)]
     archive_config: AbsolutePath = Path("/etc/hfcache/config.toml")
@@ -303,6 +330,7 @@ class ServerConfig(_Strict):
     basic: BasicConfig | None = None
     web: WebConfig = Field(default_factory=WebConfig)
     host_helper: HostHelperConfig = Field(default_factory=HostHelperConfig)
+    read_index: ReadIndexConfig = Field(default_factory=ReadIndexConfig)
     listener: ListenerConfig = Field(default_factory=ListenerConfig)
     limits: ServerLimits = Field(default_factory=ServerLimits)
     verification: VerificationExecutorConfig = Field(default_factory=VerificationExecutorConfig)

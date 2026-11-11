@@ -1,6 +1,8 @@
 # Independent API reader settings. Replace endpoint/source paths for your host.
 # This is not archive policy or server listener configuration.
 schema_version = 1
+# Select indexed explicitly when the server exposes the schema-2 read contract.
+read_profile = "legacy"
 
 api_url = "https://archive.example.com/management"
 # Local alternative: remove api_url and set api_socket instead.

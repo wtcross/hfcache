@@ -23,25 +23,27 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NoReturn, Protocol, Self
 
 import httpx2
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 
 from hfcache.api.auth import read_protected_token
 from hfcache.client_config import ClientConfig
-from hfcache.client_models import ClientRead, exact_version
+from hfcache.client_models import ClientIndexedRead, ClientRead, exact_version
 from hfcache.identity import RepositoryIdentity
-from hfcache.models import Reference
+from hfcache.models import Reference, format_timestamp
 from hfcache.redaction import redact_text, register_secret
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
     from types import TracebackType
 
+    from fastmcp import Client
+    from fastmcp.client.transports import StreamableHttpTransport
+
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAXIMUM_COUNT = 10000
 MAXIMUM_SECONDS = 300
 MAXIMUM_LENGTH_DIGITS = 10
 FAILURE = "MCP discovery failed; check the protected credential, endpoint, policy and limits."
+type ClientMetadataRead = ClientRead | ClientIndexedRead
 
 
 class ExampleError(Exception):
@@ -61,6 +63,7 @@ class Settings:
     max_pages: int = 1000
     timeout_seconds: float = 30.0
     mode: Literal["auto", "legacy"] = "auto"
+    read_profile: Literal["legacy", "indexed"] = "legacy"
     repository_type: Literal["model", "dataset"] | None = None
     repository_id: str | None = None
 
@@ -86,6 +89,7 @@ class Settings:
                 or not math.isfinite(self.timeout_seconds)
                 or not 0 < self.timeout_seconds <= MAXIMUM_SECONDS
                 or self.mode not in {"auto", "legacy"}
+                or self.read_profile not in {"legacy", "indexed"}
                 or (self.repository_type is None) != (self.repository_id is None)
             ):
                 raise ExampleError  # noqa: TRY301 - one fixed example boundary
@@ -148,6 +152,9 @@ def make_client(settings: Settings, token: str) -> Client[StreamableHttpTranspor
 
 
 def _make_client(settings: Settings, token: str) -> Client[StreamableHttpTransport]:
+    from fastmcp import Client  # noqa: PLC0415 - defer SDK environment discovery past --help
+    from fastmcp.client.transports import StreamableHttpTransport  # noqa: PLC0415
+
     deadline = time.monotonic() + settings.timeout_seconds
     context = ssl.create_default_context()
     if settings.ca_file is not None:
@@ -243,7 +250,7 @@ async def run(
     settings: Settings,
     *,
     client_factory: Callable[[Settings, str], ToolClient] = make_client,
-    on_page: Callable[[str, ClientRead], None] | None = None,
+    on_page: Callable[[str, ClientMetadataRead], None] | None = None,
 ) -> dict[str, int | str]:
     """Walk repositories and optionally one exact publication; retain counts only."""
     try:
@@ -259,21 +266,51 @@ async def run(
 
 
 async def _walk(  # noqa: PLR0915 - one bounded demonstration, not a client framework
-    client: ToolClient, settings: Settings, on_page: Callable[[str, ClientRead], None] | None
+    client: ToolClient,
+    settings: Settings,
+    on_page: Callable[[str, ClientMetadataRead], None] | None,
 ) -> dict[str, int | str]:
-    identity: tuple[str, str] | None = None
+    identity: tuple[object, ...] | None = None
     pages = 0
+    observation_state = "current_as_observed"
+    observation_incomplete = False
+    last_reconciliation: str | None = None
+    catalog_generation: int | None = None
 
-    async def read(name: str, arguments: dict[str, object]) -> ClientRead:
-        nonlocal identity, pages
+    async def read(name: str, arguments: dict[str, object]) -> ClientMetadataRead:
+        nonlocal identity, pages, observation_state, observation_incomplete
+        nonlocal last_reconciliation, catalog_generation
         pages += 1
         if pages > settings.max_pages:
             raise ExampleError
         result = await client.call_tool(name, arguments, raise_on_error=False)
         if result.is_error or result.structured_content is None:
             raise ExampleError
-        frame = ClientRead.model_validate(result.structured_content)
-        current = (frame.archive_id, frame.config_fingerprint)
+        if settings.read_profile == "indexed":
+            frame = ClientIndexedRead.model_validate(result.structured_content)
+            observed = frame.observation
+            current = (
+                frame.archive_id,
+                frame.config_fingerprint,
+                observed.controller_id,
+                observed.catalog_generation,
+                observed.curation_fingerprint,
+            )
+            severity = {
+                "current_as_observed": 0,
+                "refresh_pending": 1,
+                "stale": 2,
+                "unavailable": 3,
+            }
+            if severity[observed.state] > severity[observation_state]:
+                observation_state = observed.state
+            observation_incomplete |= observed.coverage == "incomplete"
+            catalog_generation = observed.catalog_generation
+            if observed.last_complete_reconciliation is not None:
+                last_reconciliation = format_timestamp(observed.last_complete_reconciliation)
+        else:
+            frame = ClientRead.model_validate(result.structured_content)
+            current = (frame.archive_id, frame.config_fingerprint)
         if (
             frame.archive_id is None
             or frame.config_fingerprint is None
@@ -291,7 +328,7 @@ async def _walk(  # noqa: PLR0915 - one bounded demonstration, not a client fram
             )
         ):
             raise ExampleError
-        identity = (frame.archive_id, frame.config_fingerprint)
+        identity = current
         if on_page is not None:
             on_page(name, frame)
         return frame
@@ -408,6 +445,17 @@ async def _walk(  # noqa: PLR0915 - one bounded demonstration, not a client fram
             raise ExampleError
         summary |= {"manifest_files": files, "manifest_dependencies": dependencies}
     summary["metadata_pages"] = pages
+    if settings.read_profile == "indexed":
+        if catalog_generation is None or last_reconciliation is None:
+            raise ExampleError
+        summary |= {
+            "read_profile": "indexed",
+            "read_schema_version": 2,
+            "catalog_generation": catalog_generation,
+            "observation_state": observation_state,
+            "coverage": "incomplete" if observation_incomplete else "complete",
+            "last_complete_reconciliation": last_reconciliation,
+        }
     return summary
 
 
@@ -452,6 +500,12 @@ def main(argv: list[str] | None = None) -> int:
         choices=("auto", "legacy"),
         default="auto",
         help="Negotiation mode: modern auto or explicit legacy initialize.",
+    )
+    parser.add_argument(
+        "--read-profile",
+        choices=("legacy", "indexed"),
+        default="legacy",
+        help="Application metadata schema to require (default: legacy).",
     )
     parser.add_argument(
         "--type",

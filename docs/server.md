@@ -68,6 +68,7 @@ the certificate/key before accepting connections.
 | `credentials` | required table | Required writer source and optional reader/MCP sources below |
 | `basic` | absent | Optional restart-only Basic administrator; exact HTTPS origin and protected administrator source below |
 | `web` | table, disabled by default | Matching immutable browser artifact; [settings below](#web-artifact-settings) |
+| `read_index` | table, `profile="legacy"` | Explicit local SQLite observation profile; [settings](#read-index-settings) |
 | `host_helper` | table, disabled by default | Fixed protected host helper opt-in; [settings below](#host-helper-settings) |
 | `listener` | table, defaults below | Unix/TCP/TLS and browser/proxy policy |
 | `limits` | table, defaults below | Bounded resource policy for metadata, command routes and runner |
@@ -210,9 +211,11 @@ a frozen `PolicySnapshot(config, fingerprint)` using the existing archive
 fingerprint. Earlier snapshots remain unchanged. Invalid updates fail new
 archive work; changed root/UUID fails closed with `HFCFG005` until restart.
 API credentials never enter the archive snapshot or fingerprint; no new server
-fingerprint format exists. Each archive query takes a snapshot;
-queued mutation additionally reloads/compares policy under the archive lock before a
-queued mutation. These primitives do not install policy or switch archive
+fingerprint format exists. Each legacy archive query takes a snapshot.
+A queued mutation additionally reloads/compares policy under the archive lock
+before execution. The indexed background collector validates installed policy
+during collection, while [indexed requests](#indexed-read-profile) read its imported
+identity from SQL. These primitives do not install policy or switch archive
 authority. Version/capabilities do not need a fresh archive snapshot; health can
 diagnose failed updated policy without silently switching archive authority.
 
@@ -430,11 +433,12 @@ regular, single-link mode-0600 inode. Invalid or already-held locks fail with
 One bounded metadata pool is shared across listeners. Capacity covers both the
 worker and response/stream lifetime, including disconnected observers, so a client
 cannot release a slot while its scan still runs. Request cancellation never
-abandons ownership prematurely. Metadata uses safe no-follow reads and frozen
-policy snapshots; it neither hashes repository content nor reconstructs a catalog.
+abandons ownership prematurely. Legacy metadata uses safe no-follow reads and frozen
+policy snapshots. [Indexed metadata](#indexed-read-profile) uses bounded SQL
+snapshots. Neither path hashes repository content or reconstructs a catalog.
 Health readiness does not certify archive integrity or open execution admission.
 
-Reference and manifest parsing can reuse a frozen model only after the current
+Legacy reference and manifest parsing can reuse a frozen model only after the current
 anchored read returns identical bytes and charges the current query budget.
 The process retains at most512 reference inputs of at most4KiB each and one
 manifest input between64KiB and8MiB; other inputs parse normally. This bounds raw
@@ -661,12 +665,14 @@ Lifespan cleanup shields the entire runner/metadata drain against repeated task
 cancellation before releasing store/instance ownership. This is joined graceful
 shutdown, not a claim that SIGKILL can finish work.
 
-Catalog search/detail/variant/facet reads share this metadata pool and its leases,
-scan/artifact/response ceilings and shutdown ownership. They instantiate only the
-bounded catalog reader from a fresh policy snapshot. No read can enter the heavy
-lane or create a writer, Hub client, credential resolver or background refresh.
-Whole selected evidence is validated before paging; a small page does not expand
-the scan budget. [Catalog semantics](discovery.md#queries-coverage-and-pages)
+Catalog search/detail/variant/facet reads share this metadata pool, response
+ceilings and shutdown ownership. Legacy reads instantiate only the bounded catalog
+reader from a fresh policy snapshot and retain scan/artifact ceilings. Whole
+selected evidence is validated before paging. A small page does not expand the
+scan budget. Indexed reads use the [local SQL projection](#indexed-read-profile)
+with separate query/row/byte limits and current observation metadata. No read can
+enter the heavy lane or create a writer, Hub client, credential resolver or
+background refresh. [Catalog semantics](discovery.md#queries-coverage-and-pages)
 define coverage and visible cursor identity independently of old policy hashes.
 
 Writer-only catalog refresh uses the same heavy lane and original archive lock.
@@ -1005,3 +1011,89 @@ release. This read-only exclusion does not establish that an earlier privileged
 call has drained. Quiescent activation is a separate operator prerequisite, with
 all original records preserved. Existing version1 read/configuration profiles do
 not acquire this new effect gate or any new permission.
+
+## Indexed read profile
+
+The local read-index design uses standard-library SQLite on supported local
+storage outside the archive; the database, WAL and shared-memory sidecars must
+never live on NFS. One controller owns writes/migrations and finite read
+connections serve indexed requests. A separate bounded collector reads legacy
+filesystem authority, without consuming HTTP/MCP request-worker capacity. Startup,
+periodic reconciliation and bounded post-command hints close missed notifications;
+a GET never starts a scan. Promotion checks coherent source identity and publishes
+one validated generation atomically. Failed scans preserve previous usable data.
+
+Successful read-only connections can be reused within the configured reader
+ceiling. Every request retains fresh SQL transaction, file-identity, deadline and
+visibility checks. Returning a connection ends its transaction and releases its
+request-local predicate state. Failed leases discard their connection, and drained
+shutdown closes retained connections.
+
+The profile is explicit and restart-selected. Legacy v1 remains the live read
+contract; indexed v2 requires matching bootstrap/client contracts and never falls
+back to filesystem work. See [API observations](api.md#indexed-read-profile) and
+[indexed freshness](discovery.md#indexed-observations). Unsupported/corrupt local
+state is preserved for diagnosis, never overwritten to make startup pass.
+Configuration files, JSON operation stores, command/recovery algorithms, existing
+archive locking and consumer artifact guarantees remain authoritative. This design
+does not enable new shares, database-owned jobs or concurrent archive workflows.
+
+### Read-index settings
+
+`[read_index]` is restart-only. Legacy mode opens no database. Indexed mode requires
+an explicit `directory` on local ext4, XFS, Btrfs or ZFS, outside the archive and
+operation-state directory. Unknown/network/overlay/tmpfs filesystems refuse; mount
+identity is checked before creating state. Provision the parent directory first.
+The application creates only its private0700 leaf and0600 files. Symlinks, hardlinks,
+wrong owners/modes and unexplained entries refuse without cleanup.
+
+| Key | Default | Bounds/meaning |
+| --- | --- | --- |
+| `profile` | `"legacy"` | `legacy` or `indexed`; restart selects contract |
+| `directory` | absent | Required absolute local path only for indexed mode |
+| `readers` | `8` | 1–32 active short read transactions |
+| `writer_queue` | `8` | 1–128 pending volatile SQL units; no durable jobs |
+| `busy_timeout_ms` | `250` | 1–5000; lock contention refuses within this bound |
+| `query_timeout_ms` | `1000` | 1–10000; snapshot/write-unit deadline and SQL cancellation budget |
+| `startup_timeout_ms` | `30000` | 1–300000; schema validation/migration/integrity-check SQL deadline |
+| `max_result_rows` | `10001` | 1–100001 rows across one read snapshot |
+| `max_result_bytes` | `8388608` | 1024–67108864 bytes across one read snapshot |
+| `wal_limit_bytes` | `67108864` | 1048576–1073741824; checkpoint pressure threshold |
+| `reconcile_interval_seconds` | `60` | 1–3600; interval between background source attempts |
+| `collection_timeout_seconds` | `30` | 1–300; wall budget for one source observation |
+| `import_timeout_seconds` | `30` | 1–300; wall budget for staging, SQL queue wait and promotion |
+| `collection_max_entries` | `100000` | 1–1000000; directory entries and metadata probes per source observation |
+| `collection_max_artifact_bytes` | `67108864` | 1024–1073741824; per-source-file ceiling, further limited by each validator |
+| `collection_max_total_bytes` | `268435456` | 1024–1073741824; aggregate archive metadata bytes per source observation |
+
+One owner lock and writer thread own migrations, transactions and checkpoints.
+Foreign keys, WAL, FULL synchronous durability, busy timeout, trusted-schema off
+and both automatic checkpoints and close checkpoints disabled are read back at
+startup. SQLite temporary work uses memory so it cannot spill to an ambient
+network filesystem. The owner inode is bound to the database identity; a missing/replaced
+lock never creates a new write owner for existing state. Read connections are
+query-only, with an authorizer denying writes, attach and PRAGMAs/checkpoints.
+Parameter binding is mandatory for data. A pinned reader can prevent checkpoint
+completion: new writes then refuse at the WAL threshold rather than grow forever.
+One already bounded write unit may cross that threshold. Read/write queue budgets
+remain independent of archive availability. The scheduler runs one source worker.
+It reports an overdue observation while a kernel call is blocked, discards that
+result and waits for the source slot before trying again. The SQL writer checks
+the staging deadline before work and before starting a commit.
+
+The ordinary runner publishes one best-effort scope hint after storing a terminal
+domain result. The in-memory slot coalesces domains and up to 32 exact repository
+identities. Broader scope uses one target-level entry. The next import still
+revalidates complete inventory scope. Healthy periodic scans follow the configured
+interval. Consecutive failed attempts double the delay up to 300 seconds or the
+configured interval when it is longer. New hints respect that backoff.
+
+Capacity and verification estimate phases share the same one-source slot after
+catalog promotion and have separate 2 s and 3 s wall ceilings. Each has its own
+failure backoff and retained success time. The collector writes local heartbeat
+and pending scope diagnostics independently of catalog identity. Indexed health
+reads the stored state. Live readiness and mutation checks retain their original
+archive and credential requirements.
+
+See [database operations](database-operations.md) for setup, import, troubleshooting
+and rollback.

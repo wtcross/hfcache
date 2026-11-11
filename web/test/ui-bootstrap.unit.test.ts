@@ -16,6 +16,7 @@ import {
 import {
     decodeUiBootstrap,
     decodeUiAssetManifest,
+    decodeReadProfile,
 } from "../src/wire/generated";
 import { parseWireJson } from "../src/wire/json";
 import { uriPath } from "../src/api/url-paths";
@@ -31,6 +32,33 @@ const compiled = {
     application: bootstrap.build.metadata.application_version,
     wire: bootstrap.wire_source_digest,
 };
+
+test("a server read-profile transition requires a deliberate interface reload", () => {
+    const profile = decodeReadProfile(
+        parseWireJson(
+            JSON.stringify({
+                schema_version: 2,
+                profile: "indexed",
+                read_schema_version: 2,
+                controller_id: "2927cd8b-86d3-46ae-9991-8b3e34ca18ad",
+                archive_id: bootstrap.configured_archive_id,
+                target_id: "default",
+                capabilities: [
+                    "library",
+                    "catalog",
+                    "inventory",
+                    "publications",
+                    "reports",
+                    "status",
+                    "estimate",
+                ],
+            }),
+        ),
+    );
+    const indexed = { ...bootstrap, read_profile: profile };
+    expect(releaseChanged(bootstrap, indexed)).toBe(true);
+    expect(releaseChanged(indexed, bootstrap)).toBe(true);
+});
 
 test("platform SHA256 binds independent canonical toolchain bytes before trusting bootstrap", async () => {
     const canonical = canonicalToolchain(bootstrap.build.metadata.toolchain);

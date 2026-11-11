@@ -30,6 +30,7 @@ Execute = Callable[[PolicySnapshot, ExecutionContext], ServiceResult | Envelope]
 Authorize = Callable[[PolicySnapshot], None]
 Monitor = Callable[[], Envelope]
 Reconcile = Callable[[OperationReceipt], Envelope | Monitor | None]
+CompletionObserver = Callable[[OperationReceipt, Envelope], None]
 _ACTIVE_STATES = frozenset({"queued", "waiting_lock", "running"})
 _MAX_PENDING = 64
 
@@ -66,6 +67,7 @@ class OperationRunner:
         monotonic: Callable[[], float] = time.monotonic,
         check_verification_available: Callable[[], None] | None = None,
         host_actions: bool = False,
+        on_complete: CompletionObserver | None = None,
     ) -> None:
         if type(max_pending) is not int or not 0 <= max_pending <= _MAX_PENDING:
             message = "pending capacity must be an integer from zero to 64"
@@ -80,6 +82,7 @@ class OperationRunner:
         self.monotonic = monotonic
         self.check_verification_available = check_verification_available
         self.host_actions = host_actions
+        self.on_complete = on_complete
         self._condition = threading.Condition(threading.RLock())
         self._queue: deque[_Work] = deque()
         self._thread: threading.Thread | None = None
@@ -379,6 +382,12 @@ class OperationRunner:
         self.store.transition(
             operation_id, "succeeded" if envelope.exit_code == 0 else "failed", envelope=envelope
         )
+        if self.on_complete is not None:
+            # The terminal transition has released the store lock, and normal
+            # execution has released its archive flock. A notification failure
+            # leaves the receipt and lane intact. Periodic observation converges.
+            with contextlib.suppress(BaseException):
+                self.on_complete(receipt, envelope)
 
     def _interrupted(self, work: _Work) -> None:
         if self.store.get(work.receipt.operation_id).state in _ACTIVE_STATES:

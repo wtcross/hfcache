@@ -68,7 +68,7 @@ function corpusEntry(entry: unknown) {
         value: item.value,
     };
 }
-const corpus = wireArray(sourceCorpus.originals, corpusEntry, 1, 512);
+const corpus = wireArray(sourceCorpus.originals, corpusEntry, 1, 1024);
 const incorrect = wireArray(sourceCorpus.incorrect, corpusEntry, 1, 2048);
 test.each(corpus)(
     "original source serializer $id validates without inventing API values",
@@ -84,7 +84,7 @@ test.each(incorrect)(
 );
 test("every generated definition has an independently serialized source original", () => {
     // Exporter's separately audited coverage assertion owns the exact authority set.
-    expect(new Set(corpus.map((item) => item.definition)).size).toBe(179);
+    expect(new Set(corpus.map((item) => item.definition)).size).toBe(209);
 });
 test("route path/query schemas reconstruct explicit optional inputs and forbid extras", () => {
     for (const contract of Object.values(routeContracts)) {
@@ -148,7 +148,10 @@ test("every registered route decodes its independently chosen path/query inputs 
         );
         const query = Object.fromEntries(
             route.query_parameters.map((parameter) => {
-                const value = queryValues[parameter.name];
+                const value =
+                    route.id === "indexed_library" && parameter.name === "facet"
+                        ? ["tag"]
+                        : queryValues[parameter.name];
                 if (value === undefined)
                     throw new Error("No hand-chosen query input.");
                 return [parameter.name, value];

@@ -9,6 +9,7 @@ import type {
 } from "../state/session-controller";
 import type { ConfigurationStore } from "../configuration/configuration-state";
 import type { QuerySnapshot } from "../state/query-state";
+import { legacyQueryResult } from "../state/query-state";
 import { JobForms } from "./JobForms";
 import { OperationRecovery } from "./OperationRecovery";
 import { OperationResult } from "./OperationResult";
@@ -274,7 +275,7 @@ export function OperationsWorkspace({
                     ) : (
                         <>
                             <OperationResult
-                                result={state.result.result}
+                                result={legacyQueryResult(state.result.result)}
                                 operation={receipt}
                                 onReadReport={readReport}
                                 {...(onRepairFinding === undefined

@@ -12,10 +12,9 @@ from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from hfcache.errors import CodedError, HfcacheError
-from hfcache.services.mcp_queries import (
-    MetadataRead,  # noqa: TC001 - output schema uses runtime model
-)
+from hfcache.errors import CodedError, HfcacheError, SafetyError
+from hfcache.read_models import IndexedRead
+from hfcache.services.mcp_queries import MetadataRead
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -54,6 +53,9 @@ Selectors = Annotated[list[Identifier], Field(max_length=64)]
 Cursor = Annotated[str, Field(min_length=1, max_length=256)]
 _CODE = re.compile(r"HF(?:CFG|ARG|API|MNT|TXN|HUB|SYN|VER|RET|WRN|DEP)[0-9]{3}")
 
+type ToolRead = MetadataRead | IndexedRead
+type ReadOutputModel = type[MetadataRead] | type[IndexedRead]
+
 
 class MetadataReadPort(Protocol):
     """Only nine async reads, with no generic dispatch or execution authority."""
@@ -64,7 +66,7 @@ class MetadataReadPort(Protocol):
         repository_type: RepositoryType | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
     async def list_repositories(
         self,
@@ -72,7 +74,7 @@ class MetadataReadPort(Protocol):
         repository_type: RepositoryType | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
     async def list_revisions(
         self,
@@ -80,13 +82,13 @@ class MetadataReadPort(Protocol):
         repository_type: RepositoryType | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
     async def get_current_reference(
         self,
         repository_type: RepositoryType,
         repository_id: str,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
     async def get_revision_manifest(  # noqa: PLR0913, PLR0917 - exact publication and page fields
         self,
@@ -97,36 +99,41 @@ class MetadataReadPort(Protocol):
         collection: ManifestCollection = "files",
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
     async def list_run_reports(
         self,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
     async def get_run_report(
         self,
         run_id: str,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
     async def get_verification_report(
         self,
         run_id: str,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> MetadataRead: ...
+    ) -> ToolRead: ...
 
-    async def estimate_verification(self) -> MetadataRead: ...
+    async def estimate_verification(self) -> ToolRead: ...
 
 
 async def read_metadata(
-    work: Awaitable[MetadataRead] | Callable[[], Awaitable[MetadataRead]],
-) -> MetadataRead:
+    work: Awaitable[ToolRead] | Callable[[], Awaitable[ToolRead]],
+    *,
+    output_model: ReadOutputModel | None = None,
+) -> ToolRead:
     try:
-        return await (work() if callable(work) else work)
+        result = await (work() if callable(work) else work)
+        if output_model is not None and type(result) is not output_model:
+            message = "MCP metadata read profile disagrees with its output schema"
+            raise SafetyError.single(message, code="HFAPI009")
     except CodedError as error:
         code = error.code if _CODE.fullmatch(error.code) else "HFAPI008"
         message = code + ": metadata query failed"
@@ -137,57 +144,64 @@ async def read_metadata(
         )
         message = ",".join(codes or {"HFAPI008": None}) + ": metadata query failed"
         raise ToolError(message) from None
+    return result
 
 
-def install_read_tools(server: FastMCP, reads: MetadataReadPort, *, max_page_size: int) -> None:
+def install_read_tools(
+    server: FastMCP,
+    reads: MetadataReadPort,
+    *,
+    max_page_size: int,
+    output_model: ReadOutputModel = MetadataRead,
+) -> None:
     """Register a closed allowlist with strict schemas and explicit safe hints."""
     hints = ToolAnnotations(
         read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
     )
+    output_schema = output_model.model_json_schema()
 
-    @server.tool(annotations=hints, task=False)
+    async def read(work: Awaitable[ToolRead] | Callable[[], Awaitable[ToolRead]]) -> ToolRead:
+        return await read_metadata(work, output_model=output_model)
+
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def get_archive_status(
         selectors: Selectors | None = None,
         repository_type: RepositoryType | None = None,
         limit: Annotated[int, Field(ge=1, le=max_page_size)] | None = None,
         cursor: Cursor | None = None,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """Read archive state and a bounded repository page; unknown confidence stays unknown."""
-        return await read_metadata(
-            reads.get_archive_status(selectors, repository_type, limit, cursor)
-        )
+        return await read(reads.get_archive_status(selectors, repository_type, limit, cursor))
 
-    @server.tool(annotations=hints, task=False)
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def list_repositories(
         selectors: Selectors | None = None,
         repository_type: RepositoryType | None = None,
         limit: Annotated[int, Field(ge=1, le=max_page_size)] | None = None,
         cursor: Cursor | None = None,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """List a canonical published inventory page, including unmanaged repositories."""
-        return await read_metadata(
-            reads.list_repositories(selectors, repository_type, limit, cursor)
-        )
+        return await read(reads.list_repositories(selectors, repository_type, limit, cursor))
 
-    @server.tool(annotations=hints, task=False)
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def list_revisions(
         selectors: Selectors | None = None,
         repository_type: RepositoryType | None = None,
         limit: Annotated[int, Field(ge=1, le=max_page_size)] | None = None,
         cursor: Cursor | None = None,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """List a bounded canonical page of exact retained publication identities and confidence."""
-        return await read_metadata(reads.list_revisions(selectors, repository_type, limit, cursor))
+        return await read(reads.list_revisions(selectors, repository_type, limit, cursor))
 
-    @server.tool(annotations=hints, task=False)
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def get_current_reference(
         repository_type: RepositoryType,
         repository_id: Identifier,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """Read and pin the current exact publication; locators are relative to published/."""
-        return await read_metadata(reads.get_current_reference(repository_type, repository_id))
+        return await read(reads.get_current_reference(repository_type, repository_id))
 
-    @server.tool(annotations=hints, task=False)
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def get_revision_manifest(  # noqa: PLR0913, PLR0917 - exact publication and page fields
         repository_type: RepositoryType,
         repository_id: Identifier,
@@ -196,9 +210,9 @@ def install_read_tools(server: FastMCP, reads: MetadataReadPort, *, max_page_siz
         collection: ManifestCollection = "files",
         limit: Annotated[int, Field(ge=1, le=max_page_size)] | None = None,
         cursor: Cursor | None = None,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """Read a pinned manifest header and file/dependency page; never substitute an instance."""
-        return await read_metadata(
+        return await read(
             reads.get_revision_manifest(
                 repository_type,
                 repository_id,
@@ -210,33 +224,33 @@ def install_read_tools(server: FastMCP, reads: MetadataReadPort, *, max_page_siz
             )
         )
 
-    @server.tool(annotations=hints, task=False)
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def list_run_reports(
         limit: Annotated[int, Field(ge=1, le=max_page_size)] | None = None,
         cursor: Cursor | None = None,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """List a bounded page of existing report IDs; no run is executed or evidence rebuilt."""
-        return await read_metadata(reads.list_run_reports(limit, cursor))
+        return await read(reads.list_run_reports(limit, cursor))
 
-    @server.tool(annotations=hints, task=False)
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def get_run_report(
         run_id: Identifier,
         limit: Annotated[int, Field(ge=1, le=max_page_size)] | None = None,
         cursor: Cursor | None = None,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """Read an existing run, recovery or verification report header and primary records page."""
-        return await read_metadata(reads.get_run_report(run_id, limit, cursor))
+        return await read(reads.get_run_report(run_id, limit, cursor))
 
-    @server.tool(annotations=hints, task=False)
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
     async def get_verification_report(
         run_id: Identifier,
         limit: Annotated[int, Field(ge=1, le=max_page_size)] | None = None,
         cursor: Cursor | None = None,
-    ) -> MetadataRead:
+    ) -> ToolRead:
         """Read verification evidence by run ID; never hash files or persist verification."""
-        return await read_metadata(reads.get_verification_report(run_id, limit, cursor))
+        return await read(reads.get_verification_report(run_id, limit, cursor))
 
-    @server.tool(annotations=hints, task=False)
-    async def estimate_verification() -> MetadataRead:
+    @server.tool(annotations=hints, task=False, output_schema=output_schema)
+    async def estimate_verification() -> ToolRead:
         """Estimate verification cost from metadata/stat reads; no hashing, Hub or writes."""
-        return await read_metadata(reads.estimate_verification())
+        return await read(reads.estimate_verification())

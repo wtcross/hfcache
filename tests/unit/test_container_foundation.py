@@ -4,6 +4,7 @@ import ast
 import importlib.util
 import json
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,33 @@ ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "sha256:" + "a" * 64
 BASE = "sha256:" + "b" * 64
 LAYER = "sha256:" + "c" * 64
+
+
+def valid_sqlite():
+    return {
+        "version": "3.53.1",
+        "source_id": "2026-05-05 11:35:28 " + "a" * 64,
+        "threadsafety": 3,
+        "journal_mode": "wal",
+        "foreign_keys": 1,
+        "synchronous": 2,
+        "busy_timeout_ms": 250,
+        "wal_autocheckpoint": 0,
+        "trusted_schema": 0,
+        "read_only": True,
+        "read_only_write_refused": True,
+        "committed_row_visible": True,
+        "read_connection": {
+            "query_only": 1,
+            "foreign_keys": 1,
+            "trusted_schema": 0,
+            "busy_timeout": 250,
+        },
+        "directory_mode": 0o700,
+        "database_mode": 0o600,
+        "sidecar_modes": {"wal": 0o600, "shm": 0o600},
+        "checkpoint": [0, 3, 3],
+    }
 
 
 @pytest.fixture
@@ -48,6 +76,7 @@ def valid_result(proof, pins):
         "trusted_ca_count": 140,
         "glibc": "glibc 2.39",
         "openssl": "OpenSSL 3.5.7 9 Jun 2026",
+        "sqlite": valid_sqlite(),
         "caio": {
             "linux_aio_available": True,
             "thread_aio_available": True,
@@ -119,6 +148,109 @@ def test_payload_and_arguments_prove_native_ca_nss_without_host_mounts_or_jobs(p
     assert "CERT_REQUIRED" in proof._PAYLOAD
     assert "ssl.create_default_context()" in proof._PAYLOAD
     assert "verify_targets" not in proof._PAYLOAD
+    assert proof._SQLITE_PAYLOAD in proof._PAYLOAD
+    assert "--tmpfs=/tmp:rw,size=16m,mode=1777,nodev,nosuid,noexec" in arguments
+
+
+def test_actual_sqlite_fragment_uses_real_file_transactions_and_selected_python(proof):
+    """A local real-file check is separate from the retained built-image proof."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            proof._SQLITE_PAYLOAD + "\nprint(json.dumps(sqlite_result))",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    observed = json.loads(result.stdout)
+    proof.validate_sqlite(observed)
+    assert observed["read_only_write_refused"] is True
+    assert observed["committed_row_visible"] is True
+    assert observed["checkpoint"][1] > 0
+
+
+@pytest.mark.parametrize("version", ["3.51.3", "3.53.1"])
+def test_sqlite_fixed_branch_and_later_reviewed_runtime_are_accepted(proof, version):
+    proof.validate_sqlite(valid_sqlite() | {"version": version})
+
+
+@pytest.mark.parametrize(
+    "version",
+    [None, True, 3.53, "3.51.2", "3.46.1", "3.50.7", "3.44.6", "3.051.3", "3.53.1.0", "untrusted"],
+)
+def test_sqlite_unknown_coercive_or_unreviewed_older_runtime_is_refused(proof, version):
+    with pytest.raises(ValueError, match="runtime version or source"):
+        proof.validate_sqlite(valid_sqlite() | {"version": version})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source_id": None},
+        {"source_id": "3.53.1"},
+        {"source_id": "2026-05-05 11:35:28 " + "A" * 64},
+        {"threadsafety": True},
+        {"threadsafety": 1},
+        {"journal_mode": "delete"},
+        {"foreign_keys": True},
+        {"foreign_keys": 0},
+        {"synchronous": 1},
+        {"busy_timeout_ms": 0},
+        {"busy_timeout_ms": 250.0},
+        {"wal_autocheckpoint": 1000},
+        {"trusted_schema": True},
+        {"trusted_schema": 1},
+        {"read_only": 1},
+        {"read_only_write_refused": False},
+        {"committed_row_visible": False},
+        {"read_connection": None},
+        {"read_connection": {"query_only": 1}},
+        {
+            "read_connection": {
+                "query_only": 1,
+                "foreign_keys": True,
+                "trusted_schema": 0,
+                "busy_timeout": 250,
+            }
+        },
+        {"directory_mode": 0o755},
+        {"database_mode": 0o644},
+        {"sidecar_modes": None},
+        {"sidecar_modes": {"wal": 0o600}},
+        {"sidecar_modes": {"wal": 0o600, "shm": 0o644}},
+        {"sidecar_modes": {"wal": 0o600, "shm": 0o600, "other": 0o600}},
+        {"checkpoint": (0, 3, 3)},
+        {"checkpoint": [False, 3, 3]},
+        {"checkpoint": [0, -1, -1]},
+        {"checkpoint": [1, 3, 3]},
+        {"checkpoint": [0, 3, 2]},
+        {"checkpoint": [0, 3, 3, 0]},
+        {"unexpected": True},
+    ],
+)
+def test_sqlite_missing_or_contradictory_evidence_cannot_pass(proof, change):
+    with pytest.raises(ValueError, match="SQLite"):
+        proof.validate_sqlite(valid_sqlite() | change)
+
+
+@pytest.mark.parametrize("missing", sorted(valid_sqlite()))
+def test_sqlite_every_required_runtime_field_must_be_present(proof, missing):
+    result = valid_sqlite()
+    del result[missing]
+    with pytest.raises(ValueError, match="SQLite runtime proof is incomplete"):
+        proof.validate_sqlite(result)
+
+
+def test_missing_sqlite_proof_cannot_pass_existing_foundation_validator(proof, pins):
+    result = valid_result(proof, pins)
+    del result["sqlite"]
+    with pytest.raises(ValueError, match="SQLite runtime proof is incomplete"):
+        proof.validate_result(result, pins)
 
 
 @pytest.mark.parametrize(

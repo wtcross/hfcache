@@ -727,7 +727,13 @@ authorizes removal or a passing build. Actual served TLS is a separate proof.
 verifies the selected micro manifest's config ID and ordered RootFS diff-ID prefix
 against the actual app image; os-release alone is insufficient. It then runs a
 bind-free/no-network/read-only/caps-0/NNP PID1 check for native imports, NSS, CA,
-SSL and glibc. Retain the stopped named container and proof.json, including safe
+SSL, glibc and the actually linked SQLite runtime. The SQLite proof requires
+3.51.3 or newer and a real transaction/read-only connection on an owned private
+fixture: WAL, foreign keys, FULL synchronous,250ms busy timeout, disabled automatic
+checkpoints and trusted schema,0600 database/sidecars and0700 parent. This finite
+probe uses its existing private tmpfs; production read-index storage must use the
+[local persistent filesystem requirements](database-operations.md#prepare-local-storage).
+Retain the stopped named container and proof.json, including safe
 source/build-record hash and pins. This foundation proof is separate from actual
 worker confinement/notification/peer or served Caddy TLS acceptance; never infer
 those results from successful imports or a base label.

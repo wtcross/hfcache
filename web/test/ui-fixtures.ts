@@ -5,6 +5,7 @@ export function uiBootstrapFixture(): UiBootstrap {
     return {
         schema_version: 1,
         kind: "hfcache_ui_bootstrap",
+        read_profile: null,
         ui_contract_version: 1,
         rest_api_schema_version: 1,
         wire_source_digest: WIRE_SOURCE_DIGEST,

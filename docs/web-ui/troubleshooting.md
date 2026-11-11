@@ -201,6 +201,12 @@ Use the authorized [upgrade and drain procedure](../deployment-centos-stream-10.
 
 ## Read results
 
+In the indexed profile, **Refresh** reads the latest selected catalog. For stale
+or incomplete results, compare the observation time with the change you expect.
+If the index remains stale, ask the operator to check collection and live storage
+readiness. The command result records whether a submitted job completed.
+[Read-index troubleshooting](../database-operations.md#diagnose-stale-or-incomplete-data)
+
 Check [interface availability](README.md) before using this guide. The shared
 query, Library, repository details and original-operation observation state are
 available with matching enabled backend/assets, including bounded README rendering
@@ -318,6 +324,8 @@ submit a mutation.
 
 | Problem | Meaning and safe next step |
 | --- | --- |
+| Index is starting / HFAPI024 | Initial collection has no usable generation for this read. Keep the explicit state and use Refresh later. A GET does not start collection or prove an empty archive. |
+| Stale indexed data / Some metadata is incomplete | Keep the last-reconciled time and coverage attached to the visible rows and counts. Open Observation details for domain times. Ask the operator about persistent collection failures through the linked read-index procedure. |
 | Zero known matches with incomplete coverage / HFWRN011 | Some relevant labels or observations are unknown, partial, unsupported, failed or missing. Preserve that qualification; do not read zero as proof of absence. Narrow or change the intended scope, or ask the operator about a separately authorized offline refresh. |
 | Configured repository has no publication or size | Configuration is intent and includes disabled/unpublished entries. Do not invent an archived revision or count an unknown size as zero bytes. |
 | Last-observed tags differ from expected curation | The repository is unmanaged and those labels are historical writer evidence. Current-only filtering excludes them without turning them into current tags. |
@@ -366,11 +374,11 @@ start verification or refresh work.
 
 | Problem | Meaning and safe next step |
 | --- | --- |
-| Exact publication unavailable / HTTP404 | The selected pair is not retained, including after prune, purge or same-SHA repair. Keep its full SHA and publication ID. Select current explicitly only if you intend to inspect different content; there is no latest fallback. |
+| Exact publication unavailable / HTTP404 | Complete observed membership excludes the selected pair, including after prune, purge or same-SHA repair. A stale or pending index instead returns a classified unavailable read when absence is unproved. Keep its full SHA and publication ID. Select current explicitly only if you intend to inspect different content; there is no latest fallback. |
 | Current changed while an older publication is selected | The selected retained pair remains the publication-panel identity. Compare current separately or choose it explicitly. Do not attach its sizes, card or integrity to the older tree. |
 | Manifest/files available but technical or card panel refuses | Authoritative metadata and supplemental evidence are separate. Preserve the classified panel error; malformed or unsafe adjuncts must not be repaired by a GET. Missing observations do not erase a valid manifest. |
-| Manifest digest unavailable | Its exact card-read provenance was unavailable or refused. Do not hash browser-formatted or HTTP JSON and call that the immutable manifest-file digest. |
-| Whole manifest too large / unsafe integer / HFAPI005 / HTTP413 | Local file-table paging does not reduce the whole-artifact read. Keep the explicit refusal and use existing bounded metadata/consumer procedures; never accept rounded sizes or a truncated manifest. |
+| Manifest digest unavailable | The indexed header read was unavailable or refused. In legacy mode the digest requires exact card-read provenance. Keep that qualification; HTTP/browser formatting does not establish the immutable source digest. |
+| Collection page too large / unsafe integer / HFAPI005 / HTTP413 | Keep the explicit refusal and the loaded extent. Indexed file pages obey response and session limits. The legacy profile still reads a bounded whole manifest before local paging. Use the applicable bounded consumer procedure. |
 | Integrity is unverified despite complete technical metadata | Observations and publication-time checks do not establish fresh offline verification. Use exact selected-publication evidence and the separately authorized verification workflow. |
 | Invalid detail bookmark | Correct the type/namespace/name path and optional complete SHA/publication pair. Only six fixed tabs and bounded fragment fields are supported; query strings and arbitrary paths remain refused. |
 | Activity has no matching loaded report | Its history is explicitly bounded and archive-wide. Absence from loaded history is not proof that no work occurred. Preserve original operation handles and use the recovery workflow if observing existing work. |

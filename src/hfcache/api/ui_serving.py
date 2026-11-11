@@ -12,6 +12,7 @@ from hfcache.api.auth import AdminCapability, AuthenticationMethod, CredentialCl
 from hfcache.errors import CodedError, SafetyError
 from hfcache.identity import SEGMENT_MAXIMUM_LENGTH, RepositoryIdentity
 from hfcache.models import dump
+from hfcache.redaction import sanitize
 from hfcache.ui_models import (
     UiAdminPermission,
     UiBootstrap,
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
     from hfcache.api.auth import Principal
     from hfcache.api.ui_assets import UiCapture
+    from hfcache.read_models import ReadProfile
     from hfcache.server_config import InstalledPolicy, ServerConfig
 
 MAX_ACTIVE_STREAMS = 16
@@ -194,6 +196,7 @@ def bootstrap_bytes(  # noqa: PLR0913 - independently sourced configured/build/p
     *,
     instance_id: str,
     effective_prefix: str,
+    read_profile: ReadProfile | None = None,
 ) -> bytes:
     """Configured identity only: no policy reload, archive query, helper or Hub call."""
     if (
@@ -239,6 +242,7 @@ def bootstrap_bytes(  # noqa: PLR0913 - independently sourced configured/build/p
         kind="hfcache_ui_bootstrap",
         ui_contract_version=1,
         rest_api_schema_version=1,
+        read_profile=read_profile,
         wire_source_digest=capture.manifest.build.wire_source_digest,
         instance_id=instance_id,
         authority_epoch=instance_id,
@@ -266,6 +270,9 @@ def bootstrap_bytes(  # noqa: PLR0913 - independently sourced configured/build/p
             asset_manifest_sha256=capture.fingerprint, metadata=capture.manifest.build
         ),
     )
+    payload = result.model_dump(mode="json")
+    if sanitize(payload) != payload:
+        raise unavailable()
     encoded = dump(result)
     if len(encoded) > MAX_BOOTSTRAP_BYTES:
         raise unavailable()

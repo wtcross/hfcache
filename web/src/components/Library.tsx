@@ -1,3 +1,4 @@
+import { IndexedObservation } from "./IndexedObservation";
 import {
     useCallback,
     useEffect,
@@ -468,7 +469,8 @@ export function Library({
     }>({ generation: state.generation, keys: [] });
     const [tagGroup, setTagGroup] = useState<"tag_all" | "tag_any">("tag_all");
     const catalog =
-        state.catalog.result?.kind === "success"
+        state.catalog.result?.kind === "success" ||
+        state.catalog.result?.kind === "indexed_success"
             ? state.catalog.result.payload
             : null;
     const visibleSelection =
@@ -706,7 +708,8 @@ export function Library({
     }
     function facet(facet: LibraryFacet) {
         const result = state.facets[facet].result;
-        return state.facetCompatible[facet] && result?.kind === "success"
+        return state.facetCompatible[facet] &&
+            (result?.kind === "success" || result?.kind === "indexed_success")
             ? result.payload
             : null;
     }
@@ -721,6 +724,10 @@ export function Library({
 
     return (
         <section className="library" aria-label="Repository library">
+            <IndexedObservation
+                observation={state.observation}
+                availability={state.availability}
+            />
             <form
                 ref={form}
                 onSubmit={submitFilters}
@@ -1066,7 +1073,11 @@ export function Library({
                                 <p role="alert">
                                     {!state.connected
                                         ? "Reconnect to read the current archive."
-                                        : "The Library read is unavailable or failed. Narrow the repository type or scope, then refresh."}
+                                        : state.availability === "initializing"
+                                          ? "The index is being prepared. Refresh after an observation is available."
+                                          : state.availability === "unavailable"
+                                            ? "The indexed read is unavailable. Refresh after the connection or target observation recovers."
+                                            : "The Library read is unavailable or failed. Narrow the repository type or scope, then refresh."}
                                     {failureCode === undefined
                                         ? ""
                                         : ` Diagnostic code: ${failureCode}.`}
@@ -1319,10 +1330,7 @@ export function Library({
                                     <button
                                         type="button"
                                         disabled={
-                                            state.facets.tag.result?.kind !==
-                                                "success" ||
-                                            state.facets.tag.result.response
-                                                .next_cursor === null ||
+                                            !state.facetHasNext.tag ||
                                             state.refreshing
                                         }
                                         onClick={() => {

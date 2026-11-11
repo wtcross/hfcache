@@ -36,6 +36,7 @@
     "public_prefix": "/management",
     "ui_base": "/management/ui/"
   },
+  "read_profile": null,
   "rest_api_schema_version": 1,
   "schema_version": 1,
   "ui_contract_version": 1,

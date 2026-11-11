@@ -19,8 +19,10 @@ verification runs in the private offline worker and writes reports/catalog state
 See [API routes](api.md), [client settings](api-client.md) and
 [deployment profiles](scripts.md).
 
-The entrypoint is `hfcache = "hfcache.cli:app"`. Terminal JSON results use schema
-1. Explicit detach is a separately typed admission receipt; acceptance alone does
+The entrypoint is `hfcache = "hfcache.cli:app"`. Terminal command and legacy-read
+JSON results use schema 1. Indexed metadata JSON retains its schema-2 observation
+wrapper, including freshness, coverage and generation. Explicit detach is a
+separately typed admission receipt; acceptance alone does
 not establish completion. Client timeout or interruption stops observation while
 accepted work may continue. Preserve the original key and accepted operation ID.
 
@@ -48,6 +50,7 @@ hfcache --client-config /etc/hfcache/client.toml --json status
 | `--api-url URL` | none | Explicit API URL, mutually exclusive with `--api-socket`; overrides the configured endpoint group |
 | `--api-socket PATH` | none | Explicit API Unix socket; overrides the configured endpoint group |
 | `--api-token-file PATH` | none | Explicit API credential source, distinct from the Hub `--token-file` |
+| `--read-profile legacy\|indexed` | client `read_profile`, default `legacy` | Explicit metadata read contract, with authenticated profile negotiation for indexed reads |
 | `--detach` | off | Return separately identified admission after a keyed job's 202 rather than waiting for its terminal result |
 | `--idempotency-key KEY` | generated before POST | Deliberate same-route/body retry using an existing nonsecret key; no automatic new-key replay |
 | `--wait-timeout SECONDS` | client `wait_timeout` | Finite total observation budget for a submitted job or `operations wait`, not server cancellation or its queue/lock deadline |
@@ -477,12 +480,13 @@ commands create no receipt, acquire no archive lock and accept no job/candidate/
 local-bootstrap mode. Missing/corrupt reports, stale cursors, identity and resource
 refusals retain classified errors; no empty-success or local fallback follows.
 
-Under `--json`, stdout is the exact original server schema-1 Envelope. List
+With the legacy read profile and `--json`, stdout is the exact original server
+schema-1 Envelope. List
 command is `runs`, with `data.runs` containing IDs; detail is `runs read`, with
 `data.report` containing the durable report and Envelope.run_id matching it.
 Historical report policy identity remains historical.
 
-Before each successful read's Envelope, stderr emits exactly one compact line
+In that profile, before each successful read's Envelope, stderr emits exactly one compact line
 `Run read metadata: JSON`, even in quiet mode. The complete prefixed line is at most
 2 KiB (excluding its newline) and JSON has exactly
 `schema_version:1`, `command`, `run_id`, `request_id`, `archive_id`,
@@ -493,6 +497,14 @@ for an explicit next-page request; do not infer total inventory or silently
 restart a stale cursor. Successful reads require nonnull archive/policy identity.
 Failures need no metadata line and preserve their original Envelope. Unknown,
 unsafe or secret-bearing metadata refuses before output.
+
+With the indexed read profile, list retains a bounded page and `runs show`
+collects and validates the complete bounded durable report. JSON retains the
+schema-2 wrapper described below. Human output emits one `Indexed read
+observation` line with request ID and observation, bounded to4 KiB, including in
+quiet mode. The controller, target, generation and original report identity stay
+fixed throughout collection. A stale or incomplete observation remains qualified
+after reconstruction.
 
 ### `verify`
 
@@ -751,7 +763,7 @@ so systemd records the unit as failed.
 
 ## 4. JSON output
 
-`--json` writes exactly one envelope to stdout. Human-readable text goes to
+`--json` writes exactly one JSON object to stdout. Human-readable text goes to
 stdout only without `--json`; logs and progress always go to stderr. This means
 `hfcache --json sync | jq` is always safe.
 Explicit `--detach` is a separate output contract: one identified admission object
@@ -759,6 +771,17 @@ as specified above, with no terminal command-success claim. It must be selected
 deliberately; default command and operation-wait output remain exact Envelopes.
 The long-lived `serve` bootstrap writes no terminal success envelope; only its
 classified startup failure is rendered under `--json`, as specified above.
+
+Indexed metadata reads return `schema_version=2`, `request_id`, `observation`,
+`envelope` and nullable `next_cursor`. The nested Envelope retains schema1.
+Complete CLI collection sets `next_cursor` to null and preserves the least-current
+freshness and coverage encountered. The observation remains attached to every
+successful result, including an empty page. Scope/schema/paging failures produce
+the classified failure Envelope. The API reference defines the exact observation
+fields and unavailable states. [Indexed read contract](api.md#indexed-read-profile).
+
+Commands, operation observers and legacy metadata reads use the following
+schema-1 Envelope.
 
 ```json
 {
@@ -881,6 +904,8 @@ result and does not override a domain Envelope's application exit classification
 | `HFAPI020` | Submission outcome is uncertain; retain the original key and do not replay under a new key |
 | `HFAPI021` | Basic authentication verification capacity or failure-window budget is exhausted; HTTP 429, no domain work is admitted |
 | `HFAPI022` | Fresh protected host authority is unavailable, unsafe, full or timed out; HTTP 503, no new Basic host-policy action is admitted |
+| `HFAPI023` | Local read index is unsafe, corrupt, incompatible or cannot complete a storage transaction; HTTP 503, preserve the index for diagnosis |
+| `HFAPI024` | Local read index is initializing and has no usable generation; HTTP 503, retry the read after background reconciliation |
 
 ### 5.3 Hub and synchronization — exit `30`
 

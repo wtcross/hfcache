@@ -119,6 +119,22 @@ def test_every_approved_python_help_precedes_runtime_access(monkeypatch, capsys,
     assert CHECKER["audience_errors"](output) == []
 
 
+def test_mcp_example_help_never_imports_optional_sdk(monkeypatch, capsys):
+    original_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "fastmcp" or name.startswith("fastmcp."):
+            pytest.fail("MCP example help imported the runtime SDK")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    monkeypatch.setattr(sys, "argv", ["mcp-client.py", "--help"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(ROOT / "examples" / "mcp-client.py"), run_name="__main__")
+    assert stopped.value.code == 0
+    assert "--read-profile" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "script",
     [name for name, mode in CHECKER["HELP_MODES"].items() if mode == "bash"],

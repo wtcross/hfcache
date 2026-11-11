@@ -1,8 +1,9 @@
 # Find models and datasets in the Library
 
-The Library reads the existing local catalog and inventory
-APIs through the authenticated HTTPS interface. It does not search the live Hub,
-download content, refresh observations or change configuration. Check
+The Library reads indexed catalog and inventory observations through the
+authenticated HTTPS interface when the server selects the indexed profile.
+Observation status and coverage qualify the displayed rows and counts. Opening
+or refreshing the page performs a bounded metadata read. Check
 [interface availability](README.md) before using an installed release.
 [Repository details](repository-details.md) provide exact-publication evidence
 and bounded README display. [Configuration and tag editing](configuration-and-tags.md)
@@ -24,6 +25,23 @@ Apply opens its group and focuses the field or associated error so it can be
 corrected. Closing a group returns keyboard focus to its summary when needed.
 Changing disclosure state never changes bookmarks, selections or query meaning.
 
+## Read observation status
+
+**Index is starting** means initial background collection has no usable result
+for this read yet. **Indexed data is unavailable** is a classified refusal.
+Neither state establishes an empty archive. Use **Refresh library** to read
+again when appropriate.
+
+**Stale indexed data** keeps the last usable observations available. The visible
+last-reconciled time describes their age. **Some metadata is incomplete** remains
+visible even when there are zero known matches. Open **Observation details** for
+individual observation times, coverage and controller/archive/target identities.
+
+Refresh obtains another selected SQL snapshot. Background reconciliation updates
+that snapshot independently. A read never requests a rebuild or submits a job.
+The [legacy profile reference](#legacy-read-profile-reference) describes the
+explicit compatibility mode.
+
 ## Choose the scope before searching
 
 Open **Library** and select **All repositories**, **Models** or **Datasets**. A model and a
@@ -37,6 +55,9 @@ Choose the repository and publication scopes that answer your question:
 | Archived | Repositories retained by authoritative archive metadata, including unmanaged repositories removed from current configuration. A leftover tag snapshot alone cannot create a row. |
 | Current publications | Technical predicates use each repository's authoritative current publication. This is the default publication scope. |
 | Retained publications | Technical predicates can match any publication still retained by authoritative revision references. A match need not describe the current publication. |
+
+In the indexed profile, these scopes describe the imported configuration and
+publication membership at the displayed observation time.
 
 Configured, enabled and archived are independent facts. A configured disabled
 repository may already be archived; an unpublished configured repository has no
@@ -72,8 +93,8 @@ without hierarchy or wildcard meaning. Never enter credentials in search or tags
 For example, the synthetic labels `team:research`, `task:chat` and `task:vision`
 can express “all of `team:research`, and any of `task:chat` or `task:vision`.”
 Enter each group as comma-separated tags, then choose **Apply filters**.
-**Clear filters** resets the filters; **Refresh library** requests fresh current
-bounded catalog, facet and row-enrichment evidence. These names illustrate grammar only; they are not records or
+**Clear filters** resets the filters. **Refresh library** obtains a fresh read
+of the selected index generation and its qualified row/facet evidence. These names illustrate grammar only; they are not records or
 counts from an installed archive.
 
 Current configuration supplies tags for configured repositories, including a
@@ -94,8 +115,9 @@ Read installed configuration explicitly and choose **Edit requested repository**
 navigation itself does not fetch or prefill configuration from catalog facts. For an unmanaged
 repository, historical tags remain read-only; **Reconfigure repository** opens an
 explicit complete configuration entry. Disabling or removing configuration does
-not remove archived rows. A later Library read reflects current tags and
-curation identity; it does not rewrite an earlier writer-observed snapshot.
+not remove archived rows. After background reconciliation, a later Library read
+reflects the imported tags and curation identity. Earlier writer-observed
+snapshots retain their original provenance.
 
 ## Combine technical filters
 
@@ -140,12 +162,12 @@ incomplete coverage is not proof of absence; inspect the visible coverage and
 technical coverage. Unavailable, malformed or refused reads never become a
 successful empty table.
 
-Inventory/status data joins rows by authenticated authority, repository type and
-ID. Logical byte/file counts attach only to their exact SHA/publication pair.
-An independently read current publication can move while a retained catalog
-representative remains valid; the interface must not attach the newer pair's
-bytes or integrity to the older one. These reads are not one atomic global
-snapshot. Missing supplemental metadata does not erase authoritative inventory.
+The indexed Library returns rows, requested facets and scoped coverage from one
+SQL snapshot. Current and representative publication facts join by repository
+type/ID and exact SHA/publication pair. A retained representative can differ from
+current. Its logical bytes and verification evidence stay attached to its own
+pair. Missing or withheld row facts remain unknown. The observation qualifies
+these imported facts without certifying current physical storage.
 
 File and variant sizes are logical sizes from declared metadata. They are not
 physical disk usage, space savings, transfer requirements, RAM or GPU memory.
@@ -161,33 +183,26 @@ repositories for each value under the full current query; they do not count
 shards or unrelated variants. Facet lists show their loaded extent separately
 from their total values. Use **Load more tags** when more tag facet values are
 available. Each action replaces the displayed facet page rather than building an unlimited
-combined list. Related inventory/status/revision reads cover only the loaded
-repository selectors; their own bounded pages can leave enrichment unknown.
+combined list.
 
-Ordinary **Next page** and **Previous page** freshly read the main catalog and
-row enrichment. They can reuse already loaded facet pages only when the fresh
-main proves the same authenticated archive/configuration, normalized filters and
-page size, catalog identity and whole scoped coverage. A normal compatible
-nonempty page uses at most four GETs instead of eight. Facets still describe the
-full qualified query, not the displayed rows. A manually loaded tag page retains
-its loaded extent and continuation when compatible.
+Initial loads, **Next page**, **Previous page**, changed filters/page size and
+**Refresh library** each use one composed indexed Library request. Its rows and
+requested facet panels share the same catalog generation and coverage. A manually
+loaded tag page retains its extent only while that scope remains compatible.
 
-Initial loads, changed filters/page size and **Refresh library** obtain fresh
-facets. Refresh is an explicit request for new evidence even if identities match.
-Missing, failed or incompatible facet evidence triggers bounded fresh reads;
-changed curation/publications can invalidate it without changing the operational
-fingerprint. Row reads remain independent exact-publication joins, not an atomic
-global snapshot. No request/page/retention/concurrency limit is enlarged.
+**Load more tags** explicitly reads a bounded dedicated facet page. Its first
+continuation can need two reads to establish the facet cursor, with subsequent
+continuations using one. The interface checks its observation and catalog scope
+before displaying it. These controls never collect every facet value in the
+background.
 
 Changing filters or page size resets affected continuations. A stale cursor can
 follow a tag-only edit even when the operational configuration fingerprint is
 unchanged. The old page chain is discarded, with one automatic restart from the
 first page per refresh attempt and a visible explanation. A second stale response
 remains failed. At most 32 main-page positions are retained; reaching that page
-limit is explicit. Repeated drift or exhausted scan/read/retention limits remains an
-explicit refusal; it never triggers an unlimited read walk. Reducing page size
-alone cannot guarantee that the entire scoped catalog scan fits its budget.
-Narrow type, scope or predicates when appropriate.
+limit is explicit. Repeated drift or exhausted query/read/retention limits remains an explicit
+refusal. Narrow the intended type, scope or predicates when needed.
 
 Filters are stored in a bounded URL fragment after `#`, because the existing
 authenticated shell does not accept query strings. For example, this synthetic
@@ -210,3 +225,18 @@ If the connection, authentication or API instance changes, follow
 and private session data are invalidated; old counts must not appear current
 after a failed refresh. For classified errors, incomplete zero results or stale
 pages, see [Library troubleshooting](troubleshooting.md#library-search-and-pages).
+
+## Legacy read profile reference
+
+An explicitly selected legacy server profile uses the existing v1 local-metadata
+reads. Catalog, facets and inventory/status/revision enrichment are independent
+reads with exact-publication joins. A compatible nonempty page uses at most four
+GETs and reuses qualified facet evidence. Initial loads, filter changes and
+explicit Refresh can use eight. Matching authority, filters, page size, catalog
+identity and whole scoped coverage are required for that reuse. Row facts are
+not a global atomic snapshot in this profile.
+
+The legacy source scan and response/retention bounds still apply. Independent
+bounded row pages can leave enrichment unknown, and a smaller rendered page does
+not remove every whole-scope source budget. Profile transitions require an
+explicit interface reload. [Indexed API contract](../api.md#indexed-read-profile).

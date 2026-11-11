@@ -1,6 +1,6 @@
-/** Generated from source digest 53ac5ba8d3d043d8e08a0a49d2a766150f68122d85887304063f9c2d2fb890ed. Run generate:wire; do not edit. */
+/** Generated from source digest 969b15b4c5430df202a2a90862a50916191e24f68fd801878c8115a9cabc1c86. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "53ac5ba8d3d043d8e08a0a49d2a766150f68122d85887304063f9c2d2fb890ed";
+    "969b15b4c5430df202a2a90862a50916191e24f68fd801878c8115a9cabc1c86";
 import {
     wireObject,
     wireRequestObject,
@@ -154,6 +154,13 @@ export type ClientEvents = {
     readonly ["next_cursor"]: number;
     readonly ["oldest_sequence"]: number;
     readonly ["truncated"]: boolean;
+};
+export type ClientIndexedRead = {
+    readonly ["schema_version"]: 2;
+    readonly ["request_id"]: string;
+    readonly ["observation"]: ReadObservation;
+    readonly ["envelope"]: Envelope;
+    readonly ["next_cursor"]: string | null;
 };
 export type ClientLinks = {
     readonly ["status"]: string;
@@ -523,6 +530,280 @@ export type HostUnitState = {
         | "masked-runtime"
         | "not-found";
 };
+export type IndexedArchiveObserved = {
+    readonly ["archive_id"]: string;
+    readonly ["root"]: string | null;
+    readonly ["storage_observation"]: IndexedStorageObservation;
+    readonly ["verification"]:
+        IndexedVerificationUnavailable | IndexedVerificationObserved;
+    readonly ["reachable"]: _Projection | null;
+    readonly ["available_bytes"]: number;
+    readonly ["available_gib"]: number;
+    readonly ["headroom_bytes"]: number;
+    readonly ["reserve_bytes"]: number;
+    readonly ["total_bytes"]: number;
+    readonly ["deferred_cleanup"]: number;
+    readonly ["findings"]: readonly AreaFindingPayload[];
+    readonly ["unfinished_transactions"]: number;
+    readonly ["unknown_entries"]: readonly string[];
+    readonly ["quarantined_bytes"]: number;
+};
+export type IndexedArchiveUnobserved = {
+    readonly ["archive_id"]: string;
+    readonly ["root"]: string | null;
+    readonly ["storage_observation"]: IndexedStorageObservation;
+    readonly ["verification"]:
+        IndexedVerificationUnavailable | IndexedVerificationObserved;
+    readonly ["reachable"]: null;
+};
+export type IndexedCollector = {
+    readonly ["state"]:
+        "initializing" | "available" | "unavailable" | "incomplete";
+    readonly ["reason"]:
+        | (
+              | "initializing"
+              | "import_failed"
+              | "source_incomplete"
+              | "source_unavailable"
+              | "collection_timeout"
+          )
+        | null;
+    readonly ["phase"]:
+        | "idle"
+        | "collecting"
+        | "staging"
+        | "health"
+        | "estimate"
+        | "backoff"
+        | "blocked";
+    readonly ["health_generation"]: number;
+    readonly ["heartbeat_generation"]: number;
+    readonly ["heartbeat_at"]: string | null;
+    readonly ["pending_domains"]: readonly (
+        | "inventory"
+        | "metadata"
+        | "reports"
+        | "verification"
+        | "policy"
+        | "health"
+    )[];
+    readonly ["pending_repository_count"]: number | null;
+    readonly ["failed_attempts"]: number;
+    readonly ["writer_queue_depth"]: number;
+    readonly ["last_attempt_at"]: string | null;
+    readonly ["last_complete_scan"]: string | null;
+};
+export type IndexedEstimatePayload = {
+    readonly ["estimated_duration_seconds"]: number | null;
+    readonly ["measured_throughput_bytes_per_second"]: number | null;
+    readonly ["mode"]: "estimate";
+    readonly ["repositories"]: number;
+    readonly ["revisions"]: number;
+    readonly ["storage_maintenance"]: "undetectable";
+    readonly ["unique_bytes"]: number;
+    readonly ["unique_objects"]: number;
+    readonly ["unreadable_objects"]: number;
+    readonly ["storage_observation"]: IndexedStorageObservation;
+};
+export type IndexedHealthPayload = {
+    readonly ["archive"]: IndexedArchiveUnobserved | IndexedArchiveObserved;
+    readonly ["collector"]: IndexedCollector;
+};
+export type IndexedLibraryPayload = {
+    readonly ["search"]: CatalogSearchPayload;
+    readonly ["facets"]: {
+        readonly ["format"]?: CatalogFacetPayload;
+        readonly ["quantization"]?: CatalogFacetPayload;
+        readonly ["quantization_method"]?: CatalogFacetPayload;
+        readonly ["tag"]?: CatalogFacetPayload;
+    };
+    readonly ["rows"]: readonly IndexedLibraryRow[];
+};
+export type IndexedLibraryRow = {
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["inventory"]: RepositoryPayload | null;
+    readonly ["status"]: IndexedLibraryStatus | null;
+    readonly ["current_revision"]: RevisionPayload | null;
+    readonly ["representative_revision"]: RevisionPayload | null;
+};
+export type IndexedLibraryStatus = {
+    readonly ["last_run_status"]: string | null;
+    readonly ["verification_state"]: "verified" | "unverified" | "failed";
+};
+export type IndexedManifestDependenciesPayload = {
+    readonly ["projection"]: _Projection;
+    readonly ["manifest"]: IndexedManifestHeader;
+    readonly ["source_digest"]: string;
+    readonly ["tree_base"]: "archive-root/";
+    readonly ["collection"]: "dependencies";
+    readonly ["entries"]: readonly DependencyObservation[];
+    readonly ["total_entries"]: number;
+};
+export type IndexedManifestFilesPayload = {
+    readonly ["projection"]: _Projection;
+    readonly ["manifest"]: IndexedManifestHeader;
+    readonly ["source_digest"]: string;
+    readonly ["tree_base"]: "archive-root/";
+    readonly ["collection"]: "files";
+    readonly ["entries"]: readonly FileEntry[];
+    readonly ["total_entries"]: number;
+};
+export type IndexedManifestHeader = {
+    readonly ["schema_version"]: _SchemaOne;
+    readonly ["application_version"]: string;
+    readonly ["commit_sha"]: string;
+    readonly ["download_completed_at"]: string;
+    readonly ["download_started_at"]: string;
+    readonly ["file_count"]: number;
+    readonly ["first_observed_at"]: string;
+    readonly ["hub_endpoint"]: string;
+    readonly ["huggingface_hub_version"]: string;
+    readonly ["publication_generation"]: number;
+    readonly ["publication_id"]: string;
+    readonly ["publication_mode"]: "hardlink" | "copy";
+    readonly ["published_at"]: string;
+    readonly ["python_version"]: string;
+    readonly ["repair"]: RepairProvenance | null;
+    readonly ["repository_id"]: string;
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["requested_revision"]: string;
+    readonly ["total_bytes"]: number;
+    readonly ["tree"]: string;
+    readonly ["verification"]: VerificationSummary;
+    readonly ["verified_at"]: string;
+};
+export type IndexedManifestHeaderPayload = {
+    readonly ["projection"]: "header";
+    readonly ["manifest"]: IndexedManifestHeader;
+    readonly ["source_digest"]: string;
+    readonly ["tree_base"]: "archive-root/";
+};
+export type IndexedRecoveryReportHeader = {
+    readonly ["schema_version"]: _SchemaOne;
+    readonly ["application_version"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["command"]: string;
+    readonly ["completed_at"]: string;
+    readonly ["config_fingerprint"]: string;
+    readonly ["errors"]: readonly string[];
+    readonly ["exit_code"]: number;
+    readonly ["hostname"]: string;
+    readonly ["huggingface_hub_version"]: string;
+    readonly ["invocation_mode"]: "systemd" | "interactive";
+    readonly ["outcome"]: "success" | "success_with_warnings" | "failed";
+    readonly ["python_version"]: string;
+    readonly ["run_id"]: string;
+    readonly ["started_at"]: string;
+    readonly ["warnings"]: readonly string[];
+};
+export type IndexedRecoveryReportPayload = {
+    readonly ["projection"]: _Projection;
+    readonly ["source_name"]: string;
+    readonly ["source_digest"]: string;
+    readonly ["total_entries"]: number;
+    readonly ["report_type"]: "recovery";
+    readonly ["report"]: IndexedRecoveryReportHeader;
+    readonly ["collection"]: "remediations";
+    readonly ["entries"]: readonly Remediation[];
+};
+export type IndexedReportPayload =
+    | IndexedRunReportPayload
+    | IndexedRecoveryReportPayload
+    | IndexedVerificationReportPayload;
+export type IndexedRunReportHeader = {
+    readonly ["schema_version"]: _SchemaOne;
+    readonly ["application_version"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["command"]: string;
+    readonly ["completed_at"]: string;
+    readonly ["config_fingerprint"]: string;
+    readonly ["errors"]: readonly string[];
+    readonly ["exit_code"]: number;
+    readonly ["hostname"]: string;
+    readonly ["huggingface_hub_version"]: string;
+    readonly ["invocation_mode"]: "systemd" | "interactive";
+    readonly ["outcome"]: "success" | "success_with_warnings" | "failed";
+    readonly ["python_version"]: string;
+    readonly ["run_id"]: string;
+    readonly ["started_at"]: string;
+    readonly ["warnings"]: readonly string[];
+    readonly ["totals"]: RunTotals;
+};
+export type IndexedRunReportPayload = {
+    readonly ["projection"]: _Projection;
+    readonly ["source_name"]: string;
+    readonly ["source_digest"]: string;
+    readonly ["total_entries"]: number;
+    readonly ["report_type"]: "run";
+    readonly ["report"]: IndexedRunReportHeader;
+    readonly ["collection"]: "repositories";
+    readonly ["entries"]: readonly RepositoryRunResult[];
+};
+export type IndexedStatusPayload = {
+    readonly ["archive"]: IndexedArchiveUnobserved | IndexedArchiveObserved;
+    readonly ["repositories"]: readonly RepositoryStatusPayload[];
+};
+export type IndexedStorageObservation = {
+    readonly ["state"]: "available" | "stale" | "unavailable";
+    readonly ["reason"]:
+        | (
+              | "source_incomplete"
+              | "source_unavailable"
+              | "collection_timeout"
+              | "not_observed"
+              | "withheld"
+          )
+        | null;
+    readonly ["observed_at"]: string | null;
+    readonly ["attempt_at"]: string | null;
+    readonly ["catalog_generation"]: number | null;
+};
+export type IndexedVerificationObserved = {
+    readonly ["state"]: "available" | "stale";
+    readonly ["source_digest"]: string;
+    readonly ["generated_at"]: string;
+    readonly ["degraded"]: boolean;
+    readonly ["last_full_verification"]: FullVerificationSummary | null;
+    readonly ["outstanding_failures"]: number;
+};
+export type IndexedVerificationReportHeader = {
+    readonly ["schema_version"]: _SchemaOne;
+    readonly ["application_version"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["command"]: string;
+    readonly ["completed_at"]: string;
+    readonly ["config_fingerprint"]: string;
+    readonly ["errors"]: readonly string[];
+    readonly ["exit_code"]: number;
+    readonly ["hostname"]: string;
+    readonly ["huggingface_hub_version"]: string;
+    readonly ["invocation_mode"]: "systemd" | "interactive";
+    readonly ["outcome"]: "success" | "success_with_warnings" | "failed";
+    readonly ["python_version"]: string;
+    readonly ["run_id"]: string;
+    readonly ["started_at"]: string;
+    readonly ["warnings"]: readonly string[];
+    readonly ["mode"]: "new" | "full" | "revision";
+    readonly ["scope"]: VerificationScope;
+    readonly ["throughput_bytes_per_second"]: number;
+    readonly ["verification_outcome"]: "clean" | "failed";
+};
+export type IndexedVerificationReportPayload = {
+    readonly ["projection"]: _Projection;
+    readonly ["source_name"]: string;
+    readonly ["source_digest"]: string;
+    readonly ["total_entries"]: number;
+    readonly ["report_type"]: "verification";
+    readonly ["report"]: IndexedVerificationReportHeader;
+    readonly ["collection"]: "findings";
+    readonly ["entries"]: readonly Finding[];
+};
+export type IndexedVerificationUnavailable = {
+    readonly ["state"]: "unavailable";
+    readonly ["degraded"]: null;
+    readonly ["last_full_verification"]: null;
+};
 export type InitializationPayload = {
     readonly ["adopted_published"]: boolean;
     readonly ["archive_id"]: string;
@@ -616,6 +897,13 @@ export type ObservationSummary = {
     readonly ["sources"]: readonly SourceObservation[];
     readonly ["dataset_formats"]: readonly string[];
     readonly ["diagnostics"]: readonly string[];
+};
+export type ObservationTimes = {
+    readonly ["inventory"]: string | null;
+    readonly ["metadata"]: string | null;
+    readonly ["reports"]: string | null;
+    readonly ["health"]: string | null;
+    readonly ["policy"]: string | null;
 };
 export type ObserverExpected = {
     readonly ["boot_id"]: string;
@@ -828,6 +1116,40 @@ export type ReachableArchivePayload = {
     readonly ["unfinished_transactions"]: number;
     readonly ["unknown_entries"]: readonly string[];
     readonly ["quarantined_bytes"]: number;
+};
+export type ReadCapability =
+    | "library"
+    | "catalog"
+    | "inventory"
+    | "publications"
+    | "reports"
+    | "status"
+    | "estimate";
+export type ReadObservation = {
+    readonly ["controller_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["target_id"]: "default";
+    readonly ["catalog_generation"]: number | null;
+    readonly ["policy_fingerprint"]: string | null;
+    readonly ["curation_fingerprint"]: string | null;
+    readonly ["state"]:
+        | "initializing"
+        | "current_as_observed"
+        | "refresh_pending"
+        | "stale"
+        | "unavailable";
+    readonly ["coverage"]: "complete" | "incomplete";
+    readonly ["last_complete_reconciliation"]: string | null;
+    readonly ["observed_at"]: ObservationTimes;
+};
+export type ReadProfile = {
+    readonly ["schema_version"]: 2;
+    readonly ["profile"]: "indexed";
+    readonly ["read_schema_version"]: 2;
+    readonly ["controller_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["target_id"]: "default";
+    readonly ["capabilities"]: readonly ReadCapability[];
 };
 export type ReadyHealthPayload = {
     readonly ["ready"]: true;
@@ -1382,6 +1704,7 @@ export type UiBootstrap = {
     readonly ["kind"]: "hfcache_ui_bootstrap";
     readonly ["ui_contract_version"]: 1;
     readonly ["rest_api_schema_version"]: 1;
+    readonly ["read_profile"]: ReadProfile | null;
     readonly ["wire_source_digest"]: string;
     readonly ["instance_id"]: string;
     readonly ["authority_epoch"]: string;
@@ -1532,6 +1855,8 @@ export type VersionPayload = {
     readonly ["python"]: string;
     readonly ["transfer_backend"]: string;
 };
+export type _Projection = true;
+export type _SchemaOne = 1;
 export function decodeAcceptance(value: unknown): Acceptance {
     return checked(
         ((input: unknown) => {
@@ -2210,6 +2535,44 @@ export function decodeClientEvents(value: unknown): ClientEvents {
             ["truncated"]: wireBoolean(object["truncated"]),
         });
     })(value);
+}
+export function decodeClientIndexedRead(value: unknown): ClientIndexedRead {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "request_id",
+                "observation",
+                "envelope",
+                "next_cursor",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 2),
+                    ["hfcache.read_models.IndexedRead.exact_read_version"],
+                ),
+                ["request_id"]: checked(
+                    wireString(object["request_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["observation"]: decodeReadObservation(object["observation"]),
+                ["envelope"]: decodeEnvelope(object["envelope"]),
+                ["next_cursor"]: wireUnion<string | null>(
+                    object["next_cursor"],
+                    [
+                        (member: unknown) =>
+                            wireString(member, 1, 256, "^[!-~]+$"),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.client_models.ClientIndexedRead.required_read_versions",
+            "hfcache.read_models.IndexedRead.usable",
+            "hfcache.client_models.ClientIndexedRead.coherent_envelope",
+        ],
+    );
 }
 export function decodeClientLinks(value: unknown): ClientLinks {
     return ((input: unknown) => {
@@ -3826,6 +4189,1442 @@ export function decodeHostUnitState(value: unknown): HostUnitState {
         });
     })(value);
 }
+export function decodeIndexedArchiveObserved(
+    value: unknown,
+): IndexedArchiveObserved {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "archive_id",
+                "root",
+                "storage_observation",
+                "verification",
+                "reachable",
+                "available_bytes",
+                "available_gib",
+                "headroom_bytes",
+                "reserve_bytes",
+                "total_bytes",
+                "deferred_cleanup",
+                "findings",
+                "unfinished_transactions",
+                "unknown_entries",
+                "quarantined_bytes",
+            ]);
+            return Object.freeze({
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["root"]: wireUnion<string | null>(object["root"], [
+                    (member: unknown) => wireString(member, null, null, null),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["storage_observation"]: decodeIndexedStorageObservation(
+                    object["storage_observation"],
+                ),
+                ["verification"]: wireUnion<
+                    IndexedVerificationUnavailable | IndexedVerificationObserved
+                >(object["verification"], [
+                    (member: unknown) =>
+                        decodeIndexedVerificationUnavailable(member),
+                    (member: unknown) =>
+                        decodeIndexedVerificationObserved(member),
+                ]),
+                ["reachable"]: wireUnion<_Projection | null>(
+                    object["reachable"],
+                    [
+                        (member: unknown) => decode_Projection(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["available_bytes"]: wireInteger(
+                    object["available_bytes"],
+                    "0",
+                    null,
+                ),
+                ["available_gib"]: wireNumber(
+                    object["available_gib"],
+                    null,
+                    null,
+                ),
+                ["headroom_bytes"]: wireInteger(
+                    object["headroom_bytes"],
+                    null,
+                    null,
+                ),
+                ["reserve_bytes"]: wireInteger(
+                    object["reserve_bytes"],
+                    "0",
+                    null,
+                ),
+                ["total_bytes"]: wireInteger(object["total_bytes"], "0", null),
+                ["deferred_cleanup"]: wireInteger(
+                    object["deferred_cleanup"],
+                    "0",
+                    null,
+                ),
+                ["findings"]: wireArray(
+                    object["findings"],
+                    (member: unknown) => decodeAreaFindingPayload(member),
+                    null,
+                    null,
+                ),
+                ["unfinished_transactions"]: wireInteger(
+                    object["unfinished_transactions"],
+                    "0",
+                    null,
+                ),
+                ["unknown_entries"]: wireArray(
+                    object["unknown_entries"],
+                    (member: unknown) => wireString(member, null, null, null),
+                    null,
+                    null,
+                ),
+                ["quarantined_bytes"]: wireInteger(
+                    object["quarantined_bytes"],
+                    "0",
+                    null,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.indexed_wire_models.IndexedArchiveObserved.coherent_reachability",
+        ],
+    );
+}
+export function decodeIndexedArchiveUnobserved(
+    value: unknown,
+): IndexedArchiveUnobserved {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "archive_id",
+                "root",
+                "storage_observation",
+                "verification",
+                "reachable",
+            ]);
+            return Object.freeze({
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["root"]: wireUnion<string | null>(object["root"], [
+                    (member: unknown) => wireString(member, null, null, null),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["storage_observation"]: decodeIndexedStorageObservation(
+                    object["storage_observation"],
+                ),
+                ["verification"]: wireUnion<
+                    IndexedVerificationUnavailable | IndexedVerificationObserved
+                >(object["verification"], [
+                    (member: unknown) =>
+                        decodeIndexedVerificationUnavailable(member),
+                    (member: unknown) =>
+                        decodeIndexedVerificationObserved(member),
+                ]),
+                ["reachable"]: wireNull(object["reachable"]),
+            });
+        })(value),
+        [
+            "hfcache.indexed_wire_models.IndexedArchiveUnobserved.coherent_unobserved",
+        ],
+    );
+}
+export function decodeIndexedCollector(value: unknown): IndexedCollector {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "state",
+                "reason",
+                "phase",
+                "health_generation",
+                "heartbeat_generation",
+                "heartbeat_at",
+                "pending_domains",
+                "pending_repository_count",
+                "failed_attempts",
+                "writer_queue_depth",
+                "last_attempt_at",
+                "last_complete_scan",
+            ]);
+            return Object.freeze({
+                ["state"]: wireUnion<
+                    "initializing" | "available" | "unavailable" | "incomplete"
+                >(object["state"], [
+                    (member: unknown) => wireLiteral(member, "initializing"),
+                    (member: unknown) => wireLiteral(member, "available"),
+                    (member: unknown) => wireLiteral(member, "unavailable"),
+                    (member: unknown) => wireLiteral(member, "incomplete"),
+                ]),
+                ["reason"]: wireUnion<
+                    | (
+                          | "initializing"
+                          | "import_failed"
+                          | "source_incomplete"
+                          | "source_unavailable"
+                          | "collection_timeout"
+                      )
+                    | null
+                >(object["reason"], [
+                    (member: unknown) =>
+                        wireUnion<
+                            | "initializing"
+                            | "import_failed"
+                            | "source_incomplete"
+                            | "source_unavailable"
+                            | "collection_timeout"
+                        >(member, [
+                            (member: unknown) =>
+                                wireLiteral(member, "initializing"),
+                            (member: unknown) =>
+                                wireLiteral(member, "import_failed"),
+                            (member: unknown) =>
+                                wireLiteral(member, "source_incomplete"),
+                            (member: unknown) =>
+                                wireLiteral(member, "source_unavailable"),
+                            (member: unknown) =>
+                                wireLiteral(member, "collection_timeout"),
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["phase"]: wireUnion<
+                    | "idle"
+                    | "collecting"
+                    | "staging"
+                    | "health"
+                    | "estimate"
+                    | "backoff"
+                    | "blocked"
+                >(object["phase"], [
+                    (member: unknown) => wireLiteral(member, "idle"),
+                    (member: unknown) => wireLiteral(member, "collecting"),
+                    (member: unknown) => wireLiteral(member, "staging"),
+                    (member: unknown) => wireLiteral(member, "health"),
+                    (member: unknown) => wireLiteral(member, "estimate"),
+                    (member: unknown) => wireLiteral(member, "backoff"),
+                    (member: unknown) => wireLiteral(member, "blocked"),
+                ]),
+                ["health_generation"]: wireInteger(
+                    object["health_generation"],
+                    "0",
+                    null,
+                ),
+                ["heartbeat_generation"]: wireInteger(
+                    object["heartbeat_generation"],
+                    "0",
+                    null,
+                ),
+                ["heartbeat_at"]: wireUnion<string | null>(
+                    object["heartbeat_at"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["pending_domains"]: wireArray(
+                    object["pending_domains"],
+                    (member: unknown) =>
+                        wireUnion<
+                            | "inventory"
+                            | "metadata"
+                            | "reports"
+                            | "verification"
+                            | "policy"
+                            | "health"
+                        >(member, [
+                            (member: unknown) =>
+                                wireLiteral(member, "inventory"),
+                            (member: unknown) =>
+                                wireLiteral(member, "metadata"),
+                            (member: unknown) => wireLiteral(member, "reports"),
+                            (member: unknown) =>
+                                wireLiteral(member, "verification"),
+                            (member: unknown) => wireLiteral(member, "policy"),
+                            (member: unknown) => wireLiteral(member, "health"),
+                        ]),
+                    null,
+                    6,
+                ),
+                ["pending_repository_count"]: wireUnion<number | null>(
+                    object["pending_repository_count"],
+                    [
+                        (member: unknown) => wireInteger(member, "0", "32"),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["failed_attempts"]: wireInteger(
+                    object["failed_attempts"],
+                    "0",
+                    "64",
+                ),
+                ["writer_queue_depth"]: wireInteger(
+                    object["writer_queue_depth"],
+                    "0",
+                    "128",
+                ),
+                ["last_attempt_at"]: wireUnion<string | null>(
+                    object["last_attempt_at"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["last_complete_scan"]: wireUnion<string | null>(
+                    object["last_complete_scan"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        ["hfcache.indexed_wire_models.IndexedCollector.coherent_progress"],
+    );
+}
+export function decodeIndexedEstimatePayload(
+    value: unknown,
+): IndexedEstimatePayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "estimated_duration_seconds",
+            "measured_throughput_bytes_per_second",
+            "mode",
+            "repositories",
+            "revisions",
+            "storage_maintenance",
+            "unique_bytes",
+            "unique_objects",
+            "unreadable_objects",
+            "storage_observation",
+        ]);
+        return Object.freeze({
+            ["estimated_duration_seconds"]: wireUnion<number | null>(
+                object["estimated_duration_seconds"],
+                [
+                    (member: unknown) => wireNumber(member, "0", null),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["measured_throughput_bytes_per_second"]: wireUnion<number | null>(
+                object["measured_throughput_bytes_per_second"],
+                [
+                    (member: unknown) => wireNumber(member, "0", null),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["mode"]: wireLiteral(object["mode"], "estimate"),
+            ["repositories"]: wireInteger(object["repositories"], "0", null),
+            ["revisions"]: wireInteger(object["revisions"], "0", null),
+            ["storage_maintenance"]: wireLiteral(
+                object["storage_maintenance"],
+                "undetectable",
+            ),
+            ["unique_bytes"]: wireInteger(object["unique_bytes"], "0", null),
+            ["unique_objects"]: wireInteger(
+                object["unique_objects"],
+                "0",
+                null,
+            ),
+            ["unreadable_objects"]: wireInteger(
+                object["unreadable_objects"],
+                "0",
+                null,
+            ),
+            ["storage_observation"]: decodeIndexedStorageObservation(
+                object["storage_observation"],
+            ),
+        });
+    })(value);
+}
+export function decodeIndexedHealthPayload(
+    value: unknown,
+): IndexedHealthPayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["archive", "collector"]);
+        return Object.freeze({
+            ["archive"]: wireUnion<
+                IndexedArchiveUnobserved | IndexedArchiveObserved
+            >(object["archive"], [
+                (member: unknown) => decodeIndexedArchiveUnobserved(member),
+                (member: unknown) => decodeIndexedArchiveObserved(member),
+            ]),
+            ["collector"]: decodeIndexedCollector(object["collector"]),
+        });
+    })(value);
+}
+export function decodeIndexedLibraryPayload(
+    value: unknown,
+): IndexedLibraryPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, ["search", "facets", "rows"]);
+            return Object.freeze({
+                ["search"]: decodeCatalogSearchPayload(object["search"]),
+                ["facets"]: ((input: unknown) => {
+                    const object = wireRequestObject(
+                        input,
+                        [],
+                        [
+                            "format",
+                            "quantization",
+                            "quantization_method",
+                            "tag",
+                        ],
+                    );
+                    return Object.freeze({
+                        ...(Object.hasOwn(object, "format")
+                            ? {
+                                  ["format"]: decodeCatalogFacetPayload(
+                                      object["format"],
+                                  ),
+                              }
+                            : {}),
+                        ...(Object.hasOwn(object, "quantization")
+                            ? {
+                                  ["quantization"]: decodeCatalogFacetPayload(
+                                      object["quantization"],
+                                  ),
+                              }
+                            : {}),
+                        ...(Object.hasOwn(object, "quantization_method")
+                            ? {
+                                  ["quantization_method"]:
+                                      decodeCatalogFacetPayload(
+                                          object["quantization_method"],
+                                      ),
+                              }
+                            : {}),
+                        ...(Object.hasOwn(object, "tag")
+                            ? {
+                                  ["tag"]: decodeCatalogFacetPayload(
+                                      object["tag"],
+                                  ),
+                              }
+                            : {}),
+                    });
+                })(object["facets"]),
+                ["rows"]: wireArray(
+                    object["rows"],
+                    (member: unknown) => decodeIndexedLibraryRow(member),
+                    null,
+                    10000,
+                ),
+            });
+        })(value),
+        ["hfcache.indexed_wire_models.IndexedLibraryPayload.coherent_panels"],
+    );
+}
+export function decodeIndexedLibraryRow(value: unknown): IndexedLibraryRow {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "repository_type",
+                "repository_id",
+                "inventory",
+                "status",
+                "current_revision",
+                "representative_revision",
+            ]);
+            return Object.freeze({
+                ["repository_type"]: checked(
+                    wireUnion<"model" | "dataset">(object["repository_type"], [
+                        (member: unknown) => wireLiteral(member, "model"),
+                        (member: unknown) => wireLiteral(member, "dataset"),
+                    ]),
+                    ["hfcache.identity.parse_repository_type"],
+                ),
+                ["repository_id"]: checked(
+                    wireString(object["repository_id"], null, null, null),
+                    ["hfcache.identity.parse_repository_id"],
+                ),
+                ["inventory"]: wireUnion<RepositoryPayload | null>(
+                    object["inventory"],
+                    [
+                        (member: unknown) => decodeRepositoryPayload(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["status"]: wireUnion<IndexedLibraryStatus | null>(
+                    object["status"],
+                    [
+                        (member: unknown) => decodeIndexedLibraryStatus(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["current_revision"]: wireUnion<RevisionPayload | null>(
+                    object["current_revision"],
+                    [
+                        (member: unknown) => decodeRevisionPayload(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["representative_revision"]: wireUnion<RevisionPayload | null>(
+                    object["representative_revision"],
+                    [
+                        (member: unknown) => decodeRevisionPayload(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        ["hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity"],
+    );
+}
+export function decodeIndexedLibraryStatus(
+    value: unknown,
+): IndexedLibraryStatus {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "last_run_status",
+            "verification_state",
+        ]);
+        return Object.freeze({
+            ["last_run_status"]: wireUnion<string | null>(
+                object["last_run_status"],
+                [
+                    (member: unknown) => wireString(member, null, null, null),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["verification_state"]: wireUnion<
+                "verified" | "unverified" | "failed"
+            >(object["verification_state"], [
+                (member: unknown) => wireLiteral(member, "verified"),
+                (member: unknown) => wireLiteral(member, "unverified"),
+                (member: unknown) => wireLiteral(member, "failed"),
+            ]),
+        });
+    })(value);
+}
+export function decodeIndexedManifestDependenciesPayload(
+    value: unknown,
+): IndexedManifestDependenciesPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "projection",
+                "manifest",
+                "source_digest",
+                "tree_base",
+                "collection",
+                "entries",
+                "total_entries",
+            ]);
+            return Object.freeze({
+                ["projection"]: decode_Projection(object["projection"]),
+                ["manifest"]: decodeIndexedManifestHeader(object["manifest"]),
+                ["source_digest"]: checked(
+                    wireString(object["source_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["tree_base"]: wireLiteral(
+                    object["tree_base"],
+                    "archive-root/",
+                ),
+                ["collection"]: wireLiteral(
+                    object["collection"],
+                    "dependencies",
+                ),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeDependencyObservation(member),
+                    null,
+                    10000,
+                ),
+                ["total_entries"]: wireInteger(
+                    object["total_entries"],
+                    "0",
+                    null,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.indexed_wire_models.IndexedManifestDependenciesPayload.coherent_dependencies",
+        ],
+    );
+}
+export function decodeIndexedManifestFilesPayload(
+    value: unknown,
+): IndexedManifestFilesPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "projection",
+                "manifest",
+                "source_digest",
+                "tree_base",
+                "collection",
+                "entries",
+                "total_entries",
+            ]);
+            return Object.freeze({
+                ["projection"]: decode_Projection(object["projection"]),
+                ["manifest"]: decodeIndexedManifestHeader(object["manifest"]),
+                ["source_digest"]: checked(
+                    wireString(object["source_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["tree_base"]: wireLiteral(
+                    object["tree_base"],
+                    "archive-root/",
+                ),
+                ["collection"]: wireLiteral(object["collection"], "files"),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeFileEntry(member),
+                    null,
+                    10000,
+                ),
+                ["total_entries"]: wireInteger(
+                    object["total_entries"],
+                    "0",
+                    null,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.indexed_wire_models.IndexedManifestFilesPayload.coherent_files",
+        ],
+    );
+}
+export function decodeIndexedManifestHeader(
+    value: unknown,
+): IndexedManifestHeader {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "application_version",
+                "commit_sha",
+                "download_completed_at",
+                "download_started_at",
+                "file_count",
+                "first_observed_at",
+                "hub_endpoint",
+                "huggingface_hub_version",
+                "publication_generation",
+                "publication_id",
+                "publication_mode",
+                "published_at",
+                "python_version",
+                "repair",
+                "repository_id",
+                "repository_type",
+                "requested_revision",
+                "total_bytes",
+                "tree",
+                "verification",
+                "verified_at",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: decode_SchemaOne(object["schema_version"]),
+                ["application_version"]: wireString(
+                    object["application_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["commit_sha"]: checked(
+                    wireString(object["commit_sha"], null, null, null),
+                    ["hfcache.identity.parse_commit_sha"],
+                ),
+                ["download_completed_at"]: checked(
+                    wireString(
+                        object["download_completed_at"],
+                        null,
+                        null,
+                        null,
+                    ),
+                    ["timestamp.serialized"],
+                ),
+                ["download_started_at"]: checked(
+                    wireString(object["download_started_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["file_count"]: wireInteger(object["file_count"], "0", null),
+                ["first_observed_at"]: checked(
+                    wireString(object["first_observed_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["hub_endpoint"]: wireString(
+                    object["hub_endpoint"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["huggingface_hub_version"]: wireString(
+                    object["huggingface_hub_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["publication_generation"]: wireInteger(
+                    object["publication_generation"],
+                    "1",
+                    null,
+                ),
+                ["publication_id"]: checked(
+                    wireString(object["publication_id"], null, null, null),
+                    ["hfcache.identity.parse_publication_id"],
+                ),
+                ["publication_mode"]: wireUnion<"hardlink" | "copy">(
+                    object["publication_mode"],
+                    [
+                        (member: unknown) => wireLiteral(member, "hardlink"),
+                        (member: unknown) => wireLiteral(member, "copy"),
+                    ],
+                ),
+                ["published_at"]: checked(
+                    wireString(object["published_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["python_version"]: wireString(
+                    object["python_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["repair"]: wireUnion<RepairProvenance | null>(
+                    object["repair"],
+                    [
+                        (member: unknown) => decodeRepairProvenance(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["repository_id"]: checked(
+                    wireString(object["repository_id"], null, null, null),
+                    ["hfcache.identity.parse_repository_id"],
+                ),
+                ["repository_type"]: checked(
+                    wireUnion<"model" | "dataset">(object["repository_type"], [
+                        (member: unknown) => wireLiteral(member, "model"),
+                        (member: unknown) => wireLiteral(member, "dataset"),
+                    ]),
+                    ["hfcache.identity.parse_repository_type"],
+                ),
+                ["requested_revision"]: wireString(
+                    object["requested_revision"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["total_bytes"]: wireInteger(object["total_bytes"], "0", null),
+                ["tree"]: wireString(object["tree"], null, null, null),
+                ["verification"]: decodeVerificationSummary(
+                    object["verification"],
+                ),
+                ["verified_at"]: checked(
+                    wireString(object["verified_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.indexed_wire_models.IndexedManifestHeader.coherent_header",
+        ],
+    );
+}
+export function decodeIndexedManifestHeaderPayload(
+    value: unknown,
+): IndexedManifestHeaderPayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "projection",
+            "manifest",
+            "source_digest",
+            "tree_base",
+        ]);
+        return Object.freeze({
+            ["projection"]: wireLiteral(object["projection"], "header"),
+            ["manifest"]: decodeIndexedManifestHeader(object["manifest"]),
+            ["source_digest"]: checked(
+                wireString(object["source_digest"], null, null, null),
+                ["hfcache.models._parse_sha256"],
+            ),
+            ["tree_base"]: wireLiteral(object["tree_base"], "archive-root/"),
+        });
+    })(value);
+}
+export function decodeIndexedRecoveryReportHeader(
+    value: unknown,
+): IndexedRecoveryReportHeader {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "application_version",
+                "archive_id",
+                "command",
+                "completed_at",
+                "config_fingerprint",
+                "errors",
+                "exit_code",
+                "hostname",
+                "huggingface_hub_version",
+                "invocation_mode",
+                "outcome",
+                "python_version",
+                "run_id",
+                "started_at",
+                "warnings",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: decode_SchemaOne(object["schema_version"]),
+                ["application_version"]: wireString(
+                    object["application_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["archive_id"]: wireString(
+                    object["archive_id"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["command"]: wireString(object["command"], null, null, null),
+                ["completed_at"]: checked(
+                    wireString(object["completed_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["config_fingerprint"]: checked(
+                    wireString(object["config_fingerprint"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["errors"]: wireArray(
+                    object["errors"],
+                    (member: unknown) => wireString(member, null, null, null),
+                    null,
+                    null,
+                ),
+                ["exit_code"]: wireInteger(object["exit_code"], null, null),
+                ["hostname"]: wireString(object["hostname"], null, null, null),
+                ["huggingface_hub_version"]: wireString(
+                    object["huggingface_hub_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["invocation_mode"]: wireUnion<"systemd" | "interactive">(
+                    object["invocation_mode"],
+                    [
+                        (member: unknown) => wireLiteral(member, "systemd"),
+                        (member: unknown) => wireLiteral(member, "interactive"),
+                    ],
+                ),
+                ["outcome"]: wireUnion<
+                    "success" | "success_with_warnings" | "failed"
+                >(object["outcome"], [
+                    (member: unknown) => wireLiteral(member, "success"),
+                    (member: unknown) =>
+                        wireLiteral(member, "success_with_warnings"),
+                    (member: unknown) => wireLiteral(member, "failed"),
+                ]),
+                ["python_version"]: wireString(
+                    object["python_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["run_id"]: checked(
+                    wireString(object["run_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["started_at"]: checked(
+                    wireString(object["started_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["warnings"]: wireArray(
+                    object["warnings"],
+                    (member: unknown) => wireString(member, null, null, null),
+                    null,
+                    null,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.reporting.RunEnvelope._check_envelope",
+        ],
+    );
+}
+export function decodeIndexedRecoveryReportPayload(
+    value: unknown,
+): IndexedRecoveryReportPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "projection",
+                "source_name",
+                "source_digest",
+                "total_entries",
+                "report_type",
+                "report",
+                "collection",
+                "entries",
+            ]);
+            return Object.freeze({
+                ["projection"]: decode_Projection(object["projection"]),
+                ["source_name"]: wireString(
+                    object["source_name"],
+                    null,
+                    null,
+                    "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
+                ),
+                ["source_digest"]: checked(
+                    wireString(object["source_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["total_entries"]: wireInteger(
+                    object["total_entries"],
+                    "0",
+                    null,
+                ),
+                ["report_type"]: wireLiteral(object["report_type"], "recovery"),
+                ["report"]: decodeIndexedRecoveryReportHeader(object["report"]),
+                ["collection"]: wireLiteral(
+                    object["collection"],
+                    "remediations",
+                ),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeRemediation(member),
+                    null,
+                    10000,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.indexed_wire_models.IndexedRecoveryReportPayload.coherent_recovery",
+        ],
+    );
+}
+export function decodeIndexedReportPayload(
+    value: unknown,
+): IndexedReportPayload {
+    return wireUnion<
+        | IndexedRunReportPayload
+        | IndexedRecoveryReportPayload
+        | IndexedVerificationReportPayload
+    >(value, [
+        (member: unknown) => decodeIndexedRunReportPayload(member),
+        (member: unknown) => decodeIndexedRecoveryReportPayload(member),
+        (member: unknown) => decodeIndexedVerificationReportPayload(member),
+    ]);
+}
+export function decodeIndexedRunReportHeader(
+    value: unknown,
+): IndexedRunReportHeader {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "application_version",
+                "archive_id",
+                "command",
+                "completed_at",
+                "config_fingerprint",
+                "errors",
+                "exit_code",
+                "hostname",
+                "huggingface_hub_version",
+                "invocation_mode",
+                "outcome",
+                "python_version",
+                "run_id",
+                "started_at",
+                "warnings",
+                "totals",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: decode_SchemaOne(object["schema_version"]),
+                ["application_version"]: wireString(
+                    object["application_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["archive_id"]: wireString(
+                    object["archive_id"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["command"]: wireString(object["command"], null, null, null),
+                ["completed_at"]: checked(
+                    wireString(object["completed_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["config_fingerprint"]: checked(
+                    wireString(object["config_fingerprint"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["errors"]: wireArray(
+                    object["errors"],
+                    (member: unknown) => wireString(member, null, null, null),
+                    null,
+                    null,
+                ),
+                ["exit_code"]: wireInteger(object["exit_code"], null, null),
+                ["hostname"]: wireString(object["hostname"], null, null, null),
+                ["huggingface_hub_version"]: wireString(
+                    object["huggingface_hub_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["invocation_mode"]: wireUnion<"systemd" | "interactive">(
+                    object["invocation_mode"],
+                    [
+                        (member: unknown) => wireLiteral(member, "systemd"),
+                        (member: unknown) => wireLiteral(member, "interactive"),
+                    ],
+                ),
+                ["outcome"]: wireUnion<
+                    "success" | "success_with_warnings" | "failed"
+                >(object["outcome"], [
+                    (member: unknown) => wireLiteral(member, "success"),
+                    (member: unknown) =>
+                        wireLiteral(member, "success_with_warnings"),
+                    (member: unknown) => wireLiteral(member, "failed"),
+                ]),
+                ["python_version"]: wireString(
+                    object["python_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["run_id"]: checked(
+                    wireString(object["run_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["started_at"]: checked(
+                    wireString(object["started_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["warnings"]: wireArray(
+                    object["warnings"],
+                    (member: unknown) => wireString(member, null, null, null),
+                    null,
+                    null,
+                ),
+                ["totals"]: decodeRunTotals(object["totals"]),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.reporting.RunEnvelope._check_envelope",
+        ],
+    );
+}
+export function decodeIndexedRunReportPayload(
+    value: unknown,
+): IndexedRunReportPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "projection",
+                "source_name",
+                "source_digest",
+                "total_entries",
+                "report_type",
+                "report",
+                "collection",
+                "entries",
+            ]);
+            return Object.freeze({
+                ["projection"]: decode_Projection(object["projection"]),
+                ["source_name"]: wireString(
+                    object["source_name"],
+                    null,
+                    null,
+                    "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
+                ),
+                ["source_digest"]: checked(
+                    wireString(object["source_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["total_entries"]: wireInteger(
+                    object["total_entries"],
+                    "0",
+                    null,
+                ),
+                ["report_type"]: wireLiteral(object["report_type"], "run"),
+                ["report"]: decodeIndexedRunReportHeader(object["report"]),
+                ["collection"]: wireLiteral(
+                    object["collection"],
+                    "repositories",
+                ),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeRepositoryRunResult(member),
+                    null,
+                    10000,
+                ),
+            });
+        })(value),
+        ["hfcache.indexed_wire_models.IndexedRunReportPayload.coherent_run"],
+    );
+}
+export function decodeIndexedStatusPayload(
+    value: unknown,
+): IndexedStatusPayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["archive", "repositories"]);
+        return Object.freeze({
+            ["archive"]: wireUnion<
+                IndexedArchiveUnobserved | IndexedArchiveObserved
+            >(object["archive"], [
+                (member: unknown) => decodeIndexedArchiveUnobserved(member),
+                (member: unknown) => decodeIndexedArchiveObserved(member),
+            ]),
+            ["repositories"]: wireArray(
+                object["repositories"],
+                (member: unknown) => decodeRepositoryStatusPayload(member),
+                null,
+                null,
+            ),
+        });
+    })(value);
+}
+export function decodeIndexedStorageObservation(
+    value: unknown,
+): IndexedStorageObservation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "state",
+                "reason",
+                "observed_at",
+                "attempt_at",
+                "catalog_generation",
+            ]);
+            return Object.freeze({
+                ["state"]: wireUnion<"available" | "stale" | "unavailable">(
+                    object["state"],
+                    [
+                        (member: unknown) => wireLiteral(member, "available"),
+                        (member: unknown) => wireLiteral(member, "stale"),
+                        (member: unknown) => wireLiteral(member, "unavailable"),
+                    ],
+                ),
+                ["reason"]: wireUnion<
+                    | (
+                          | "source_incomplete"
+                          | "source_unavailable"
+                          | "collection_timeout"
+                          | "not_observed"
+                          | "withheld"
+                      )
+                    | null
+                >(object["reason"], [
+                    (member: unknown) =>
+                        wireUnion<
+                            | "source_incomplete"
+                            | "source_unavailable"
+                            | "collection_timeout"
+                            | "not_observed"
+                            | "withheld"
+                        >(member, [
+                            (member: unknown) =>
+                                wireLiteral(member, "source_incomplete"),
+                            (member: unknown) =>
+                                wireLiteral(member, "source_unavailable"),
+                            (member: unknown) =>
+                                wireLiteral(member, "collection_timeout"),
+                            (member: unknown) =>
+                                wireLiteral(member, "not_observed"),
+                            (member: unknown) =>
+                                wireLiteral(member, "withheld"),
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["observed_at"]: wireUnion<string | null>(
+                    object["observed_at"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["attempt_at"]: wireUnion<string | null>(object["attempt_at"], [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "timestamp.serialized",
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["catalog_generation"]: wireUnion<number | null>(
+                    object["catalog_generation"],
+                    [
+                        (member: unknown) => wireInteger(member, "1", null),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.indexed_wire_models.IndexedStorageObservation.coherent_storage",
+        ],
+    );
+}
+export function decodeIndexedVerificationObserved(
+    value: unknown,
+): IndexedVerificationObserved {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "state",
+            "source_digest",
+            "generated_at",
+            "degraded",
+            "last_full_verification",
+            "outstanding_failures",
+        ]);
+        return Object.freeze({
+            ["state"]: wireUnion<"available" | "stale">(object["state"], [
+                (member: unknown) => wireLiteral(member, "available"),
+                (member: unknown) => wireLiteral(member, "stale"),
+            ]),
+            ["source_digest"]: checked(
+                wireString(object["source_digest"], null, null, null),
+                ["hfcache.models._parse_sha256"],
+            ),
+            ["generated_at"]: checked(
+                wireString(object["generated_at"], null, null, null),
+                ["timestamp.serialized"],
+            ),
+            ["degraded"]: wireBoolean(object["degraded"]),
+            ["last_full_verification"]:
+                wireUnion<FullVerificationSummary | null>(
+                    object["last_full_verification"],
+                    [
+                        (member: unknown) =>
+                            decodeFullVerificationSummary(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            ["outstanding_failures"]: wireInteger(
+                object["outstanding_failures"],
+                "0",
+                null,
+            ),
+        });
+    })(value);
+}
+export function decodeIndexedVerificationReportHeader(
+    value: unknown,
+): IndexedVerificationReportHeader {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "application_version",
+                "archive_id",
+                "command",
+                "completed_at",
+                "config_fingerprint",
+                "errors",
+                "exit_code",
+                "hostname",
+                "huggingface_hub_version",
+                "invocation_mode",
+                "outcome",
+                "python_version",
+                "run_id",
+                "started_at",
+                "warnings",
+                "mode",
+                "scope",
+                "throughput_bytes_per_second",
+                "verification_outcome",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: decode_SchemaOne(object["schema_version"]),
+                ["application_version"]: wireString(
+                    object["application_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["archive_id"]: wireString(
+                    object["archive_id"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["command"]: wireString(object["command"], null, null, null),
+                ["completed_at"]: checked(
+                    wireString(object["completed_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["config_fingerprint"]: checked(
+                    wireString(object["config_fingerprint"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["errors"]: wireArray(
+                    object["errors"],
+                    (member: unknown) => wireString(member, null, null, null),
+                    null,
+                    null,
+                ),
+                ["exit_code"]: wireInteger(object["exit_code"], null, null),
+                ["hostname"]: wireString(object["hostname"], null, null, null),
+                ["huggingface_hub_version"]: wireString(
+                    object["huggingface_hub_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["invocation_mode"]: wireUnion<"systemd" | "interactive">(
+                    object["invocation_mode"],
+                    [
+                        (member: unknown) => wireLiteral(member, "systemd"),
+                        (member: unknown) => wireLiteral(member, "interactive"),
+                    ],
+                ),
+                ["outcome"]: wireUnion<
+                    "success" | "success_with_warnings" | "failed"
+                >(object["outcome"], [
+                    (member: unknown) => wireLiteral(member, "success"),
+                    (member: unknown) =>
+                        wireLiteral(member, "success_with_warnings"),
+                    (member: unknown) => wireLiteral(member, "failed"),
+                ]),
+                ["python_version"]: wireString(
+                    object["python_version"],
+                    null,
+                    null,
+                    null,
+                ),
+                ["run_id"]: checked(
+                    wireString(object["run_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["started_at"]: checked(
+                    wireString(object["started_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["warnings"]: wireArray(
+                    object["warnings"],
+                    (member: unknown) => wireString(member, null, null, null),
+                    null,
+                    null,
+                ),
+                ["mode"]: wireUnion<"new" | "full" | "revision">(
+                    object["mode"],
+                    [
+                        (member: unknown) => wireLiteral(member, "new"),
+                        (member: unknown) => wireLiteral(member, "full"),
+                        (member: unknown) => wireLiteral(member, "revision"),
+                    ],
+                ),
+                ["scope"]: decodeVerificationScope(object["scope"]),
+                ["throughput_bytes_per_second"]: wireNumber(
+                    object["throughput_bytes_per_second"],
+                    "0",
+                    null,
+                ),
+                ["verification_outcome"]: wireUnion<"clean" | "failed">(
+                    object["verification_outcome"],
+                    [
+                        (member: unknown) => wireLiteral(member, "clean"),
+                        (member: unknown) => wireLiteral(member, "failed"),
+                    ],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.reporting.RunEnvelope._check_envelope",
+        ],
+    );
+}
+export function decodeIndexedVerificationReportPayload(
+    value: unknown,
+): IndexedVerificationReportPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "projection",
+                "source_name",
+                "source_digest",
+                "total_entries",
+                "report_type",
+                "report",
+                "collection",
+                "entries",
+            ]);
+            return Object.freeze({
+                ["projection"]: decode_Projection(object["projection"]),
+                ["source_name"]: wireString(
+                    object["source_name"],
+                    null,
+                    null,
+                    "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
+                ),
+                ["source_digest"]: checked(
+                    wireString(object["source_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["total_entries"]: wireInteger(
+                    object["total_entries"],
+                    "0",
+                    null,
+                ),
+                ["report_type"]: wireLiteral(
+                    object["report_type"],
+                    "verification",
+                ),
+                ["report"]: decodeIndexedVerificationReportHeader(
+                    object["report"],
+                ),
+                ["collection"]: wireLiteral(object["collection"], "findings"),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeFinding(member),
+                    null,
+                    10000,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.indexed_wire_models.IndexedVerificationReportPayload.coherent_verification",
+        ],
+    );
+}
+export function decodeIndexedVerificationUnavailable(
+    value: unknown,
+): IndexedVerificationUnavailable {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "state",
+            "degraded",
+            "last_full_verification",
+        ]);
+        return Object.freeze({
+            ["state"]: wireLiteral(object["state"], "unavailable"),
+            ["degraded"]: wireNull(object["degraded"]),
+            ["last_full_verification"]: wireNull(
+                object["last_full_verification"],
+            ),
+        });
+    })(value);
+}
 export function decodeInitializationPayload(
     value: unknown,
 ): InitializationPayload {
@@ -4363,6 +6162,54 @@ export function decodeObservationSummary(value: unknown): ObservationSummary {
         })(value),
         ["hfcache.catalog_query_models.ObservationSummary._ordered"],
     );
+}
+export function decodeObservationTimes(value: unknown): ObservationTimes {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "inventory",
+            "metadata",
+            "reports",
+            "health",
+            "policy",
+        ]);
+        return Object.freeze({
+            ["inventory"]: wireUnion<string | null>(object["inventory"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["metadata"]: wireUnion<string | null>(object["metadata"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["reports"]: wireUnion<string | null>(object["reports"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["health"]: wireUnion<string | null>(object["health"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["policy"]: wireUnion<string | null>(object["policy"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+        });
+    })(value);
 }
 export function decodeObserverExpected(value: unknown): ObserverExpected {
     return ((input: unknown) => {
@@ -5414,6 +7261,156 @@ export function decodeReachableArchivePayload(
                 object["quarantined_bytes"],
                 "0",
                 null,
+            ),
+        });
+    })(value);
+}
+export function decodeReadCapability(value: unknown): ReadCapability {
+    return wireUnion<
+        | "library"
+        | "catalog"
+        | "inventory"
+        | "publications"
+        | "reports"
+        | "status"
+        | "estimate"
+    >(value, [
+        (member: unknown) => wireLiteral(member, "library"),
+        (member: unknown) => wireLiteral(member, "catalog"),
+        (member: unknown) => wireLiteral(member, "inventory"),
+        (member: unknown) => wireLiteral(member, "publications"),
+        (member: unknown) => wireLiteral(member, "reports"),
+        (member: unknown) => wireLiteral(member, "status"),
+        (member: unknown) => wireLiteral(member, "estimate"),
+    ]);
+}
+export function decodeReadObservation(value: unknown): ReadObservation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "controller_id",
+                "archive_id",
+                "target_id",
+                "catalog_generation",
+                "policy_fingerprint",
+                "curation_fingerprint",
+                "state",
+                "coverage",
+                "last_complete_reconciliation",
+                "observed_at",
+            ]);
+            return Object.freeze({
+                ["controller_id"]: checked(
+                    wireString(object["controller_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["target_id"]: wireLiteral(object["target_id"], "default"),
+                ["catalog_generation"]: wireUnion<number | null>(
+                    object["catalog_generation"],
+                    [
+                        (member: unknown) => wireInteger(member, "1", null),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["policy_fingerprint"]: wireUnion<string | null>(
+                    object["policy_fingerprint"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_sha256",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["curation_fingerprint"]: wireUnion<string | null>(
+                    object["curation_fingerprint"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_sha256",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["state"]: wireUnion<
+                    | "initializing"
+                    | "current_as_observed"
+                    | "refresh_pending"
+                    | "stale"
+                    | "unavailable"
+                >(object["state"], [
+                    (member: unknown) => wireLiteral(member, "initializing"),
+                    (member: unknown) =>
+                        wireLiteral(member, "current_as_observed"),
+                    (member: unknown) => wireLiteral(member, "refresh_pending"),
+                    (member: unknown) => wireLiteral(member, "stale"),
+                    (member: unknown) => wireLiteral(member, "unavailable"),
+                ]),
+                ["coverage"]: wireUnion<"complete" | "incomplete">(
+                    object["coverage"],
+                    [
+                        (member: unknown) => wireLiteral(member, "complete"),
+                        (member: unknown) => wireLiteral(member, "incomplete"),
+                    ],
+                ),
+                ["last_complete_reconciliation"]: wireUnion<string | null>(
+                    object["last_complete_reconciliation"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["observed_at"]: decodeObservationTimes(object["observed_at"]),
+            });
+        })(value),
+        ["hfcache.read_models.ReadObservation.consistent"],
+    );
+}
+export function decodeReadProfile(value: unknown): ReadProfile {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "schema_version",
+            "profile",
+            "read_schema_version",
+            "controller_id",
+            "archive_id",
+            "target_id",
+            "capabilities",
+        ]);
+        return Object.freeze({
+            ["schema_version"]: checked(
+                wireLiteral(object["schema_version"], 2),
+                ["hfcache.read_models.ReadProfile.exact_profile_version"],
+            ),
+            ["profile"]: wireLiteral(object["profile"], "indexed"),
+            ["read_schema_version"]: checked(
+                wireLiteral(object["read_schema_version"], 2),
+                ["hfcache.read_models.ReadProfile.exact_profile_version"],
+            ),
+            ["controller_id"]: checked(
+                wireString(object["controller_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["archive_id"]: checked(
+                wireString(object["archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["target_id"]: wireLiteral(object["target_id"], "default"),
+            ["capabilities"]: checked(
+                wireArray(
+                    object["capabilities"],
+                    (member: unknown) => decodeReadCapability(member),
+                    7,
+                    7,
+                ),
+                ["hfcache.read_models.ReadProfile.exact_capabilities"],
             ),
         });
     })(value);
@@ -8542,6 +10539,7 @@ export function decodeUiBootstrap(value: unknown): UiBootstrap {
                 "kind",
                 "ui_contract_version",
                 "rest_api_schema_version",
+                "read_profile",
                 "wire_source_digest",
                 "instance_id",
                 "authority_epoch",
@@ -8566,6 +10564,13 @@ export function decodeUiBootstrap(value: unknown): UiBootstrap {
                 ["rest_api_schema_version"]: checked(
                     wireLiteral(object["rest_api_schema_version"], 1),
                     ["hfcache.ui_models._one"],
+                ),
+                ["read_profile"]: wireUnion<ReadProfile | null>(
+                    object["read_profile"],
+                    [
+                        (member: unknown) => decodeReadProfile(member),
+                        (member: unknown) => wireNull(member),
+                    ],
                 ),
                 ["wire_source_digest"]: checked(
                     wireString(object["wire_source_digest"], null, null, null),
@@ -9298,6 +11303,16 @@ export function decodeVersionPayload(value: unknown): VersionPayload {
         });
     })(value);
 }
+export function decode_Projection(value: unknown): _Projection {
+    return checked(wireLiteral(value, true), [
+        "hfcache.indexed_wire_models._true",
+    ]);
+}
+export function decode_SchemaOne(value: unknown): _SchemaOne {
+    return checked(wireLiteral(value, 1), [
+        "hfcache.client_models.exact_version",
+    ]);
+}
 export function decodeNamed(name: string, value: unknown): unknown {
     switch (name) {
         case "Acceptance":
@@ -9332,6 +11347,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeClientEvent(value);
         case "ClientEvents":
             return decodeClientEvents(value);
+        case "ClientIndexedRead":
+            return decodeClientIndexedRead(value);
         case "ClientLinks":
             return decodeClientLinks(value);
         case "ClientOperation":
@@ -9404,6 +11421,52 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeHostSyncSchedule(value);
         case "HostUnitState":
             return decodeHostUnitState(value);
+        case "IndexedArchiveObserved":
+            return decodeIndexedArchiveObserved(value);
+        case "IndexedArchiveUnobserved":
+            return decodeIndexedArchiveUnobserved(value);
+        case "IndexedCollector":
+            return decodeIndexedCollector(value);
+        case "IndexedEstimatePayload":
+            return decodeIndexedEstimatePayload(value);
+        case "IndexedHealthPayload":
+            return decodeIndexedHealthPayload(value);
+        case "IndexedLibraryPayload":
+            return decodeIndexedLibraryPayload(value);
+        case "IndexedLibraryRow":
+            return decodeIndexedLibraryRow(value);
+        case "IndexedLibraryStatus":
+            return decodeIndexedLibraryStatus(value);
+        case "IndexedManifestDependenciesPayload":
+            return decodeIndexedManifestDependenciesPayload(value);
+        case "IndexedManifestFilesPayload":
+            return decodeIndexedManifestFilesPayload(value);
+        case "IndexedManifestHeader":
+            return decodeIndexedManifestHeader(value);
+        case "IndexedManifestHeaderPayload":
+            return decodeIndexedManifestHeaderPayload(value);
+        case "IndexedRecoveryReportHeader":
+            return decodeIndexedRecoveryReportHeader(value);
+        case "IndexedRecoveryReportPayload":
+            return decodeIndexedRecoveryReportPayload(value);
+        case "IndexedReportPayload":
+            return decodeIndexedReportPayload(value);
+        case "IndexedRunReportHeader":
+            return decodeIndexedRunReportHeader(value);
+        case "IndexedRunReportPayload":
+            return decodeIndexedRunReportPayload(value);
+        case "IndexedStatusPayload":
+            return decodeIndexedStatusPayload(value);
+        case "IndexedStorageObservation":
+            return decodeIndexedStorageObservation(value);
+        case "IndexedVerificationObserved":
+            return decodeIndexedVerificationObserved(value);
+        case "IndexedVerificationReportHeader":
+            return decodeIndexedVerificationReportHeader(value);
+        case "IndexedVerificationReportPayload":
+            return decodeIndexedVerificationReportPayload(value);
+        case "IndexedVerificationUnavailable":
+            return decodeIndexedVerificationUnavailable(value);
         case "InitializationPayload":
             return decodeInitializationPayload(value);
         case "InspectionPayload":
@@ -9424,6 +11487,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeMountPayload(value);
         case "ObservationSummary":
             return decodeObservationSummary(value);
+        case "ObservationTimes":
+            return decodeObservationTimes(value);
         case "ObserverExpected":
             return decodeObserverExpected(value);
         case "ObserverStopOutcome":
@@ -9472,6 +11537,12 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeQuarantinePlanPayload(value);
         case "ReachableArchivePayload":
             return decodeReachableArchivePayload(value);
+        case "ReadCapability":
+            return decodeReadCapability(value);
+        case "ReadObservation":
+            return decodeReadObservation(value);
+        case "ReadProfile":
+            return decodeReadProfile(value);
         case "ReadyHealthPayload":
             return decodeReadyHealthPayload(value);
         case "RecoveryAppliedPayload":
@@ -9658,6 +11729,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeVerificationSummary(value);
         case "VersionPayload":
             return decodeVersionPayload(value);
+        case "_Projection":
+            return decode_Projection(value);
+        case "_SchemaOne":
+            return decode_SchemaOne(value);
         default:
             throw new WireError("schema");
     }
@@ -11407,6 +13482,1685 @@ export const routeContracts = {
         decodeSuccess: decodeCatalogVariantsPayload,
         decodeFailure: (value: unknown): EmptyPayload =>
             wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    indexed_read_profile_default: {
+        method: "GET",
+        path: "/api/v2/read-profile",
+        commands: [],
+        bindingIds: ["indexed.profile"],
+        responseKind: "raw",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeReadProfile,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_library_default: {
+        method: "GET",
+        path: "/api/v2/library",
+        commands: ["catalog.library"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["q"]?: string;
+            readonly ["tag_all"]?: readonly string[];
+            readonly ["tag_any"]?: readonly string[];
+            readonly ["tag_source"]?:
+                "current_or_last_observed" | "current_only";
+            readonly ["scope"]?: "archived" | "configured" | "all";
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["format"]?: string;
+            readonly ["quantization"]?: string;
+            readonly ["quantization_method"]?: string;
+            readonly ["bits"]?: number;
+            readonly ["max_variant_bytes"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["facet"]?: readonly (
+                "tag" | "format" | "quantization_method" | "quantization"
+            )[];
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "type",
+                        "q",
+                        "tag_all",
+                        "tag_any",
+                        "tag_source",
+                        "scope",
+                        "revision_scope",
+                        "format",
+                        "quantization",
+                        "quantization_method",
+                        "bits",
+                        "max_variant_bytes",
+                        "limit",
+                        "cursor",
+                        "facet",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "q")
+                        ? { ["q"]: wireString(object["q"], 0, 256, null) }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_all")
+                        ? {
+                              ["tag_all"]: wireArray(
+                                  object["tag_all"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_any")
+                        ? {
+                              ["tag_any"]: wireArray(
+                                  object["tag_any"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_source")
+                        ? {
+                              ["tag_source"]: wireUnion<
+                                  "current_or_last_observed" | "current_only"
+                              >(object["tag_source"], [
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "current_or_last_observed",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current_only"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "scope")
+                        ? {
+                              ["scope"]: wireUnion<
+                                  "archived" | "configured" | "all"
+                              >(object["scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "archived"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "configured"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "all"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "format")
+                        ? {
+                              ["format"]: wireString(
+                                  object["format"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization")
+                        ? {
+                              ["quantization"]: wireString(
+                                  object["quantization"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization_method")
+                        ? {
+                              ["quantization_method"]: wireString(
+                                  object["quantization_method"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "bits")
+                        ? { ["bits"]: wireInteger(object["bits"], "1", "64") }
+                        : {}),
+                    ...(Object.hasOwn(object, "max_variant_bytes")
+                        ? {
+                              ["max_variant_bytes"]: wireInteger(
+                                  object["max_variant_bytes"],
+                                  "0",
+                                  "9223372036854775807",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "facet")
+                        ? {
+                              ["facet"]: wireArray(
+                                  object["facet"],
+                                  (member: unknown) =>
+                                      wireUnion<
+                                          | "tag"
+                                          | "format"
+                                          | "quantization_method"
+                                          | "quantization"
+                                      >(member, [
+                                          (member: unknown) =>
+                                              wireLiteral(member, "tag"),
+                                          (member: unknown) =>
+                                              wireLiteral(member, "format"),
+                                          (member: unknown) =>
+                                              wireLiteral(
+                                                  member,
+                                                  "quantization_method",
+                                              ),
+                                          (member: unknown) =>
+                                              wireLiteral(
+                                                  member,
+                                                  "quantization",
+                                              ),
+                                      ]),
+                                  null,
+                                  4,
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["tag_all", "tag_any", "facet"],
+        decodeSuccess: decodeIndexedLibraryPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_catalog_search_default: {
+        method: "GET",
+        path: "/api/v2/catalog/search",
+        commands: ["catalog.search"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["q"]?: string;
+            readonly ["tag_all"]?: readonly string[];
+            readonly ["tag_any"]?: readonly string[];
+            readonly ["tag_source"]?:
+                "current_or_last_observed" | "current_only";
+            readonly ["scope"]?: "archived" | "configured" | "all";
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["format"]?: string;
+            readonly ["quantization"]?: string;
+            readonly ["quantization_method"]?: string;
+            readonly ["bits"]?: number;
+            readonly ["max_variant_bytes"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "type",
+                        "q",
+                        "tag_all",
+                        "tag_any",
+                        "tag_source",
+                        "scope",
+                        "revision_scope",
+                        "format",
+                        "quantization",
+                        "quantization_method",
+                        "bits",
+                        "max_variant_bytes",
+                        "limit",
+                        "cursor",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "q")
+                        ? { ["q"]: wireString(object["q"], 0, 256, null) }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_all")
+                        ? {
+                              ["tag_all"]: wireArray(
+                                  object["tag_all"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_any")
+                        ? {
+                              ["tag_any"]: wireArray(
+                                  object["tag_any"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_source")
+                        ? {
+                              ["tag_source"]: wireUnion<
+                                  "current_or_last_observed" | "current_only"
+                              >(object["tag_source"], [
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "current_or_last_observed",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current_only"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "scope")
+                        ? {
+                              ["scope"]: wireUnion<
+                                  "archived" | "configured" | "all"
+                              >(object["scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "archived"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "configured"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "all"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "format")
+                        ? {
+                              ["format"]: wireString(
+                                  object["format"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization")
+                        ? {
+                              ["quantization"]: wireString(
+                                  object["quantization"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization_method")
+                        ? {
+                              ["quantization_method"]: wireString(
+                                  object["quantization_method"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "bits")
+                        ? { ["bits"]: wireInteger(object["bits"], "1", "64") }
+                        : {}),
+                    ...(Object.hasOwn(object, "max_variant_bytes")
+                        ? {
+                              ["max_variant_bytes"]: wireInteger(
+                                  object["max_variant_bytes"],
+                                  "0",
+                                  "9223372036854775807",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["tag_all", "tag_any"],
+        decodeSuccess: decodeCatalogSearchPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_catalog_facets_default: {
+        method: "GET",
+        path: "/api/v2/catalog/facets",
+        commands: ["catalog.facets"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["q"]?: string;
+            readonly ["tag_all"]?: readonly string[];
+            readonly ["tag_any"]?: readonly string[];
+            readonly ["tag_source"]?:
+                "current_or_last_observed" | "current_only";
+            readonly ["scope"]?: "archived" | "configured" | "all";
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["format"]?: string;
+            readonly ["quantization"]?: string;
+            readonly ["quantization_method"]?: string;
+            readonly ["bits"]?: number;
+            readonly ["max_variant_bytes"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["facet"]?:
+                "tag" | "format" | "quantization_method" | "quantization";
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "type",
+                        "q",
+                        "tag_all",
+                        "tag_any",
+                        "tag_source",
+                        "scope",
+                        "revision_scope",
+                        "format",
+                        "quantization",
+                        "quantization_method",
+                        "bits",
+                        "max_variant_bytes",
+                        "limit",
+                        "cursor",
+                        "facet",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "q")
+                        ? { ["q"]: wireString(object["q"], 0, 256, null) }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_all")
+                        ? {
+                              ["tag_all"]: wireArray(
+                                  object["tag_all"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_any")
+                        ? {
+                              ["tag_any"]: wireArray(
+                                  object["tag_any"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_source")
+                        ? {
+                              ["tag_source"]: wireUnion<
+                                  "current_or_last_observed" | "current_only"
+                              >(object["tag_source"], [
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "current_or_last_observed",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current_only"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "scope")
+                        ? {
+                              ["scope"]: wireUnion<
+                                  "archived" | "configured" | "all"
+                              >(object["scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "archived"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "configured"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "all"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "format")
+                        ? {
+                              ["format"]: wireString(
+                                  object["format"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization")
+                        ? {
+                              ["quantization"]: wireString(
+                                  object["quantization"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization_method")
+                        ? {
+                              ["quantization_method"]: wireString(
+                                  object["quantization_method"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "bits")
+                        ? { ["bits"]: wireInteger(object["bits"], "1", "64") }
+                        : {}),
+                    ...(Object.hasOwn(object, "max_variant_bytes")
+                        ? {
+                              ["max_variant_bytes"]: wireInteger(
+                                  object["max_variant_bytes"],
+                                  "0",
+                                  "9223372036854775807",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "facet")
+                        ? {
+                              ["facet"]: wireUnion<
+                                  | "tag"
+                                  | "format"
+                                  | "quantization_method"
+                                  | "quantization"
+                              >(object["facet"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "tag"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "format"),
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "quantization_method",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "quantization"),
+                              ]),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["tag_all", "tag_any"],
+        decodeSuccess: decodeCatalogFacetPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_catalog_detail_default: {
+        method: "GET",
+        path: "/api/v2/catalog/repositories/{repository_type}/{namespace}/{name}",
+        commands: ["catalog.detail"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["commit_sha"]?: string;
+            readonly ["publication_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["revision_scope", "commit_sha", "publication_id"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "commit_sha")
+                        ? {
+                              ["commit_sha"]: checked(
+                                  wireString(object["commit_sha"], 0, 64, null),
+                                  ["hfcache.identity.parse_commit_sha"],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "publication_id")
+                        ? {
+                              ["publication_id"]: checked(
+                                  wireString(
+                                      object["publication_id"],
+                                      0,
+                                      64,
+                                      null,
+                                  ),
+                                  ["hfcache.identity.parse_publication_id"],
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeCatalogDetailPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_catalog_variants_default: {
+        method: "GET",
+        path: "/api/v2/catalog/repositories/{repository_type}/{namespace}/{name}/variants",
+        commands: ["catalog.variants"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["commit_sha"]?: string;
+            readonly ["publication_id"]?: string;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "revision_scope",
+                        "commit_sha",
+                        "publication_id",
+                        "limit",
+                        "cursor",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "commit_sha")
+                        ? {
+                              ["commit_sha"]: checked(
+                                  wireString(object["commit_sha"], 0, 64, null),
+                                  ["hfcache.identity.parse_commit_sha"],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "publication_id")
+                        ? {
+                              ["publication_id"]: checked(
+                                  wireString(
+                                      object["publication_id"],
+                                      0,
+                                      64,
+                                      null,
+                                  ),
+                                  ["hfcache.identity.parse_publication_id"],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeCatalogVariantsPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_status_default: {
+        method: "GET",
+        path: "/api/v2/status",
+        commands: ["status"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["selector"]?: readonly string[];
+            readonly ["type"]?: "model" | "dataset";
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor", "selector", "type"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "selector")
+                        ? {
+                              ["selector"]: wireArray(
+                                  object["selector"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 256, null),
+                                  null,
+                                  100,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["selector"],
+        decodeSuccess: decodeIndexedStatusPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_repositories_default: {
+        method: "GET",
+        path: "/api/v2/repositories",
+        commands: ["list"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["selector"]?: readonly string[];
+            readonly ["type"]?: "model" | "dataset";
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor", "selector", "type"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "selector")
+                        ? {
+                              ["selector"]: wireArray(
+                                  object["selector"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 256, null),
+                                  null,
+                                  100,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["selector"],
+        decodeSuccess: decodeRepositoriesPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_revisions_default: {
+        method: "GET",
+        path: "/api/v2/repositories/revisions",
+        commands: ["list"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["selector"]?: readonly string[];
+            readonly ["type"]?: "model" | "dataset";
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor", "selector", "type"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "selector")
+                        ? {
+                              ["selector"]: wireArray(
+                                  object["selector"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 256, null),
+                                  null,
+                                  100,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["selector"],
+        decodeSuccess: decodeRevisionsPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_health_default: {
+        method: "GET",
+        path: "/api/v2/health",
+        commands: ["health"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedHealthPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_estimate_default: {
+        method: "GET",
+        path: "/api/v2/verification/estimate",
+        commands: ["verify --estimate"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedEstimatePayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_runs_default: {
+        method: "GET",
+        path: "/api/v2/runs",
+        commands: ["runs"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): { readonly ["limit"]?: number; readonly ["cursor"]?: string } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeRunsPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_report_default: {
+        method: "GET",
+        path: "/api/v2/runs/{run_id}",
+        commands: ["runs read"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): { readonly ["run_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["run_id"]);
+                return Object.freeze({
+                    ["run_id"]: checked(
+                        wireString(object["run_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): { readonly ["limit"]?: number; readonly ["cursor"]?: string } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedReportPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_reference_default: {
+        method: "GET",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/references/{revision}",
+        commands: ["reference read"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["revision"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "revision",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["revision"]: wireUnion<string>(object["revision"], [
+                        (member: unknown) => wireLiteral(member, "current"),
+                        (member: unknown) =>
+                            checked(wireString(member, 1, 256, null), [
+                                "hfcache.identity.parse_commit_sha",
+                            ]),
+                    ]),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeReferencePayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_manifest_default: {
+        method: "GET",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/manifests/{commit_sha}/{publication_id}",
+        commands: ["manifest read"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedManifestHeaderPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_files_default: {
+        method: "GET",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/files",
+        commands: ["manifest read"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): { readonly ["limit"]?: number; readonly ["cursor"]?: string } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedManifestFilesPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_dependencies_default: {
+        method: "GET",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/dependencies",
+        commands: ["manifest read"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "opaque",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): { readonly ["limit"]?: number; readonly ["cursor"]?: string } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedManifestDependenciesPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    indexed_repository_card_default: {
+        method: "GET",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/card",
+        commands: ["card read"],
+        bindingIds: ["indexed.response"],
+        responseKind: "indexed_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeRepositoryCardRead,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
         decodeBody: wireNull,
     },
     schedule_change_default: {
@@ -13890,6 +17644,1562 @@ export const routeDefinitions = [
         request_body: null,
         response_kind: "read",
         success: "CatalogVariantsPayload",
+    },
+    {
+        binding_ids: ["indexed.profile"],
+        commands: [],
+        cursor: "none",
+        failure: [],
+        id: "indexed_read_profile",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/read-profile",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "raw",
+        success: "ReadProfile",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["catalog.library"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_library",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/library",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "q",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "tag_all",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_any",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_source",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_or_last_observed",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_only",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "scope",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "archived",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "configured",
+                        },
+                        { kind: "literal", semantic_ids: [], value: "all" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "format",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization_method",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "bits",
+                node: {
+                    kind: "integer",
+                    maximum: "64",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "max_variant_bytes",
+                node: {
+                    kind: "integer",
+                    maximum: "9223372036854775807",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "facet",
+                node: {
+                    items: {
+                        choices: [
+                            { kind: "literal", semantic_ids: [], value: "tag" },
+                            {
+                                kind: "literal",
+                                semantic_ids: [],
+                                value: "format",
+                            },
+                            {
+                                kind: "literal",
+                                semantic_ids: [],
+                                value: "quantization_method",
+                            },
+                            {
+                                kind: "literal",
+                                semantic_ids: [],
+                                value: "quantization",
+                            },
+                        ],
+                        kind: "union",
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 4,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedLibraryPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["catalog.search"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_catalog_search",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/catalog/search",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "q",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "tag_all",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_any",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_source",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_or_last_observed",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_only",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "scope",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "archived",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "configured",
+                        },
+                        { kind: "literal", semantic_ids: [], value: "all" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "format",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization_method",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "bits",
+                node: {
+                    kind: "integer",
+                    maximum: "64",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "max_variant_bytes",
+                node: {
+                    kind: "integer",
+                    maximum: "9223372036854775807",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "CatalogSearchPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["catalog.facets"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_catalog_facets",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/catalog/facets",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "q",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "tag_all",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_any",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_source",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_or_last_observed",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_only",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "scope",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "archived",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "configured",
+                        },
+                        { kind: "literal", semantic_ids: [], value: "all" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "format",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization_method",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "bits",
+                node: {
+                    kind: "integer",
+                    maximum: "64",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "max_variant_bytes",
+                node: {
+                    kind: "integer",
+                    maximum: "9223372036854775807",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "facet",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "tag" },
+                        { kind: "literal", semantic_ids: [], value: "format" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "quantization_method",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "quantization",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "CatalogFacetPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["catalog.detail"],
+        cursor: "none",
+        failure: [],
+        id: "indexed_catalog_detail",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/catalog/repositories/{repository_type}/{namespace}/{name}",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+                repeated: false,
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "CatalogDetailPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["catalog.variants"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_catalog_variants",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/catalog/repositories/{repository_type}/{namespace}/{name}/variants",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+                repeated: false,
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "CatalogVariantsPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["status"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_status",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/status",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "selector",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 256,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 100,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedStatusPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["list"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_repositories",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/repositories",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "selector",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 256,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 100,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "RepositoriesPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["list"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_revisions",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/repositories/revisions",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "selector",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 256,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 100,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "RevisionsPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["health"],
+        cursor: "none",
+        failure: [],
+        id: "indexed_health",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/health",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedHealthPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["verify --estimate"],
+        cursor: "none",
+        failure: [],
+        id: "indexed_estimate",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/verification/estimate",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedEstimatePayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["runs"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_runs",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/runs",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "RunsPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["runs read"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_report",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/runs/{run_id}",
+        path_parameters: [
+            {
+                name: "run_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedReportPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["reference read"],
+        cursor: "none",
+        failure: [],
+        id: "indexed_reference",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/references/{revision}",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "revision",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "string",
+                            max_codepoints: 256,
+                            min_codepoints: 1,
+                            pattern: null,
+                            semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "ReferencePayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["manifest read"],
+        cursor: "none",
+        failure: [],
+        id: "indexed_manifest",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/manifests/{commit_sha}/{publication_id}",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedManifestHeaderPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["manifest read"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_files",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/files",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedManifestFilesPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["manifest read"],
+        cursor: "opaque",
+        failure: [],
+        id: "indexed_dependencies",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/dependencies",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "IndexedManifestDependenciesPayload",
+    },
+    {
+        binding_ids: ["indexed.response"],
+        commands: ["card read"],
+        cursor: "none",
+        failure: [],
+        id: "indexed_repository_card",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/card",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "indexed_read",
+        success: "RepositoryCardRead",
     },
     {
         binding_ids: [],

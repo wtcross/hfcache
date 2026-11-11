@@ -1891,3 +1891,21 @@ main.library-page {
     outline: 3px solid #86a5ff;
     outline-offset: 3px;
 }
+
+.indexed-observation {
+    overflow-wrap: anywhere;
+}
+.indexed-observation dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+}
+.indexed-observation dl > div {
+    display: contents;
+}
+.indexed-observation dt {
+    font-weight: 600;
+}
+.indexed-observation dd {
+    margin: 0 0 0.5rem;
+}

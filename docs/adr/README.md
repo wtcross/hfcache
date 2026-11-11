@@ -37,6 +37,8 @@ provide technical evidence, not a claim of installed-host acceptance.
 | Replacement browser UI design | [Authenticated same-Caddy application assets](decision-140.md) | [Bounded Basic provider](decision-146.md), [Bounded capture and bootstrap](decision-147.md), [Narrow host/config helper](decision-141.md), [Inert exact-publication cards](decision-142.md), [Separate strict assets and real acceptance](decision-143.md), [Independent native runtime copies](decision-158.md), [Dedicated rootless archive-lock metadata](decision-159.md), [Precise generated browser contracts](decision-145.md); [Source removal](decision-161.md); protected provisioning and profile compatibility remain prerequisites |
 | Original-intent recovery and manual writes | [Permanent key closure](decision-164.md) | [Protected rootless writer mode](decision-165.md), [recovery contract](../job-recovery.md) |
 
+| Indexed observations and local SQLite | [Versioned read projection](decision-167.md) | [AD-12](ad-12.md), [legacy fresh-byte parsing](decision-157.md) |
+
 ## Architecture records
 
 | ID | Decision |
@@ -225,3 +227,4 @@ status and current-contract links before applying a historical choice.
 | 164 | [Close original intent without inventing historical execution](decision-164.md) |
 | 165 | [Select rootless archive writes through independent protected authority](decision-165.md) |
 | 166 | [Preserve the exact successful committed prune sequence predating container cleanup](decision-166.md) |
+| 167 | [Serve versioned observations from one local SQLite read projection](decision-167.md) |

@@ -1,4 +1,5 @@
 /** WEB013: bounded exact-publication composition over the shared read/query owner. */
+import { createIndexedRepositoryStore } from "./indexed-repository-state";
 import type { ExactPublication } from "../api/identity";
 import type { ReadOptions, ReadResponse, ReadResult } from "../api/types";
 import type {
@@ -12,6 +13,12 @@ import type {
     CatalogVariantsPayload,
     EmptyPayload,
     ManifestPayload,
+    IndexedManifestHeaderPayload,
+    IndexedManifestFilesPayload,
+    IndexedManifestDependenciesPayload,
+    IndexedReportPayload,
+    IndexedStatusPayload,
+    ReadObservation,
     ReferencePayload,
     RepositoriesPayload,
     RepositoryCardRead,
@@ -48,6 +55,7 @@ export type RepositoryNotice =
     | "page_limit"
     | "cursor_cycle"
     | "stale_cursor"
+    | "generation_changed"
     | "join_unavailable"
     | null;
 export interface RepositoryPagination {
@@ -55,6 +63,9 @@ export interface RepositoryPagination {
     readonly hasNext: boolean;
 }
 export interface RepositorySnapshot {
+    readonly indexed: boolean;
+    readonly observation: ReadObservation | null;
+    readonly availability: "initializing" | "unavailable" | null;
     readonly generation: number;
     readonly authGeneration: number;
     readonly connected: boolean;
@@ -70,6 +81,10 @@ export interface RepositorySnapshot {
     readonly selectedReference: RepositoryPage<ReferencePayload>;
     readonly retained: boolean | null;
     readonly manifest: RepositoryPage<ManifestPayload>;
+    readonly manifestHeader: RepositoryPage<IndexedManifestHeaderPayload>;
+    readonly files: RepositoryPage<IndexedManifestFilesPayload>;
+    readonly dependencies: RepositoryPage<IndexedManifestDependenciesPayload>;
+    readonly indexedReport: RepositoryPage<IndexedReportPayload>;
     readonly catalog: RepositoryPage<CatalogDetailPayload>;
     readonly card: RepositoryPage<RepositoryCardRead>;
     readonly variants: RepositoryPage<CatalogVariantsPayload>;
@@ -78,13 +93,21 @@ export interface RepositorySnapshot {
     readonly report: RepositoryPage<ReportPayload>;
     readonly currentFacts: {
         readonly inventory: RepositoryPage<RepositoriesPayload>;
-        readonly status: RepositoryPage<StatusPayload>;
+        readonly status: RepositoryPage<StatusPayload | IndexedStatusPayload>;
     };
     readonly selectedRevision: RevisionPayload | null;
     readonly manifestDigest: string | null;
     readonly reportRunId: string | null;
     readonly pagination: Readonly<
-        Record<"variants" | "revisions" | "runs", RepositoryPagination>
+        Record<
+            | "variants"
+            | "revisions"
+            | "runs"
+            | "files"
+            | "dependencies"
+            | "report",
+            RepositoryPagination
+        >
     >;
 }
 type Controller = Pick<
@@ -149,6 +172,11 @@ function samePair(a: PublicationPair | null, b: PublicationPair | null) {
 }
 
 export function createRepositoryStore(controller: Controller) {
+    return controller.snapshot().bootstrap.read_profile === null
+        ? createLegacyRepositoryStore(controller)
+        : createIndexedRepositoryStore(controller);
+}
+function createLegacyRepositoryStore(controller: Controller) {
     let api = controller.apiReads,
         authGeneration = controller.snapshot().generation;
     let connected = controller.snapshot().connection === "connected",
@@ -494,6 +522,13 @@ export function createRepositoryStore(controller: Controller) {
             coherentVariants !== variantsPage ||
             joined.length > 1;
         cached = Object.freeze({
+            indexed: false,
+            observation: null,
+            availability: null,
+            manifestHeader: IDLE,
+            files: IDLE,
+            dependencies: IDLE,
+            indexedReport: IDLE,
             generation,
             authGeneration,
             connected: connected && !disposed,
@@ -529,6 +564,9 @@ export function createRepositoryStore(controller: Controller) {
                 variants: pagination("variants", coherentVariants),
                 revisions: pagination("revisions", revisionsPage),
                 runs: pagination("runs", runsPage),
+                files: { pageIndex: 0, hasNext: false },
+                dependencies: { pageIndex: 0, hasNext: false },
+                report: { pageIndex: 0, hasNext: false },
             }),
         });
         cachedSources = sources;
@@ -1010,6 +1048,15 @@ export function createRepositoryStore(controller: Controller) {
             return target === null
                 ? Promise.resolve()
                 : open(target, { tab, pair: view.pair });
+        },
+        nextFilesPage(): Promise<void> {
+            return Promise.resolve();
+        },
+        nextDependenciesPage(): Promise<void> {
+            return Promise.resolve();
+        },
+        nextReportPage(): Promise<void> {
+            return Promise.resolve();
         },
         nextVariantsPage(): Promise<void> {
             return next("variants");

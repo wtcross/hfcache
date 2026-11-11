@@ -19,7 +19,14 @@ from hfcache.catalog_display import catalog_rows
 from hfcache.catalog_query_models import CatalogQuery
 from hfcache.client_catalog import collect_catalog
 from hfcache.client_errors import ClientMetadataError
+from hfcache.client_indexed import (
+    indexed_payload,
+    observation_notice,
+    reader_result,
+    result_envelope,
+)
 from hfcache.client_metadata import describe_client
+from hfcache.client_models import ClientIndexedRead
 from hfcache.client_runs import (
     read_run_report,
     read_runs_page,
@@ -42,7 +49,7 @@ from hfcache.identity import (
 )
 from hfcache.logging import configure as configure_logging
 from hfcache.logging import current_run_id
-from hfcache.models import parse_timestamp
+from hfcache.models import parse_timestamp, serialize
 from hfcache.redaction import redact_text
 from hfcache.reporting import Envelope
 from hfcache.services.bootstrap import query_version, validate_config
@@ -61,7 +68,8 @@ if TYPE_CHECKING:
     from typer._click import Context as ClickContext
 
     from hfcache.client import ApiClient
-    from hfcache.client_models import ClientEvents, ClientRead
+    from hfcache.client_indexed import ReaderResult
+    from hfcache.client_models import ClientEvents, MetadataRead
 
 
 __all__ = ["app"]
@@ -113,6 +121,7 @@ class GlobalOptions:
     api_url: str | None = None
     api_socket: Path | None = None
     api_token_file: Path | None = None
+    read_profile: str | None = None
     config_explicit: bool = False
     detach: bool = False
     idempotency_key: str | None = None
@@ -301,14 +310,14 @@ runs_app = typer.Typer(
 app.add_typer(runs_app)
 
 
-def _show_run_read(ctx: typer.Context, response: ClientRead) -> None:
-    notice = run_read_metadata(response)
+def _show_run_read(ctx: typer.Context, response: MetadataRead) -> None:
+    notice = None if isinstance(response, ClientIndexedRead) else run_read_metadata(response)
     if notice is not None:
         typer.echo(notice, err=True)
     result = response.envelope
     _show_result(
         ctx,
-        result,
+        reader_result(response),
         rows=result.data["runs"] if not result.exit_code and result.command == "runs" else (),
         lines={"run id": result.run_id, "command": result.command},
     )
@@ -445,30 +454,42 @@ def operations_wait(
 
 def _show_result(
     ctx: typer.Context,
-    result: Envelope,
+    result: ReaderResult,
     *,
     lines: dict[str, str] | None = None,
     rows: Sequence[str] = (),
 ) -> None:
     """Render a classified service result; domain orchestration stays in services."""
     options = _options(ctx)
-    for item in (*result.warnings, *result.errors):
+    envelope = result_envelope(result)
+    encoded = notice = None
+    if isinstance(result, ClientIndexedRead):
+        try:
+            if options.json_output:
+                encoded = serialize(indexed_payload(result), indent=None)
+            else:
+                notice = observation_notice(result)
+        except HfcacheError as error:
+            _report_failure(ctx, envelope.command, utc_now(), error)
+    for item in (*envelope.warnings, *envelope.errors):
         typer.echo(cli_client.problem(item).as_line(), err=True)
     if options.json_output:
-        sys.stdout.write(cli_client.safe_envelope(result))
+        sys.stdout.write(encoded if encoded is not None else cli_client.safe_envelope(envelope))
     else:
+        if notice is not None:
+            typer.echo(notice, err=True)
         refusal = bool(
-            result.errors
+            envelope.errors
             and not rows
-            and not ("report" in result.data and "exit_code" in result.data)
+            and not ("report" in envelope.data and "exit_code" in envelope.data)
         )
         if not options.quiet and not refusal:
             if lines:
                 _echo_pairs(lines)
             for row in rows:
                 typer.echo(redact_text(row))
-    if result.exit_code:
-        raise typer.Exit(result.exit_code)
+    if envelope.exit_code:
+        raise typer.Exit(envelope.exit_code)
 
 
 @app.callback()
@@ -476,19 +497,12 @@ def main(
     ctx: typer.Context,
     config: Annotated[
         Path,
-        # `readable=False` disables typer's own parse-time access check. It
-        # defaults to on, and an existing-but-unreadable path fails it with exit
-        # `2` — which `ExitCode` reserves for a malformed command line, precisely
-        # so a scheduler can tell one from an application outcome. A
-        # configuration file this identity cannot read is an application outcome:
-        # `load_config` reports it as `HFCFG001` at exit `10`, naming the path.
-        # It also has to be off for the commands that never load configuration —
-        # `version` and `--help` must answer on a host where /etc/hfcache is
-        # readable only by root and the service account (decision 57).
+        # Parse this path lexically. Remote readers must never stat the writer
+        # policy, and local load_config owns HFCFG001/exit10 validation (decision57).
         typer.Option(
             "--config",
             metavar="PATH",
-            readable=False,
+            parser=Path,
             help="Candidate TOML for remote validate/plan; local policy with --local.",
         ),
     ] = DEFAULT_CONFIG_PATH,
@@ -545,6 +559,14 @@ def main(
             "--api-token-file", metavar="PATH", readable=False, help="Protected API bearer file."
         ),
     ] = None,
+    read_profile: Annotated[
+        str | None,
+        typer.Option(
+            "--read-profile",
+            metavar="legacy|indexed",
+            help="Select the authenticated read contract.",
+        ),
+    ] = None,
     detach: Annotated[
         bool, typer.Option("--detach", help="Return the admission receipt without waiting.")
     ] = False,
@@ -586,6 +608,7 @@ def main(
         api_url=api_url,
         api_socket=api_socket,
         api_token_file=api_token_file,
+        read_profile=read_profile,
         config_explicit=config_source is not None and config_source.name == "COMMANDLINE",
         detach=detach,
         idempotency_key=idempotency_key,
@@ -1025,12 +1048,13 @@ def status(ctx: typer.Context, selectors: SelectorArgument = None) -> None:
         query = {"selector": cli_client.selection(selectors or ())}
         with cli_client.connect(options) as client:
             client.require_capabilities("read", "reads")
-            result = cli_client.collect(client, "/api/v1/status", "repositories", query)
+            response = cli_client.collect(client, "/api/v1/status", "repositories", query)
     except HfcacheError as error:
         _report_failure(ctx, "status", started_at, error)
 
+    result = result_envelope(response)
     if result.exit_code:
-        _show_result(ctx, result)
+        _show_result(ctx, response)
         return
     payload = result.data
     archive = payload["archive"]
@@ -1048,7 +1072,7 @@ def status(ctx: typer.Context, selectors: SelectorArgument = None) -> None:
             f"outstanding verification failures",
             err=True,
         )
-    _show_result(ctx, result, rows=rows)
+    _show_result(ctx, response, rows=rows)
 
 
 # --------------------------------------------------------------------------- #
@@ -1121,11 +1145,12 @@ def search_catalog(
                 )
     except HfcacheError as error:
         _report_failure(ctx, "tags" if facets else "search", started_at, error)
+    envelope = result_envelope(result)
     _show_result(
         ctx,
         result,
-        rows=catalog_rows(result.data, "facets" if facets else "search")
-        if not result.exit_code
+        rows=catalog_rows(envelope.data, "facets" if facets else "search")
+        if not envelope.exit_code
         else (),
     )
 
@@ -1159,11 +1184,12 @@ def show_catalog(
         }
         with cli_client.connect(options) as client:
             client.require_capabilities("read", "reads")
-            result = client.catalog_entry(identity, **values).response.envelope
+            result = reader_result(client.catalog_entry(identity, **values).response)
     except HfcacheError as error:
         _report_failure(ctx, "catalog show", started_at, error)
+    envelope = result_envelope(result)
     _show_result(
-        ctx, result, rows=catalog_rows(result.data, "detail") if not result.exit_code else ()
+        ctx, result, rows=catalog_rows(envelope.data, "detail") if not envelope.exit_code else ()
     )
 
 
@@ -1196,8 +1222,9 @@ def catalog_variants(
             )
     except HfcacheError as error:
         _report_failure(ctx, "catalog variants", started_at, error)
+    envelope = result_envelope(result)
     _show_result(
-        ctx, result, rows=catalog_rows(result.data, "variants") if not result.exit_code else ()
+        ctx, result, rows=catalog_rows(envelope.data, "variants") if not envelope.exit_code else ()
     )
 
 
@@ -1297,16 +1324,17 @@ def list_repositories(
             query["type"] = repository_type
         with cli_client.connect(options) as client:
             client.require_capabilities("read", "reads")
-            result = cli_client.inventory(client, query, revisions=revisions)
+            response = cli_client.inventory(client, query, revisions=revisions)
     except HfcacheError as error:
         _report_failure(ctx, "list", started_at, error)
 
+    result = result_envelope(response)
     if result.exit_code:
-        _show_result(ctx, result)
+        _show_result(ctx, response)
     entries = result.data.get("repositories", [])
     _show_result(
         ctx,
-        result,
+        response,
         lines={
             f"{entry['repository_type']}:{entry['repository_id']}": (
                 f"{entry['retained_revisions']} revisions"
@@ -1367,7 +1395,8 @@ def verify(
             cli_client.check_job_options(_options(ctx))
             with cli_client.connect(_options(ctx)) as client:
                 client.require_capabilities("read", "reads")
-                result = client.read("/api/v1/verification/estimate").envelope
+                output = reader_result(client.read("/api/v1/verification/estimate"))
+                result = result_envelope(output)
         else:
             request.validate_scope()
             with cli_client.connect(_options(ctx)) as client:
@@ -1382,10 +1411,11 @@ def verify(
                         "run_id": run_id,
                     },
                 )
+                output = result
     except HfcacheError as error:
         _report_failure(ctx, request.command, started_at, error)
     if mode == "estimate" and result.exit_code:
-        _show_result(ctx, result)
+        _show_result(ctx, output)
     payload = result.data
     lines: dict[str, str] = {}
     if mode == "estimate" and payload:
@@ -1411,7 +1441,7 @@ def verify(
             "findings": str(len(payload["findings"])),
             "report": payload["report"],
         }
-    _show_result(ctx, result, lines=lines)
+    _show_result(ctx, output, lines=lines)
 
 
 # --------------------------------------------------------------------------- #

@@ -2,8 +2,10 @@
 
 Use configured tags to organize models and datasets, then search local archived
 observations through REST, the API-backed CLI or five explicit read-only MCP tools.
-Tag edits are visible immediately, including disabled and unpublished entries;
-use scope=configured or scope=all. Technical evidence comes from bounded static
+In legacy live reads, tag edits are visible immediately, including disabled and
+unpublished entries; use scope=configured or scope=all. The separately versioned
+[indexed profile](#indexed-observations) shows last-observed curation after
+background reconciliation. Technical evidence comes from bounded static
 inspection during sync/repair or an explicit writer-only offline refresh.
 Existing inventory, immutable artifacts and the original nine MCP calls retain
 their behavior. Discovery never downloads, loads models, verifies payloads or
@@ -526,7 +528,7 @@ Queries share finite metadata budgets and a 32 MiB visible projection ceiling,
 including rows beyond the requested page. Oversized detail refuses rather than
 silently dropping observations.
 
-Every authoritative read still opens its metadata through the contained
+Every legacy authoritative read still opens its metadata through the contained
 no-follow reader and charges the current query's entry/byte bounds. Strict
 parsing may reuse a frozen reference or manifest only for identical fresh bytes,
 under the fixed process-local bounds in [the parsing decision](adr/decision-157.md).
@@ -534,8 +536,9 @@ Current/retained membership, generation, archive identity and observation bindin
 are rechecked independently. Parser reuse cannot supply a missing file, accept
 changed bytes or bypass an exhausted read budget.
 
-The Library preserves those server predicates and distinguishes scoped coverage,
-known matching repositories, loaded table rows and loaded facet values. Facet
+In the legacy profile, Library preserves those server predicates and distinguishes
+scoped coverage, known matching repositories, loaded table rows and loaded facet
+values. Facet
 totals are not table totals. It joins separately read status/inventory by type/ID
 and authority, and byte facts by the complete SHA/publication pair; reads do not
 form an atomic global snapshot. A retained representative cannot borrow current
@@ -562,6 +565,10 @@ match. Row inventory/status/revisions remain fresh and exactly joined. Reuse
 neither creates a global snapshot nor expands two-reader batching, existing
 retention/response/page/retry/time limits. These browser evidence checks do not
 relax any server metadata-read or parser-memo requirement above.
+
+The [indexed Library](#indexed-observations) composes rows, requested
+facets, counts and coverage in one SQL read. Its subsequent pages keep the selected
+generation and exact publication identities without request-time archive reads.
 
 ## Transport and refresh boundary
 
@@ -699,3 +706,56 @@ shared extraction/write budgets. Current-publication backfill is an enumerated
 bounded operator job, not automatic recovery or recurring browser work. No Hub
 model-info enrichment, model execution, parameter counts or context-length
 extraction is added.
+
+## Indexed observations
+
+The indexed read profile is a separately versioned view of previously validated
+metadata. It lets readers browse while archive storage is slow or unavailable.
+A result's last observation and coverage describe what the collector established;
+`current_as_observed` never means the files were checked during this request.
+Continue to use the [consumer verification workflow](consumers.md) before serving
+or copying artifacts. Diagnostics and archive jobs retain live checks.
+
+An indexed Refresh reads the latest selected catalog. Completed server commands
+can prompt a background observation. Periodic reconciliation also discovers
+changes without a notification. A capacity or verification estimate can retain an
+older observation time while Library already reflects a newer inventory.
+
+Legacy `/api/v1` reads still validate fresh authoritative metadata. Indexed
+`/api/v2` reads must use SQL only, including Library, detail, files, cards, reports,
+status, health and estimates. They never start refresh or fall back to v1. The
+explicit read profile is selected on restart; matching client negotiation is
+required before the indexed browser or MCP profile can be enabled.
+
+One short transaction binds Library rows, requested facets, counts and scoped
+coverage. Search retains literal Python Unicode casefold substring semantics;
+technical predicates bind one eligible variant in one publication. Configured,
+disabled, archived and unmanaged states and tag provenance remain independent.
+Continuations bind normalized intent, target and catalog generation. An obsolete
+generation refuses with a stale-cursor error; health heartbeats alone do not
+invalidate catalog paging. File/dependency and report collections are separately
+bounded pages preserving original evidence identity and digest.
+
+A Library read returns a result page and any requested facet panels together.
+Each facet counts distinct repositories under the same predicates. A panel's
+total indicates whether more values can be fetched through the facet query.
+Coverage describes the scoped candidate inventory across all pages, including
+unknown technical metadata. Logical file sizes
+describe manifest entries and may differ from physical storage use. The cached
+verification estimate accounts for physical object identity where supported.
+
+A coherent inventory reconciliation promotes a validated generation atomically.
+Failed or over-budget inventory scans retain the selected catalog. A failed
+supplemental domain preserves applicable prior observations and qualifies coverage
+and freshness. Incomplete evidence cannot prove removal in its domain. Reports
+retain their original identities independently of present repository membership.
+Without a usable generation, indexed reads return an initializing or unavailable
+failure.
+A configured repository may have no publication, and an archived repository may
+have no configuration. Unknown tag coverage differs from an observed empty label
+set. Repair keeps the SHA and ordering generation while changing the exact
+publication ID; it does not inherit prior verification. See the
+[private index schema](schemas.md#19-local-read-index) for identity and evidence
+boundaries. See [the exact API contract](api.md#indexed-read-profile),
+[server ownership](server.md#indexed-read-profile) and
+[design rationale](adr/decision-167.md).

@@ -19,6 +19,11 @@ import {
 } from "./host-actions-semantics";
 import { applyConfigSemantic, configSemanticIds } from "./config-semantics";
 import { applyCardSemantic, cardSemanticIds } from "./card-semantics";
+import {
+    applyIndexedSemantic,
+    indexedSemanticIds,
+    indexedContextSemanticIds,
+} from "./indexed-semantics";
 import { pythonIsPrintable } from "./unicode";
 import {
     applyUiSemantic,
@@ -273,9 +278,15 @@ export const implementedSemanticIds: readonly string[] = [
     ...hostActionSemanticIds,
     ...configSemanticIds,
     ...cardSemanticIds,
+    ...indexedSemanticIds,
+    ...indexedContextSemanticIds,
 ];
 
 export function applySemantic(id: string, value: unknown): void {
+    if (indexedSemanticIds.includes(id)) {
+        applyIndexedSemantic(id, value);
+        return;
+    }
     if (hostActionSemanticIds.includes(id)) {
         applyHostActionSemantic(id, value);
         return;

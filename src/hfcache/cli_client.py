@@ -4,7 +4,7 @@ import math
 import os
 import re
 import stat
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from hfcache.client import ApiClient
 from hfcache.client_config import resolve_client_config
@@ -15,6 +15,7 @@ from hfcache.client_errors import (
     UncertainSubmission,
     retain_operation,
 )
+from hfcache.client_indexed import merge_read, reader_result
 from hfcache.client_metadata import describe_client
 from hfcache.client_models import JOB_ROUTES
 from hfcache.errors import CodedError, ConfigurationError, HfcacheError, Problem
@@ -27,7 +28,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from hfcache.cli import GlobalOptions
-    from hfcache.client_models import ClientEvents, ClientRead, Submission
+    from hfcache.client_indexed import ReaderResult
+    from hfcache.client_models import ClientEvents, MetadataRead, Submission
     from hfcache.reporting import Envelope, EnvelopeProblem
 
 _MAX_CANDIDATE_BYTES = 1048576
@@ -44,6 +46,9 @@ def check_job_options(
 ) -> None:
     """Reject job flags on reads/local commands before opening settings or credentials."""
     timeout = options.wait_timeout
+    if options.read_profile not in {None, "legacy", "indexed"}:
+        message = "--read-profile requires legacy or indexed"
+        raise ConfigurationError.single(message, code="HFARG002")
     scope = options.expected_client_scope
     if scope is not None and (
         not isinstance(scope, str)
@@ -92,6 +97,7 @@ def connect(options: GlobalOptions, *, candidate: bool = False) -> ApiClient:
         api_url=options.api_url,
         api_socket=options.api_socket,
         api_token_file=options.api_token_file,
+        read_profile=cast("Literal['legacy', 'indexed'] | None", options.read_profile),
     )
     client = ApiClient(settings)
     if options.expected_client_scope is not None:
@@ -169,22 +175,22 @@ def catalog_selector(value: str) -> RepositoryIdentity:
 
 def collect(
     client: ApiClient, path: str, field: str, params: Mapping[str, Any] | None = None
-) -> Envelope:
+) -> ReaderResult:
     """Retain the first Envelope's invocation metadata and require complete pages."""
-    return _collect(client, path, field, params)[1]
+    first, envelope = _collect(client, path, field, params)
+    return reader_result(first, envelope, complete=True)
 
 
 def _collect(
     client: ApiClient, path: str, field: str, params: Mapping[str, Any] | None = None
-) -> tuple[ClientRead, Envelope]:
+) -> tuple[MetadataRead, Envelope]:
     first = None
     rows = []
     budget = 0
     for page in client.iter_pages(path, field, params):
         if page.envelope.exit_code:
             return page, page.envelope
-        if first is None:
-            first = page
+        first = page if first is None else merge_read(first, page)
         budget += len(serialize(page.envelope.data[field]).encode("utf-8"))
         if budget > client.config.max_response_bytes:
             raise ClientProtocolError
@@ -194,7 +200,7 @@ def _collect(
     return first, first.envelope.model_copy(update={"data": first.envelope.data | {field: rows}})
 
 
-def inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool) -> Envelope:
+def inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool) -> ReaderResult:
     """Join revision pages without losing configured-but-empty or unmanaged rows."""
     try:
         return _inventory(client, params, revisions=revisions)
@@ -202,13 +208,13 @@ def inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool) 
         raise ClientProtocolError from None
 
 
-def _inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool) -> Envelope:
+def _inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool) -> ReaderResult:
     first, result = _collect(client, "/api/v1/repositories", "repositories", params)
     if result.exit_code:
-        return result
+        return reader_result(first, result, complete=True)
     rows = result.data["repositories"]
     if not revisions:
-        return result
+        return reader_result(first, result, complete=True)
     budget = len(serialize(rows).encode("utf-8"))
     targets = {}
     for row in rows:
@@ -216,12 +222,13 @@ def _inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool)
         targets[identity] = dict(row) | {"revisions": []}
     for page in client.iter_pages("/api/v1/repositories/revisions", "revisions", params):
         if page.envelope.exit_code:
-            return page.envelope
+            return reader_result(page)
         if (
             page.archive_id != first.archive_id
             or page.config_fingerprint != first.config_fingerprint
         ):
             raise ClientProtocolError
+        first = merge_read(first, page)
         budget += len(serialize(page.envelope.data["revisions"]).encode("utf-8"))
         if budget > client.config.max_response_bytes:
             raise ClientProtocolError
@@ -249,7 +256,9 @@ def _inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool)
             raise ClientProtocolError
     if len(serialize(joined).encode("utf-8")) > client.config.max_response_bytes:
         raise ClientProtocolError
-    return result.model_copy(update={"data": {"repositories": joined}})
+    return reader_result(
+        first, result.model_copy(update={"data": {"repositories": joined}}), complete=True
+    )
 
 
 def admission_payload(submitted: Submission) -> dict[str, Any]:

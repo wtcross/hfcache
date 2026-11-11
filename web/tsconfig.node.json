@@ -12,6 +12,7 @@
     "test/browser/*.ts",
     "test/*.unit.test.ts",
     "test/read-api/*.ts",
-    "test/read-api/*.tsx"
+    "test/read-api/*.tsx",
+    "test/indexed-api/*.ts"
   ]
 }

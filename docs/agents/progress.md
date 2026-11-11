@@ -33,6 +33,106 @@ The startup paragraph above is the build-out record, superseded by
 changes and plan implementations also review the affected invariants and ADRs
 using `docs/invariants.md` and `docs/adr/README.md` progressively.
 
+## Database-backed reads (2026-11-10)
+
+- [x] DBR-001 Establish baseline and indexed-read contracts
+  (2026-11-10, uncommitted — [task](plans/tasks/dbr-001-read-model-contracts.md)).
+  Actual owned REST/MCP and built-UI baseline establishes8-call Library and7-call
+  overview composition; explicit last-observed schema2, ADR167 and INV024 separate
+  index observations from live authority.43new contract tests,87focused semantic
+  tests,217human-document/29helper alignment; finalized gate10008tests /52opt-in
+  deselected in1376.51s plus build/three wheel profiles pass. Baseline gate9965
+  passes separately. Failed attempts retained. Strict stage web/build and all
+  indexed SQLite/outage/performance acceptance remain required; no installed claim.
+
+- [x] DBR-002 Local SQLite ownership and migration lifecycle
+  (2026-11-10, uncommitted — [task](plans/tasks/dbr-002-sqlite-lifecycle.md)).
+  One local protected database writer, checksummed forward migrations, deadline/
+  read-only controls, exact lock identity and preserved corrupt/future evidence.
+  Actual XFS/SQLite and three owned Uvicorn processes pass; isolated pinned UBI
+  runtime links3.53.1 and passes actual WAL/PRAGMA/sidecar proof. Full strict gate
+  passes10158 Python tests,3811 unit/4171 combined web,16 built Chromium, zoom,
+  real HTTP/API React and16 wheel-smoke. No installed/production claim. DBR-003
+  selected; later stages remain draft.
+
+- [x] DBR-003 Target-aware projection schema and indexes
+  (2026-11-10, uncommitted — [task](plans/tasks/dbr-003-projection-schema.md)).
+  Migration2 separates current and retained membership from exact immutable
+  publication evidence. Nine real SQLite query plans and a four-placement page
+  in two statements pass. Full package gate passes10,226 Python tests in1,177.17s,
+  build and three wheel profiles. Focused constraint probes and documentation
+  clarification are independently checked and hashed. DBR-004 selected.
+
+- [x] DBR-004 Validated import and bounded reconciliation
+  (2026-11-10, uncommitted — [task](plans/tasks/dbr-004-validated-ingestion.md)).
+  One isolated source worker revalidates coherent inventory before staging;
+  atomic promotion preserves selected rows on source failure or interrupted
+  batches. Ten real process exits/reopens and a loopback source outage preserve
+  exact evidence. Failed source-pin gate retained. Strict retry passed10,250
+  Python,3,811 unit/4,171 combined web,16 built Chromium, actual zoom, real
+  HTTP/API React and16 wheel smoke. DBR-005 selected.
+
+- [x] DBR-005 Post-command refresh hints and independent health
+  (2026-11-10, uncommitted — [task](plans/tasks/dbr-005-refresh-and-health.md)).
+  Real sync results preserve exact publication, report and receipt through
+  delivered, duplicate, missed and failing hints. Independent SQL heartbeat,
+  capacity and estimate clocks stay readable through a held source. The strict
+  gate passed10,285 Python,3,811 unit/4,171 combined web,16 Chromium, actual zoom,
+  real HTTP/API React and16 wheel smoke. DBR-006 selected.
+
+- [x] DBR-006 Coherent indexed query services
+  (2026-11-10, uncommitted — [task](plans/tasks/dbr-006-indexed-queries.md)).
+  Full SQL read matrix, one-statement Library and facets, exact publication
+  pages, scoped signed continuation and current registry visibility. Actual
+  archive withdrawal/Hub denial, parity and atomic promotion checks pass.
+  Default gate passes10,319 tests/build/three wheel profiles. Small258-placement
+  plan/timing witness is recorded; required large concurrent performance remains.
+  DBR-007 selected.
+
+- [x] DBR-007 Versioned REST, MCP and reader clients
+  (2026-11-10, uncommitted — [task](plans/tasks/dbr-007-read-transports.md)).
+  Explicit schema2 REST/profile, all14 MCP tools, bounded CLI aggregation and
+  generated browser transport retain observed scope/freshness. Real source-denied
+  API/listener/CLI/MCP checks pass. Strict gate passes10433 Python,3990 unit/
+  4350 combined web,16 Chromium, zoom, real API/React and16 wheel smoke. All956
+  input paths rehash unchanged. Documentation/fixture failures and their fixes
+  are retained. UI cutover and large performance evidence remain. DBR-008 selected.
+
+- [x] DBR-008 Indexed Library and exact repository views
+  (2026-11-11, uncommitted — [task](plans/tasks/dbr-008-indexed-web-library.md)).
+  Ordinary Library transitions use one composed request. Exact files/dependencies/
+  reports stay bounded and retain provenance, with explicit observation status,
+  coverage and session fences. Human guides retain linked legacy references.
+  Strict gate attempt2 passes10461 Python,4033 unit/4404 combined browser,
+  16 Chromium, actual zoom, real API/React, both real Caddy/TLS/Basic/SQLite
+  indexed workflows and16 wheel tests. All973 input paths rehash unchanged.
+  Failed fixtures/lint/helper-import gate and fixes are retained. DBR-009 selected.
+
+- [x] DBR-009 Read resilience and performance acceptance
+  (2026-11-11, uncommitted — [task](plans/tasks/dbr-009-read-resilience-performance.md)).
+  Actual10k/1009834-file/20-reader/4CPU8GiB workload passes16000 measured reads,
+  all warm latency/outage targets and source denial with0 errors. Bounded read
+  connection/data reuse retains fresh SQL/credential scope. Cold budget refusals
+  and every failed diagnostic remain explicit. Actual60s/mount/REST/CLI/all14MCP,
+  large built-UI, legacy parity and SQLite failure/backup/reopen checks pass.
+  Strict attempt2 passes11230 Python,4033 unit/4404 combined web,16 Chromium,
+  actual zoom, real API/React/Caddy/TLS/Basic/SQLite and16 wheel checks. All989
+  frozen inputs rehash unchanged. DBR-010 selected for final source-stage audit.
+
+- [x] DBR-010 Final source-stage acceptance and operator handoff
+  (2026-11-11, this commit — [task](plans/tasks/dbr-010-read-stage-acceptance.md)).
+  Final source passes933 focused cases, reversible legacy→indexed→legacy→indexed
+  selection,18 REST/4 CLI/all14 MCP reads in each denied-source namespace,
+  actual60.090s missed-hint reconciliation, large built-UI root/prefix and the
+  repeated10k/1009834-file/20-reader benchmark with16000 measured reads/zero errors.
+  Strict final gate passes11232 Python/52 opt-in deselected,4033 unit/4404 combined
+  web,16 Chromium, actual zoom, real API/React/Caddy/TLS/Basic/SQLite and16 wheel
+  checks. All990 frozen inputs rehash unchanged. Human disposition/journey and
+  219-document/32-helper alignment pass. Cold refusals, narrow99.906ms file margin,
+  failed attempts and excluded early intent-lock validation remain explicit.
+  Stage1 source acceptance complete; selector cleared, later stages draft.
+  Installed rollout/performance remain separately authorized.
+
 ## Authorized publication (2026-11-05)
 
 - [x] DOC-021 Preserve local environment ignore and prepare publication
@@ -3115,6 +3215,45 @@ and a README, so publication and hashing are exercised over both profiles.
 item 1 for the separate production-list question that does need an operator.
 
 ## Operator handoff
+
+2026-11-11 source-only stage1 is accepted and
+[the existing selector](plans/current.md) is cleared. Canonical completed status,
+dependencies, exact validation and separately authorized rollout prerequisites live in
+[DBR-010](plans/tasks/dbr-010-read-stage-acceptance.md).
+Baseline `2488e71` had no tracked changes and no selected work; the supplied
+five-stage planning bundle is retained. ADR167/INV024 define versioned local
+observations; legacy application/production behavior remains authoritative.
+Owned REST/MCP and built-UI baseline evidence is under `.scratch/dbr-001/`.
+DBR-001 baseline and finalized package gates pass; exact results/hashes and failed
+attempts remain in its task record. DBR-002 completed strict web/build and owned
+SQLite/runtime checks; exact input hashes, failed attempts and test results remain
+in its task record. DBR-003 passed its full package gate and focused real SQLite
+checks. Exact hashes and logs remain in its task record. DBR-004 collector,
+bounded staging and process interruption checks passed focused validation and
+the corrected strict web/build gate. Exact digests, failed source-pin gate and
+owned loopback outage results remain in its task record. DBR-005 completion hints,
+independent health and owned sync/blocked-source validation passed the strict
+gate. Exact source, health timing, failure and gate evidence remain in its task.
+DBR-006's indexed query matrix passed source-denial, parity, cursor, visibility
+and its package gate. Its exact small-fixture plans/timings and large-scale
+performance prerequisite remain recorded. DBR-007 completed matching transports,
+DBR-008 the built indexed Library/details and DBR-009 the large benchmark,
+failure/backup, parity and actual mount/periodic checks. Their exact package
+results and failed attempts remain in their task records. DBR-010 final cohort
+passes933 focused regressions, reversible profile selection, repeated10k/20-reader
+benchmark, namespace/60-second reconciliation and large built-UI root/prefix.
+Final strict web/build gate passes11232 Python tests, all required web/build/
+wheel checks and990 frozen non-agent inputs rehashed unchanged. Stage1 is delivered
+as this coherent local commit, including the supplied unchanged later-stage drafts
+and original checksum/provenance bundle. Human guides, invariants and ADR167 are
+current, with219-document/32-helper alignment. No required source check remains.
+Cold budget refusals, the narrow file-page latency margin and the excluded DBR-004
+read-only default intent-lock validation attempt remain explicit. No installed
+or production performance/rollout acceptance is inferred.
+On interruption inspect Git and the selected task before advancing;
+no later-stage activation, push, publication, deployment, calendar, live mount,
+NAS/security or production-data operation is authorized. All older installed
+acceptance and environmental holds below remain historical and separately scoped.
 
 2026-11-05 final completed checkpoint: all original eight packages and necessary
 REL019/020 follow-ups complete. Actual manual-writer0.3.4/source9756c70/app418edbe7/

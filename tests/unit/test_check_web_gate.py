@@ -39,8 +39,15 @@ WEB_FILES = (
     "test/functional-api/driver.test.mjs",
     "test/auth-api/sandbox.test.mjs",
     "test/auth-api/sandbox.mjs",
+    "test/indexed-api/run.ts",
+    "test/indexed-api/indexed-api.spec.ts",
+    "test/indexed-api/playwright.config.ts",
 )
-WEB_HELPERS = ("export-web-contracts.py", "check-web-read-fixture.py")
+WEB_HELPERS = (
+    "export-web-contracts.py",
+    "check-web-read-fixture.py",
+    "check-web-indexed-fixture.py",
+)
 
 
 def web_gate_fixture(tmp_path, *, missing=None):
@@ -64,7 +71,7 @@ def web_gate_fixture(tmp_path, *, missing=None):
     tool_directory.mkdir()
     (tool_directory / "dirname").symlink_to(shutil.which("dirname"))
     calls = tmp_path / "calls"
-    for name in ("uv", "node", "pnpm"):
+    for name in ("uv", "node", "pnpm", "caddy", "certutil"):
         if name == missing:
             continue
         tool = tool_directory / name
@@ -105,6 +112,10 @@ def web_gate_fixture(tmp_path, *, missing=None):
         "BASHOPTS",
         "CDPATH",
         "HFCACHE_WEB_FUNCTIONAL_MANIFEST",
+        "HFCACHE_WEB_INDEXED_CADDY",
+        "HFCACHE_WEB_INDEXED_CERTUTIL",
+        "HFCACHE_WEB_INDEXED_RUNTIME_PARENT",
+        "PLAYWRIGHT_BROWSERS_PATH",
     ):
         environment.pop(name, None)
     return script, environment, calls
@@ -121,7 +132,9 @@ def invoke(script, environment, *arguments):
     )
 
 
-@pytest.mark.parametrize("missing", ["web", *WEB_FILES, *WEB_HELPERS, "node", "pnpm"])
+@pytest.mark.parametrize(
+    "missing", ["web", *WEB_FILES, *WEB_HELPERS, "node", "pnpm", "caddy", "certutil"]
+)
 @pytest.mark.parametrize("extended", [False, True])
 def test_required_web_missing_prerequisite_refuses_before_backend(tmp_path, missing, extended):
     script, environment, calls = web_gate_fixture(tmp_path, missing=missing)
@@ -154,7 +167,13 @@ def test_required_web_preserves_backend_and_extended_build_order(tmp_path):
     export = next(i for i, call in enumerate(invocations) if "export-web-contracts.py" in call)
     assert invocations[export].endswith("|python|scripts/export-web-contracts.py|--check")
     assert export < first_web_index
-    assert invocations[-2].endswith("|python|scripts/check-web-read-fixture.py")
+    assert invocations[-3].endswith("|python|scripts/check-web-read-fixture.py")
+    tools = Path(environment["PATH"])
+    assert invocations[-2] == (
+        "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-indexed-fixture.py"
+        f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
+        f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
+    )
     assert invocations[-1].endswith("|pytest|-m|build")
     assert "OMITTED" not in result.stderr + result.stdout
     assert "SKIPPED" not in result.stderr + result.stdout
@@ -200,6 +219,8 @@ def test_required_contract_and_real_api_fixture_failure_stops_gate(tmp_path, sta
         *WEB_HELPERS,
         "node",
         "pnpm",
+        "caddy",
+        "certutil",
     ],
 )
 def test_required_web_rechecks_late_source_and_tool_disappearance(tmp_path, removed):
@@ -304,3 +325,24 @@ def test_final_functional_runner_failure_prevents_gate_success(tmp_path):
     assert result.returncode == 23
     assert "--profile|all" in calls.read_text().splitlines()[-1]
     assert "all checks passed" not in result.stdout
+
+
+@pytest.mark.parametrize("variable", ["HFCACHE_WEB_INDEXED_CADDY", "HFCACHE_WEB_INDEXED_CERTUTIL"])
+def test_indexed_gate_refuses_explicit_missing_tool_before_backend(tmp_path, variable):
+    script, environment, calls = web_gate_fixture(tmp_path)
+    environment[variable] = str(tmp_path / "missing-tool")
+    result = invoke(script, environment, "--require-web")
+    assert result.returncode == 69
+    assert "Web gate required" in result.stderr
+    assert not calls.exists()
+
+
+def test_indexed_gate_preserves_explicit_tool_paths_with_spaces(tmp_path):
+    script, environment, calls = web_gate_fixture(tmp_path)
+    selected = tmp_path / "explicit caddy"
+    shutil.copy2(Path(environment["PATH"]) / "caddy", selected)
+    environment["HFCACHE_WEB_INDEXED_CADDY"] = str(selected)
+    result = invoke(script, environment, "--require-web")
+    assert result.returncode == 0, result.stderr
+    invocation = calls.read_text().splitlines()[-1]
+    assert f"|--caddy|{selected}|--certutil|" in invocation

@@ -14,6 +14,22 @@ import {
     StateCapacityError,
 } from "./retention-budget";
 import type { ReadCoordinator, RetentionBudget } from "./retention-budget";
+import type {
+    IndexedQueryResult,
+    IndexedQuerySuccess,
+} from "./indexed-observation";
+import type { ReadProfile } from "../wire/generated";
+import { decodeReadProfile } from "../wire/generated";
+
+export type QueryResult<S, F> = ReadResult<S, F> | IndexedQuerySuccess<S>;
+
+export function legacyQueryResult<S, F>(
+    result: QueryResult<S, F> | null,
+): ReadResult<S, F> | null {
+    return result?.kind === "indexed_success"
+        ? { kind: "protocol_failure", reason: "semantic" }
+        : result;
+}
 
 export type QueryPhase =
     "idle" | "loading" | "ready" | "stale" | "unavailable" | "failed";
@@ -22,12 +38,13 @@ export interface QueryDescriptor {
     readonly path?: Readonly<Record<string, string>>;
     readonly predicates?: Readonly<Record<string, unknown>>;
     readonly publication?: ExactPublication;
+    readonly readProfile?: ReadProfile;
 }
 export interface QuerySnapshot<S, F> {
     readonly key: string;
     readonly generation: number;
     readonly phase: QueryPhase;
-    readonly result: ReadResult<S, F> | null;
+    readonly result: QueryResult<S, F> | null;
     readonly reason: "capacity" | "authentication" | null;
 }
 export interface QueryHandle<S, F> {
@@ -57,12 +74,14 @@ function queryParts(descriptor: QueryDescriptor): {
     route: string;
     predicates: readonly (readonly [string, string])[];
     publication: ExactPublication | undefined;
+    readProfile: ReadProfile | undefined;
 } {
     const contract = routeContracts[descriptor.routeId];
     if (
         contract.method !== "GET" ||
         (contract.responseKind !== "read" &&
-            contract.responseKind !== "operation_result")
+            contract.responseKind !== "operation_result" &&
+            contract.responseKind !== "indexed_read")
     )
         throw new WireError("schema");
     const path = contract.decodePath(
@@ -73,6 +92,15 @@ function queryParts(descriptor: QueryDescriptor): {
         parseWireJson(serializeRequestJson(descriptor.predicates ?? {})),
     );
     const predicates: (readonly [string, string])[] = [];
+    let readProfile: ReadProfile | undefined;
+    if (contract.responseKind === "indexed_read") {
+        readProfile = decodeReadProfile(
+            parseWireJson(serializeRequestJson(descriptor.readProfile)),
+        );
+        predicates.push(["read_profile", serializeRequestJson(readProfile)]);
+    } else if (descriptor.readProfile !== undefined) {
+        throw new WireError("semantic");
+    }
     for (const [prefix, fields] of [
         ["path", path],
         ["query", query],
@@ -106,13 +134,16 @@ function queryParts(descriptor: QueryDescriptor): {
             descriptor.publication === undefined
                 ? undefined
                 : Object.freeze({ ...descriptor.publication }),
+        readProfile,
     };
 }
 
 /** Count one logical response, not the payload alias duplicated by ReadResult. */
-export function retainedReadBytes<S, F>(result: ReadResult<S, F>): number {
+export function retainedReadBytes<S, F>(result: QueryResult<S, F>): number {
     return encodedBytes(
-        result.kind === "success" || result.kind === "domain_failure"
+        result.kind === "success" ||
+            result.kind === "domain_failure" ||
+            result.kind === "indexed_success"
             ? { kind: result.kind, response: result.response }
             : result,
     );
@@ -192,7 +223,9 @@ export function createQueryStore(options: QueryStoreOptions) {
     return Object.freeze({
         query<S, F>(
             descriptor: QueryDescriptor,
-            load: (options: ReadOptions) => Promise<ReadResult<S, F>>,
+            load: (
+                options: ReadOptions,
+            ) => Promise<ReadResult<S, F> | IndexedQueryResult<S>>,
         ): QueryHandle<S, F> {
             if (disposed) throw new StateCapacityError();
             const normalized = queryParts(descriptor);
@@ -235,7 +268,7 @@ export function createQueryStore(options: QueryStoreOptions) {
             }
             function publish(
                 phase: QueryPhase,
-                result: ReadResult<S, F> | null,
+                result: QueryResult<S, F> | null,
                 reason: QuerySnapshot<S, F>["reason"] = null,
             ) {
                 snapshot = Object.freeze({
@@ -330,16 +363,17 @@ export function createQueryStore(options: QueryStoreOptions) {
                     jobs++;
                     const work = async () => {
                         try {
-                            const result = await options.reads.run(
-                                owner,
-                                abort.signal,
-                                () =>
-                                    load({
-                                        signal: abort.signal,
-                                        responseByteLimit:
-                                            SESSION_RESPONSE_BYTES,
-                                    }),
-                            );
+                            let result: QueryResult<S, F> =
+                                await options.reads.run(
+                                    owner,
+                                    abort.signal,
+                                    () =>
+                                        load({
+                                            signal: abort.signal,
+                                            responseByteLimit:
+                                                SESSION_RESPONSE_BYTES,
+                                        }),
+                                );
                             if (
                                 disposed ||
                                 authEpoch !== epoch ||
@@ -347,6 +381,29 @@ export function createQueryStore(options: QueryStoreOptions) {
                                 abort.signal.aborted
                             )
                                 return;
+                            const profile = normalized.readProfile;
+                            if (
+                                ((result.kind === "success" ||
+                                    result.kind === "domain_failure") &&
+                                    profile !== undefined) ||
+                                (result.kind === "indexed_success" &&
+                                    (profile === undefined ||
+                                        result.response.observation
+                                            .controller_id !==
+                                            profile.controller_id ||
+                                        result.response.observation
+                                            .archive_id !==
+                                            profile.archive_id ||
+                                        (ownedSession.scope.archiveId !==
+                                            null &&
+                                            result.response.observation
+                                                .archive_id !==
+                                                ownedSession.scope.archiveId)))
+                            )
+                                result = {
+                                    kind: "protocol_failure",
+                                    reason: "semantic",
+                                };
                             if (
                                 result.kind === "api_problem" &&
                                 result.status === 401
@@ -371,7 +428,8 @@ export function createQueryStore(options: QueryStoreOptions) {
                                 publish("idle", null);
                             } else
                                 publish(
-                                    result.kind === "success"
+                                    result.kind === "success" ||
+                                        result.kind === "indexed_success"
                                         ? "ready"
                                         : result.kind === "transport_failure" ||
                                             (result.kind === "api_problem" &&
