@@ -42,10 +42,12 @@ from hfcache.identity import (
 )
 from hfcache.job_execution import (
     ExecutionCheckpoint,
+    ExecutionProgress,
     acknowledge,
     acknowledge_resolution,
     current_execution,
     execution_fingerprint,
+    record_progress,
 )
 from hfcache.logging import emit, submit_with_context
 from hfcache.manifests import (
@@ -407,6 +409,17 @@ def hash_snapshot(
     files: list[HashedFile] = []
     hashed_bytes = 0
 
+    def measured(delta: int) -> None:
+        record_progress(
+            ExecutionProgress(
+                repository_type=identity.type,
+                repository_id=identity.id,
+                metric="verification_read_bytes",
+                delta=delta,
+                total=None,
+            )
+        )
+
     for entry in sorted(tree, key=lambda item: item.path):
         source = snapshot / entry.path
         try:
@@ -445,7 +458,9 @@ def hash_snapshot(
             )
             continue
 
-        read = sha256_identified_file(source, error=SynchronizationError, code="HFSYN009")
+        read = sha256_identified_file(
+            source, error=SynchronizationError, code="HFSYN009", progress=measured
+        )
         if read.identity != object_identity:
             message = (
                 f"{entry.path} changed objects between examination and hashing; a digest "
@@ -465,6 +480,15 @@ def hash_snapshot(
             )
         )
 
+    record_progress(
+        ExecutionProgress(
+            repository_type=identity.type,
+            repository_id=identity.id,
+            metric="verification_read_bytes",
+            delta=0,
+            total=hashed_bytes,
+        )
+    )
     return HashedSnapshot(files=tuple(files), hashed_bytes=hashed_bytes, hashed_objects=len(hashed))
 
 

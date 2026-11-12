@@ -2,6 +2,7 @@
 import { canonicalHex, repositorySegments } from "../api/identity";
 import { WireError } from "./json";
 import { isRecord } from "./runtime";
+import { compareTimestamps } from "./semantics";
 
 function check(value: boolean): void {
     if (!value) throw new WireError("semantic");
@@ -56,9 +57,32 @@ function repositorySelector(value: unknown): string {
     const repository = record(value);
     return text(repository.type) + ":" + text(repository.id);
 }
+
+function orderedMeasurements(value: unknown): void {
+    let previousOrdinal = -2;
+    let previousMetric = "";
+    for (const entry of list(value)) {
+        const row = record(entry);
+        const ordinal =
+            row.item_ordinal === null ? -1 : integer(row.item_ordinal);
+        const metric = text(row.metric);
+        check(
+            ordinal > previousOrdinal ||
+                (ordinal === previousOrdinal && metric > previousMetric),
+        );
+        previousOrdinal = ordinal;
+        previousMetric = metric;
+    }
+}
 const terminalStates = new Set(["succeeded", "failed", "cancelled"]);
 
 export const jobSemanticIds: readonly string[] = [
+    "hfcache.job_measurements.decimal_bytes",
+    "hfcache.job_measurements.JobMeasurement.known_total",
+    "hfcache.job_measurements.MeasurementBatch.ordered",
+    "hfcache.job_observation_models.JobAttemptObservation.heartbeat_window",
+    "hfcache.job_observation_models.JobProgressSnapshot.scope",
+    "hfcache.job_observation_models.JobEventPage.sequence_scope",
     "hfcache.job_models._verification_revision",
     "hfcache.job_models.AdmissionEventData.selection",
     "hfcache.job_models.JobEvent.payload_kind",
@@ -73,6 +97,12 @@ export const jobSemanticIds: readonly string[] = [
 ];
 
 export function applyJobSemantic(id: string, value: unknown): void {
+    if (id === "hfcache.job_measurements.decimal_bytes") {
+        const source = text(value);
+        check(/^(?:0|[1-9][0-9]{0,19})$/u.exec(source)?.[0] === source);
+        check(BigInt(source) <= 18446744073709551615n);
+        return;
+    }
     if (id === "hfcache.job_models._verification_revision") {
         const source = text(value),
             colon = source.indexOf(":"),
@@ -84,6 +114,113 @@ export function applyJobSemantic(id: string, value: unknown): void {
     }
     const row = record(value);
     switch (id) {
+        case "hfcache.job_measurements.JobMeasurement.known_total":
+            check(
+                row.total === null ||
+                    (row.metric === "verification_read_bytes" &&
+                        row.total === row.value),
+            );
+            return;
+        case "hfcache.job_measurements.MeasurementBatch.ordered":
+            orderedMeasurements(row.measurements);
+            return;
+        case "hfcache.job_observation_models.JobAttemptObservation.heartbeat_window":
+            check(compareTimestamps(row.lease_deadline, row.heartbeat_at) >= 0);
+            return;
+        case "hfcache.job_observation_models.JobProgressSnapshot.scope": {
+            const job = record(row.job);
+            const items = list(row.items).map(record);
+            const measurements = list(row.measurements).map(record);
+            check(items.length === job.item_count);
+            check(items.every((item, index) => item.ordinal === index));
+            check(
+                new Set(
+                    items.map(
+                        (item) =>
+                            text(item.repository_type) +
+                            ":" +
+                            text(item.repository_id),
+                    ),
+                ).size === items.length,
+            );
+            orderedMeasurements(row.measurements);
+            check(integer(row.pruned_through) <= integer(job.event_sequence));
+            check(
+                job.history_expired !== true ||
+                    row.pruned_through === job.event_sequence,
+            );
+            check(row.attempt !== null || measurements.length === 0);
+            check(job.command !== "sync" || items.length > 0);
+            check(job.command === "sync" || items.length === 0);
+            check(job.command !== "plan" || measurements.length === 0);
+            if (row.attempt !== null) {
+                const attempt = record(row.attempt);
+                check(
+                    (job.command === "verify") ===
+                        (attempt.worker_role === "verifier"),
+                );
+                if (
+                    job.terminal !== null &&
+                    record(job.terminal).domain_run_id !== null
+                )
+                    check(
+                        attempt.domain_run_id ===
+                            record(job.terminal).domain_run_id,
+                    );
+            }
+            for (const measurement of measurements) {
+                if (job.command === "sync")
+                    check(
+                        measurement.item_ordinal !== null &&
+                            integer(measurement.item_ordinal) < items.length,
+                    );
+                if (job.command === "verify")
+                    check(
+                        measurement.item_ordinal === null &&
+                            measurement.metric === "verification_read_bytes",
+                    );
+            }
+            return;
+        }
+        case "hfcache.job_observation_models.JobEventPage.sequence_scope": {
+            const events = list(row.events).map(record);
+            const after = integer(row.after),
+                floor = integer(row.pruned_through),
+                latest = integer(row.latest_sequence);
+            check(floor <= latest);
+            check(row.history_expired !== true || floor === latest);
+            check(events.every((entry) => entry.job_id === row.job_id));
+            check(
+                row.resync !== "history_expired" ||
+                    row.history_expired === true,
+            );
+            check(row.resync !== "retention_gap" || after < floor);
+            if (row.resync !== null) {
+                check(events.length === 0 && row.next_after === null);
+                return;
+            }
+            check(
+                row.history_expired === false &&
+                    after >= floor &&
+                    after <= latest,
+            );
+            check(events.length > 0 || after === latest);
+            check(
+                events.every(
+                    (entry, index) => entry.sequence === after + index + 1,
+                ),
+            );
+            const tail =
+                events.length === 0
+                    ? after
+                    : integer(events[events.length - 1]?.sequence);
+            check(tail <= latest);
+            check(
+                row.next_after ===
+                    (events.length > 0 && tail < latest ? tail : null),
+            );
+            return;
+        }
         case "hfcache.job_models.AdmissionEventData.selection":
             check(
                 row.command === "verify"
@@ -96,6 +233,7 @@ export function applyJobSemantic(id: string, value: unknown): void {
                 admitted: "command",
                 attempt: "action",
                 phase: "phase",
+                progress: "measurements",
                 outcome: "summary",
                 attention: "reason",
             };

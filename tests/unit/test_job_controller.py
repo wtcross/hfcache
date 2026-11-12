@@ -21,6 +21,7 @@ from hfcache.job_execution import ExecutionCheckpoint
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import JobVerificationSubmission
 from hfcache.job_process import PeerProcess, observed_identity
+from hfcache.job_progress_schema import JOB_PROGRESS_SCHEMA
 from hfcache.job_protocol import (
     MAX_RESULT_BYTES,
     CheckpointPayload,
@@ -88,7 +89,9 @@ def _worker(companion):
 @pytest.fixture
 def context(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        database, "MIGRATIONS", (*database.MIGRATIONS[:6], Migration(JOB_ATTEMPT_SCHEMA))
+        database,
+        "MIGRATIONS",
+        (*database.MIGRATIONS[:6], Migration(JOB_ATTEMPT_SCHEMA), Migration(JOB_PROGRESS_SCHEMA)),
     )
     companion = tmp_path / "companion"
     companion.touch(mode=0o600)
@@ -112,6 +115,7 @@ def _claim(controller, peer, *, role: WorkerRole = "writer"):
         WorkerClaim(
             schema_version=1,
             action="claim",
+            progress_version=1,
             role=role,
             worker=peer.identity,
             binding=controller.binding,
@@ -607,6 +611,7 @@ def test_hello_binds_actual_worker_bootstrap_and_archive(context):
     hello = WorkerHello(
         schema_version=1,
         action="hello",
+        progress_version=1,
         role="writer",
         worker=peer.identity,
         archive_id=controller.binding.archive_id,

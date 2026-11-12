@@ -11,6 +11,12 @@ import {
     decodeJobHeader,
     decodeJobHistory,
     decodeJobPrincipal,
+    decodeJobMeasurement,
+    decodeProgressEventData,
+    decodeJobProgressSnapshot,
+    decodeJobAttemptObservation,
+    decodeJobEventPage,
+    decodeJobStreamEnd,
     decodeJobTerminalSummary,
     decodeRequestJobSubmission,
     routeContracts,
@@ -126,6 +132,207 @@ const event = {
         policy_version: 3,
     },
 };
+
+const attempt = {
+    attempt_id: "e".repeat(32),
+    execution_id: "1".repeat(32),
+    epoch: 1,
+    worker_role: "writer",
+    domain_run_id: "d".repeat(32),
+    config_fingerprint: "f".repeat(64),
+    state: "running",
+    last_sequence: 5,
+    heartbeat_at: "2026-11-11T12:00:02.000001Z",
+    lease_deadline: "2026-11-11T12:00:02.000002Z",
+};
+const measurements = [
+    {
+        item_ordinal: 0,
+        metric: "transferred_bytes",
+        value: "18446744073709551615",
+        total: null,
+    },
+    {
+        item_ordinal: 0,
+        metric: "verification_read_bytes",
+        value: "9007199254740993",
+        total: "9007199254740993",
+    },
+];
+const progressData = { attempt_id: attempt.attempt_id, epoch: 1, measurements };
+const progressEvent = {
+    ...event,
+    sequence: 2,
+    kind: "progress",
+    data: progressData,
+};
+const progressSnapshot = {
+    schema_version: 1,
+    archive_id: ARCHIVE_ID,
+    execution_id: attempt.execution_id,
+    observed_at: at,
+    job: { ...header, state: "running", event_sequence: 2 },
+    items: [
+        {
+            ordinal: 0,
+            repository_type: "model",
+            repository_id: repository.id,
+            configuration_version: 2,
+            state: "transferring",
+            commit_sha: "1".repeat(40),
+        },
+    ],
+    attempt,
+    measurements,
+    pruned_through: 0,
+};
+const eventPage = {
+    schema_version: 1,
+    job_id: jobId,
+    execution_id: attempt.execution_id,
+    after: 0,
+    pruned_through: 0,
+    latest_sequence: 2,
+    history_expired: false,
+    events: [event, progressEvent],
+    next_after: null,
+    resync: null,
+};
+
+test("byte measurements preserve canonical full u64 strings and reject inexact spellings", () => {
+    for (const value of ["0", "9007199254740993", "18446744073709551615"]) {
+        expect(
+            decodeJobMeasurement(
+                wire({ ...measurements[1], value, total: value }),
+            ).value,
+        ).toBe(value);
+    }
+    for (const value of [
+        0,
+        true,
+        1.5,
+        "-1",
+        "00",
+        "+1",
+        "1.0",
+        "1e3",
+        "1\n",
+        "１",
+        "18446744073709551616",
+    ]) {
+        expect(() =>
+            decodeJobMeasurement(wire({ ...measurements[0], value })),
+        ).toThrow(WireError);
+    }
+    expect(() =>
+        decodeJobMeasurement(
+            wire({ ...measurements[0], total: measurements[0]?.value }),
+        ),
+    ).toThrow(WireError);
+    expect(() =>
+        decodeJobMeasurement(wire({ ...measurements[1], total: "0" })),
+    ).toThrow(WireError);
+});
+
+test("coalesced measurements require exact unique order and coherent immutable item scope", () => {
+    expect(
+        decodeProgressEventData(wire(progressData)).measurements,
+    ).toHaveLength(2);
+    for (const changed of [
+        [...measurements].reverse(),
+        [measurements[0], measurements[0]],
+        [],
+    ]) {
+        expect(() =>
+            decodeProgressEventData(
+                wire({ ...progressData, measurements: changed }),
+            ),
+        ).toThrow(WireError);
+    }
+    expect(
+        decodeJobProgressSnapshot(wire(progressSnapshot)).measurements[0]
+            ?.value,
+    ).toBe("18446744073709551615");
+    for (const changed of [
+        { attempt: null },
+        { items: [] },
+        { measurements: [{ ...measurements[0], item_ordinal: null }] },
+        { measurements: [{ ...measurements[0], item_ordinal: 1 }] },
+        { attempt: { ...attempt, worker_role: "verifier" } },
+        { pruned_through: 3 },
+    ])
+        expect(() =>
+            decodeJobProgressSnapshot(
+                wire({ ...progressSnapshot, ...changed }),
+            ),
+        ).toThrow(WireError);
+});
+
+test("heartbeat ordering retains microsecond precision", () => {
+    expect(decodeJobAttemptObservation(wire(attempt)).heartbeat_at).toBe(
+        attempt.heartbeat_at,
+    );
+    expect(() =>
+        decodeJobAttemptObservation(
+            wire({ ...attempt, lease_deadline: "2026-11-11T12:00:02.000000Z" }),
+        ),
+    ).toThrow(WireError);
+});
+
+test("event pages distinguish contiguous replay, partial pages and explicit resnapshot", () => {
+    expect(decodeJobEventPage(wire(eventPage)).events).toHaveLength(2);
+    expect(
+        decodeJobEventPage(
+            wire({ ...eventPage, events: [event], next_after: 1 }),
+        ).next_after,
+    ).toBe(1);
+    expect(
+        decodeJobEventPage(wire({ ...eventPage, after: 2, events: [] })).events,
+    ).toEqual([]);
+    for (const changed of [
+        { events: [progressEvent] },
+        { events: [event, event] },
+        { events: [progressEvent, event] },
+        { next_after: 1 },
+        { history_expired: true },
+        { resync: "retention_gap" },
+        { after: 3, events: [] },
+    ])
+        expect(() =>
+            decodeJobEventPage(wire({ ...eventPage, ...changed })),
+        ).toThrow(WireError);
+    for (const changed of [
+        { events: [], resync: "retention_gap", pruned_through: 1 },
+        {
+            events: [],
+            resync: "history_expired",
+            history_expired: true,
+            pruned_through: 2,
+        },
+        { events: [], resync: "epoch_changed" },
+    ])
+        expect(
+            decodeJobEventPage(wire({ ...eventPage, ...changed })).events,
+        ).toEqual([]);
+    expect(
+        decodeJobStreamEnd(
+            wire({ schema_version: 1, job_id: jobId, reason: "duration" }),
+        ).reason,
+    ).toBe("duration");
+});
+
+test("observation and original-result routes retain their explicit transport modes", () => {
+    expect(routeContracts.jobs_progress_default.responseKind).toBe("read");
+    expect(routeContracts.jobs_events_default.commands).toEqual([
+        "jobs events",
+    ]);
+    expect(routeContracts.jobs_stream_default.responseKind).toBe("job_stream");
+    expect(routeContracts.jobs_result_sync.commands).toEqual(["sync"]);
+    expect(routeContracts.jobs_result_plan.commands).toEqual(["plan"]);
+    expect(routeContracts.jobs_result_verify.commands).toEqual([
+        "verify --revision",
+    ]);
+});
 
 test("durable acceptance is a distinct closed transport mode and never a legacy operation", () => {
     expect(decodeJobAcceptance(wire(acceptance)).job.job_id).toBe(jobId);

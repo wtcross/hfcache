@@ -765,6 +765,8 @@ jobs = DurableJobClient(api)
 request = JobSubmission(schema_version=1, namespace="jobs-v1", selectors=())
 submitted = jobs.submit("sync", request)
 current = jobs.detail(submitted.acceptance.job.job_id)
+progress = jobs.progress(submitted.acceptance.job.job_id)
+events = jobs.events(submitted.acceptance.job.job_id, after=0)
 
 verification = jobs.submit(
     "verify",
@@ -791,6 +793,33 @@ canonical `TYPE:ID@SHA` scope and policy with no transfer items. Verify requires
 writer admission permission and executes only through the offline verifier role.
 Other verification scopes remain refused. Attempt/phase/outcome events are typed
 observations; terminal state comes from the preserved original domain result.
+
+`progress()` returns a coherent `JobProgressSnapshot`; exact byte counters are
+canonical unsigned64 decimal strings and unknown totals are null. `events()`
+returns a finite ordered `JobEventPage`, with an explicit resnapshot requirement
+after retention loss, verbose-history expiry or an execution change. Pass the
+last execution identity as `epoch` when using a previous sequence. Reads never
+resubmit work. The bounded client cache rejects identity changes, sequence or
+heartbeat regressions and changed known terminal outcomes. An explicit epoch
+resync can rebase a still-nonterminal observation; it cannot erase a known outcome.
+
+Use `jobs.observe(job_id, timeout=300, on_snapshot=..., on_event=..., on_resync=...)`
+to poll an existing job under one deadline. Callbacks receive a snapshot, one
+typed event, or a resync page respectively. `result(job_id)` and successful
+`observe()` return `JobRead[Envelope]`; `data` and `response.envelope` preserve
+the original committed domain Envelope. A legitimate nonzero domain exit is
+returned for the caller to classify, including verification exit 40. Pending or
+uncertain result availability refuses with HFAPI015; expired verbose results use
+HFAPI025 while compact state remains. Result validation binds the sealed attempt,
+archive, frozen fingerprint, command, run, scope and stored digest. It never
+constructs a new successful result from progress or elapsed time.
+
+The browser durable observer uses the separately bounded authenticated SSE path
+with JSON polling fallback. It scopes all state to API/authentication identity,
+aborts hidden/offline or changed-scope observation, and uses no browser storage
+prerequisite. Reconnect uses only GETs. Streams are finite and release SQL leases
+before network waits. See the [event reference](jobs.md#advanced-event-observation)
+for retention, cursor, privacy and connection budgets.
 
 Browser contracts identify durable202 responses as `job_acceptance`, separately
 from legacy `acceptance`. Legacy submit/read adapters refuse the wrong kind.

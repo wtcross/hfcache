@@ -15,6 +15,7 @@ from hfcache.job_execution import (  # noqa: TC001 - Pydantic runtime fields
     ExecutionCheckpoint,
     LibraryMetadataSnapshot,
 )
+from hfcache.job_measurements import MeasurementBatch
 from hfcache.job_models import FrozenJobIntent  # noqa: TC001 - Pydantic runtime union
 from hfcache.models import (
     ArchiveIdField,
@@ -125,6 +126,7 @@ class JobLease(JobModel):
 
 class WorkerHello(JobModel):
     schema_version: SchemaOne
+    progress_version: SchemaOne
     action: Literal["hello"]
     role: WorkerRole
     worker: WorkerIdentity
@@ -139,6 +141,7 @@ class HelloReply(JobModel):
 
 class WorkerClaim(JobModel):
     schema_version: SchemaOne
+    progress_version: SchemaOne
     action: Literal["claim"]
     role: WorkerRole
     worker: WorkerIdentity
@@ -168,6 +171,10 @@ class StartedPayload(JobModel):
 
 class HeartbeatPayload(JobModel):
     kind: Literal["heartbeat"]
+
+
+class ProgressPayload(MeasurementBatch):
+    kind: Literal["progress"]
 
 
 class ResolvedPayload(JobModel):
@@ -206,6 +213,7 @@ class DrainPayload(JobModel):
 ReportPayload = Annotated[
     StartedPayload
     | HeartbeatPayload
+    | ProgressPayload
     | ResolvedPayload
     | CheckpointPayload
     | TransactionPayload

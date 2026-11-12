@@ -46,7 +46,16 @@ from hfcache.host_actions_models import (
 from hfcache.host_models import HostStatus
 from hfcache.job_contract import ItemState, JobState
 from hfcache.job_identity import JobCommand
-from hfcache.job_models import JobAcceptance, JobDetail, JobHeader, JobHistory, JobLookup, JobPage
+from hfcache.job_models import (
+    JobAcceptance,
+    JobDetail,
+    JobEvent,
+    JobHeader,
+    JobHistory,
+    JobLookup,
+    JobPage,
+)
+from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
 from hfcache.library_models import (
     LibraryEntryView,
     LibraryInterchange,
@@ -104,10 +113,14 @@ AUTHORITIES: dict[str, Any] = {
     "ItemState": ItemState,
     "JobAcceptance": JobAcceptance,
     "JobDetail": JobDetail,
+    "JobEvent": JobEvent,
     "JobHeader": JobHeader,
     "JobHistory": JobHistory,
     "JobLookup": JobLookup,
     "JobPage": JobPage,
+    "JobProgressSnapshot": JobProgressSnapshot,
+    "JobEventPage": JobEventPage,
+    "JobStreamEnd": JobStreamEnd,
 }
 AUTHORITIES.update(
     (name, value)
@@ -915,6 +928,54 @@ DURABLE_JOB_ROUTES = (
         ("jobs history",),
         "JobHistory",
     ),
+    Route(
+        "jobs_progress",
+        "GET",
+        "/api/v2/jobs/{job_id}/progress",
+        "default",
+        "read",
+        ("jobs progress",),
+        "JobProgressSnapshot",
+    ),
+    Route(
+        "jobs_events",
+        "GET",
+        "/api/v2/jobs/{job_id}/events",
+        "default",
+        "read",
+        ("jobs events",),
+        "JobEventPage",
+        query_group="job_events",
+    ),
+    Route(
+        "jobs_stream",
+        "GET",
+        "/api/v2/jobs/{job_id}/events/stream",
+        "default",
+        "job_stream",
+        (),
+        "JobEvent",
+        (),
+        query_group="job_events",
+    ),
+    *(
+        Route(
+            "jobs_result",
+            "GET",
+            "/api/v2/jobs/{job_id}/result",
+            mode,
+            "read",
+            (command,),
+            model,
+            (model, "EmptyPayload"),
+            binding_ids=("job.result",),
+        )
+        for mode, command, model in (
+            ("sync", "sync", "RunResultPayload"),
+            ("plan", "plan", "PlanPayload"),
+            ("verify", "verify --revision", "VerificationResultPayload"),
+        )
+    ),
 )
 
 
@@ -995,7 +1056,10 @@ def validate_payload(name: str, value: object) -> object:
             {key: item for key, item in value.items() if key != authority.locator}
         )
         return base.model_dump(mode="json") | {authority.locator: locator}
-    if isinstance(authority, type) and authority.__module__ == "hfcache.job_models":
+    if isinstance(authority, type) and authority.__module__ in {
+        "hfcache.job_models",
+        "hfcache.job_observation_models",
+    }:
         # Strict enum-bearing resources are validated in their actual JSON wire mode.
         return TypeAdapter(authority).validate_json(json.dumps(value, allow_nan=False))
     return TypeAdapter(authority).validate_python(value)

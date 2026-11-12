@@ -351,6 +351,7 @@ def run_child(owned, path, role, *, twice=False, uncertain=False):
         ("sync", "resolved"),
         ("sync", "checkpoint"),
         ("sync", "transaction"),
+        ("sync", "progress"),
         ("sync", "outcome"),
         ("plan", None),
         ("plan", "outcome"),
@@ -375,7 +376,7 @@ def test_real_process_executes_one_lease_and_replays_only_the_ack_frame(
     assert controller.outcome is not None
     assert controller.outcome.run_id == controller.domain_run
     assert controller.outcome.command == ("verify --revision" if command == "verify" else command)
-    assert controller.outcome.exit_code == 0
+    assert controller.outcome.exit_code == 0, controller.outcome.model_dump_json()
     assert controller.peer is not None
     assert controller.peer.pid == observed["pid"]
     assert controller.peer.pid == controller.peer.session_id == controller.peer.process_group

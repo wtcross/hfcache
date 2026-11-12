@@ -121,6 +121,7 @@ goes further and refuses a repository that remains configured (`AD-20`).
 | `operations show`, `operations lookup`, `operations wait` | no | Authenticated observation of existing receipts/results; never submission |
 | `jobs submit sync`, `jobs submit plan`, `jobs submit verify` | SQL admission only | Retain frozen intent as a durable job; acceptance is not execution success |
 | `jobs list`, `jobs show`, `jobs lookup`, `jobs history` | no | Discover and inspect server-owned jobs, including retained bindings after verbose-history expiry |
+| `jobs progress`, `jobs events`, `jobs result`, `jobs watch` | no | Read measured progress and resumable events, or return an existing job's original committed result |
 
 Legacy keyed sync/plan/diagnostic/verification/maintenance commands write private
 operation receipts even when the archive-effects column says no. Legacy `plan`
@@ -142,6 +143,10 @@ hfcache [CLIENT OPTIONS] jobs list [--limit N] [--after JOB_ID]
 hfcache [CLIENT OPTIONS] jobs show JOB_ID
 hfcache [CLIENT OPTIONS] jobs history JOB_ID
 hfcache [CLIENT OPTIONS] jobs lookup KEY
+hfcache [CLIENT OPTIONS] jobs progress JOB_ID
+hfcache [CLIENT OPTIONS] jobs events JOB_ID [--after N] [--limit N] [--epoch EXECUTION_ID]
+hfcache [CLIENT OPTIONS] jobs result JOB_ID
+hfcache [CLIENT OPTIONS] [--wait-timeout SECONDS] jobs watch JOB_ID
 ```
 
 `jobs submit verify` names one archived immutable revision and freezes product
@@ -167,8 +172,34 @@ GET-only; their JSON output preserves the server's metadata Envelope. A successf
 metadata read does not imply successful job execution. Key lookup is principal
 scoped, while known-ID/list/history reads follow whole-library reader entitlement.
 Expired verbose history retains compact outcomes and bindings; it never submits
-again. Read commands refuse global submission/observation flags. Legacy/indexed
-read-profile selection does not retarget these explicit jobs-v1 routes.
+again. List/show/history/lookup refuse global submission and observation flags.
+Legacy/indexed read-profile selection does not retarget these explicit jobs-v1 routes.
+
+Use `jobs progress` for a current state/heartbeat and measured byte snapshot.
+Transfer bytes count supported SDK transfer work; content-read bytes count actual
+hashing reads. Unknown totals stay explicit. A known content-read total describes
+that completed read scope; it does not establish publication or job success.
+`jobs events` reads one ordered page. Supply its `next_after` to continue, and
+retain its execution identity as `--epoch` when reconnecting. A gap or changed
+execution identity explicitly requires a fresh progress snapshot. The advanced
+[event reference](jobs.md#advanced-event-observation) defines cursor bounds.
+
+`jobs watch` follows an already accepted job with bounded authenticated GETs and
+returns its original committed domain Envelope. Only this observation command
+accepts global `--wait-timeout`; its single deadline includes all polls/result
+reads. Stopping or timing out observation leaves server work running. Reconnect
+with the same job ID. Progress goes to stderr only on interactive terminals;
+event-gap notices and the safe job ID remain visible. No watch/reconnect submits
+another POST or relies on a local registry. A fresh session can find the job with
+`jobs list` and inspect it with `jobs show`.
+
+`jobs result` returns the same original Envelope without waiting. Its JSON command,
+run identity, partial evidence and exit classification are those of the executed
+Sync, Plan or revision verification. For example, an integrity failure retains
+exit 40. Pending/uncertain results refuse409/HFAPI015; expired verbose results
+refuse410/HFAPI025 while the compact terminal summary remains discoverable.
+Neither response authorizes a retry. Original result evidence that cannot be
+validated refuses without replacement.
 
 If credential registration makes a previously valid tracking handle unsafe to
 print, error output withholds that handle and retains the uncertainty classification.
@@ -954,6 +985,7 @@ result and does not override a domain Envelope's application exit classification
 | `HFAPI022` | Fresh protected host authority is unavailable, unsafe, full or timed out; HTTP 503, no new Basic host-policy action is admitted |
 | `HFAPI023` | Local SQLite read index or application authority is unsafe, corrupt, uninitialized, incompatible or cannot complete a storage transaction; HTTP 503, preserve the database for diagnosis |
 | `HFAPI024` | Local read index is initializing and has no usable generation; HTTP 503, retry the read after background reconciliation |
+| `HFAPI025` | Durable job verbose result history has expired; HTTP 410, retain its known compact outcome and job identity |
 
 ### 5.3 Hub and synchronization — exit `30`
 

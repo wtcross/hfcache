@@ -1678,3 +1678,26 @@ expired leases never prove death. Even known process termination retains an
 uncertain active slot until exact archive/journal effects reconcile. Original
 results and ambiguous evidence are preserved, never converted to successful
 progress or replay permission. No new MCP authority is introduced.
+
+### Finite job observers
+
+Job progress, retained events and original results follow the existing
+whole-archive REST reader entitlement. Key lookup remains principal scoped. Each
+new SSE connection authenticates through the same Basic/bearer boundary; an MCP
+credential does not gain REST permission or an event tool. The fourteen MCP
+metadata tools retain their read-only scope.
+
+Streams use separate no-queue connection permits, bounded copied pages and finite
+send/total deadlines. SQL snapshots and metadata leases end before network waits,
+so a slow observer cannot pin a transaction or use stream admission to occupy all
+ordinary JSON-read slots. Shutdown joins stream work before closing its metadata
+and database owners. Proxy-hidden disconnects still expire within the application
+deadline; [server limits](server.md#durable-job-event-streams) define the budget.
+
+Encoding records current credential-registry proof under the privacy guard. Every
+frame checks that proof immediately before handoff; a late collision withholds
+the frame without changing historical evidence. Neither the registry lock nor a
+SQL transaction spans a network wait, including a client refresh that races with
+terminal completion. The browser observer retains bounded private state in RAM,
+clears it when authority changes, and has no browser-storage prerequisite.
+Observation loss grants no cancellation, publication, retry or host authority.

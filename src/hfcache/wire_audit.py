@@ -3,6 +3,30 @@
 AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.job_observation_models.JobEventPage.sequence_scope",
+            "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec",
+        ),
+        (
+            "hfcache.job_observation_models.JobProgressSnapshot.scope",
+            "a88747c2c96756670b1d61237cbd344f0f6815807bd78bd5e92080713fa63912",
+        ),
+        (
+            "hfcache.job_observation_models.JobAttemptObservation.heartbeat_window",
+            "5af575c7f94d1e0efb4d395c56aee92bf55beb57aa3f8ca40b026f9463814756",
+        ),
+        (
+            "hfcache.job_measurements.MeasurementBatch.ordered",
+            "dbb1e5842e6c2286d6528545b0346545bf270902adaeafc8f4294dc85ad0683d",
+        ),
+        (
+            "hfcache.job_measurements.JobMeasurement.known_total",
+            "72508b11c1fac61cc14c7d474290581c3d13787d3bf7016c8414de5ad77b760b",
+        ),
+        (
+            "hfcache.job_measurements.decimal_bytes",
+            "6d79dde438b5e29f4cbe3e2c72220adec4aa1fb6efe2efbe88daefacff5ba32c",
+        ),
+        (
             "hfcache.job_models._verification_revision",
             "ad12f1f120a2a12e2c6f93a1e3314d63727adcd21c029ffbc713ad175be230a0",
         ),
@@ -12,7 +36,7 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
         ),
         (
             "hfcache.job_models.JobEvent.payload_kind",
-            "f69f18ad5bf32bc23f2dd8a908424ea6e8823ce2649b9fe80c865acb8ff340dc",
+            "c439a0ec7fdc94d6712554380a24f7eb10a1a24b9ec1baab0d556997f84d689c",
         ),
         (
             "hfcache.job_models.JobSubmission.canonical",
@@ -620,14 +644,23 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
 # Pin helpers, serializers and routing too; review any authority change explicitly.
 AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
-        ("hfcache.job_models", "0a30173d1fd3ebf4552e2c19eb4605e8a397645a7a8ff2a8f489d7d13ad5a6de"),
+        (
+            "hfcache.job_measurements",
+            "fc5545aa1761ca4b8e81e0eb666a207abfa3aaa24d74b5a2a9536eb33274311b",
+        ),
+        (
+            "hfcache.job_observation_models",
+            "586daff8026a4e56a69586a4ed0491755fcbe214ef6b0889c363f416cbc01902",
+        ),
+        ("hfcache.client_jobs", "998af74396e6e07e7cb26d7d6c036e4d7f4410272a2506f84c7e8bc60cf2d8d2"),
+        ("hfcache.job_models", "17bf4f11b486223f59e99128ca573ece3e9c2aeb29a2821a401e2ad73a1c16f1"),
         (
             "hfcache.job_identity",
             "ce78ebc6e67c2290a9a45fc522f984a2313af9834a96ff0cdc75d77563313c3b",
         ),
         (
             "hfcache.api.durable_jobs",
-            "1804fba8bf44676a1d6f795f9100f79cec2f91b6d9bed21932b6567f03900133",
+            "244cebc187037638f6192abbb4acee577980e11d02acfb390d25de1d90fc1162",
         ),
         ("hfcache.api.library", "b223522952008cdd2520074ff4db970da0476ef9bd60d959ed5362bb50b4084a"),
         (
@@ -726,7 +759,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.ui_models", "56f4aec7ff72687934575c364d590d53a67d7e51a17f5291001ec8d3d8e4307b"),
         (
             "hfcache.api.app",
-            "976eb5627073f389e88325657da8efb82eae970bce961d2363fef20dced40a2d",
+            "d9ed19e1bb7d7141ebf5d11826fd84dcfc894c9729ecdc43b53354cabd88d8d8",
         ),
         (
             "hfcache.api.catalog",
@@ -854,11 +887,11 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.taxonomy",
-            "43cead9eb28bad5297d4513aa08533b53a10685d11cf546333ded1b74384521c",
+            "63a131a86bb9534dbb18795e3d52920c52cf1ea7f54eb6141b083254550d4c41",
         ),
         (
             "hfcache.verification",
-            "0f69fc4e2fe05dc1aa92802d8f43d8424b88f9d5bee21a6e6e6550632278d4ba",
+            "525a302c9e49c28cddd251aba6a0f887dfb6ef10b0200276ea20ef37f04d3c91",
         ),
         (
             "pydantic._internal._generate_schema",

@@ -2295,3 +2295,61 @@ kind/envelope wrapper adds at most64 bytes; it does not increase the original
 result allowance. Final item facts use a separate compact versioned classification
 and digest of the validated repository result. They neither truncate nor replace
 the full original result, including long errors and warnings.
+
+### Measured progress and event retention
+
+Migration 8 appends current measurement rows and permanent event-retention floors.
+The first seven migration checksums and every original frozen specification stay
+unchanged. The current rows bind their original attempt, item/metric scope and
+immutable accepted message. They do not grant execution, publication or retry
+authority. Counters are SQLite TEXT containing canonical unsigned64 decimal
+values from 0 through 18446744073709551615; they never pass through SQL REAL or a
+JavaScript Number. Updates cannot decrease a counter or change a known total.
+
+Schema 1 `JobMeasurement` contains `item_ordinal`, `metric`, `value` and `total`.
+The ordinal is null for revision verification. The two metrics are
+`transferred_bytes` and `verification_read_bytes`. Values/totals are decimal
+strings; unknown totals are explicit null. Only a complete content-read scope
+has a known total, exactly equal to its measured value. Ordered batches contain
+at most 200 unique item/metric identities. A progress event adds its attempt ID
+and epoch to that batch. Original numeric run-report estimates keep their
+separate established meaning.
+
+`JobProgressSnapshot` includes explicit schema 1, archive/logical execution
+identity, observation time, authoritative header/items, nullable latest attempt,
+measurements and `pruned_through`. `JobEventPage` includes explicit schema 1,
+job/execution identity, requested `after`, retention floor, latest sequence,
+history-expiry flag, contiguous events, nullable `next_after` and nullable
+`resync`. The three resync reasons are `epoch_changed`, `retention_gap` and
+`history_expired`. A resync page contains no events or continuation. A normal
+page never silently skips a sequence. All public sequences remain bounded to
+JavaScript's safe integer range; only the byte counters use decimal text.
+
+Prefix retention validates the complete eligible evidence before advancing its
+floor and deleting a prefix in the same transaction. Admission/specification,
+principal bindings, attempt/checkpoint facts and compact terminal summaries
+survive. Unknown or corrupt evidence refuses retention rather than disappearing.
+Verbose-history expiration is distinct from ordinary event-prefix pruning.
+Expired original result bytes return HFAPI025, without changing the compact
+known outcome or granting permission to execute again.
+
+Verbose expiration validates all eligible batch members before one guarded
+transaction. Its legacy compatibility path retains the original known-Envelope
+byte count/digest/run/exit checks for historical jobs without attempts, and allows
+valid cancellation before execution with no result. It never promotes those
+records into current execution proof. The public original-result route still
+requires the sealed attempt and exact original outcome evidence.
+
+The private WorkerHello and WorkerClaim explicitly require `progress_version=1`
+before any new dispatch. Original schema 1 report/ACK formats remain readable for
+already observed immutable messages; fresh incompatible peers refuse before
+execution. The [event reference](jobs.md#advanced-event-observation) defines
+finite stream frames, scoped IDs and connection/retention budgets.
+
+Golden shapes are the [progress event](../tests/fixtures/schemas/job-progress-event.json),
+[current snapshot](../tests/fixtures/schemas/job-progress-snapshot.json),
+[event page](../tests/fixtures/schemas/job-event-page.json) and
+[stream end](../tests/fixtures/schemas/job-stream-end.json).
+They are public observation shapes; none is an archive manifest, execution plan
+or authority to replay a job. Existing intent, report and ACK golden bytes remain
+unchanged.

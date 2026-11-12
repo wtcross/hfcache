@@ -80,6 +80,7 @@ from hfcache.job_models import (
     JobTerminalSummary,
     JobVerificationSubmission,
 )
+from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
 from hfcache.library_models import (
     LibraryEntryView,
     LibraryInterchange,
@@ -407,6 +408,10 @@ def _durable_job_samples() -> list[BaseModel]:
         ),
     ]
     samples: list[BaseModel] = [
+        examples.job_progress_event(),
+        examples.job_progress_snapshot(),
+        examples.job_event_page(),
+        examples.job_stream_end(),
         JobDetail(job=queued, intent=intent, items=(item,)),
         JobDetail(job=plan, intent=plan_intent, items=()),
         JobDetail(job=verify, intent=verification_intent, items=()),
@@ -514,6 +519,60 @@ def _durable_job_samples() -> list[BaseModel]:
                 sample.model_dump() | {"data": sample.data.model_dump() | {"reason": reason}}
             )
         )
+    samples.extend(_job_observation_samples())
+    return samples
+
+
+def _job_observation_samples() -> list[BaseModel]:
+    """Independent complete, partial, resnapshot and role-specific originals."""
+    snapshot = examples.job_progress_snapshot()
+    body = snapshot.model_dump(mode="json")
+    page = examples.job_event_page()
+    pages = page.model_dump(mode="json")
+    samples: list[BaseModel] = [
+        JobEventPage.model_validate_json(
+            json.dumps(pages | {"events": pages["events"][:1], "next_after": 1})
+        ),
+        JobEventPage.model_validate_json(json.dumps(pages | {"after": 3, "events": []})),
+        JobEventPage.model_validate_json(
+            json.dumps(pages | {"pruned_through": 1, "events": [], "resync": "retention_gap"})
+        ),
+        JobEventPage.model_validate_json(
+            json.dumps(
+                pages
+                | {
+                    "pruned_through": 3,
+                    "history_expired": True,
+                    "events": [],
+                    "resync": "history_expired",
+                }
+            )
+        ),
+        JobEventPage.model_validate_json(
+            json.dumps(pages | {"events": [], "resync": "epoch_changed"})
+        ),
+        JobProgressSnapshot.model_validate_json(
+            json.dumps(body | {"measurements": [body["measurements"][0] | {"value": "0"}]})
+        ),
+        JobProgressSnapshot.model_validate_json(
+            json.dumps(body | {"measurements": [], "attempt": None})
+        ),
+        JobProgressSnapshot.model_validate_json(
+            json.dumps(
+                body
+                | {
+                    "job": body["job"] | {"command": "verify", "item_count": 0},
+                    "items": [],
+                    "attempt": body["attempt"] | {"worker_role": "verifier"},
+                    "measurements": [body["measurements"][1] | {"item_ordinal": None}],
+                }
+            )
+        ),
+    ]
+    samples.extend(
+        JobStreamEnd(schema_version=1, job_id=examples.RUN, reason=reason)
+        for reason in ("events", "bytes", "shutdown", "terminal")
+    )
     return samples
 
 
@@ -1147,6 +1206,10 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
                 if isinstance(value, JobAcceptance) and value.job.command.value == route.commands[0]
             )
             add("JobAcceptance", accepted.model_dump(mode="json"))
+        elif route.response_kind == "job_stream":
+            for streamed in examples.job_event_page().events:
+                model(streamed)
+            model(examples.job_stream_end())
         elif route.response_kind == "acceptance":
             accepted = Acceptance(
                 schema_version=1,
@@ -1281,6 +1344,9 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "jobs_lookup",
         "jobs_detail",
         "jobs_history",
+        "jobs_progress",
+        "jobs_events",
+        "jobs_stream",
     }
     expected = {(name, "default") for name in defaults} | {
         ("operation_result", "by_original_operation"),
@@ -1295,6 +1361,9 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         ("verification", "new"),
         ("verification", "full"),
         ("verification", "revision"),
+        ("jobs_result", "sync"),
+        ("jobs_result", "plan"),
+        ("jobs_result", "verify"),
     }
     if {(route.id, route.mode) for route in ROUTES} != expected:
         message = "Source-known route mode oracle needs explicit review"
@@ -1332,6 +1401,8 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.job_contract",
         "hfcache.library_models",
         "hfcache.job_models",
+        "hfcache.job_measurements",
+        "hfcache.job_observation_models",
     ):
         for value in vars(import_module(module)).values():
             if isinstance(value, type) and issubclass(value, BaseModel):
@@ -1418,7 +1489,11 @@ def _malformed_candidates(name, value):
 
 
 def _validate_original(model: type[BaseModel], value: object) -> BaseModel:
-    if model.__module__ == "hfcache.job_models":
+    if model.__module__ in {
+        "hfcache.job_models",
+        "hfcache.job_measurements",
+        "hfcache.job_observation_models",
+    }:
         return model.model_validate_json(json.dumps(value, allow_nan=False))
     return model.model_validate(value)
 
@@ -1444,6 +1519,7 @@ def _job_malformed_candidates(name, value):
     if name in {"JobSubmission", "RequestJobSubmission"}:
         yield value | {"selectors": ["model:org/name@" + "a" * 40]}
     yield from _job_execution_malformed_candidates(name, value)
+    yield from _job_observation_malformed_candidates(name, value)
     if name == "FrozenLibraryIntent":
         entry = value["entries"][0]
         yield value | {"entries": [entry, entry]}
@@ -1525,8 +1601,54 @@ def _job_execution_malformed_candidates(name, value):
         yield value | {"command": "verify", "item_count": 0, "selected_repositories": 1}
         yield value | {"command": "sync", "selected_repositories": 0}
     if name == "JobEvent":
-        for kind in ("attempt", "phase", "outcome", "attention"):
+        for kind in ("attempt", "phase", "outcome", "attention", "progress"):
             yield value | {"kind": kind}
+
+
+def _job_observation_malformed_candidates(name, value):
+    """Hand originals target exact decimal, coalesced scope and replay semantics."""
+    if name == "JobMeasurement":
+        yield value | {"metric": "transferred_bytes", "total": value["value"]}
+        yield value | {"metric": "verification_read_bytes", "total": "0", "value": "1"}
+        for invalid in (
+            "18446744073709551616",
+            "1\n",
+            "\uff11",
+            "00",
+            "01",
+            "-1",
+            0,
+            True,
+            -1,
+            1.5,
+            "+1",
+            "1.0",
+            "1e3",
+        ):
+            yield value | {"value": invalid}
+    if name == "ProgressEventData":
+        yield value | {"measurements": list(reversed(value["measurements"]))}
+        yield value | {"measurements": [value["measurements"][0]] * 2}
+        yield value | {"measurements": []}
+    if name == "JobAttemptObservation":
+        yield value | {"lease_deadline": "2026-11-11T12:00:02.000000Z"}
+    if name == "JobProgressSnapshot":
+        yield value | {"attempt": None}
+        yield value | {"items": []}
+        yield value | {"items": [value["items"][0] | {"ordinal": 1}]}
+        yield value | {"measurements": [value["measurements"][0] | {"item_ordinal": None}]}
+        yield value | {"measurements": [value["measurements"][0] | {"item_ordinal": 1}]}
+        yield value | {"attempt": value["attempt"] | {"worker_role": "verifier"}}
+        yield value | {"pruned_through": value["job"]["event_sequence"] + 1}
+    if name == "JobEventPage":
+        yield value | {"events": list(reversed(value["events"]))}
+        yield value | {"events": [value["events"][0], value["events"][0]]}
+        yield value | {"events": [value["events"][1]]}
+        yield value | {"events": [value["events"][0] | {"job_id": "f" * 32}]}
+        yield value | {"next_after": 1}
+        yield value | {"resync": "retention_gap"}
+        yield value | {"history_expired": True}
+        yield value | {"after": 4, "events": []}
 
 
 def malformed_serialized_corpus() -> list[dict[str, Any]]:

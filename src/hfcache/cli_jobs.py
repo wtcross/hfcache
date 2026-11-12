@@ -15,6 +15,7 @@ from hfcache.job_models import (
     JobHeader,
     JobSubmission,
     JobVerificationSubmission,
+    PhaseEventData,
 )
 from hfcache.models import serialize
 from hfcache.redaction import is_sanitized_json, redact_text
@@ -22,6 +23,8 @@ from hfcache.redaction import is_sanitized_json, redact_text
 if TYPE_CHECKING:
     from hfcache.cli import GlobalOptions
     from hfcache.client_jobs import DurableSubmission, JobRead
+    from hfcache.job_models import JobEvent
+    from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot
 
 jobs_app = typer.Typer(
     name="jobs", help="Submit durable work and read server-owned jobs.", no_args_is_help=True
@@ -66,9 +69,11 @@ def _show[DataT](
     _show_result(ctx, read.response.envelope, lines=lines, rows=rows)
 
 
-def _check(options: GlobalOptions, *, submitting: bool = False) -> None:
-    cli_client.check_job_options(options, submitting=submitting, scope_read=not submitting)
-    if options.wait_timeout is not None:
+def _check(options: GlobalOptions, *, submitting: bool = False, observing: bool = False) -> None:
+    cli_client.check_job_options(
+        options, submitting=submitting, observing=observing, scope_read=not submitting
+    )
+    if options.wait_timeout is not None and not observing:
         message = "jobs commands do not wait; --wait-timeout is not accepted"
         raise ConfigurationError.single(message, code="HFARG002")
 
@@ -292,3 +297,148 @@ def jobs_lookup(
     except HfcacheError as error:
         _fail(ctx, "jobs lookup", started_at, error)
     _show(ctx, read, lines=_header_lines(read.data))
+
+
+def _measurement_rows(snapshot: JobProgressSnapshot) -> tuple[str, ...]:
+    return tuple(
+        f"{'revision' if value.item_ordinal is None else 'item ' + str(value.item_ordinal + 1)}"
+        f"  {value.metric}  {value.value} bytes"
+        f"  total {'unknown' if value.total is None else value.total}"
+        for value in snapshot.measurements
+    )
+
+
+@jobs_app.command("progress")
+def jobs_progress(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> None:
+    """Read current phases, measured bytes and heartbeat without submitting work."""
+    started_at = _started_at()
+    options = _options(ctx)
+    try:
+        _check(options)
+        identifier = _identifier(job_id)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).progress(identifier)
+    except HfcacheError as error:
+        _fail(ctx, "jobs progress", started_at, error)
+    lines = _header_lines(read.data.job)
+    if read.data.attempt is not None:
+        lines["heartbeat"] = read.data.attempt.heartbeat_at.isoformat()
+    _show(ctx, read, lines=lines, rows=_measurement_rows(read.data))
+
+
+@jobs_app.command("events")
+def jobs_events(
+    ctx: typer.Context,
+    job_id: Annotated[str, typer.Argument()],
+    after: Annotated[int, typer.Option("--after", min=0, max=9007199254740991)] = 0,
+    limit: Annotated[int, typer.Option("--limit", min=1, max=100)] = 100,
+    epoch: Annotated[
+        str | None,
+        typer.Option("--epoch", help="Execution identity from the last page, or unclaimed."),
+    ] = None,
+) -> None:
+    """Read a finite ordered event page or an explicit resnapshot requirement."""
+    started_at = _started_at()
+    options = _options(ctx)
+    try:
+        _check(options)
+        identifier = _identifier(job_id)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).events(identifier, after=after, limit=limit, epoch=epoch)
+    except HfcacheError as error:
+        _fail(ctx, "jobs events", started_at, error)
+    lines = {"job": read.data.job_id, "latest sequence": str(read.data.latest_sequence)}
+    if read.data.resync is not None:
+        lines["resnapshot required"] = read.data.resync
+    if read.data.next_after is not None:
+        lines["next after"] = str(read.data.next_after)
+    rows = tuple(
+        f"{event.sequence}  {event.kind}  {event.at.isoformat()}" for event in read.data.events
+    )
+    _show(ctx, read, lines=lines, rows=rows)
+
+
+def _show_original[DataT](ctx: typer.Context, read: JobRead[DataT]) -> None:
+    from hfcache.cli import _show_result  # noqa: PLC0415 - preserve original domain result
+
+    envelope = read.response.envelope
+    _show_result(
+        ctx,
+        envelope,
+        lines={"command": envelope.command, "outcome": envelope.outcome, "run id": envelope.run_id},
+    )
+
+
+@jobs_app.command("result")
+def jobs_result(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> None:
+    """Return the original committed domain Envelope and its original exit code."""
+    started_at = _started_at()
+    options = _options(ctx)
+    try:
+        _check(options)
+        identifier = _identifier(job_id)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).result(identifier)
+    except HfcacheError as error:
+        _fail(ctx, "jobs result", started_at, error)
+    _show_original(ctx, read)
+
+
+def _watch_snapshot(ctx: typer.Context, snapshot: JobProgressSnapshot) -> None:
+    if _options(ctx).quiet or not (sys.stdout.isatty() and sys.stderr.isatty()):
+        return
+    identifier = snapshot.job.job_id
+    label = "Job " + identifier if redact_text(identifier) == identifier else "Job"
+    typer.echo(label + ": " + snapshot.job.state.value, err=True)
+    for row in _measurement_rows(snapshot):
+        typer.echo(redact_text(row), err=True)
+
+
+def _watch_resync(page: JobEventPage) -> None:
+    typer.echo("Job event history requires a fresh snapshot: " + str(page.resync), err=True)
+
+
+def _watch_event(ctx: typer.Context, event: JobEvent) -> None:
+    if (
+        _options(ctx).quiet
+        or not (sys.stdout.isatty() and sys.stderr.isatty())
+        or not isinstance(event.data, PhaseEventData)
+    ):
+        return
+    ordinal = event.data.item_ordinal
+    item = "revision" if ordinal is None else "item " + str(ordinal + 1)
+    typer.echo(f"[{event.sequence}] {item}: {event.data.phase}", err=True)
+
+
+@jobs_app.command("watch")
+def jobs_watch(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> None:
+    """Observe an existing job with GETs until its original result is committed.
+
+    The shared wait deadline bounds observation. Accepted work may continue after
+    timeout or interruption; reconnect with the same job ID.
+    """
+    started_at = _started_at()
+    options = _options(ctx)
+    identifier = None
+    try:
+        _check(options, observing=True)
+        identifier = _identifier(job_id)
+        if redact_text(identifier) == identifier:
+            typer.echo("Job: " + identifier, err=True)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).observe(
+                identifier,
+                timeout=options.wait_timeout,
+                on_snapshot=lambda snapshot: _watch_snapshot(ctx, snapshot),
+                on_event=lambda event: _watch_event(ctx, event),
+                on_resync=_watch_resync,
+            )
+    except HfcacheError as error:
+        _fail(
+            ctx,
+            "jobs watch",
+            started_at,
+            error,
+            {"job_id": identifier} if identifier is not None else None,
+        )
+    _show_original(ctx, read)

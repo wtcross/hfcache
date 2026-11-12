@@ -1,6 +1,6 @@
-/** Generated from source digest e300c920b572043b89dde6f39697b44473087311f104a84657a5f05e36b8552c. Run generate:wire; do not edit. */
+/** Generated from source digest d2949126a723ada9155611dabf8fab4d0f4b0d2823e4f88eb56f1555b5f14743. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "e300c920b572043b89dde6f39697b44473087311f104a84657a5f05e36b8552c";
+    "d2949126a723ada9155611dabf8fab4d0f4b0d2823e4f88eb56f1555b5f14743";
 import {
     wireObject,
     wireRequestObject,
@@ -904,6 +904,25 @@ export type JobAcceptance = {
     readonly ["coalesced"]: boolean;
     readonly ["links"]: JobLinks;
 };
+export type JobAttemptObservation = {
+    readonly ["attempt_id"]: string;
+    readonly ["execution_id"]: string;
+    readonly ["epoch"]: number;
+    readonly ["worker_role"]: "writer" | "verifier";
+    readonly ["domain_run_id"]: string;
+    readonly ["config_fingerprint"]: string;
+    readonly ["state"]:
+        | "claimed"
+        | "running"
+        | "stopping"
+        | "stopped"
+        | "succeeded"
+        | "failed"
+        | "uncertain";
+    readonly ["last_sequence"]: number;
+    readonly ["heartbeat_at"]: string;
+    readonly ["lease_deadline"]: string;
+};
 export type JobCommand =
     | "sync"
     | "plan"
@@ -929,14 +948,28 @@ export type JobEvent = {
     readonly ["job_id"]: string;
     readonly ["sequence"]: number;
     readonly ["kind"]:
-        "admitted" | "attempt" | "phase" | "outcome" | "attention";
+        "admitted" | "attempt" | "phase" | "progress" | "outcome" | "attention";
     readonly ["at"]: string;
     readonly ["data"]:
         | AdmissionEventData
         | AttemptEventData
         | PhaseEventData
+        | ProgressEventData
         | OutcomeEventData
         | AttentionEventData;
+};
+export type JobEventPage = {
+    readonly ["schema_version"]: 1;
+    readonly ["job_id"]: string;
+    readonly ["execution_id"]: string | null;
+    readonly ["after"]: number;
+    readonly ["pruned_through"]: number;
+    readonly ["latest_sequence"]: number;
+    readonly ["history_expired"]: boolean;
+    readonly ["events"]: readonly JobEvent[];
+    readonly ["next_after"]: number | null;
+    readonly ["resync"]:
+        ("retention_gap" | "history_expired" | "epoch_changed") | null;
 };
 export type JobHeader = {
     readonly ["job_id"]: string;
@@ -968,6 +1001,20 @@ export type JobLinks = {
     readonly ["history"]: string;
 };
 export type JobLookup = { readonly ["job"]: JobHeader };
+export type JobMeasurement = {
+    readonly ["item_ordinal"]: number | null;
+    readonly ["metric"]: "transferred_bytes" | "verification_read_bytes";
+    readonly ["value"]: string;
+    readonly ["total"]: string | null;
+};
+export type JobObservedItem = {
+    readonly ["ordinal"]: number;
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["configuration_version"]: number;
+    readonly ["state"]: ItemState;
+    readonly ["commit_sha"]: string | null;
+};
 export type JobPage = {
     readonly ["jobs"]: readonly JobHeader[];
     readonly ["next_cursor"]: string | null;
@@ -976,6 +1023,17 @@ export type JobPrincipal = {
     readonly ["authentication_method"]: "bearer" | "basic";
     readonly ["credential_class"]: "rest-reader" | "rest-writer";
     readonly ["subject"]: string;
+};
+export type JobProgressSnapshot = {
+    readonly ["schema_version"]: 1;
+    readonly ["archive_id"]: string;
+    readonly ["execution_id"]: string | null;
+    readonly ["observed_at"]: string;
+    readonly ["job"]: JobHeader;
+    readonly ["items"]: readonly JobObservedItem[];
+    readonly ["attempt"]: JobAttemptObservation | null;
+    readonly ["measurements"]: readonly JobMeasurement[];
+    readonly ["pruned_through"]: number;
 };
 export type JobReadiness = {
     readonly ["schema_version"]: number;
@@ -995,6 +1053,12 @@ export type JobState =
     | "succeeded"
     | "failed"
     | "cancelled";
+export type JobStreamEnd = {
+    readonly ["schema_version"]: 1;
+    readonly ["job_id"]: string;
+    readonly ["reason"]:
+        "duration" | "events" | "bytes" | "shutdown" | "terminal";
+};
 export type JobSubmission = {
     readonly ["schema_version"]: 1;
     readonly ["namespace"]: "jobs-v1";
@@ -1190,6 +1254,11 @@ export type ProductPolicy = {
 export type ProductPolicyView = {
     readonly ["version"]: number;
     readonly ["policy"]: ProductPolicy;
+};
+export type ProgressEventData = {
+    readonly ["measurements"]: readonly JobMeasurement[];
+    readonly ["attempt_id"]: string;
+    readonly ["epoch"]: number;
 };
 export type ProtectedField = {
     readonly ["field"]: string;
@@ -6348,6 +6417,89 @@ export function decodeJobAcceptance(value: unknown): JobAcceptance {
         ],
     );
 }
+export function decodeJobAttemptObservation(
+    value: unknown,
+): JobAttemptObservation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "attempt_id",
+                "execution_id",
+                "epoch",
+                "worker_role",
+                "domain_run_id",
+                "config_fingerprint",
+                "state",
+                "last_sequence",
+                "heartbeat_at",
+                "lease_deadline",
+            ]);
+            return Object.freeze({
+                ["attempt_id"]: checked(
+                    wireString(object["attempt_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["execution_id"]: checked(
+                    wireString(object["execution_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["epoch"]: wireInteger(
+                    object["epoch"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["worker_role"]: wireUnion<"writer" | "verifier">(
+                    object["worker_role"],
+                    [
+                        (member: unknown) => wireLiteral(member, "writer"),
+                        (member: unknown) => wireLiteral(member, "verifier"),
+                    ],
+                ),
+                ["domain_run_id"]: checked(
+                    wireString(object["domain_run_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["config_fingerprint"]: checked(
+                    wireString(object["config_fingerprint"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["state"]: wireUnion<
+                    | "claimed"
+                    | "running"
+                    | "stopping"
+                    | "stopped"
+                    | "succeeded"
+                    | "failed"
+                    | "uncertain"
+                >(object["state"], [
+                    (member: unknown) => wireLiteral(member, "claimed"),
+                    (member: unknown) => wireLiteral(member, "running"),
+                    (member: unknown) => wireLiteral(member, "stopping"),
+                    (member: unknown) => wireLiteral(member, "stopped"),
+                    (member: unknown) => wireLiteral(member, "succeeded"),
+                    (member: unknown) => wireLiteral(member, "failed"),
+                    (member: unknown) => wireLiteral(member, "uncertain"),
+                ]),
+                ["last_sequence"]: wireInteger(
+                    object["last_sequence"],
+                    "0",
+                    "9007199254740991",
+                ),
+                ["heartbeat_at"]: checked(
+                    wireString(object["heartbeat_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["lease_deadline"]: checked(
+                    wireString(object["lease_deadline"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.job_observation_models.JobAttemptObservation.heartbeat_window",
+        ],
+    );
+}
 export function decodeJobCommand(value: unknown): JobCommand {
     return wireUnion<
         | "sync"
@@ -6431,11 +6583,17 @@ export function decodeJobEvent(value: unknown): JobEvent {
                     "9007199254740991",
                 ),
                 ["kind"]: wireUnion<
-                    "admitted" | "attempt" | "phase" | "outcome" | "attention"
+                    | "admitted"
+                    | "attempt"
+                    | "phase"
+                    | "progress"
+                    | "outcome"
+                    | "attention"
                 >(object["kind"], [
                     (member: unknown) => wireLiteral(member, "admitted"),
                     (member: unknown) => wireLiteral(member, "attempt"),
                     (member: unknown) => wireLiteral(member, "phase"),
+                    (member: unknown) => wireLiteral(member, "progress"),
                     (member: unknown) => wireLiteral(member, "outcome"),
                     (member: unknown) => wireLiteral(member, "attention"),
                 ]),
@@ -6446,12 +6604,14 @@ export function decodeJobEvent(value: unknown): JobEvent {
                     | AdmissionEventData
                     | AttemptEventData
                     | PhaseEventData
+                    | ProgressEventData
                     | OutcomeEventData
                     | AttentionEventData
                 >(object["data"], [
                     (member: unknown) => decodeAdmissionEventData(member),
                     (member: unknown) => decodeAttemptEventData(member),
                     (member: unknown) => decodePhaseEventData(member),
+                    (member: unknown) => decodeProgressEventData(member),
                     (member: unknown) => decodeOutcomeEventData(member),
                     (member: unknown) => decodeAttentionEventData(member),
                 ]),
@@ -6460,6 +6620,94 @@ export function decodeJobEvent(value: unknown): JobEvent {
         [
             "hfcache.models.VersionedModel._check_schema_version",
             "hfcache.job_models.JobEvent.payload_kind",
+        ],
+    );
+}
+export function decodeJobEventPage(value: unknown): JobEventPage {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "job_id",
+                "execution_id",
+                "after",
+                "pruned_through",
+                "latest_sequence",
+                "history_expired",
+                "events",
+                "next_after",
+                "resync",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["job_id"]: checked(
+                    wireString(object["job_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["execution_id"]: wireUnion<string | null>(
+                    object["execution_id"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.identity.parse_run_id",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["after"]: wireInteger(
+                    object["after"],
+                    "0",
+                    "9007199254740991",
+                ),
+                ["pruned_through"]: wireInteger(
+                    object["pruned_through"],
+                    "0",
+                    "9007199254740991",
+                ),
+                ["latest_sequence"]: wireInteger(
+                    object["latest_sequence"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["history_expired"]: wireBoolean(object["history_expired"]),
+                ["events"]: wireArray(
+                    object["events"],
+                    (member: unknown) => decodeJobEvent(member),
+                    null,
+                    100,
+                ),
+                ["next_after"]: wireUnion<number | null>(object["next_after"], [
+                    (member: unknown) =>
+                        wireInteger(member, "1", "9007199254740991"),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["resync"]: wireUnion<
+                    | ("retention_gap" | "history_expired" | "epoch_changed")
+                    | null
+                >(object["resync"], [
+                    (member: unknown) =>
+                        wireUnion<
+                            | "retention_gap"
+                            | "history_expired"
+                            | "epoch_changed"
+                        >(member, [
+                            (member: unknown) =>
+                                wireLiteral(member, "retention_gap"),
+                            (member: unknown) =>
+                                wireLiteral(member, "history_expired"),
+                            (member: unknown) =>
+                                wireLiteral(member, "epoch_changed"),
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.job_observation_models.JobEventPage.sequence_scope",
         ],
     );
 }
@@ -6589,6 +6837,97 @@ export function decodeJobLookup(value: unknown): JobLookup {
         return Object.freeze({ ["job"]: decodeJobHeader(object["job"]) });
     })(value);
 }
+export function decodeJobMeasurement(value: unknown): JobMeasurement {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "item_ordinal",
+                "metric",
+                "value",
+                "total",
+            ]);
+            return Object.freeze({
+                ["item_ordinal"]: wireUnion<number | null>(
+                    object["item_ordinal"],
+                    [
+                        (member: unknown) => wireInteger(member, "0", "99"),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["metric"]: wireUnion<
+                    "transferred_bytes" | "verification_read_bytes"
+                >(object["metric"], [
+                    (member: unknown) =>
+                        wireLiteral(member, "transferred_bytes"),
+                    (member: unknown) =>
+                        wireLiteral(member, "verification_read_bytes"),
+                ]),
+                ["value"]: checked(
+                    wireString(
+                        object["value"],
+                        1,
+                        20,
+                        "^(?:0|[1-9][0-9]{0,19})$",
+                    ),
+                    ["hfcache.job_measurements.decimal_bytes"],
+                ),
+                ["total"]: wireUnion<string | null>(object["total"], [
+                    (member: unknown) =>
+                        checked(
+                            wireString(
+                                member,
+                                1,
+                                20,
+                                "^(?:0|[1-9][0-9]{0,19})$",
+                            ),
+                            ["hfcache.job_measurements.decimal_bytes"],
+                        ),
+                    (member: unknown) => wireNull(member),
+                ]),
+            });
+        })(value),
+        ["hfcache.job_measurements.JobMeasurement.known_total"],
+    );
+}
+export function decodeJobObservedItem(value: unknown): JobObservedItem {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "ordinal",
+            "repository_type",
+            "repository_id",
+            "configuration_version",
+            "state",
+            "commit_sha",
+        ]);
+        return Object.freeze({
+            ["ordinal"]: wireInteger(object["ordinal"], "0", "99"),
+            ["repository_type"]: checked(
+                wireUnion<"model" | "dataset">(object["repository_type"], [
+                    (member: unknown) => wireLiteral(member, "model"),
+                    (member: unknown) => wireLiteral(member, "dataset"),
+                ]),
+                ["hfcache.identity.parse_repository_type"],
+            ),
+            ["repository_id"]: checked(
+                wireString(object["repository_id"], null, null, null),
+                ["hfcache.identity.parse_repository_id"],
+            ),
+            ["configuration_version"]: wireInteger(
+                object["configuration_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["state"]: decodeItemState(object["state"]),
+            ["commit_sha"]: wireUnion<string | null>(object["commit_sha"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "hfcache.identity.parse_commit_sha",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+        });
+    })(value);
+}
 export function decodeJobPage(value: unknown): JobPage {
     return ((input: unknown) => {
         const object = wireObject(input, ["jobs", "next_cursor"]);
@@ -6636,6 +6975,77 @@ export function decodeJobPrincipal(value: unknown): JobPrincipal {
             });
         })(value),
         ["hfcache.job_models.JobPrincipal.identity"],
+    );
+}
+export function decodeJobProgressSnapshot(value: unknown): JobProgressSnapshot {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "archive_id",
+                "execution_id",
+                "observed_at",
+                "job",
+                "items",
+                "attempt",
+                "measurements",
+                "pruned_through",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["execution_id"]: wireUnion<string | null>(
+                    object["execution_id"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.identity.parse_run_id",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["observed_at"]: checked(
+                    wireString(object["observed_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["job"]: decodeJobHeader(object["job"]),
+                ["items"]: wireArray(
+                    object["items"],
+                    (member: unknown) => decodeJobObservedItem(member),
+                    null,
+                    100,
+                ),
+                ["attempt"]: wireUnion<JobAttemptObservation | null>(
+                    object["attempt"],
+                    [
+                        (member: unknown) =>
+                            decodeJobAttemptObservation(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["measurements"]: wireArray(
+                    object["measurements"],
+                    (member: unknown) => decodeJobMeasurement(member),
+                    null,
+                    200,
+                ),
+                ["pruned_through"]: wireInteger(
+                    object["pruned_through"],
+                    "0",
+                    "9007199254740991",
+                ),
+            });
+        })(value),
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.job_observation_models.JobProgressSnapshot.scope",
+        ],
     );
 }
 export function decodeJobReadiness(value: unknown): JobReadiness {
@@ -6716,6 +7126,37 @@ export function decodeJobState(value: unknown): JobState {
         (member: unknown) => wireLiteral(member, "failed"),
         (member: unknown) => wireLiteral(member, "cancelled"),
     ]);
+}
+export function decodeJobStreamEnd(value: unknown): JobStreamEnd {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "job_id",
+                "reason",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["job_id"]: checked(
+                    wireString(object["job_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["reason"]: wireUnion<
+                    "duration" | "events" | "bytes" | "shutdown" | "terminal"
+                >(object["reason"], [
+                    (member: unknown) => wireLiteral(member, "duration"),
+                    (member: unknown) => wireLiteral(member, "events"),
+                    (member: unknown) => wireLiteral(member, "bytes"),
+                    (member: unknown) => wireLiteral(member, "shutdown"),
+                    (member: unknown) => wireLiteral(member, "terminal"),
+                ]),
+            });
+        })(value),
+        ["hfcache.models.VersionedModel._check_schema_version"],
+    );
 }
 export function decodeJobSubmission(value: unknown): JobSubmission {
     return checked(
@@ -7677,6 +8118,35 @@ export function decodeProductPolicyView(value: unknown): ProductPolicyView {
             ["policy"]: decodeProductPolicy(object["policy"]),
         });
     })(value);
+}
+export function decodeProgressEventData(value: unknown): ProgressEventData {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "measurements",
+                "attempt_id",
+                "epoch",
+            ]);
+            return Object.freeze({
+                ["measurements"]: wireArray(
+                    object["measurements"],
+                    (member: unknown) => decodeJobMeasurement(member),
+                    1,
+                    200,
+                ),
+                ["attempt_id"]: checked(
+                    wireString(object["attempt_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["epoch"]: wireInteger(
+                    object["epoch"],
+                    "1",
+                    "9007199254740991",
+                ),
+            });
+        })(value),
+        ["hfcache.job_measurements.MeasurementBatch.ordered"],
+    );
 }
 export function decodeProtectedField(value: unknown): ProtectedField {
     return checked(
@@ -13089,12 +13559,16 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeItemState(value);
         case "JobAcceptance":
             return decodeJobAcceptance(value);
+        case "JobAttemptObservation":
+            return decodeJobAttemptObservation(value);
         case "JobCommand":
             return decodeJobCommand(value);
         case "JobDetail":
             return decodeJobDetail(value);
         case "JobEvent":
             return decodeJobEvent(value);
+        case "JobEventPage":
+            return decodeJobEventPage(value);
         case "JobHeader":
             return decodeJobHeader(value);
         case "JobHistory":
@@ -13105,14 +13579,22 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeJobLinks(value);
         case "JobLookup":
             return decodeJobLookup(value);
+        case "JobMeasurement":
+            return decodeJobMeasurement(value);
+        case "JobObservedItem":
+            return decodeJobObservedItem(value);
         case "JobPage":
             return decodeJobPage(value);
         case "JobPrincipal":
             return decodeJobPrincipal(value);
+        case "JobProgressSnapshot":
+            return decodeJobProgressSnapshot(value);
         case "JobReadiness":
             return decodeJobReadiness(value);
         case "JobState":
             return decodeJobState(value);
+        case "JobStreamEnd":
+            return decodeJobStreamEnd(value);
         case "JobSubmission":
             return decodeJobSubmission(value);
         case "JobTerminalSummary":
@@ -13165,6 +13647,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeProductPolicy(value);
         case "ProductPolicyView":
             return decodeProductPolicyView(value);
+        case "ProgressEventData":
+            return decodeProgressEventData(value);
         case "ProtectedField":
             return decodeProtectedField(value);
         case "PrunePayload":
@@ -17281,6 +17765,271 @@ export const routeContracts = {
         decodeSuccess: decodeJobHistory,
         decodeFailure: (value: unknown): EmptyPayload =>
             wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    jobs_progress_default: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}/progress",
+        commands: ["jobs progress"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobProgressSnapshot,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    jobs_events_default: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}/events",
+        commands: ["jobs events"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["after"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["epoch"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["after", "limit", "epoch"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "after")
+                        ? {
+                              ["after"]: wireInteger(
+                                  object["after"],
+                                  "0",
+                                  "9007199254740991",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "100",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "epoch")
+                        ? {
+                              ["epoch"]: wireUnion<string>(object["epoch"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "unclaimed"),
+                                  (member: unknown) =>
+                                      checked(
+                                          wireString(member, 1, 256, null),
+                                          ["hfcache.identity.parse_run_id"],
+                                      ),
+                              ]),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobEventPage,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    jobs_stream_default: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}/events/stream",
+        commands: [],
+        bindingIds: [],
+        responseKind: "job_stream",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["after"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["epoch"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["after", "limit", "epoch"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "after")
+                        ? {
+                              ["after"]: wireInteger(
+                                  object["after"],
+                                  "0",
+                                  "9007199254740991",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "100",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "epoch")
+                        ? {
+                              ["epoch"]: wireUnion<string>(object["epoch"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "unclaimed"),
+                                  (member: unknown) =>
+                                      checked(
+                                          wireString(member, 1, 256, null),
+                                          ["hfcache.identity.parse_run_id"],
+                                      ),
+                              ]),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobEvent,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    jobs_result_sync: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}/result",
+        commands: ["sync"],
+        bindingIds: ["job.result"],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeRunResultPayload,
+        decodeFailure: (value: unknown): RunResultPayload | EmptyPayload =>
+            wireUnion<RunResultPayload | EmptyPayload>(value, [
+                decodeRunResultPayload,
+                decodeEmptyPayload,
+            ]),
+        decodeBody: wireNull,
+    },
+    jobs_result_plan: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}/result",
+        commands: ["plan"],
+        bindingIds: ["job.result"],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodePlanPayload,
+        decodeFailure: (value: unknown): PlanPayload | EmptyPayload =>
+            wireUnion<PlanPayload | EmptyPayload>(value, [
+                decodePlanPayload,
+                decodeEmptyPayload,
+            ]),
+        decodeBody: wireNull,
+    },
+    jobs_result_verify: {
+        method: "GET",
+        path: "/api/v2/jobs/{job_id}/result",
+        commands: ["verify --revision"],
+        bindingIds: ["job.result"],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeVerificationResultPayload,
+        decodeFailure: (
+            value: unknown,
+        ): VerificationResultPayload | EmptyPayload =>
+            wireUnion<VerificationResultPayload | EmptyPayload>(value, [
+                decodeVerificationResultPayload,
+                decodeEmptyPayload,
+            ]),
         decodeBody: wireNull,
     },
     schedule_change_default: {
@@ -21644,6 +22393,248 @@ export const routeDefinitions = [
         request_body: null,
         response_kind: "read",
         success: "JobHistory",
+    },
+    {
+        binding_ids: [],
+        commands: ["jobs progress"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "jobs_progress",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/jobs/{job_id}/progress",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "JobProgressSnapshot",
+    },
+    {
+        binding_ids: [],
+        commands: ["jobs events"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "jobs_events",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/jobs/{job_id}/events",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "after",
+                node: {
+                    kind: "integer",
+                    maximum: "9007199254740991",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "100",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "epoch",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "unclaimed",
+                        },
+                        {
+                            kind: "string",
+                            max_codepoints: 256,
+                            min_codepoints: 1,
+                            pattern: null,
+                            semantic_ids: ["hfcache.identity.parse_run_id"],
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "read",
+        success: "JobEventPage",
+    },
+    {
+        binding_ids: [],
+        commands: [],
+        cursor: "none",
+        failure: [],
+        id: "jobs_stream",
+        method: "GET",
+        mode: "default",
+        path: "/api/v2/jobs/{job_id}/events/stream",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "after",
+                node: {
+                    kind: "integer",
+                    maximum: "9007199254740991",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "100",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "epoch",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "unclaimed",
+                        },
+                        {
+                            kind: "string",
+                            max_codepoints: 256,
+                            min_codepoints: 1,
+                            pattern: null,
+                            semantic_ids: ["hfcache.identity.parse_run_id"],
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "job_stream",
+        success: "JobEvent",
+    },
+    {
+        binding_ids: ["job.result"],
+        commands: ["sync"],
+        cursor: "none",
+        failure: ["RunResultPayload", "EmptyPayload"],
+        id: "jobs_result",
+        method: "GET",
+        mode: "sync",
+        path: "/api/v2/jobs/{job_id}/result",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "RunResultPayload",
+    },
+    {
+        binding_ids: ["job.result"],
+        commands: ["plan"],
+        cursor: "none",
+        failure: ["PlanPayload", "EmptyPayload"],
+        id: "jobs_result",
+        method: "GET",
+        mode: "plan",
+        path: "/api/v2/jobs/{job_id}/result",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "PlanPayload",
+    },
+    {
+        binding_ids: ["job.result"],
+        commands: ["verify --revision"],
+        cursor: "none",
+        failure: ["VerificationResultPayload", "EmptyPayload"],
+        id: "jobs_result",
+        method: "GET",
+        mode: "verify",
+        path: "/api/v2/jobs/{job_id}/result",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "VerificationResultPayload",
     },
     {
         binding_ids: [],

@@ -13,6 +13,8 @@
     "test/*.unit.test.ts",
     "test/read-api/*.ts",
     "test/read-api/*.tsx",
-    "test/indexed-api/*.ts"
+    "test/indexed-api/*.ts",
+    "test/job-observation-api/*.ts",
+    "test/job-observation-api/*.tsx"
   ]
 }

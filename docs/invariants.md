@@ -1723,3 +1723,10 @@ separate from frozen execution configuration and its fingerprint; partial metada
 never becomes whole-Library authority. Writer and offline verifier roles cannot
 exchange Hub/SQL/host capabilities. Source components alone do not establish tested
 deployment path/mount/descriptor isolation or authorize profile selection.
+
+Progress is measured work, separate from integrity success and terminal outcome.
+Exact byte counters and explicit unknown totals survive transport without numeric
+rounding. Bounded coalescing cannot delay effect-bearing phase or outcome facts.
+Finite authenticated event observers retain no SQL/metadata lease across waits;
+retention or execution-epoch gaps require authoritative resnapshot, never replay.
+Prefix pruning preserves compact identities/outcomes and unexplained evidence.

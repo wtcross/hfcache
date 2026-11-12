@@ -741,3 +741,29 @@ These fixtures own their SQLite files, sockets, child processes and archive tree
 They do not access production data or establish installed mount/SELinux/cgroup
 isolation, deployment cutover, fenced restore or schedule activation. Run the
 applicable full gate after focused checks and retain failed attempts as evidence.
+
+### Validate durable progress and reconnects
+
+```bash
+uv run --locked --extra server --extra mcp pytest tests/unit/test_job_observation_models.py tests/unit/test_job_progress_schema.py tests/unit/test_job_observation.py tests/unit/test_job_progress_execution.py tests/unit/test_job_worker_progress.py tests/unit/test_hub_progress.py tests/unit/test_job_streams.py tests/unit/test_durable_job_observation_api.py tests/unit/test_job_observation_client.py tests/unit/test_cli_jobs.py tests/unit/test_cli_job_observation.py tests/unit/test_job_observation_functional.py tests/unit/test_job_observation_helper.py
+```
+
+These fixtures check exact decimal precision/overflow, unknown totals, bounded
+coalescing, native monotonic constraints, immutable ACK replay, retained event
+prefixes and original successful/failed results. Real owned workers pause after
+a measured transfer before completion. Partial failure preserves measured work;
+it cannot invent a completed verification scope. Concurrent SQL readers and
+finite HTTP event streams release their metadata leases before network waits.
+Authentication, disconnect, slow-reader deadlines, late privacy changes and
+polling fallback have explicit failure tests.
+
+The required web gate also runs `scripts/check-web-job-observation-fixture.py`
+through owned Caddy with private trusted TLS, API Basic auth and real SQLite.
+It builds a test-only entry importing the production durable observer, starts a
+fresh browser with unavailable local storage, follows the same job from a fresh
+CLI, interrupts observation and exercises gap resnapshot and polling fallback.
+Admission remains one POST. Its prerequisites are the same pinned browser,
+Caddy and NSS tools as the [indexed fixture](#indexed-browsing-fixture).
+It qualifies source behavior in its owned fixture, not installed confinement or
+deployment authority. Existing production-UI workflows, legacy recovery and
+separately authorized cutover requirements remain applicable.

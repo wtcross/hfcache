@@ -223,6 +223,14 @@ actual frozen configuration fingerprint; current Library labels travel separatel
 as a complete bounded metadata snapshot. Monotonic reports and their exact ACKs
 commit together; reconnect resends pending bytes without rerunning a domain step.
 
+Exact per-attempt byte measurements and retained event suffixes support finite
+authenticated observation. Snapshots, sequenced SSE and polling copy bounded data
+out of short SQL leases before waiting for the network. A gap requires resnapshot;
+reconnect never repeats admission. Measured work and connection keepalives cannot
+establish integrity, termination or the original outcome. Prefix pruning preserves
+immutable attempt/effect evidence and compact terminal authority; result reads
+validate the original committed Envelope. See [progress and reconnects](jobs.md#read-progress-and-reconnect).
+
 Controller health proves neither executor availability nor archive integrity.
 Restart begins paused and can observe the same active attempt. Lease expiry or
 socket loss retains ownership; process-stop proof alone does not reconcile

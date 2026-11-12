@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 import httpx
 import pytest
 from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
 import hfcache.api.durable_jobs as jobs_api
 from hfcache.api.auth import CredentialClass, Principal
@@ -57,6 +58,13 @@ ROUTES = (
     ("GET", ROOT + "/{job_id}"),
     ("GET", ROOT + "/{job_id}/history"),
 )
+OBSERVATION_ROUTES = (
+    ("GET", ROOT + "/{job_id}/progress"),
+    ("GET", ROOT + "/{job_id}/events"),
+    ("GET", ROOT + "/{job_id}/events/stream"),
+    ("GET", ROOT + "/{job_id}/result"),
+)
+ALL_JOB_ROUTES = (*ROUTES, ("POST", ROOT + "/verifications"), *OBSERVATION_ROUTES)
 
 
 class Authority(NamedTuple):
@@ -387,18 +395,35 @@ def test_actual_tcp_missing_job_service_refuses_every_route_and_never_uses_legac
     _, library, _, _, token = authority
     server, app = _application(authority, selected=False)
     before = _authority_rows(library.index)
+    actual = set()
+    for route in app.routes:
+        assert isinstance(route, Route)
+        assert route.methods is not None
+        if route.path.startswith(ROOT):
+            actual.update((method, route.path) for method in route.methods)
+    assert actual == set(ALL_JOB_ROUTES)
 
     async def journey(address):
         async with httpx.AsyncClient(
             base_url=address, trust_env=False, headers=_headers(token)
         ) as client:
-            for method, route in ROUTES:
+            for method, route in ALL_JOB_ROUTES:
                 path = route.format(job_id=examples.RUN)
+                body = (
+                    {
+                        "schema_version": 1,
+                        "namespace": "jobs-v1",
+                        "mode": "revision",
+                        "revision": "model:example/model@" + "a" * 40,
+                    }
+                    if route.endswith("/verifications")
+                    else BODY
+                )
                 response = await client.request(
                     method,
                     path,
                     headers={"Idempotency-Key": "unselected"},
-                    json=BODY if method == "POST" else None,
+                    json=body if method == "POST" else None,
                 )
                 assert response.status_code == 503, response.text
                 assert response.json()["code"] == "HFAPI009"

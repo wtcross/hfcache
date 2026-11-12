@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 from hfcache.api.lifecycle import open_directory
 from hfcache.errors import HfcacheError, SafetyError
 from hfcache.job_attempt_schema import JOB_ATTEMPT_SCHEMA
+from hfcache.job_progress_schema import JOB_PROGRESS_SCHEMA
 from hfcache.job_schema import JOB_SCHEMA
 from hfcache.library_schema import LIBRARY_SCHEMA
 from hfcache.read_health_schema import HEALTH_SCHEMA
@@ -133,6 +134,7 @@ MIGRATIONS = (
     Migration(LIBRARY_SCHEMA),
     Migration(JOB_SCHEMA),
     Migration(JOB_ATTEMPT_SCHEMA),
+    Migration(JOB_PROGRESS_SCHEMA),
 )
 
 

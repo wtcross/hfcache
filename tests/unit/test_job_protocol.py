@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from hfcache.job_contract import ResolvedItem
 from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot
+from hfcache.job_measurements import JobMeasurement
 from hfcache.job_models import FrozenVerificationIntent, JobVerificationSubmission
 from hfcache.job_protocol import (
     AttemptScope,
@@ -20,9 +21,12 @@ from hfcache.job_protocol import (
     JobLease,
     JobProtocolError,
     OutcomePayload,
+    ProgressPayload,
     ReportAck,
     ResolvedPayload,
     StartedPayload,
+    WorkerClaim,
+    WorkerHello,
     WorkerIdentity,
     WorkerReport,
     WorkerRequest,
@@ -133,6 +137,63 @@ def _lease(instance_id=INSTANCE, *, command="sync", **changes):
         "lease_deadline": 100.0,
     } | changes
     return JobLease.model_validate(row)
+
+
+@pytest.mark.parametrize("action", ["hello", "claim"])
+def test_progress_capability_is_required_before_any_worker_execution(action):
+    row = {
+        "schema_version": 1,
+        "progress_version": 1,
+        "action": action,
+        "role": "writer",
+        "worker": _identity().model_dump(mode="json"),
+    }
+    if action == "hello":
+        row |= {"archive_id": examples.ARCHIVE_ID, "authority_digest": AUTHORITY}
+    else:
+        row["binding"] = _binding().model_dump(mode="json")
+    decoded = decode_message(WorkerRequest, row)
+    assert isinstance(decoded, WorkerHello | WorkerClaim)
+    assert decoded.progress_version == 1
+    for version in (None, False, 0, 2, 1.0, "1"):
+        changed = row | {"progress_version": version}
+        if version is None:
+            del changed["progress_version"]
+        with pytest.raises(JobProtocolError):
+            decode_message(WorkerRequest, changed)
+
+
+def test_progress_report_preserves_full_precision_without_persisting_raw_capability():
+    report = WorkerReport(
+        schema_version=1,
+        action="report",
+        scope=_scope(),
+        capability=CAPABILITY,
+        sequence=7,
+        payload=ProgressPayload(
+            kind="progress",
+            measurements=(
+                JobMeasurement(
+                    item_ordinal=0,
+                    metric="transferred_bytes",
+                    value="18446744073709551615",
+                    total=None,
+                ),
+                JobMeasurement(
+                    item_ordinal=0,
+                    metric="verification_read_bytes",
+                    value="9007199254740993",
+                    total="9007199254740993",
+                ),
+            ),
+        ),
+    )
+    encoded = canonical_bytes(report)
+    assert b'"value":"18446744073709551615"' in encoded
+    decoded = decode_message(WorkerRequest, json.loads(encoded))
+    assert canonical_bytes(decoded) == encoded
+    assert CAPABILITY not in json.dumps(report.persisted_payload())
+    assert payload_digest(decoded.payload) == payload_digest(report.payload)
 
 
 def test_lease_freezes_scope_and_requires_writer_metadata_without_worker_sql_authority():

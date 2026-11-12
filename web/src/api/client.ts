@@ -42,6 +42,7 @@ interface Contract<S, F> {
         | "raw"
         | "acceptance"
         | "job_acceptance"
+        | "job_stream"
         | "operation_result"
         | "ui_bootstrap";
     readonly method: "GET" | "POST";
@@ -210,11 +211,254 @@ function wasAborted(signal: AbortSignal | undefined): boolean {
     return signal?.aborted === true;
 }
 
+export interface DurableJobCursor {
+    readonly jobId: string;
+    readonly executionId: string | null;
+    readonly sequence: number;
+}
+export function formatJobCursor(value: DurableJobCursor): string {
+    if (
+        value.jobId.length !== 32 ||
+        !/^[0-9a-f]{32}$/u.test(value.jobId) ||
+        (value.executionId !== null &&
+            (value.executionId.length !== 32 ||
+                !/^[0-9a-f]{32}$/u.test(value.executionId))) ||
+        !Number.isSafeInteger(value.sequence) ||
+        value.sequence < 0
+    )
+        throw new WireError("schema");
+    return `${value.jobId}:${value.executionId ?? "unclaimed"}:${String(value.sequence)}`;
+}
+export function parseJobCursor(value: string): DurableJobCursor {
+    const found =
+        /^([0-9a-f]{32}):(unclaimed|[0-9a-f]{32}):(0|[1-9][0-9]{0,15})$/u.exec(
+            value,
+        );
+    if (
+        found === null ||
+        found[0] !== value ||
+        found[1] === undefined ||
+        found[2] === undefined ||
+        found[3] === undefined
+    )
+        throw new WireError("schema");
+    const sequence = BigInt(found[3]);
+    if (sequence > 9007199254740991n) throw new WireError("unsafe_number");
+    return Object.freeze({
+        jobId: found[1],
+        executionId: found[2] === "unclaimed" ? null : found[2],
+        sequence: Number(sequence),
+    });
+}
+export type DurableJobFrame =
+    | { readonly kind: "snapshot"; readonly snapshot: wire.JobProgressSnapshot }
+    | {
+          readonly kind: "job";
+          readonly event: wire.JobEvent;
+          readonly cursor: DurableJobCursor;
+      }
+    | { readonly kind: "resync"; readonly page: wire.JobEventPage }
+    | { readonly kind: "end"; readonly end: wire.JobStreamEnd };
+type JobReadFailure = Exclude<
+    ReadResult<never, never>,
+    { readonly kind: "success" | "domain_failure" }
+>;
+export type JobStreamResult =
+    | JobReadFailure
+    | {
+          readonly kind: "ended";
+          readonly reason: wire.JobStreamEnd["reason"] | "eof";
+          readonly cursor: DurableJobCursor | null;
+      }
+    | {
+          readonly kind: "resync";
+          readonly page: wire.JobEventPage;
+          readonly cursor: DurableJobCursor | null;
+      };
+export interface JobStreamOptions extends ReadOptions {
+    readonly after?: DurableJobCursor;
+    readonly onFrame: (frame: DurableJobFrame) => void;
+}
+const JOB_STREAM_BYTES = 1024 * 1024;
+const JOB_FRAME_BYTES = 256 * 1024;
+const JOB_STREAM_FRAMES = 512;
+
+function validateJobPage(
+    page: wire.JobEventPage,
+    jobId: string,
+    after: number,
+    epoch?: string,
+): void {
+    const expected = epoch === "unclaimed" ? null : epoch;
+    if (
+        page.job_id !== jobId ||
+        page.after !== after ||
+        (page.resync === null &&
+            epoch !== undefined &&
+            page.execution_id !== expected) ||
+        (page.resync === "epoch_changed" &&
+            (epoch === undefined || page.execution_id === expected)) ||
+        (page.resync === "retention_gap" &&
+            (page.history_expired || after >= page.pruned_through)) ||
+        (page.resync === "history_expired" && !page.history_expired)
+    )
+        throw new WireError("semantic");
+}
+
+class JobFrameDecoder {
+    private readonly bytes = new Uint8Array(JOB_FRAME_BYTES);
+    private used = 0;
+    private frameBytes = 0;
+    private lines: string[] = [];
+    private frames = 0;
+    private snapshotSeen = false;
+    private closed = false;
+    private archiveId: string | null;
+    private readonly jobId: string;
+    cursor: DurableJobCursor | null;
+    constructor(
+        jobId: string,
+        archiveId: string | null,
+        after?: DurableJobCursor,
+    ) {
+        this.jobId = jobId;
+        this.archiveId = archiveId;
+        this.cursor =
+            after === undefined ? null : parseJobCursor(formatJobCursor(after));
+        if (this.cursor !== null && this.cursor.jobId !== jobId)
+            throw new WireError("semantic");
+    }
+    push(chunk: Uint8Array): readonly DurableJobFrame[] {
+        const output: DurableJobFrame[] = [];
+        for (const byte of chunk) {
+            if (this.closed) throw new WireError("semantic");
+            if (++this.frameBytes > JOB_FRAME_BYTES)
+                throw new WireError("bounds");
+            if (byte !== 10) {
+                if (this.used >= this.bytes.length)
+                    throw new WireError("bounds");
+                this.bytes[this.used++] = byte;
+                continue;
+            }
+            const size =
+                this.used > 0 && this.bytes[this.used - 1] === 13
+                    ? this.used - 1
+                    : this.used;
+            let line: string;
+            try {
+                line = new TextDecoder("utf-8", {
+                    fatal: true,
+                    ignoreBOM: true,
+                }).decode(this.bytes.subarray(0, size));
+            } catch {
+                throw new WireError("utf8");
+            }
+            this.used = 0;
+            if (line.length > 0) {
+                this.lines.push(line);
+                continue;
+            }
+            if (++this.frames > JOB_STREAM_FRAMES)
+                throw new WireError("bounds");
+            const frame = this.decode(this.lines);
+            this.lines = [];
+            this.frameBytes = 0;
+            if (frame !== null) {
+                output.push(frame);
+                if (frame.kind === "end" || frame.kind === "resync")
+                    this.closed = true;
+            }
+        }
+        return output;
+    }
+    finish(): void {
+        if (this.used !== 0 || this.lines.length !== 0)
+            throw new WireError("json");
+        if (!this.snapshotSeen) throw new WireError("schema");
+    }
+    private decode(lines: readonly string[]): DurableJobFrame | null {
+        let name: string | undefined, id: string | undefined;
+        const data: string[] = [];
+        for (const line of lines) {
+            if (line.startsWith(":")) continue;
+            const colon = line.indexOf(":");
+            if (colon < 0) throw new WireError("schema");
+            const field = line.slice(0, colon),
+                raw = line.slice(colon + 1),
+                value = raw.startsWith(" ") ? raw.slice(1) : raw;
+            if (field === "event" && name === undefined) name = value;
+            else if (field === "id" && id === undefined) id = value;
+            else if (field === "data") data.push(value);
+            else throw new WireError("schema");
+        }
+        if (name === undefined && id === undefined && data.length === 0)
+            return null;
+        const raw = parseWireJson(data.join("\n"), {
+            ...NORMAL_JSON_LIMITS,
+            maxBytes: JOB_FRAME_BYTES,
+        });
+        if (name === "snapshot") {
+            if (id !== undefined) throw new WireError("semantic");
+            const snapshot = wire.decodeJobProgressSnapshot(raw);
+            if (
+                snapshot.job.job_id !== this.jobId ||
+                (this.archiveId !== null &&
+                    snapshot.archive_id !== this.archiveId)
+            )
+                throw new WireError("semantic");
+            this.archiveId = snapshot.archive_id;
+            this.snapshotSeen = true;
+            this.cursor ??= Object.freeze({
+                jobId: this.jobId,
+                executionId: snapshot.execution_id,
+                sequence: snapshot.job.event_sequence,
+            });
+            return Object.freeze({ kind: "snapshot", snapshot });
+        }
+        if (!this.snapshotSeen || this.cursor === null)
+            throw new WireError("semantic");
+        if (name === "job") {
+            if (id === undefined) throw new WireError("semantic");
+            const cursor = parseJobCursor(id),
+                event = wire.decodeJobEvent(raw);
+            if (
+                cursor.jobId !== this.jobId ||
+                event.job_id !== this.jobId ||
+                cursor.sequence !== event.sequence ||
+                cursor.executionId !== this.cursor.executionId ||
+                cursor.sequence !== this.cursor.sequence + 1
+            )
+                throw new WireError("semantic");
+            this.cursor = cursor;
+            return Object.freeze({ kind: "job", event, cursor });
+        }
+        if (id !== undefined) throw new WireError("semantic");
+        if (name === "resync") {
+            const page = wire.decodeJobEventPage(raw);
+            validateJobPage(
+                page,
+                this.jobId,
+                this.cursor.sequence,
+                this.cursor.executionId ?? "unclaimed",
+            );
+            if (page.resync === null) throw new WireError("semantic");
+            return Object.freeze({ kind: "resync", page });
+        }
+        if (name === "end") {
+            const end = wire.decodeJobStreamEnd(raw);
+            if (end.job_id !== this.jobId) throw new WireError("semantic");
+            return Object.freeze({ kind: "end", end });
+        }
+        throw new WireError("schema");
+    }
+}
+
 export class ApiClient {
     readonly scope: ApiScope;
     private readonly fetcher: typeof globalThis.fetch;
     private readonly timeoutMs: number;
     private readonly operations = new Map<string, wire.ClientOperation>();
+    private jobStreams = 0;
     constructor(options: ApiClientOptions) {
         this.scope = createApiScope(options.scope);
         if (
@@ -335,6 +579,7 @@ export class ApiClient {
                 case "raw":
                 case "acceptance":
                 case "job_acceptance":
+                case "job_stream":
                 case "ui_bootstrap":
                     throw new WireError("schema");
             }
@@ -414,7 +659,9 @@ export class ApiClient {
                     "/api/v1/host/sync-schedule/validations",
                     "/api/v1/host/journal",
                 ].includes(contract.path);
+            const durableJob = contract.path.startsWith("/api/v2/jobs");
             const historical =
+                durableJob ||
                 contract.path.startsWith("/api/v1/operations/") ||
                 configOutcome ||
                 hostOutcome;
@@ -433,6 +680,7 @@ export class ApiClient {
                     hostRead ||
                     // ADR153: installed editable bytes bind base_revision;
                     // this read does not capture an operational policy snapshot.
+                    durableJob ||
                     contract.path === "/api/v1/config" ||
                     contract.path === "/api/v1/operations" ||
                     contract.path === "/api/v1/host/status",
@@ -980,6 +1228,266 @@ export class ApiClient {
             idempotencyKey,
         );
     }
+    listJobs(
+        query: Query<"jobs_list_default"> = {},
+        options: ReadOptions = {},
+    ) {
+        return this.read(
+            wire.routeContracts.jobs_list_default,
+            {},
+            query,
+            options,
+        );
+    }
+    async readJob(jobId: string, options: ReadOptions = {}) {
+        const result = await this.read(
+            wire.routeContracts.jobs_detail_default,
+            { job_id: jobId },
+            {},
+            options,
+        );
+        if (
+            result.kind === "success" &&
+            (result.payload.job.job_id !== jobId ||
+                result.payload.intent.archive_id !== result.response.archive_id)
+        )
+            return { kind: "protocol_failure", reason: "semantic" } as const;
+        return result;
+    }
+    async readJobProgress(jobId: string, options: ReadOptions = {}) {
+        const result = await this.read(
+            wire.routeContracts.jobs_progress_default,
+            { job_id: jobId },
+            {},
+            options,
+        );
+        if (
+            result.kind === "success" &&
+            (result.payload.job.job_id !== jobId ||
+                result.payload.archive_id !== result.response.archive_id)
+        )
+            return { kind: "protocol_failure", reason: "semantic" } as const;
+        return result;
+    }
+    async readJobEvents(
+        jobId: string,
+        query: Query<"jobs_events_default"> = {},
+        options: ReadOptions = {},
+    ) {
+        const result = await this.read(
+            wire.routeContracts.jobs_events_default,
+            { job_id: jobId },
+            query,
+            options,
+        );
+        if (result.kind === "success") {
+            try {
+                validateJobPage(
+                    result.payload,
+                    jobId,
+                    query.after ?? 0,
+                    query.epoch,
+                );
+            } catch (error) {
+                return {
+                    kind: "protocol_failure",
+                    reason:
+                        error instanceof WireError ? error.reason : "semantic",
+                } as const;
+            }
+        }
+        return result;
+    }
+    readJobResult(job: wire.JobProgressSnapshot, options: ReadOptions = {}) {
+        const checked = wire.decodeJobProgressSnapshot(canonicalInput(job));
+        const path = { job_id: checked.job.job_id },
+            context = { job: checked };
+        if (checked.job.command === "sync")
+            return this.read(
+                wire.routeContracts.jobs_result_sync,
+                path,
+                {},
+                options,
+                context,
+            );
+        if (checked.job.command === "plan")
+            return this.read(
+                wire.routeContracts.jobs_result_plan,
+                path,
+                {},
+                options,
+                context,
+            );
+        if (checked.job.command === "verify")
+            return this.read(
+                wire.routeContracts.jobs_result_verify,
+                path,
+                {},
+                options,
+                context,
+            );
+        return Promise.resolve({
+            kind: "protocol_failure",
+            reason: "semantic",
+        } as const);
+    }
+    async streamJobEvents(
+        jobId: string,
+        options: JobStreamOptions,
+    ): Promise<JobStreamResult> {
+        const controller = new AbortController();
+        const deadline = { expired: false };
+        let admitted = false;
+        const abort = () => {
+            controller.abort();
+        };
+        options.signal?.addEventListener("abort", abort, { once: true });
+        if (wasAborted(options.signal)) controller.abort();
+        const timer = setTimeout(
+            () => {
+                deadline.expired = true;
+                controller.abort();
+            },
+            Math.min(this.timeoutMs, 30000),
+        );
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        const cancelReader = () => {
+            void reader?.cancel().catch(() => undefined);
+        };
+        controller.signal.addEventListener("abort", cancelReader, {
+            once: true,
+        });
+        try {
+            if (this.jobStreams >= 2) throw new WireError("bounds");
+            const url = this.url(
+                wire.routeContracts.jobs_stream_default,
+                { job_id: jobId },
+                {},
+            );
+            const decoder = new JobFrameDecoder(
+                jobId,
+                this.scope.archiveId,
+                options.after,
+            );
+            const headers = new Headers({ Accept: "text/event-stream" });
+            if (options.after !== undefined)
+                headers.set("Last-Event-ID", formatJobCursor(options.after));
+            const bound = options.responseByteLimit ?? JOB_STREAM_BYTES;
+            if (!Number.isSafeInteger(bound) || bound < 1)
+                throw new WireError("bounds");
+            const maximum = Math.min(bound, JOB_STREAM_BYTES);
+            if (wasAborted(controller.signal)) return { kind: "aborted" };
+            this.jobStreams++;
+            admitted = true;
+            const response = await this.fetcher(url, {
+                method: "GET",
+                headers,
+                credentials: "same-origin",
+                mode: "same-origin",
+                redirect: "error",
+                cache: "no-store",
+                referrerPolicy: "no-referrer",
+                signal: controller.signal,
+            });
+            let headerBytes = 0;
+            response.headers.forEach((value, name) => {
+                headerBytes += new TextEncoder().encode(name + value).length;
+            });
+            if (headerBytes > 32768) throw new WireError("bounds");
+            if (response.status >= 400 && response.status <= 599) {
+                const problem = wire.decodeClientProblem(
+                    await readBoundedJson(response, {
+                        signal: controller.signal,
+                        limits: {
+                            ...NORMAL_JSON_LIMITS,
+                            maxBytes: Math.min(maximum, 32768),
+                        },
+                    }),
+                );
+                validateApiProblem(problem);
+                return {
+                    kind: "api_problem",
+                    status: response.status,
+                    problem,
+                };
+            }
+            if (
+                response.status !== 200 ||
+                response.headers.get("content-length") !== null ||
+                ![null, "identity"].includes(
+                    response.headers.get("content-encoding"),
+                ) ||
+                !/^text\/event-stream(?:\s*;\s*charset=(?:utf-8|"utf-8"))?$/iu.test(
+                    response.headers.get("content-type") ?? "",
+                )
+            )
+                throw new WireError("media_type");
+            if (response.body === null) throw new WireError("schema");
+            reader = response.body.getReader();
+            let bytes = 0,
+                reads = 0;
+            for (;;) {
+                if (++reads > 65536) throw new WireError("bounds");
+                const part = await reader.read();
+                if (wasAborted(controller.signal)) {
+                    if (wasAborted(options.signal)) return { kind: "aborted" };
+                    return { kind: "transport_failure", reason: "timeout" };
+                }
+                if (part.done) {
+                    decoder.finish();
+                    return {
+                        kind: "ended",
+                        reason: "eof",
+                        cursor: decoder.cursor,
+                    };
+                }
+                if (part.value.byteLength > maximum - bytes)
+                    throw new WireError("bounds");
+                bytes += part.value.byteLength;
+                for (const frame of decoder.push(part.value)) {
+                    if (wasAborted(controller.signal))
+                        return { kind: "aborted" };
+                    options.onFrame(frame);
+                    if (frame.kind === "resync")
+                        return {
+                            kind: "resync",
+                            page: frame.page,
+                            cursor: decoder.cursor,
+                        };
+                    if (frame.kind === "end")
+                        return {
+                            kind: "ended",
+                            reason: frame.end.reason,
+                            cursor: decoder.cursor,
+                        };
+                }
+                if (reads % 1024 === 0)
+                    await new Promise<void>((resolve) =>
+                        setTimeout(resolve, 0),
+                    );
+            }
+        } catch (error) {
+            if (wasAborted(options.signal)) return { kind: "aborted" };
+            if (deadline.expired)
+                return { kind: "transport_failure", reason: "timeout" };
+            if (error instanceof WireError)
+                return { kind: "protocol_failure", reason: error.reason };
+            return { kind: "transport_failure", reason: "network" };
+        } finally {
+            controller.abort();
+            clearTimeout(timer);
+            options.signal?.removeEventListener("abort", abort);
+            try {
+                await reader?.cancel();
+            } catch {
+                /* The exact owned reader is still released below. */
+            }
+            reader?.releaseLock();
+            controller.signal.removeEventListener("abort", cancelReader);
+            if (admitted) this.jobStreams--;
+        }
+    }
+
     readOperation(operationId: string, options: ReadOptions = {}) {
         return this.read(
             wire.routeContracts.operation_default,

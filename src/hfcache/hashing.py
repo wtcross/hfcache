@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Final, Self, final
 from hfcache.errors import HfcacheError, IntegrityError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 __all__ = [
@@ -93,6 +94,7 @@ def sha256_file(
     *,
     error: type[HfcacheError] = IntegrityError,
     code: str = "HFVER006",
+    progress: Callable[[int], None] | None = None,
 ) -> FileDigest:
     """Hash one file, streaming it.
 
@@ -109,7 +111,7 @@ def sha256_file(
     both keeps the two from disagreeing, and `tests/unit/test_hashing.py` asserts
     that they agree for every call site.
     """
-    identified = sha256_identified_file(path, error=error, code=code)
+    identified = sha256_identified_file(path, error=error, code=code, progress=progress)
     return identified.file_digest
 
 
@@ -118,6 +120,7 @@ def sha256_identified_file(
     *,
     error: type[HfcacheError] = IntegrityError,
     code: str = "HFVER006",
+    progress: Callable[[int], None] | None = None,
 ) -> IdentifiedDigest:
     """Hash one opened object and return its same-descriptor identity.
 
@@ -133,6 +136,8 @@ def sha256_identified_file(
             while chunk := handle.read(CHUNK_BYTES):
                 digest.update(chunk)
                 size += len(chunk)
+                if progress is not None:
+                    progress(len(chunk))
             after = os.fstat(handle.fileno())
     except OSError as exc:
         message = f"{path} could not be read for hashing: {exc.strerror}"

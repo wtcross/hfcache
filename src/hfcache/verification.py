@@ -52,6 +52,7 @@ from hfcache.identity import (
     RepositoryIdentity,
     RunId,
 )
+from hfcache.job_execution import ExecutionProgress, current_execution
 from hfcache.manifests import FileEntry, RevisionManifest
 from hfcache.paths import RepositoryLayout, parse_repository_relative, resolve_within
 from hfcache.publication import (
@@ -170,6 +171,7 @@ class ReadSet:
     objects: dict[ObjectIdentity, _ReadObject] = field(default_factory=dict, repr=False)
     bytes_read: int = 0
     objects_read: int = 0
+    progress: Callable[[int], None] | None = field(default=None, repr=False)
 
     def digest_of(self, path: Path, *, share: bool) -> FileDigest:
         """Hash one published file, reusing a read only when it is provably the same object.
@@ -198,7 +200,7 @@ class ReadSet:
 
     def _read(self, path: Path) -> FileDigest:
         """Stream one object and account for it."""
-        digest = sha256_file(path, error=IntegrityError, code="HFVER006")
+        digest = sha256_file(path, error=IntegrityError, code="HFVER006", progress=self.progress)
         self.bytes_read += digest.size
         self.objects_read += 1
         return digest
@@ -898,11 +900,53 @@ def verify_targets(
     covered set can make that distinction.
     """
     reads = ReadSet()
-    covered = [
-        _revision_outcome(item, reads)
-        for item in resolved
-        if item.target is not None or item.findings
-    ]
+    covered = []
+    hooks = current_execution()
+    read_totals: dict[RepositoryIdentity, int] = {}
+    failed: set[RepositoryIdentity] = set()
+    for item in resolved:
+        if item.target is None and not item.findings:
+            continue
+        before = reads.bytes_read
+        target = item.target
+        if target is not None and hooks is not None:
+            identity = target.identity
+
+            def measured(delta: int, identity: RepositoryIdentity = identity) -> None:
+                hooks.record_progress(
+                    ExecutionProgress(
+                        repository_type=identity.type,
+                        repository_id=identity.id,
+                        metric="verification_read_bytes",
+                        delta=delta,
+                        total=None,
+                    )
+                )
+
+            reads.progress = measured
+        else:
+            reads.progress = None
+        result = _revision_outcome(item, reads)
+        covered.append(result)
+        if result.findings:
+            failed.add(result.identity)
+        if target is not None:
+            read_totals[target.identity] = (
+                read_totals.get(target.identity, 0) + reads.bytes_read - before
+            )
+    if hooks is not None:
+        for identity, total in sorted(read_totals.items()):
+            if identity in failed:
+                continue
+            hooks.record_progress(
+                ExecutionProgress(
+                    repository_type=identity.type,
+                    repository_id=identity.id,
+                    metric="verification_read_bytes",
+                    delta=0,
+                    total=total,
+                )
+            )
     return VerificationOutcome(
         revisions_covered=tuple(covered),
         bytes_read=reads.bytes_read,

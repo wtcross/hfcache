@@ -1168,3 +1168,44 @@ legacy history is not permission to execute. Current SQL job discovery and outco
 observation do not require browser storage or importing a legacy original handle.
 See the [job contract](jobs.md#transactional-library-job-admission) for snapshot,
 coalescing, capacity, attribution and retention rules.
+
+### Durable job progress and events
+
+The selected SQL job service additionally exposes these whole-archive REST READ
+observations. MCP retains its fourteen existing tools and gains no event feed.
+
+| Route | Meaning |
+| --- | --- |
+| GET `/api/v2/jobs/{job_id}/progress` | Coherent current header/items, latest attempt/worker heartbeat, exact measurements and event-retention position |
+| GET `/api/v2/jobs/{job_id}/events` | Ascending bounded events after a safe integer sequence; optional expected execution epoch and limit |
+| GET `/api/v2/jobs/{job_id}/events/stream` | Authenticated finite UTF-8 text/event-stream with durable scoped IDs, snapshots and explicit resync |
+| GET `/api/v2/jobs/{job_id}/result` | ReadResponse carrying the exact original committed domain Envelope with its original run/command/exit identity |
+
+Byte values/totals are canonical unsigned 64-bit decimal strings; unknown totals
+are null. Existing numeric wire rules are unchanged. Event IDs bind job ID,
+execution ID (or unclaimed) and sequence. `Last-Event-ID` must match this route;
+conflicting cursor inputs and ahead-of-head sequences refuse. An epoch change,
+retained-prefix gap or expired history returns explicit resync information and
+no pretend-complete event page. `/history` retains its bounded legacy shape.
+
+The JSON event route accepts `after` from 0 through 9007199254740991, `limit`
+from 1 through 100 (also bounded by configured metadata limits), and optional
+`epoch` containing the last execution ID or literal `unclaimed`. The stream
+accepts the same bounded query fields or a scoped `Last-Event-ID`; combining
+that header with `after` or `epoch` refuses422/HFAPI006. An ahead-of-head cursor
+also refuses422/HFAPI006. An explicit changed epoch returns `epoch_changed`
+resync before interpreting its old sequence. With no cursor, the stream anchors
+at the initial snapshot's event sequence and follows subsequent commits.
+
+Streams emit typed job events with IDs, coherent snapshot controls without IDs,
+explicit resync/end controls and comment keepalives. Only committed result reads
+establish the original outcome. Pending/uncertain result availability refuses
+409/HFAPI015. Expired verbose results refuse410/HFAPI025 while their compact
+terminal summary remains available; this does not make the job's outcome unknown
+or authorize replay. Unsafe result evidence refuses without rewriting it.
+
+The fixed stream budgets are documented in [jobs](jobs.md#advanced-event-observation).
+Every poll copies and encodes bounded SQL data before releasing its short metadata
+lease; network sends/waits hold none. New frames require current privacy proof.
+Authentication is checked on each new HTTP connection. A lost stream reconnects
+through fresh authenticated snapshot/event reads, never a repeated POST.

@@ -1,12 +1,26 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "job.result":
+            "90308957a0893d3320f394d129e402fbb3a7d719ef7713c3f9c3c2dcacf35a72",
+        "hfcache.job_observation_models.JobEventPage.sequence_scope":
+            "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec",
+        "hfcache.job_observation_models.JobProgressSnapshot.scope":
+            "a88747c2c96756670b1d61237cbd344f0f6815807bd78bd5e92080713fa63912",
+        "hfcache.job_observation_models.JobAttemptObservation.heartbeat_window":
+            "5af575c7f94d1e0efb4d395c56aee92bf55beb57aa3f8ca40b026f9463814756",
+        "hfcache.job_measurements.MeasurementBatch.ordered":
+            "dbb1e5842e6c2286d6528545b0346545bf270902adaeafc8f4294dc85ad0683d",
+        "hfcache.job_measurements.JobMeasurement.known_total":
+            "72508b11c1fac61cc14c7d474290581c3d13787d3bf7016c8414de5ad77b760b",
+        "hfcache.job_measurements.decimal_bytes":
+            "6d79dde438b5e29f4cbe3e2c72220adec4aa1fb6efe2efbe88daefacff5ba32c",
         "hfcache.job_models._verification_revision":
             "ad12f1f120a2a12e2c6f93a1e3314d63727adcd21c029ffbc713ad175be230a0",
         "hfcache.job_models.AdmissionEventData.selection":
             "214de1263064658f05655f1d9e2daa4d1bbe980644f473c3974b17fb2840d2b2",
         "hfcache.job_models.JobEvent.payload_kind":
-            "f69f18ad5bf32bc23f2dd8a908424ea6e8823ce2649b9fe80c865acb8ff340dc",
+            "c439a0ec7fdc94d6712554380a24f7eb10a1a24b9ec1baab0d556997f84d689c",
 
         "hfcache.job_models.JobSubmission.canonical":
             "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
@@ -186,7 +200,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.ui_models.UiAdminPermission._permission":
             "a7120e9d18e2d04e4c902a4b4264b9be90327769397e99d8825a40b1259120dd",
         "api.problem.classification":
-            "6f30941bc6baf8200c861cf7a92971307f7d1daa94f0d104ce0927657caef4ec",
+            "af3e39c9fe59298896de0b90800581bf9e1cae7d84034166d8c64c74151eb7f8",
         "catalog.facet":
             "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5",
         "catalog.publication":

@@ -24,6 +24,7 @@ from hfcache.identity import (
     parse_selector,
 )
 from hfcache.job_contract import JobModel, JobVersionedModel
+from hfcache.job_measurements import MAX_BYTE_COUNTER
 from hfcache.job_models import FrozenLibraryIntent, SchemaOne
 from hfcache.models import (
     ArchivePath,
@@ -41,6 +42,7 @@ from hfcache.tags import Tags  # noqa: TC001 - Pydantic validates the annotated 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
+    from hfcache.job_measurements import MetricKind
     from hfcache.job_models import FrozenVerificationIntent
 
 _DIGEST_LENGTH = 64
@@ -148,6 +150,28 @@ def _noop_checkpoint(_checkpoint: ExecutionCheckpoint) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class ExecutionProgress:
+    """Actual work, independent of integrity success or external-effect evidence."""
+
+    repository_type: Literal["model", "dataset"]
+    repository_id: str
+    metric: MetricKind
+    delta: int
+    total: int | None
+
+    def __post_init__(self) -> None:
+        RepositoryIdentity.of(self.repository_type, self.repository_id)
+        if (
+            self.metric not in {"transferred_bytes", "verification_read_bytes"}
+            or type(self.delta) is not int
+            or self.delta < 0
+            or (self.total is not None and (type(self.total) is not int or self.total < 0))
+        ):
+            message = "execution progress requires exact nonnegative work measurements"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionHooks:
     config_fingerprint: str
     managed_repositories: tuple[str, ...]
@@ -156,6 +180,7 @@ class ExecutionHooks:
     resolved: Callable[[RepositoryIdentity, CommitSha], None]
     checkpoint: Callable[[ExecutionCheckpoint], None] = _noop_checkpoint
     transaction: Callable[[TransactionId], None] | None = None
+    progress: Callable[[ExecutionProgress], None] | None = None
     _lost: Event = field(default_factory=Event, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -181,6 +206,23 @@ class ExecutionHooks:
     def lose_control(self) -> None:
         self._lost.set()
 
+    def record_progress(self, event: ExecutionProgress) -> None:
+        """A captured-safe callback for SDK threads; no ambient context is needed."""
+        self.require_control()
+        if event.delta > MAX_BYTE_COUNTER or (
+            event.total is not None and event.total > MAX_BYTE_COUNTER
+        ):
+            self.lose_control()
+            message = "execution byte measurement exceeds unsigned64-bit capacity"
+            raise ExecutionControlLost(message)
+        try:
+            if self.progress is not None:
+                self.progress(event)
+        except Exception as error:
+            self.lose_control()
+            message = "execution progress cannot retain trusted measurement state"
+            raise ExecutionControlLost(message) from error
+
 
 _execution: ContextVar[ExecutionHooks | None] = ContextVar("job_execution", default=None)
 
@@ -203,6 +245,11 @@ def execution_hooks(hooks: ExecutionHooks | None) -> Generator[None]:
 
 def current_execution() -> ExecutionHooks | None:
     return _execution.get()
+
+
+def record_progress(event: ExecutionProgress) -> None:
+    if (hooks := current_execution()) is not None:
+        hooks.record_progress(event)
 
 
 def execution_fingerprint(config: ApplicationConfig) -> str:

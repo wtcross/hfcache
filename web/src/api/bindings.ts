@@ -3,6 +3,7 @@ import type {
     ClientOperation,
     ClientProblem,
     ClientRead,
+    JobProgressSnapshot,
 } from "../wire/generated";
 import { WireError } from "../wire/json";
 import { isRecord } from "../wire/runtime";
@@ -46,6 +47,7 @@ export const contextSemanticIds: readonly string[] = [
     "operation.events",
     "operation.identity",
     "operation.result",
+    "job.result",
     "publication.manifest",
     "publication.card",
     "publication.reference",
@@ -80,6 +82,7 @@ const apiSafety = new Set([
     "HFAPI022",
     "HFAPI023",
     "HFAPI024",
+    "HFAPI025",
 ]);
 export function validateApiProblem(problem: ClientProblem): void {
     // Families remain extensible; an individual known-code enum would reject valid future diagnostics.
@@ -109,6 +112,7 @@ export interface RequestBinding {
     readonly runId?: string;
     readonly operationId?: string;
     readonly operation?: ClientOperation;
+    readonly job?: JobProgressSnapshot;
     readonly after?: number;
     readonly limit?: number;
     readonly facet?: string;
@@ -300,6 +304,64 @@ export function applyBindings(
                                     (sequences[index - 1] ?? sequence) + 1),
                     ),
                 );
+                break;
+            }
+            case "job.result": {
+                const snapshot = context.job;
+                const terminal = snapshot?.job.terminal;
+                const attempt = snapshot?.attempt;
+                if (
+                    snapshot === undefined ||
+                    terminal == null ||
+                    attempt == null
+                )
+                    throw new WireError("semantic");
+                const expectedCommand =
+                    snapshot.job.command === "verify"
+                        ? "verify --revision"
+                        : snapshot.job.command;
+                check(
+                    response.archive_id === snapshot.archive_id &&
+                        response.config_fingerprint ===
+                            attempt.config_fingerprint &&
+                        response.envelope.run_id === terminal.domain_run_id &&
+                        response.envelope.run_id === attempt.domain_run_id &&
+                        response.envelope.command === expectedCommand &&
+                        response.envelope.exit_code === terminal.exit_code &&
+                        response.next_cursor === null,
+                );
+                if (Object.hasOwn(payload, "archive_id"))
+                    check(
+                        payload.archive_id === snapshot.archive_id &&
+                            payload.config_fingerprint ===
+                                attempt.config_fingerprint &&
+                            payload.run_id === terminal.domain_run_id &&
+                            payload.command === expectedCommand &&
+                            payload.exit_code === terminal.exit_code,
+                    );
+                if (Array.isArray(payload.repositories)) {
+                    const expected = new Map(
+                        snapshot.items.map((item) => [
+                            item.repository_type + ":" + item.repository_id,
+                            item,
+                        ]),
+                    );
+                    if (snapshot.job.command === "sync")
+                        for (const value of payload.repositories) {
+                            const repository = record(value);
+                            const item = expected.get(
+                                text(repository.repository_type) +
+                                    ":" +
+                                    text(repository.repository_id),
+                            );
+                            check(item !== undefined);
+                            if (repository.resolved_commit_sha !== null)
+                                check(
+                                    repository.resolved_commit_sha ===
+                                        item?.commit_sha,
+                                );
+                        }
+                }
                 break;
             }
             case "operation.result": {

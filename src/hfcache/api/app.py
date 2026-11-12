@@ -45,6 +45,7 @@ from hfcache.api.host_routes import OBSERVER_STOPS, SCHEDULE_CHANGES
 from hfcache.api.host_status import HostHelper, install_host_status_route, open_host_helper
 from hfcache.api.indexed_reads import install_indexed_routes
 from hfcache.api.intent_routes import install_intent_routes
+from hfcache.api.job_streams import JobStreamLimits, JobStreams
 from hfcache.api.library import MUTATIONS as LIBRARY_MUTATIONS
 from hfcache.api.library import install_library_routes
 from hfcache.api.lifecycle import MetadataPool, instance_lock
@@ -804,6 +805,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     host_helper: HostHelper | None = None,
     library_state: LibraryState | None = None,
     job_state: JobState | None = None,
+    job_stream_limits: JobStreamLimits | None = None,
 ) -> FastAPI:
     """Create routes only; lifespan owns all filesystem/startup effects."""
 
@@ -835,9 +837,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             basic = None
             capture = None
             ui_streams = None
+            job_streams = None
             application.state.basic_provider = None
             application.state.ui_capture = None
             application.state.ui_streams = None
+            application.state.job_streams = None
             owned_helper = None
             application.state.host_helper = None
             application.state.read_index = None
@@ -966,6 +970,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                             workers=limits.metadata_workers, pending=limits.metadata_queue
                         )
                         application.state.pool = pool
+                        job_streams = JobStreams(job_stream_limits)
+                        application.state.job_streams = job_streams
                         settings = server.verification
 
                         def worker_progress(receipt: OperationReceipt) -> None:
@@ -1016,6 +1022,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                             host_runner.stop_admission()
                         yield
                     finally:
+                        if job_streams is not None:
+                            job_streams.stop_admission()
                         if ui_streams is not None:
                             ui_streams.stop_admission()
                         if basic is not None:
@@ -1039,8 +1047,12 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                                     if isinstance(outcome, BaseException):
                                         raise outcome
                             finally:
-                                if pool is not None:
-                                    await pool.close()
+                                try:
+                                    if job_streams is not None:
+                                        await job_streams.aclose()
+                                finally:
+                                    if pool is not None:
+                                        await pool.close()
 
                         await _finish_owned(drain())
             finally:
@@ -1049,6 +1061,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         await _finish_owned(asyncio.to_thread(read_index.close))
                     application.state.library_state = None
                     application.state.job_state = None
+                    application.state.job_streams = None
                     application.state.read_index = None
                     application.state.indexed_queries = None
                     application.state.read_profile = None

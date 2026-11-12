@@ -30,6 +30,7 @@ from hfcache.host_models import HostStatus
 from hfcache.job_contract import SyncIntent
 from hfcache.job_execution import LibraryMetadataSnapshot
 from hfcache.job_models import FrozenLibraryIntent, FrozenVerificationIntent, JobEvent
+from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
 from hfcache.job_protocol import ReportAck
 from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import FileProvenance, RevisionManifest
@@ -64,6 +65,10 @@ from tests.fixtures.examples import EXAMPLES, at
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
+    "job-progress-event": JobEvent,
+    "job-progress-snapshot": JobProgressSnapshot,
+    "job-event-page": JobEventPage,
+    "job-stream-end": JobStreamEnd,
     "library-metadata-snapshot": LibraryMetadataSnapshot,
     "job-report-ack": ReportAck,
     "verification-job-intent": FrozenVerificationIntent,
@@ -141,6 +146,9 @@ def test_every_fixture_round_trips(name):
             LibraryMetadataSnapshot,
             ReportAck,
             JobEvent,
+            JobProgressSnapshot,
+            JobEventPage,
+            JobStreamEnd,
         ),
     ):
         # Service-private/UI/SQL JSON formats carry their own required schema 1,

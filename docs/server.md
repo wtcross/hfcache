@@ -1186,3 +1186,28 @@ observation remains available when new writes cannot fit. Refusing a complete
 metadata snapshot preserves queued intent rather than publishing partial labels.
 These source safeguards do not replace the installed process, credential and
 mount qualification in the [deployment guide](deployment-centos-stream-10.md#database-worker-profile-qualification).
+
+### Durable job event streams
+
+Job streams have a separate event-loop admission owner: 16 active connections,
+no queue, 30 seconds absolute lifetime and 5 seconds per send. Each short poll owns
+and finishes its metadata lease after detached encoding. It does not append that
+lease to the whole-response lifetime. No SQL transaction or registry lock spans
+an open stream, slow send or polling delay. Saturated stream admission cannot
+consume the ordinary JSON-read slots or stop controller commits.
+
+Per-frame privacy proof is checked immediately before handoff. Startup-fixed
+Basic/bearer authentication is rechecked on reconnect. Shutdown stops new stream
+admission, cancels/joins its send and disconnect work and releases all permits
+before metadata-pool/read-index close. Finite deadlines reclaim ownership even
+when a proxy keeps an upstream open after downstream disconnect.
+
+The existing Caddy `flush_interval -1` remains; text/event-stream is also a
+streaming content type in [Caddy's proxy contract](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming).
+Its low-latency mode can leave upstream requests active after a client leaves,
+so application deadlines remain mandatory. No new listener, proxy authority or
+global buffering change is required. Event framing and Last-Event-ID follow the
+[server-sent event standard](https://html.spec.whatwg.org/multipage/server-sent-events.html).
+See [progress/reconnect](jobs.md#read-progress-and-reconnect) for measurement
+meaning, finite retention and the distinction between connection keepalives and
+worker heartbeat.

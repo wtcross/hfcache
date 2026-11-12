@@ -142,6 +142,86 @@ The finite REST feed returns a resync requirement after a retention gap. Clients
 reload current job state and can poll when the feed is unavailable. MCP remains
 the same fourteen read-only tools.
 
+### Read progress and reconnect
+
+Measured transfer is the supported SDK transfer counter, accumulated from positive
+increments. It includes repeated transfer work and is not NIC/TLS traffic, logical
+repository size or the existing download estimate. Reconstruction, cache reuse,
+file-count bars and rollback adjustments never invent transferred bytes. The SDK's
+display total is artificial, so transfer totals remain unknown.
+
+Verification progress counts bytes actually read for content hashing, including
+partial reads before an error. It excludes manifest/catalog hashing and shared
+objects that were not read again. It does not mean those bytes passed integrity
+checks. During work its total remains unknown. A successful complete hashing
+scope can declare its exact final read total, including zero; that fact does not
+establish publication or job success. Transfer and verification remain separate
+per item, including when prefetch overlaps hashing another item.
+
+Byte counters use canonical decimal strings from 0 through 18446744073709551615
+on the public and worker transports and in SQL. Do not convert them through a
+floating-point number. Totals are explicit null until supported; counters are
+monotone within an attempt, and a known complete total cannot later change.
+The worker keeps only the latest 200 item/metric values. At its heartbeat tick it
+sends dirty measurements or a heartbeat, avoiding duplicate traffic. Phase and
+outcome boundaries flush the relevant measurements immediately. Only final
+outcome waits for all producers; preparing one item does not stop another item's
+valid prefetch. Counters/heartbeats remain subject to the bounded attempt ledger;
+capacity loss preserves ownership rather than permitting an unrecorded continuation.
+
+Fresh worker hello/claim messages explicitly require progress protocol version 1.
+Unsupported component pairs refuse before dispatch. Existing attempt reports and
+their stored acknowledgements keep their original shape, permitting exact pending
+report observation across this additive telemetry upgrade.
+
+Use the current job/progress snapshot to resume observation. The finite event feed
+contains a bounded retained suffix; a retention gap, expired history or changed
+execution identity requires a fresh snapshot. Reconnect never submits the action
+again. Stream keepalive comments describe the connection only; the snapshot's
+last accepted worker heartbeat describes the executor's recorded activity, and an
+overdue heartbeat still cannot prove termination.
+
+The server retains at most 256 public events/1 MiB per job by validated prefix
+pruning. Permanent admission/key identities, attempt/effect evidence and compact
+outcomes remain independent. Unknown/corrupt event evidence is preserved and
+refuses pruning. Verbose terminal-history expiration validates its complete
+retained suffix in bounded pages, rather than treating one 100-event page as the
+whole history. Stream clients can use authenticated JSON polling when streaming
+is unavailable. Final status/result comes from the committed original outcome;
+progress messages and a counter reaching its total grant no terminal authority.
+
+Verbose expiration validates the entire eligible batch before deleting any
+member, then compares the complete approval again in one transaction. A changed
+or unknown member preserves the batch. Historical known outcomes without claimed
+attempt records retain their original validation and retention rules; they do not
+gain invented worker proof. Cancellation before execution can legitimately have
+no domain result. The new original-result route requires its sealed attempt and
+committed evidence and refuses an unproved historical result rather than
+fabricating a replacement.
+
+#### Advanced event observation
+
+REST supplies progress snapshots, ascending event pages, finite server-sent event
+connections and the original committed result. A cursor binds job identity,
+logical execution identity and sequence; `unclaimed` identifies the period before
+any execution owner registers. A controller restart preserves that logical
+identity. Fenced restore must rotate it before resuming work, so an old cursor
+cannot skip events on a restored history branch.
+
+Each stream admits independently of ordinary metadata responses: 16 concurrent
+connections, no waiting queue, 30 seconds absolute lifetime, 5 seconds per send,
+one-second polling and ten-second comment keepalives. Pages contain at most 100
+events/256 KiB; each stream sends at most 256 events/1 MiB. Snapshot and resync control
+frames do not advance the event cursor. Stream closure is an observation boundary.
+No SQL snapshot, metadata lease or credential-registry lock spans a network wait.
+Privacy proof is rechecked before each frame; shutdown stops admission and joins
+stream work before closing the metadata/database owners.
+
+These limits also bound a proxy that keeps its upstream open after a browser
+disconnects. The existing Caddy streaming configuration remains unchanged; see
+[server streaming](server.md#durable-job-event-streams) and the
+[API event contract](api.md#durable-job-progress-and-events).
+
 ### Allowed transitions
 
 Self-transitions are duplicate observations, never new state changes. A terminal

@@ -655,6 +655,11 @@ def _audit_sources(exporter: Exporter) -> None:
         "operation.identity": ("hfcache.client", "hfcache.client_models"),
         "operation.events": ("hfcache.client", "hfcache.client_models"),
         "operation.result": ("hfcache.client", "hfcache.client_models"),
+        "job.result": (
+            "hfcache.job_models",
+            "hfcache.job_observation_models",
+            "hfcache.client_jobs",
+        ),
         "catalog.response": ("hfcache.client_catalog", "hfcache.catalog_query_models"),
         "catalog.facet": ("hfcache.client_catalog", "hfcache.catalog_query_models"),
         "catalog.publication": ("hfcache.client", "hfcache.catalog_query_models"),
@@ -789,12 +794,32 @@ def _parameter(name: str) -> Node:
     return node
 
 
+def _job_query(group: str, name: str, node: Node) -> Node:
+    if group == "jobs_list" and name == "after":
+        node = _parameter("job_id")
+        node["min_codepoints"] = 32
+        node["max_codepoints"] = 32
+    if group == "job_events" and name in {"after", "limit"}:
+        node["maximum"] = "100" if name == "limit" else "9007199254740991"
+    if group == "job_events" and name == "epoch":
+        return {
+            "kind": "union",
+            "choices": [
+                {"kind": "literal", "value": "unclaimed", "semantic_ids": []},
+                _parameter("job_id"),
+            ],
+            "semantic_ids": [],
+        }
+    return node
+
+
 def _queries(group: str) -> list[Node]:
     groups: dict[str, tuple[str, ...]] = {
         "none": (),
         "page": ("limit", "cursor"),
         "library_entries": ("limit", "after"),
         "jobs_list": ("limit", "after"),
+        "job_events": ("after", "limit", "epoch"),
         "library_entry": ("type", "id"),
         "inventory": ("limit", "cursor", "selector", "type"),
         "events": ("after", "limit"),
@@ -862,10 +887,7 @@ def _queries(group: str) -> list[Node]:
                 node["maximum"] = "9999999999"
         if group in {"library_entries", "jobs_list"} and name == "limit":
             node["maximum"] = "100"
-        if group == "jobs_list" and name == "after":
-            node = _parameter("job_id")
-            node["min_codepoints"] = 32
-            node["max_codepoints"] = 32
+        node = _job_query(group, name, node)
         if group == "library_entries" and name == "after":
             node = _parameter("after")
             node["max_codepoints"] = 202

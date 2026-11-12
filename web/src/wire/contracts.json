@@ -8692,6 +8692,178 @@
         "hfcache.job_models.JobAcceptance.creation"
       ]
     },
+    "JobAttemptObservation": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "attempt_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "execution_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "epoch",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "worker_role",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "writer"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "verifier"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "domain_run_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "config_fingerprint",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "state",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "claimed"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "running"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "stopping"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "stopped"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "succeeded"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "failed"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "uncertain"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "last_sequence",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "heartbeat_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "lease_deadline",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.job_observation_models.JobAttemptObservation.heartbeat_window"
+      ]
+    },
     "JobCommand": {
       "choices": [
         {
@@ -8885,6 +9057,11 @@
               {
                 "kind": "literal",
                 "semantic_ids": [],
+                "value": "progress"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
                 "value": "outcome"
               },
               {
@@ -8932,6 +9109,11 @@
               },
               {
                 "kind": "ref",
+                "name": "ProgressEventData",
+                "semantic_ids": []
+              },
+              {
+                "kind": "ref",
                 "name": "OutcomeEventData",
                 "semantic_ids": []
               },
@@ -8951,6 +9133,171 @@
       "semantic_ids": [
         "hfcache.models.VersionedModel._check_schema_version",
         "hfcache.job_models.JobEvent.payload_kind"
+      ]
+    },
+    "JobEventPage": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.config_models._one"
+            ],
+            "value": 1
+          },
+          "required": true
+        },
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "execution_id",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.identity.parse_run_id"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "after",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "pruned_through",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "latest_sequence",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "history_expired",
+          "node": {
+            "kind": "boolean",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "events",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "JobEvent",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "next_after",
+          "node": {
+            "choices": [
+              {
+                "kind": "integer",
+                "maximum": "9007199254740991",
+                "minimum": "1",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "resync",
+          "node": {
+            "choices": [
+              {
+                "choices": [
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "retention_gap"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "history_expired"
+                  },
+                  {
+                    "kind": "literal",
+                    "semantic_ids": [],
+                    "value": "epoch_changed"
+                  }
+                ],
+                "kind": "union",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.job_observation_models.JobEventPage.sequence_scope"
       ]
     },
     "JobHeader": {
@@ -9252,6 +9599,185 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "JobMeasurement": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "item_ordinal",
+          "node": {
+            "choices": [
+              {
+                "kind": "integer",
+                "maximum": "99",
+                "minimum": "0",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "metric",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "transferred_bytes"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "verification_read_bytes"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "value",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 20,
+            "min_codepoints": 1,
+            "pattern": "^(?:0|[1-9][0-9]{0,19})$",
+            "semantic_ids": [
+              "hfcache.job_measurements.decimal_bytes"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "total",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": 20,
+                "min_codepoints": 1,
+                "pattern": "^(?:0|[1-9][0-9]{0,19})$",
+                "semantic_ids": [
+                  "hfcache.job_measurements.decimal_bytes"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.job_measurements.JobMeasurement.known_total"
+      ]
+    },
+    "JobObservedItem": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "ordinal",
+          "node": {
+            "kind": "integer",
+            "maximum": "99",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "repository_type",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "model"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "dataset"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_type"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "repository_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_repository_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "configuration_version",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "state",
+          "node": {
+            "kind": "ref",
+            "name": "ItemState",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "commit_sha",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.identity.parse_commit_sha"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "JobPage": {
       "extra": "forbid",
       "fields": [
@@ -9355,6 +9881,144 @@
       "kind": "object",
       "semantic_ids": [
         "hfcache.job_models.JobPrincipal.identity"
+      ]
+    },
+    "JobProgressSnapshot": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.config_models._one"
+            ],
+            "value": 1
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "execution_id",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.identity.parse_run_id"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "observed_at",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "timestamp.serialized"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "job",
+          "node": {
+            "kind": "ref",
+            "name": "JobHeader",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "items",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "JobObservedItem",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "attempt",
+          "node": {
+            "choices": [
+              {
+                "kind": "ref",
+                "name": "JobAttemptObservation",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "measurements",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "JobMeasurement",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 200,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "pruned_through",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version",
+        "hfcache.job_observation_models.JobProgressSnapshot.scope"
       ]
     },
     "JobReadiness": {
@@ -9542,6 +10206,74 @@
       ],
       "kind": "union",
       "semantic_ids": []
+    },
+    "JobStreamEnd": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.config_models._one"
+            ],
+            "value": 1
+          },
+          "required": true
+        },
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "reason",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "duration"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "events"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "bytes"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "shutdown"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "terminal"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.models.VersionedModel._check_schema_version"
+      ]
     },
     "JobSubmission": {
       "extra": "forbid",
@@ -11738,6 +12470,53 @@
       ],
       "kind": "object",
       "semantic_ids": []
+    },
+    "ProgressEventData": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "measurements",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "JobMeasurement",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 200,
+            "min_items": 1,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "attempt_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "epoch",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.job_measurements.MeasurementBatch.ordered"
+      ]
     },
     "ProtectedField": {
       "extra": "forbid",
@@ -26053,6 +26832,293 @@
     {
       "binding_ids": [],
       "commands": [
+        "jobs progress"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "jobs_progress",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/jobs/{job_id}/progress",
+      "path_parameters": [
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "JobProgressSnapshot"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "jobs events"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "jobs_events",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/jobs/{job_id}/events",
+      "path_parameters": [
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [
+        {
+          "name": "after",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "100",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "epoch",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "unclaimed"
+              },
+              {
+                "kind": "string",
+                "max_codepoints": 256,
+                "min_codepoints": 1,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.identity.parse_run_id"
+                ]
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "JobEventPage"
+    },
+    {
+      "binding_ids": [],
+      "commands": [],
+      "cursor": "none",
+      "failure": [],
+      "id": "jobs_stream",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v2/jobs/{job_id}/events/stream",
+      "path_parameters": [
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [
+        {
+          "name": "after",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "0",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "limit",
+          "node": {
+            "kind": "integer",
+            "maximum": "100",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "repeated": false
+        },
+        {
+          "name": "epoch",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "unclaimed"
+              },
+              {
+                "kind": "string",
+                "max_codepoints": 256,
+                "min_codepoints": 1,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.identity.parse_run_id"
+                ]
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "repeated": false
+        }
+      ],
+      "request_body": null,
+      "response_kind": "job_stream",
+      "success": "JobEvent"
+    },
+    {
+      "binding_ids": [
+        "job.result"
+      ],
+      "commands": [
+        "sync"
+      ],
+      "cursor": "none",
+      "failure": [
+        "RunResultPayload",
+        "EmptyPayload"
+      ],
+      "id": "jobs_result",
+      "method": "GET",
+      "mode": "sync",
+      "path": "/api/v2/jobs/{job_id}/result",
+      "path_parameters": [
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "RunResultPayload"
+    },
+    {
+      "binding_ids": [
+        "job.result"
+      ],
+      "commands": [
+        "plan"
+      ],
+      "cursor": "none",
+      "failure": [
+        "PlanPayload",
+        "EmptyPayload"
+      ],
+      "id": "jobs_result",
+      "method": "GET",
+      "mode": "plan",
+      "path": "/api/v2/jobs/{job_id}/result",
+      "path_parameters": [
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "PlanPayload"
+    },
+    {
+      "binding_ids": [
+        "job.result"
+      ],
+      "commands": [
+        "verify --revision"
+      ],
+      "cursor": "none",
+      "failure": [
+        "VerificationResultPayload",
+        "EmptyPayload"
+      ],
+      "id": "jobs_result",
+      "method": "GET",
+      "mode": "verify",
+      "path": "/api/v2/jobs/{job_id}/result",
+      "path_parameters": [
+        {
+          "name": "job_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.identity.parse_run_id"
+            ]
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "VerificationResultPayload"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
         "host schedule change"
       ],
       "cursor": "none",
@@ -26524,7 +27590,7 @@
   "semantics": {
     "api.problem.classification": {
       "phase": "context",
-      "source_hash": "6f30941bc6baf8200c861cf7a92971307f7d1daa94f0d104ce0927657caef4ec"
+      "source_hash": "af3e39c9fe59298896de0b90800581bf9e1cae7d84034166d8c64c74151eb7f8"
     },
     "catalog.facet": {
       "phase": "context",
@@ -26914,6 +27980,18 @@
       "phase": "field",
       "source_hash": "f35143d12f6ae77299dee117647aeff3748cb098f225036582bd6fc2d21ae1cf"
     },
+    "hfcache.job_measurements.JobMeasurement.known_total": {
+      "phase": "model",
+      "source_hash": "72508b11c1fac61cc14c7d474290581c3d13787d3bf7016c8414de5ad77b760b"
+    },
+    "hfcache.job_measurements.MeasurementBatch.ordered": {
+      "phase": "model",
+      "source_hash": "dbb1e5842e6c2286d6528545b0346545bf270902adaeafc8f4294dc85ad0683d"
+    },
+    "hfcache.job_measurements.decimal_bytes": {
+      "phase": "field",
+      "source_hash": "6d79dde438b5e29f4cbe3e2c72220adec4aa1fb6efe2efbe88daefacff5ba32c"
+    },
     "hfcache.job_models.AdmissionEventData.selection": {
       "phase": "model",
       "source_hash": "214de1263064658f05655f1d9e2daa4d1bbe980644f473c3974b17fb2840d2b2"
@@ -26932,7 +28010,7 @@
     },
     "hfcache.job_models.JobEvent.payload_kind": {
       "phase": "model",
-      "source_hash": "f69f18ad5bf32bc23f2dd8a908424ea6e8823ce2649b9fe80c865acb8ff340dc"
+      "source_hash": "c439a0ec7fdc94d6712554380a24f7eb10a1a24b9ec1baab0d556997f84d689c"
     },
     "hfcache.job_models.JobHeader.terminal_identity": {
       "phase": "model",
@@ -26957,6 +28035,18 @@
     "hfcache.job_models._verification_revision": {
       "phase": "field",
       "source_hash": "ad12f1f120a2a12e2c6f93a1e3314d63727adcd21c029ffbc713ad175be230a0"
+    },
+    "hfcache.job_observation_models.JobAttemptObservation.heartbeat_window": {
+      "phase": "model",
+      "source_hash": "5af575c7f94d1e0efb4d395c56aee92bf55beb57aa3f8ca40b026f9463814756"
+    },
+    "hfcache.job_observation_models.JobEventPage.sequence_scope": {
+      "phase": "model",
+      "source_hash": "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec"
+    },
+    "hfcache.job_observation_models.JobProgressSnapshot.scope": {
+      "phase": "model",
+      "source_hash": "a88747c2c96756670b1d61237cbd344f0f6815807bd78bd5e92080713fa63912"
     },
     "hfcache.library_models.LibraryInterchange.unique": {
       "phase": "model",
@@ -27142,6 +28232,10 @@
       "phase": "context",
       "source_hash": "4081ae8fbf794d9ad550c31c4eaf88a77dacb695549c89cbfddd8c642b9a720e"
     },
+    "job.result": {
+      "phase": "context",
+      "source_hash": "90308957a0893d3320f394d129e402fbb3a7d719ef7713c3f9c3c2dcacf35a72"
+    },
     "operation.events": {
       "phase": "context",
       "source_hash": "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e"
@@ -27187,5 +28281,5 @@
       "source_hash": "200a4288c5fe4fa2e8da08648205f6b6ba5b9591bb7a2e75f23476a6b6ba338d"
     }
   },
-  "source_digest": "e300c920b572043b89dde6f39697b44473087311f104a84657a5f05e36b8552c"
+  "source_digest": "d2949126a723ada9155611dabf8fab4d0f4b0d2823e4f88eb56f1555b5f14743"
 }

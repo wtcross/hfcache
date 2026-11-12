@@ -44,9 +44,11 @@ from huggingface_hub.errors import (
     RepositoryNotFoundError,
     RevisionNotFoundError,
 )
+from huggingface_hub.utils import tqdm as hub_progress
 
 from hfcache.errors import Problem, RetentionError, SynchronizationError
 from hfcache.identity import CommitSha, parse_commit_sha
+from hfcache.job_execution import ExecutionControlLost, ExecutionProgress, current_execution
 from hfcache.offline import OFFLINE_VARIABLE
 
 if TYPE_CHECKING:
@@ -54,6 +56,7 @@ if TYPE_CHECKING:
 
     from hfcache.credentials import ResolvedToken
     from hfcache.identity import RepositoryIdentity
+    from hfcache.job_execution import ExecutionHooks
 
 __all__ = [
     "CONNECT_TIMEOUT_SECONDS",
@@ -250,7 +253,43 @@ class HubApi(Protocol):
         token: str | bool | None = None,
         dry_run: Literal[False] = False,
         local_files_only: bool = False,
+        tqdm_class: type[hub_progress] | None = None,
     ) -> str: ...
+
+
+class _ProgressSink:
+    """Discard SDK display output without retaining raw descriptions or URLs."""
+
+    def write(self, value: str) -> int:
+        return len(value)
+
+    def flush(self) -> None:
+        pass
+
+
+def _transfer_progress(identity: RepositoryIdentity, hooks: ExecutionHooks) -> type[hub_progress]:
+    record = hooks.record_progress
+
+    class MeasuredProgress(hub_progress):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401 - SDK constructor boundary
+            self._transferred = kwargs.get("name") == "huggingface_hub.snapshot_download.transfer"
+            kwargs["disable"], kwargs["file"] = True, _ProgressSink()
+            super().__init__(*args, **kwargs)
+
+        def update(self, n: float | None = 1) -> bool | None:
+            if self._transferred and type(n) is int and n > 0:
+                record(
+                    ExecutionProgress(
+                        repository_type=identity.type,
+                        repository_id=identity.id,
+                        metric="transferred_bytes",
+                        delta=n,
+                        total=None,
+                    )
+                )
+            return super().update(n)
+
+    return MeasuredProgress
 
 
 def hub_problem(
@@ -496,6 +535,10 @@ class HubClient:
         bytes, and `FS-15` requires a source be shown contained rather than
         assumed to be.
         """
+        hooks = current_execution()
+        progress_arguments: dict[str, Any] = {}
+        if hooks is not None and hooks.progress is not None:
+            progress_arguments["tqdm_class"] = _transfer_progress(identity, hooks)
         try:
             local = self.api.snapshot_download(
                 identity.id,
@@ -505,9 +548,16 @@ class HubClient:
                 max_workers=max_workers,
                 token=self.token.hub_argument,
                 dry_run=False,
+                **progress_arguments,
             )
+        except ExecutionControlLost:
+            raise
         except Exception as exc:
+            if hooks is not None:
+                hooks.require_control()
             raise SynchronizationError([self._problem(exc, identity=identity)]) from exc
+        if hooks is not None:
+            hooks.require_control()
         return _snapshot_path(local, identity=identity, cache_dir=cache_dir)
 
     def verify_local(

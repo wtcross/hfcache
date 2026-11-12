@@ -7,6 +7,7 @@ services and preserves their filesystem evidence for controller reconciliation.
 import math
 import os
 import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ from hfcache.api.intents import IntentInterlock
 from hfcache.identity import RunId
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.job_execution import ExecutionControlLost, ExecutionHooks, materialize
+from hfcache.job_measurements import MAX_BYTE_COUNTER, MAX_MEASUREMENTS, JobMeasurement
 from hfcache.job_models import FrozenVerificationIntent
 from hfcache.job_process import observed_identity
 from hfcache.job_protocol import (
@@ -23,6 +25,7 @@ from hfcache.job_protocol import (
     HeartbeatPayload,
     JobProtocolError,
     OutcomePayload,
+    ProgressPayload,
     ResolvedPayload,
     StartedPayload,
     TransactionPayload,
@@ -36,8 +39,9 @@ if TYPE_CHECKING:
 
     from hfcache.config import ApplicationConfig
     from hfcache.identity import CommitSha, RepositoryIdentity, TransactionId
-    from hfcache.job_execution import ExecutionCheckpoint
+    from hfcache.job_execution import ExecutionCheckpoint, ExecutionProgress
     from hfcache.job_ipc import JobClient
+    from hfcache.job_measurements import MetricKind
     from hfcache.job_protocol import (
         ClaimReply,
         ControllerBinding,
@@ -52,6 +56,14 @@ _MAX_REPORT_ATTEMPTS = 10
 _MIN_INTERVAL = 0.01
 _MAX_INTERVAL = 60
 _MAX_RETRY_DELAY = 5
+
+
+@dataclass(slots=True)
+class _Measured:
+    value: int
+    total: int | None
+    version: int
+    acknowledged: int = 0
 
 
 class JobWorker:
@@ -105,6 +117,8 @@ class JobWorker:
         self._heartbeat_stop = threading.Event()
         self._heartbeat: threading.Thread | None = None
         self._hooks: ExecutionHooks | None = None
+        self._progress_mutex = threading.Lock()
+        self._measurements: dict[tuple[int | None, MetricKind], _Measured] = {}
 
     def drain(self) -> None:
         """Finish the current joined workflow, then stop claiming new work."""
@@ -138,7 +152,7 @@ class JobWorker:
         def beat() -> None:
             while not self._heartbeat_stop.wait(self.heartbeat_seconds):
                 try:
-                    self._report(HeartbeatPayload(kind="heartbeat"))
+                    self._progress_tick()
                 except Exception:  # noqa: BLE001 - heartbeat defects cannot silently grant execution
                     self._draining.set()
                     if self._hooks is not None:
@@ -147,6 +161,68 @@ class JobWorker:
 
         self._heartbeat = threading.Thread(target=beat, name="hfcache-job-heartbeat", daemon=False)
         self._heartbeat.start()
+
+    def _progress_tick(self) -> None:
+        with self._messages:
+            if not self._flush_progress(all_items=True):
+                self._report(HeartbeatPayload(kind="heartbeat"))
+
+    def _measure(self, ordinal: int | None, event: ExecutionProgress) -> None:
+        """Producer-only accumulation; no network or SQL while holding this mutex."""
+        key = ordinal, event.metric
+        with self._progress_mutex:
+            previous = self._measurements.get(key)
+            value = (0 if previous is None else previous.value) + event.delta
+            total = event.total if previous is None or event.total is not None else previous.total
+            if (
+                value > MAX_BYTE_COUNTER
+                or (
+                    total is not None
+                    and (event.metric != "verification_read_bytes" or total != value)
+                )
+                or (previous is None and len(self._measurements) >= MAX_MEASUREMENTS)
+                or (previous is not None and previous.total is not None and total != previous.total)
+            ):
+                raise JobProtocolError
+            if previous is not None and (value, total) == (previous.value, previous.total):
+                return
+            self._measurements[key] = _Measured(
+                value=value,
+                total=total,
+                version=1 if previous is None else previous.version + 1,
+                acknowledged=0 if previous is None else previous.acknowledged,
+            )
+
+    def _flush_progress(self, *, ordinal: int | None = None, all_items: bool = False) -> bool:
+        # Capture AFTER message serialization; an older heartbeat snapshot must
+        # never follow the effect-bearing phase acknowledgement for this item.
+        with self._messages:
+            with self._progress_mutex:
+                selected = [
+                    (key, entry)
+                    for key, entry in self._measurements.items()
+                    if (all_items or key[0] == ordinal) and entry.version > entry.acknowledged
+                ]
+                selected.sort(
+                    key=lambda value: (-1 if value[0][0] is None else value[0][0], value[0][1])
+                )
+                if not selected:
+                    return False
+                versions = {key: entry.version for key, entry in selected}
+                measurements = tuple(
+                    JobMeasurement(
+                        item_ordinal=key[0],
+                        metric=key[1],
+                        value=str(entry.value),
+                        total=None if entry.total is None else str(entry.total),
+                    )
+                    for key, entry in selected
+                )
+            self._report(ProgressPayload(kind="progress", measurements=measurements))
+            with self._progress_mutex:
+                for key, version in versions.items():
+                    self._measurements[key].acknowledged = version
+            return True
 
     def _join_heartbeat(self) -> None:
         self._heartbeat_stop.set()
@@ -173,19 +249,24 @@ class JobWorker:
         ordinals = {
             entry.repository.key: ordinal for ordinal, entry in enumerate(lease.intent.entries)
         }
+        with self._progress_mutex:
+            self._measurements.clear()
 
         def resolved(identity: RepositoryIdentity, sha: CommitSha) -> None:
             if lease.intent.command != "sync" or identity.sort_key not in ordinals:
                 raise JobProtocolError
-            self._report(
-                ResolvedPayload(
-                    kind="resolved",
-                    repository_type=identity.type,
-                    repository_id=identity.id,
-                    commit_sha=sha,
-                ),
-                ordinal=ordinals[identity.sort_key],
-            )
+            ordinal = ordinals[identity.sort_key]
+            with self._messages:
+                self._flush_progress(ordinal=ordinal)
+                self._report(
+                    ResolvedPayload(
+                        kind="resolved",
+                        repository_type=identity.type,
+                        repository_id=identity.id,
+                        commit_sha=sha,
+                    ),
+                    ordinal=ordinal,
+                )
 
         def checkpoint(event: ExecutionCheckpoint) -> None:
             key = (event.repository_type, event.repository_id)
@@ -198,10 +279,31 @@ class JobWorker:
                 != lease.intent.request.revision
             ):
                 raise JobProtocolError
-            self._report(CheckpointPayload(kind="checkpoint", checkpoint=event), ordinal=ordinal)
+            with self._messages:
+                self._flush_progress(ordinal=ordinal)
+                self._report(
+                    CheckpointPayload(kind="checkpoint", checkpoint=event), ordinal=ordinal
+                )
 
         def transaction(identifier: TransactionId) -> None:
             self._report(TransactionPayload(kind="transaction", transaction_id=identifier))
+
+        def progress(event: ExecutionProgress) -> None:
+            key = (event.repository_type, event.repository_id)
+            if lease.intent.command == "sync":
+                if key not in ordinals:
+                    raise JobProtocolError
+                ordinal = ordinals[key]
+            elif (
+                isinstance(lease.intent, FrozenVerificationIntent)
+                and event.metric == "verification_read_bytes"
+                and f"{event.repository_type}:{event.repository_id}"
+                == lease.intent.request.revision.split("@", 1)[0]
+            ):
+                ordinal = None
+            else:
+                raise JobProtocolError
+            self._measure(ordinal, event)
 
         return ExecutionHooks(
             config_fingerprint=lease.config_fingerprint,
@@ -213,6 +315,7 @@ class JobWorker:
             resolved=resolved,
             checkpoint=checkpoint,
             transaction=transaction,
+            progress=progress,
         )
 
     def _execute(
@@ -319,6 +422,7 @@ class JobWorker:
                 finally:
                     self._join_heartbeat()
                 self._hooks.require_control()
+                self._flush_progress(all_items=True)
                 self._report(OutcomePayload(kind="outcome", envelope=result.envelope(context)))
                 self.client.finish()
         except Exception as error:

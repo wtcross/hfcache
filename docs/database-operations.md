@@ -189,12 +189,25 @@ summaries and bindings survive verbose-history expiry. Never delete/recreate a
 database, key binding or seal to clear a queue or recover capacity. A missing old
 receipt is not evidence that its request never ran.
 
-Only the controller's bounded retention procedure may remove validated expired
-terminal events/results. It verifies known specifications, schemas, result bytes,
-digests and domain identity before a guarded deletion; malformed/future/uncertain
-evidence remains. Retention does not delete Library versions, job specifications,
-items, compact outcomes or submission fences. Save/interchange export still omits
-these and cannot substitute for a database-aware backup.
+Only the controller's bounded retention procedures may remove public event
+prefixes or validated expired terminal events/results. Public events retain at
+most 256 entries/1 MiB per job, with a permanent floor and an explicit resnapshot
+requirement for older cursors. This pruning does not expire the original result.
+Verbose terminal expiration validates known specifications, complete retained
+history, result bytes, digests and domain identity for the whole eligible batch
+before one guarded deletion; malformed/future/uncertain evidence remains.
+Retention does not delete Library versions, job specifications, items, compact
+outcomes, worker message/ACK/effect evidence or submission fences. Save/interchange
+export still omits these and cannot substitute for a database-aware backup.
+
+To inspect an existing job on a server with the controller-owned service, use
+`jobs list`, then `jobs show JOB_ID` or `jobs progress JOB_ID` from a fresh
+configured client. `jobs watch JOB_ID` follows that same job to its original
+committed result; reconnect needs no browser registry and submits no new work.
+A gap requests a new snapshot, while a missing/expired verbose result leaves the
+compact outcome intact. See [job observation](cli.md#jobs) for exact commands and
+[progress meaning](jobs.md#read-progress-and-reconnect) before interpreting bytes
+or a worker heartbeat.
 
 The current source has no deployment selector or authoritative restore/resume
 command yet. Keep such state preserved and execution paused pending the explicit

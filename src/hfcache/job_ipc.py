@@ -407,6 +407,7 @@ class JobClient:
     ) -> ControllerBinding:
         request = WorkerHello(
             schema_version=1,
+            progress_version=1,
             action="hello",
             role=self.role,
             worker=worker,
@@ -427,7 +428,12 @@ class JobClient:
             if self.draining:
                 return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
             request = WorkerClaim(
-                schema_version=1, action="claim", role=self.role, worker=worker, binding=binding
+                schema_version=1,
+                progress_version=1,
+                action="claim",
+                role=self.role,
+                worker=worker,
+                binding=binding,
             )
             reply = self._exchange(request, ClaimReply)
             if not isinstance(reply, Claimed | ClaimIdle):

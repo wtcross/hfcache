@@ -206,6 +206,7 @@ const auditedPatterns = new Set([
     "^[a-f0-9]{64}$",
     "^/api/v1/[a-z0-9_/-]{1,200}$",
     "^[a-z][a-z0-9_.-]{0,63}$",
+    "^(?:0|[1-9][0-9]{0,19})$",
 ]);
 function nodeInfo(rawNode: unknown, depth: number): Record<string, unknown> {
     if (depth > 64) throw new Error("IR nesting exceeds generator budget.");
@@ -417,6 +418,7 @@ const routes = array(ir.routes).map((entry) => {
             "raw",
             "acceptance",
             "job_acceptance",
+            "job_stream",
             "operation_result",
             "ui_bootstrap",
             "indexed_read",

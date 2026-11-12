@@ -174,6 +174,7 @@ class FakeHub:
         token: Any = None,
         dry_run: Any = False,
         local_files_only: bool = False,
+        tqdm_class: Any = None,
     ) -> Any:
         root = Path(cache_dir) / f"{repo_type}s--{repo_id.replace('/', '--')}"
         snapshot = root / "snapshots" / revision
@@ -188,7 +189,12 @@ class FakeHub:
             for path, payload in files.items():
                 blob = root / "blobs" / f"{revision}-{path.replace('/', '_')}"
                 blob.parent.mkdir(parents=True, exist_ok=True)
-                blob.write_bytes(payload)
+                written = blob.write_bytes(payload)
+                if tqdm_class is not None:
+                    with tqdm_class(
+                        name="huggingface_hub.snapshot_download.transfer", disable=True
+                    ) as progress:
+                        progress.update(written)
                 link = snapshot / path
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(blob)

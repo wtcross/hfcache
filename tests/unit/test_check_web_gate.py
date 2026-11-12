@@ -42,11 +42,18 @@ WEB_FILES = (
     "test/indexed-api/run.ts",
     "test/indexed-api/indexed-api.spec.ts",
     "test/indexed-api/playwright.config.ts",
+    "test/job-observation-api/run.ts",
+    "test/job-observation-api/job-observation.spec.ts",
+    "test/job-observation-api/playwright.config.ts",
+    "test/job-observation-api/entry.tsx",
+    "test/job-observation-api/index.html",
+    "test/job-observation-api/vite.config.ts",
 )
 WEB_HELPERS = (
     "export-web-contracts.py",
     "check-web-read-fixture.py",
     "check-web-indexed-fixture.py",
+    "check-web-job-observation-fixture.py",
 )
 
 
@@ -167,10 +174,15 @@ def test_required_web_preserves_backend_and_extended_build_order(tmp_path):
     export = next(i for i, call in enumerate(invocations) if "export-web-contracts.py" in call)
     assert invocations[export].endswith("|python|scripts/export-web-contracts.py|--check")
     assert export < first_web_index
-    assert invocations[-3].endswith("|python|scripts/check-web-read-fixture.py")
+    assert invocations[-4].endswith("|python|scripts/check-web-read-fixture.py")
     tools = Path(environment["PATH"])
-    assert invocations[-2] == (
+    assert invocations[-3] == (
         "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-indexed-fixture.py"
+        f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
+        f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
+    )
+    assert invocations[-2] == (
+        "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-job-observation-fixture.py"
         f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
         f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
     )

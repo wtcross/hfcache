@@ -45,6 +45,7 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
     from hfcache.hub import HubClient
     from hfcache.identity import new_run_id
     from hfcache.job_bootstrap import bootstrap_digest
+    from hfcache.job_execution import ExecutionProgress, current_execution
     from hfcache.job_ipc import JobClient
     from hfcache.job_process import observed_identity
     from hfcache.job_worker import JobWorker
@@ -122,10 +123,37 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
             if not arguments.get("local_files_only"):
                 record("download", repository=repo_id, sha=sha)
             if not snapshot.exists():
+                hooks = current_execution()
+                first = True
                 for path, value in contents.items():
                     blob = cache / "blobs" / (sha + "-" + path)
                     blob.parent.mkdir(parents=True, exist_ok=True)
-                    blob.write_bytes(value)
+                    with blob.open("wb") as stream:
+                        for offset in range(0, len(value), 1024):
+                            chunk = value[offset : offset + 1024]
+                            written = stream.write(chunk)
+                            if hooks is not None:
+                                hooks.record_progress(
+                                    ExecutionProgress(
+                                        repository_type=arguments["repo_type"],
+                                        repository_id=repo_id,
+                                        metric="transferred_bytes",
+                                        delta=written,
+                                        total=None,
+                                    )
+                                )
+                            if first and written:
+                                first = False
+                                barrier(
+                                    "first-transfer",
+                                    repository=repo_id,
+                                    sha=sha,
+                                    metric="transferred_bytes",
+                                    delta=written,
+                                )
+                                if spec["mode"] == "fail-transfer":
+                                    message = "owned transfer interrupted after measured work"
+                                    raise OSError(message)
                     target = snapshot / path
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.symlink_to(blob)

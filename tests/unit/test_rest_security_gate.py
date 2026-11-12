@@ -110,6 +110,10 @@ JOBS_READ_PATHS = (
     "/api/v2/jobs/lookup",
     "/api/v2/jobs/{job_id}",
     "/api/v2/jobs/{job_id}/history",
+    "/api/v2/jobs/{job_id}/progress",
+    "/api/v2/jobs/{job_id}/events",
+    "/api/v2/jobs/{job_id}/events/stream",
+    "/api/v2/jobs/{job_id}/result",
 )
 JOBS_READER_POST_PATHS = ("/api/v2/jobs/plans",)
 JOBS_WRITER_POST_PATHS = ("/api/v2/jobs/syncs", "/api/v2/jobs/verifications")
@@ -225,7 +229,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (69 if docs_enabled else 68)
+    assert len(actual) == (73 if docs_enabled else 72)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -246,7 +250,14 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
     assert len(jobs_documented) == 7
-    assert documented | library_documented | jobs_documented == actual
+    section = document.split("### Durable job progress and events\n", 1)[1].split("\n### ", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("| ")]
+    assert lines[0] == "| Route | Meaning |"
+    observations_documented = {
+        tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
+    }
+    assert len(observations_documented) == 4
+    assert documented | library_documented | jobs_documented | observations_documented == actual
     assert not archive.exists()
     assert not lock.exists()
 

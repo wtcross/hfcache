@@ -1,0 +1,25 @@
+{
+  "at": "2026-11-11T12:00:02.000000Z",
+  "data": {
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "epoch": 1,
+    "measurements": [
+      {
+        "item_ordinal": 0,
+        "metric": "transferred_bytes",
+        "total": null,
+        "value": "18446744073709551615"
+      },
+      {
+        "item_ordinal": 0,
+        "metric": "verification_read_bytes",
+        "total": "9007199254740993",
+        "value": "9007199254740993"
+      }
+    ]
+  },
+  "job_id": "4c1e8a55b0d24f1e9a3c7d2b6f80e114",
+  "kind": "progress",
+  "schema_version": 1,
+  "sequence": 3
+}

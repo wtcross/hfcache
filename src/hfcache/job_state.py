@@ -3,10 +3,9 @@
 # SQL fragments and identifiers below are constants. Values are bound parameters.
 # ruff: noqa: S608
 
-import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter, ValidationError
@@ -44,10 +43,11 @@ from hfcache.job_models import (
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
-from hfcache.reporting import Envelope
 
 if TYPE_CHECKING:
     from hfcache.api.auth import Principal
+    from hfcache.job_observation import JobObservations, StoredJobResult
+    from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot
     from hfcache.library_state import LibraryState
     from hfcache.read_database import ReadSnapshot, SQLRow
 
@@ -87,6 +87,8 @@ _USAGE = f"""(
     +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_attempt_transactions)
     +(SELECT COALESCE(SUM({_WORKER_ROW_BYTES}+length(CAST(evidence_json AS BLOB))),0)
         FROM job_attempt_checkpoints)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_progress_current)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_event_retention)
 )"""
 _POLICY_CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner o WHERE o.singleton=1
         AND o.bootstrap_digest=? AND o.policy_version=?)
@@ -435,7 +437,7 @@ class JobState:
                 " AND (SELECT COUNT(*) FROM jobs)<? AND (SELECT COUNT(*) FROM job_bindings)<?"
                 + " AND "
                 + _USAGE
-                + "+?+?+?<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE job_id=?)"
+                + "+?+?+?+?<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE job_id=?)"
                 " RETURNING 'created',job_id",
                 (
                     job_id,
@@ -457,6 +459,7 @@ class JobState:
                     reserved,
                     _BINDING_BYTES,
                     len(event_json.encode("utf-8")),
+                    _WORKER_ROW_BYTES,
                     self.limits.max_bytes,
                     job_id,
                 ),
@@ -652,92 +655,27 @@ class JobState:
         except ValidationError, ValueError, TypeError:
             raise _unsafe() from None
 
+    @property
+    def observations(self) -> JobObservations:
+        from hfcache.job_observation import JobObservations  # noqa: PLC0415 - shared write owner
+
+        return JobObservations(self)
+
+    def progress_snapshot(self, job_id: str) -> JobProgressSnapshot:
+        return self.observations.snapshot(job_id)
+
+    def events_after(
+        self,
+        job_id: str,
+        *,
+        after: int = 0,
+        limit: int = MAX_JOB_EVENTS_PAGE,
+        epoch: str | None = None,
+    ) -> JobEventPage:
+        return self.observations.events(job_id, after=after, limit=limit, epoch=epoch)
+
+    def result(self, job_id: str) -> StoredJobResult:
+        return self.observations.result(job_id)
+
     def expire_history(self, *, now: datetime | None = None) -> int:
-        cutoff = format_timestamp(
-            (now or datetime.now(UTC)) - timedelta(days=self.limits.history_days)
-        )
-        with self.index.snapshot() as snapshot:
-            candidates = snapshot.query(
-                f"SELECT job_id FROM jobs WHERE state IN {_TERMINAL} "
-                "AND terminal_at<? AND history_expired=0 ORDER BY job_number LIMIT ?",
-                (cutoff, MAX_JOB_ITEMS),
-            )
-        approved = []
-        for (job_id,) in candidates:
-            detail, history = self.get(job_id), self.history(job_id)
-            terminal = detail.job.terminal
-            if terminal is None or history.summary != terminal or history.expired:
-                raise _unsafe()
-            if len(history.events) != detail.job.event_sequence or any(
-                event.sequence != index + 1 for index, event in enumerate(history.events)
-            ):
-                raise _unsafe()
-            with self.index.snapshot() as snapshot:
-                summaries = snapshot.query(
-                    "SELECT terminal_summary FROM jobs WHERE job_id=?", (job_id,)
-                )
-                results = snapshot.query(
-                    "SELECT result,digest,byte_count FROM job_results WHERE job_id=?", (job_id,)
-                )
-            try:
-                summary = summaries[0][0]
-                if JobTerminalSummary.model_validate_json(summary) != terminal:
-                    raise _unsafe()
-            except ValidationError, ValueError, TypeError, IndexError:
-                raise _unsafe() from None
-            if terminal.result_digest is None:
-                if results:
-                    raise _unsafe()
-            else:
-                if len(results) != 1:
-                    raise _unsafe()
-                body, digest, size = results[0]
-                try:
-                    encoded = body.encode("utf-8")
-                    result = Envelope.model_validate_json(body)
-                    if (
-                        size != len(encoded)
-                        or hashlib.sha256(encoded).hexdigest() != digest
-                        or digest != terminal.result_digest
-                        or result.run_id != terminal.domain_run_id
-                        or result.exit_code != terminal.exit_code
-                    ):
-                        raise _unsafe()
-                except ValidationError, ValueError, TypeError, AttributeError:
-                    raise _unsafe() from None
-            approved.append(
-                {
-                    "job_id": job_id,
-                    "sequence": detail.job.event_sequence,
-                    "summary": summary,
-                }
-            )
-        if not approved:
-            return 0
-        captured = _json(approved)
-        rows = self.index.submit(
-            (
-                Statement(
-                    f"UPDATE jobs SET history_expired=1 WHERE state IN {_TERMINAL} "
-                    "AND terminal_at<? AND history_expired=0 AND EXISTS(SELECT 1 "
-                    "FROM json_each(?) approved WHERE approved.value->>'job_id'=jobs.job_id "
-                    "AND approved.value->>'sequence'=jobs.event_sequence "
-                    "AND approved.value->>'summary'=jobs.terminal_summary) "
-                    "RETURNING job_id",
-                    (cutoff, captured),
-                ),
-                Statement(
-                    "DELETE FROM job_events WHERE job_id IN "
-                    "(SELECT j.job_id FROM jobs j JOIN json_each(?) approved "
-                    "ON approved.value->>'job_id'=j.job_id WHERE j.history_expired=1)",
-                    (captured,),
-                ),
-                Statement(
-                    "DELETE FROM job_results WHERE job_id IN "
-                    "(SELECT j.job_id FROM jobs j JOIN json_each(?) approved "
-                    "ON approved.value->>'job_id'=j.job_id WHERE j.history_expired=1)",
-                    (captured,),
-                ),
-            )
-        ).result()
-        return len(rows)
+        return self.observations.expire_history(now)

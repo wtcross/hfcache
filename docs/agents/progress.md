@@ -95,6 +95,25 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   Local delivery only; no production/deployment/publication/schedule authority;
   stages3–5 remain draft and the active stage2 goal continues.
 
+- [x] DBJ-005 Persist measured job progress and resumable observation
+  (2026-11-12, this local commit — [task](plans/tasks/dbj-005-progress-events.md)).
+  Eighth additive migration binds exact measured u64 counters to authenticated
+  worker evidence; coherent snapshots, bounded retained events/SSE and original
+  result reads preserve lifecycle authority. Python/CLI and RAM-only browser
+  observation reconnect by GET, including fresh sessions without browser storage.
+  Actual SQLite/process/TCP, predecessor refusal, polling/SSE committed-frame loss,
+  retention/epoch resnapshot, one POST and graceful shutdown checks pass.
+  Strict gate4 passes 12,666 backend tests/52 opt-in deselected, 4,426 web unit/
+  4,797 combined cases, 16 built Chromium cases, actual zoom, root/prefix real API
+  and indexed/durable Caddy fixtures, three wheel profiles and 16 wheel smoke tests.
+  All 1,087 inputs verify unchanged; tested schema8 wheel/175 module proofs retained.
+  Human contracts, ADR168/INV025, 221-document/33-helper alignment and independent
+  reviews pass. Three failed gates and all focused failures remain in the task.
+  Profile remains unselectable; recovery/retry/schedules/cutover/restore/routine UI
+  and stage acceptance remain required. DBJ006 is next; the stage2 goal continues.
+  Local delivery only; no production/deployment/publication or schedule activation.
+  Stages3–5 remain draft.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts

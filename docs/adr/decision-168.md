@@ -171,3 +171,29 @@ supply that barrier before replacement. Complete PID/UID/proc visibility and
 installed descendant/path/mount/credential confinement remain deployment
 qualifications. Source fixtures cannot certify them. Protocol, worker and native
 SQLite process checks are described in [development](../development.md#validate-claimed-workers).
+
+## Measured progress and finite observation
+
+Persist exact per-attempt/item transfer and content-read measurements independently
+of lifecycle/effect checkpoints and original outcomes. Network SDK display totals,
+dry-run estimates and manifest logical sizes cannot become measured completion
+denominators. Content-read totals become known only for a proven complete eligible
+scope. Canonical unsigned 64-bit decimal text preserves exact values across SQL,
+Python and browser boundaries without weakening existing numeric decoders.
+
+Bound worker coalescing to the latest 200 measurements and flush phase/terminal
+boundaries immediately. Prefix-retained public events are independent of immutable
+worker message/ACK/effect evidence; compact bindings/outcomes remain permanent.
+Unknown evidence refuses pruning. Logical attempt/message/byte capacity remains
+explicit and does not permit unsafe continuation or reassignment when exhausted.
+
+Provide authenticated finite SSE alongside coherent JSON snapshots/event pages.
+Execution-scoped cursor IDs survive controller restarts and require resnapshot
+after fenced restore rotates execution identity. Separate no-queue stream admission,
+short metadata leases, per-frame privacy proof and finite send/total deadlines
+prevent slow observers from retaining SQL or starving commits. Polling converges
+on the same committed outcome. Connection keepalives prove no executor activity.
+Use a separate browser observer without the legacy local-storage registry.
+The initial application adapter supports direct job observation; the normal
+product interface retains its documented legacy workflow until explicitly
+selected database authority is available.

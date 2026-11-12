@@ -12,7 +12,12 @@ import {
     decodeOriginalOperationPayload,
 } from "../src/wire/generated";
 import { parseWireJson, WireError } from "../src/wire/json";
-import { wireArray, wireObject, wireString } from "../src/wire/runtime";
+import {
+    isRecord,
+    wireArray,
+    wireObject,
+    wireString,
+} from "../src/wire/runtime";
 
 const generated = spawnSync(
     "uv",
@@ -84,7 +89,39 @@ test.each(incorrect)(
 );
 test("every generated definition has an independently serialized source original", () => {
     // Exporter's separately audited coverage assertion owns the exact authority set.
-    expect(new Set(corpus.map((item) => item.definition)).size).toBe(251);
+    expect(new Set(corpus.map((item) => item.definition)).size).toBe(258);
+});
+test("observation counter originals and semantic refusals remain independently represented", () => {
+    for (const value of ["18446744073709551615", "9007199254740993"]) {
+        expect(
+            corpus.some(
+                (entry) =>
+                    entry.definition === "JobMeasurement" &&
+                    isRecord(entry.value) &&
+                    entry.value.value === value,
+            ),
+        ).toBe(true);
+    }
+    for (const value of ["18446744073709551616", "1\n", "\uff11"]) {
+        expect(
+            incorrect.some(
+                (entry) =>
+                    entry.definition === "JobMeasurement" &&
+                    isRecord(entry.value) &&
+                    entry.value.value === value,
+            ),
+        ).toBe(true);
+    }
+    for (const definition of [
+        "ProgressEventData",
+        "JobAttemptObservation",
+        "JobProgressSnapshot",
+        "JobEventPage",
+    ]) {
+        expect(incorrect.some((entry) => entry.definition === definition)).toBe(
+            true,
+        );
+    }
 });
 test("route path/query schemas reconstruct explicit optional inputs and forbid extras", () => {
     for (const contract of Object.values(routeContracts)) {
@@ -131,6 +168,7 @@ test("every registered route decodes its independently chosen path/query inputs 
         commit_sha: "a".repeat(40),
         publication_id: "b".repeat(32),
         after: 0,
+        epoch: "1".repeat(32),
         source: "sync-observer",
     };
     const input = (value: unknown) => parseWireJson(JSON.stringify(value));

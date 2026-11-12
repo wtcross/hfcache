@@ -36,9 +36,10 @@ from hfcache.config_models import (
     ManagedAssessment,
     ManagedValidation,
 )
-from hfcache.job_contract import LibraryVersion, ProductPolicy, SyncIntent
+from hfcache.job_contract import ItemState, JobState, LibraryVersion, ProductPolicy, SyncIntent
 from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot
 from hfcache.job_identity import JobCommand
+from hfcache.job_measurements import JobMeasurement, ProgressEventData
 from hfcache.job_models import (
     AdmissionEventData,
     AttemptEventData,
@@ -46,11 +47,20 @@ from hfcache.job_models import (
     FrozenLibraryIntent,
     FrozenVerificationIntent,
     JobEvent,
+    JobHeader,
+    JobPrincipal,
     JobSubmission,
     JobTerminalSummary,
     JobVerificationSubmission,
     OutcomeEventData,
     PhaseEventData,
+)
+from hfcache.job_observation_models import (
+    JobAttemptObservation,
+    JobEventPage,
+    JobObservedItem,
+    JobProgressSnapshot,
+    JobStreamEnd,
 )
 from hfcache.job_protocol import AttemptScope, ReportAck
 from hfcache.library_models import LibraryInterchange
@@ -954,7 +964,112 @@ def job_report_ack() -> ReportAck:
     )
 
 
+def job_progress_event() -> JobEvent:
+    return JobEvent(
+        schema_version=1,
+        job_id=RUN,
+        sequence=3,
+        kind="progress",
+        at=at("2026-11-11T12:00:02Z"),
+        data=ProgressEventData(
+            attempt_id="e" * 32,
+            epoch=1,
+            measurements=(
+                JobMeasurement(
+                    item_ordinal=0,
+                    metric="transferred_bytes",
+                    value="18446744073709551615",
+                    total=None,
+                ),
+                JobMeasurement(
+                    item_ordinal=0,
+                    metric="verification_read_bytes",
+                    value="9007199254740993",
+                    total="9007199254740993",
+                ),
+            ),
+        ),
+    )
+
+
+def job_progress_snapshot() -> JobProgressSnapshot:
+    selected = library_job_intent()
+    entry = selected.entries[0]
+    progress = job_progress_event().data
+    assert isinstance(progress, ProgressEventData)
+    return JobProgressSnapshot(
+        schema_version=1,
+        archive_id=ARCHIVE_ID,
+        execution_id="1" * 32,
+        observed_at=at("2026-11-11T12:00:03Z"),
+        job=JobHeader(
+            job_id=RUN,
+            command=JobCommand.SYNC,
+            state=JobState.RUNNING,
+            principal=JobPrincipal(
+                authentication_method="bearer",
+                credential_class="rest-writer",
+                subject="credential-class:rest-writer",
+            ),
+            created_at=at("2026-11-11T12:00:00Z"),
+            intent_digest=DIGEST,
+            policy_version=selected.policy_version,
+            item_count=1,
+            event_sequence=3,
+            history_expired=False,
+            terminal=None,
+        ),
+        items=(
+            JobObservedItem(
+                ordinal=0,
+                repository_type=entry.repository.type,
+                repository_id=entry.repository.id,
+                configuration_version=entry.version,
+                state=ItemState.TRANSFERRING,
+                commit_sha=SHA,
+            ),
+        ),
+        attempt=JobAttemptObservation(
+            attempt_id="e" * 32,
+            execution_id="1" * 32,
+            epoch=1,
+            worker_role="writer",
+            domain_run_id=PLAN,
+            config_fingerprint=FINGERPRINT,
+            state="running",
+            last_sequence=5,
+            heartbeat_at=at("2026-11-11T12:00:02.000001Z"),
+            lease_deadline=at("2026-11-11T12:00:02.000002Z"),
+        ),
+        measurements=progress.measurements,
+        pruned_through=0,
+    )
+
+
+def job_event_page() -> JobEventPage:
+    return JobEventPage(
+        schema_version=1,
+        job_id=RUN,
+        execution_id="1" * 32,
+        after=0,
+        pruned_through=0,
+        latest_sequence=3,
+        history_expired=False,
+        events=(job_admission_event(), job_attempt_event(), job_progress_event()),
+        next_after=None,
+        resync=None,
+    )
+
+
+def job_stream_end() -> JobStreamEnd:
+    return JobStreamEnd(schema_version=1, job_id=RUN, reason="duration")
+
+
 EXAMPLES = {
+    "job-progress-event": job_progress_event,
+    "job-progress-snapshot": job_progress_snapshot,
+    "job-event-page": job_event_page,
+    "job-stream-end": job_stream_end,
     "library-metadata-snapshot": library_metadata_snapshot,
     "job-report-ack": job_report_ack,
     "verification-job-intent": verification_job_intent,

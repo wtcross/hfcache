@@ -62,7 +62,11 @@ require_web() {
     web/test/auth-api/sandbox.mjs \
     scripts/export-web-contracts.py scripts/check-web-read-fixture.py \
     scripts/check-web-indexed-fixture.py web/test/indexed-api/run.ts \
-    web/test/indexed-api/indexed-api.spec.ts web/test/indexed-api/playwright.config.ts; do
+    web/test/indexed-api/indexed-api.spec.ts web/test/indexed-api/playwright.config.ts \
+    scripts/check-web-job-observation-fixture.py web/test/job-observation-api/run.ts \
+    web/test/job-observation-api/job-observation.spec.ts \
+    web/test/job-observation-api/playwright.config.ts web/test/job-observation-api/entry.tsx \
+    web/test/job-observation-api/index.html web/test/job-observation-api/vite.config.ts; do
     if [[ ! -f $required ]]; then
       printf 'Web gate required: missing %s; see docs/development.md\n' "$required" >&2
       exit 69
@@ -144,6 +148,10 @@ if [[ $REQUIRE_WEB -eq 1 ]]; then
   uv run --locked --extra server --extra mcp python scripts/check-web-read-fixture.py
   step 'production-built indexed UI through owned Caddy, Basic and SQLite'
   uv run --locked --extra server --extra mcp python scripts/check-web-indexed-fixture.py \
+    --caddy "$INDEXED_CADDY_BIN" --certutil "$INDEXED_CERTUTIL_BIN" \
+    --browser-cache "$INDEXED_BROWSER_CACHE"
+  step 'durable job reconnects through owned Caddy, Basic and SQLite'
+  uv run --locked --extra server --extra mcp python scripts/check-web-job-observation-fixture.py \
     --caddy "$INDEXED_CADDY_BIN" --certutil "$INDEXED_CERTUTIL_BIN" \
     --browser-cache "$INDEXED_BROWSER_CACHE"
 elif [[ -d web ]]; then

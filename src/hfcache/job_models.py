@@ -17,6 +17,7 @@ from hfcache.job_contract import (
     ProductPolicy,
 )
 from hfcache.job_identity import JobCommand
+from hfcache.job_measurements import ProgressEventData
 from hfcache.models import (
     ArchiveIdField,
     ArchivePath,
@@ -318,12 +319,13 @@ class JobEvent(JobVersionedModel):
     schema_version: SchemaOne
     job_id: RunIdField
     sequence: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
-    kind: Literal["admitted", "attempt", "phase", "outcome", "attention"]
+    kind: Literal["admitted", "attempt", "phase", "progress", "outcome", "attention"]
     at: Timestamp
     data: (
         AdmissionEventData
         | AttemptEventData
         | PhaseEventData
+        | ProgressEventData
         | OutcomeEventData
         | AttentionEventData
     )
@@ -334,6 +336,7 @@ class JobEvent(JobVersionedModel):
             "admitted": AdmissionEventData,
             "attempt": AttemptEventData,
             "phase": PhaseEventData,
+            "progress": ProgressEventData,
             "outcome": OutcomeEventData,
             "attention": AttentionEventData,
         }

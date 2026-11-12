@@ -39,6 +39,7 @@ from hfcache.job_protocol import (
     JobLease,
     JobProtocolError,
     OutcomePayload,
+    ProgressPayload,
     ReportAck,
     ResolvedPayload,
     StartedPayload,
@@ -216,6 +217,19 @@ class JobController:
             return view.query(sql, parameters)
 
     def _write(self, units: tuple[Statement, ...]) -> tuple[SQLRow, ...]:
+        # Prefix validation precedes COMMIT. A failed or future event cannot be
+        # discarded merely to admit another report (INV-025).
+        from hfcache.job_observation import JobObservations  # noqa: PLC0415 - DAO cycle
+
+        retained: list[Statement] = []
+        for unit in units:
+            retained.append(unit)
+            if unit.sql.startswith("INSERT INTO job_events("):
+                body = unit.parameters[4]
+                if not isinstance(body, str):
+                    raise JobProtocolError
+                retained.extend(JobObservations(self.jobs).retention_units(body))
+        units = tuple(retained)
         parameters = [unit.parameters for unit in units]
         return self.index.submit(units, guard=lambda: nonsecret_guard(parameters)).result()
 
@@ -661,7 +675,11 @@ class JobController:
         if (isinstance(report.payload, StartedPayload) and attempt["state"] != "claimed") or (
             isinstance(
                 report.payload,
-                ResolvedPayload | CheckpointPayload | TransactionPayload | OutcomePayload,
+                ResolvedPayload
+                | CheckpointPayload
+                | TransactionPayload
+                | OutcomePayload
+                | ProgressPayload,
             )
             and attempt["state"] == "claimed"
         ):
@@ -746,8 +764,12 @@ class JobController:
             raise _capacity()
         return accepted
 
-    def _validate_payload(self, report: WorkerReport, peer: PeerProcess, detail: JobDetail) -> None:
+    def _validate_payload(self, report: WorkerReport, peer: PeerProcess, detail: JobDetail) -> None:  # noqa: PLR0912 - finite role/phase payload grammar
         ordinal, payload = report.scope.item_ordinal, report.payload
+        if isinstance(payload, ProgressPayload):
+            if ordinal is not None or detail.intent.command == "plan":
+                raise JobProtocolError
+            return  # Native guards bind every row to the exact executing scope.
         if isinstance(payload, StartedPayload):
             if ordinal is not None or (payload.companion_device, payload.companion_inode) != (
                 self._interlock.identity.device,
@@ -926,6 +948,15 @@ class JobController:
             return len(_json(checkpoint).encode()) + 4096, tuple(units)
         if isinstance(payload, DrainPayload):
             return 2048, self._attention(attempt, detail, "control_lost", now, guard, parameters)
+        if isinstance(payload, ProgressPayload):
+            data = {
+                "attempt_id": scope.attempt_id,
+                "epoch": scope.epoch,
+                "measurements": [value.model_dump(mode="json") for value in payload.measurements],
+            }
+            return 4096 + len(payload.measurements) * 1024, (
+                self._event_unit(detail, "progress", data, now, guard, parameters),
+            )
         if isinstance(payload, OutcomePayload):
             return self._outcome(report, attempt, detail, marker, now, guard, parameters)
         return 0, ()
