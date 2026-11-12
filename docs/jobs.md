@@ -29,6 +29,24 @@ the same job IDs and retrieves their current authoritative outcomes.
 
 ## Admission and identity
 
+For an accepted SQL job, reconnect with `jobs list`, `jobs show JOB_ID` and
+`jobs watch JOB_ID`; no local browser handle is required. `jobs outcome JOB_ID`
+reads compact item/attempt provenance even when no whole-job original result is
+available. A completed metadata read does not imply domain success.
+
+To stop work, a writer records `jobs cancel JOB_ID`. Queued cancellation is
+atomic. Running work remains requested until safe stop and effect proof; an
+already committed publication can complete successfully. Preserve the action key
+and use `jobs cancellation-lookup KEY` after an uncertain reply. Closing the
+observer does not record cancellation.
+
+For a terminal failed Sync with validated failed-item evidence, use `jobs
+retry-failed JOB_ID`. The child contains only those historical failed entries
+and original SHAs; its parent and successful siblings stay unchanged. Recover a
+lost reply with `jobs retry-lookup KEY`. A fresh Sync expresses a new latest-head
+intention. The [CLI reference](cli.md#jobs) defines output and original-result
+exit behavior; [recovery](recovery.md#reconcile-a-database-owned-job) covers holds.
+
 One FULL-durability SQL transaction commits the validated immutable specification,
 principal-scoped idempotency binding, job/items, initial state and first event.
 Only then may the server acknowledge acceptance. A lost response is resolved
@@ -169,7 +187,8 @@ outcome waits for all producers; preparing one item does not stop another item's
 valid prefetch. Counters/heartbeats remain subject to the bounded attempt ledger;
 capacity loss preserves ownership rather than permitting an unrecorded continuation.
 
-Fresh worker hello/claim messages explicitly require progress protocol version 1.
+Fresh worker hello/claim messages explicitly require progress and recovery protocol
+version 1, and each lease carries its approved frozen attempt selection.
 Unsupported component pairs refuse before dispatch. Existing attempt reports and
 their stored acknowledgements keep their original shape, permitting exact pending
 report observation across this additive telemetry upgrade.
@@ -364,6 +383,91 @@ for publication evidence. Known process stop alone cannot establish whether a
 publication happened. Legacy receipt/helper uncertainty still follows
 [original-job recovery](job-recovery.md). Database authority remains unavailable
 for deployment until the cutover and installed qualification are complete.
+
+### Recovery, cancellation and retry
+
+Recovery keeps the original job and frozen configuration. A replacement attempt
+requires controller-validated stop or effective fencing of the original owner,
+followed by exact artifact reconciliation. A heartbeat timeout, missing PID,
+released lock or stopped browser cannot supply that proof. Lost original process
+handles after restart remain an explicit hold unless separately qualified fencing
+evidence covers the original owner and descendants. Source process/session checks
+do not establish installed confinement or exclude escaped descendants.
+
+Before publication, compare the prepared target/archive, SHA, publication ID,
+generation, manifest digest, transaction, exact paths and expected old reference.
+After publication, adopt only those exact durable artifacts and validated journal
+facts. Complete justified filesystem/catalog bookkeeping through the existing
+locked recovery engine, then finalize SQL evidence. Neither adoption nor a new
+current reference invents content verification, retention completion, a run report
+or an original domain Envelope. Conflicting or incomplete facts remain scoped
+Needs attention, preserving the original files and evidence.
+
+Automatic attempts are bounded to three total attempts per job and cover only
+explicitly classified idempotent failures or reconciled interrupted steps. Preserve
+the original configuration, policy and every once-resolved SHA. Freeze each
+attempt's ordered unfinished-item selection before dispatch; an empty selection
+never means all repositories. Completed siblings are not rerun. The complete
+operational configuration and fingerprint remain frozen while actual execution
+uses that approved selection. Old checkpoints cannot authorize a different attempt.
+
+Retry failed items creates a linked new job from exact historical versions and
+resolved SHAs. The request cannot replace selectors, revisions or policy; later
+Library edits cannot retarget it. Unresolved, uncertain, protected external or
+unreconciled effects do not become retryable merely because they are old. A new
+Sync is the separate intention that may resolve a newer upstream head.
+
+Queued cancellation commits atomically against claim. Running cancellation first
+records Cancel requested. The worker honors only an approved cooperative boundary
+after joining producers; uninterruptible transfer and critical publication remain
+requested until termination and effects are proven safe. A completed publication
+can legitimately win that race. Cancellation never rolls back published content
+or infers that a protected host/helper effect did not happen.
+
+The original-result resource retains its exact whole-job domain proof. A partial
+attempt's original result remains scoped to that attempt. A separate typed outcome
+resource presents the aggregate item evidence, attempt scopes and original-result
+availability: whole job, partial only, not produced, or expired. Cancellation
+before execution can have no original result. Reconciled aggregate completion
+records its own evidence and time, without inventing a domain exit, run timestamp
+or result digest. Ordinary original outcomes preserve their existing identities.
+Here, not produced means no original result was committed in the job authority;
+it does not prove nonexecution or that a worker never held an unreceived result.
+The aggregate also exposes a linked retry's original source job ID, independently
+of the unchanged frozen-intent format.
+
+Safe cancellation may preserve known staging, download cache and journals for
+ordinary later recovery. It neither shortens their age policy nor rewrites them
+as cleaned. New work still follows the existing locked preflight/reconciliation
+rules, including their allowed waits for fresh known staging. Unknown or critical
+publication evidence retains its hold.
+
+### Database schedule intent
+
+Application schedules are desired product state, separate from protected host
+timer controls. Each immutable revision retains its real authorizing principal;
+the scheduler cannot fabricate a bearer subject. Fresh authorization and a
+separate protected deployment qualification gate precede firing/execution. Desired
+state, import, restore and controller resume cannot open that default-closed gate.
+Imported native calendars retain raw provenance and remain disabled until a
+separately authorized transition proves the old schedulers and observers drained.
+
+Supported calendar intent is daily or weekly at canonical minute-precision HH:MM
+in an explicit available IANA time zone. Weekly days are ordered unique ISO1–7;
+daily intent has none. Nonexistent DST times are skipped; ambiguous times choose
+the first UTC occurrence. Misfire policy is skip or latest: skip accepts only the
+fixed 60-second lateness window, while latest admits at most one latest nominal
+firing and records the covered interval without inventing a missed-run count.
+Creation, edits and resume anchor future-only, so paused/imported history does not
+catch up. A persisted UTC consumed-through cursor never moves backward.
+
+A firing's nominal UTC identity, schedule revision, principal-bound job admission
+and due-to-job link commit together. Exact queued coalescing may share a job only
+when its full frozen intent agrees. Restart cannot duplicate a consumed firing.
+Candidate calculation examines at most32 local dates; an unprovable candidate is
+an explicit hold. The runner admits no unbounded backlog and cannot become a
+second systemd scheduler. Its finite row, turn and permanent-identity budgets
+refuse new work instead of deleting unknown or consumed firing evidence.
 
 ## Authority selection and preservation
 

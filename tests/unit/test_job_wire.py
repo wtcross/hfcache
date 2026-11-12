@@ -8,7 +8,7 @@ from typing import Annotated
 import pytest
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from hfcache.job_contract import ItemState, JobState
+from hfcache.job_contract import AttemptState, ItemState, JobState
 from hfcache.job_identity import JobCommand
 from hfcache.job_measurements import JobMeasurement, MeasurementBatch
 from hfcache.job_models import (
@@ -68,12 +68,62 @@ def test_registered_job_routes_have_distinct_acceptance_and_exact_read_commands(
             ("verify --revision",),
             "none",
         ),
+        (
+            "POST",
+            "/api/v2/jobs/cancellations",
+            "read",
+            "JobCancellationAcceptance",
+            ("jobs cancel",),
+            "none",
+        ),
+        (
+            "GET",
+            "/api/v2/jobs/cancellations/keys",
+            "read",
+            "JobCancellationAcceptance",
+            ("jobs cancellation lookup",),
+            "none",
+        ),
+        ("POST", "/api/v2/jobs/retries", "job_acceptance", "JobAcceptance", ("sync",), "none"),
+        ("GET", "/api/v2/jobs/retries/keys", "read", "JobLookup", ("jobs retry lookup",), "none"),
+        (
+            "GET",
+            "/api/v2/jobs/{job_id}/outcome",
+            "read",
+            "JobAggregateOutcome",
+            ("jobs outcome",),
+            "none",
+        ),
+        (
+            "GET",
+            "/api/v2/jobs/{job_id}/attempts/{attempt_id}/result",
+            "read",
+            "RunResultPayload",
+            ("sync",),
+            "none",
+        ),
+        (
+            "GET",
+            "/api/v2/jobs/{job_id}/attempts/{attempt_id}/result",
+            "read",
+            "PlanPayload",
+            ("plan",),
+            "none",
+        ),
+        (
+            "GET",
+            "/api/v2/jobs/{job_id}/attempts/{attempt_id}/result",
+            "read",
+            "VerificationResultPayload",
+            ("verify --revision",),
+            "none",
+        ),
     }
 
 
-def test_only_the_three_pinned_str_enums_lower_to_exact_json_literals():
+def test_only_the_four_pinned_str_enums_lower_to_exact_json_literals():
     definitions = build_contracts()["definitions"]
-    for authority in (JobCommand, JobState, ItemState):
+    for authority in (JobCommand, JobState, ItemState, AttemptState):
         node = definitions[authority.__name__]
         assert node["kind"] == "union"
         assert [choice["value"] for choice in node["choices"]] == [
@@ -104,6 +154,10 @@ def test_enum_json_schema_metadata_is_pinned_and_changed_hook_is_refused(monkeyp
         "hfcache.api.durable_jobs",
         "hfcache.job_measurements",
         "hfcache.job_observation_models",
+        "hfcache.job_action_models",
+        "hfcache.job_recovery_models",
+        "hfcache.job_schedule_models",
+        "hfcache.api.job_schedules",
     ],
 )
 def test_new_job_route_model_and_enum_source_drift_refuses_export(monkeypatch, module):

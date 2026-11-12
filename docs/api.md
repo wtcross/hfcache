@@ -1148,8 +1148,12 @@ and key digests remain unchanged and cannot be silently promoted into this lane.
 | GET `/api/v2/jobs/lookup` | read | Original key in Idempotency-Key header; principal-scoped job observation |
 | GET `/api/v2/jobs/{job_id}` | read | Frozen intent, normalized items and current authoritative job state |
 | GET `/api/v2/jobs/{job_id}/history` | read | Bounded retained events and compact terminal summary, with explicit history expiry |
+| POST `/api/v2/jobs/cancellations` | write | Explicit schema1/jobs-v1 and job_id; keyed recorded cancellation, HTTP200 metadata |
+| GET `/api/v2/jobs/cancellations/keys` | read | Original cancellation key in Idempotency-Key; principal-scoped observation |
+| POST `/api/v2/jobs/retries` | write | Explicit schema1/jobs-v1 and source_job_id; keyed failed-item child admission, HTTP202 |
+| GET `/api/v2/jobs/retries/keys` | read | Original retry key in Idempotency-Key; principal-scoped child lookup |
 
-POST acknowledges202 only after the FULL-durability job/spec/items/binding/first
+Job-admission POST acknowledges202 only after the FULL-durability job/spec/items/binding/first
 event transaction commits. Acceptance identifies the job, whether it was created
 or safely coalesced, and projected status/history links; Location names that job.
 The request key grammar is unchanged, but jobs-v1 hashing is separately scoped to
@@ -1169,6 +1173,21 @@ observation do not require browser storage or importing a legacy original handle
 See the [job contract](jobs.md#transactional-library-job-admission) for snapshot,
 coalescing, capacity, attribution and retention rules.
 
+Cancellation acceptance records the action and current job; it does not prove a
+running owner stopped. A queued job cancels in the same transaction. Running or
+uncertain effects retain `cancel_requested` or Needs attention until safe stop
+and effect evidence permits completion. A publication that already committed can
+finish successfully after cancellation was requested. Cancellation and retry keys
+have separate permanent principal/action namespaces. Matching duplicates observe
+the original action; a changed body refuses409/HFAPI012.
+
+Retry accepts only a terminal failed Sync with validated failed-item original
+evidence and resolved pins. It admits a linked child containing those historical
+failed entries, policy and exact SHAs; successful siblings remain with the parent.
+It never resolves a newer upstream head or edits the parent outcome. A fresh Sync
+is the separate operation for a new revision. Admission and original key binding
+are atomic with the child's first event. Unknown effects do not qualify for retry.
+
 ### Durable job progress and events
 
 The selected SQL job service additionally exposes these whole-archive REST READ
@@ -1180,6 +1199,8 @@ observations. MCP retains its fourteen existing tools and gains no event feed.
 | GET `/api/v2/jobs/{job_id}/events` | Ascending bounded events after a safe integer sequence; optional expected execution epoch and limit |
 | GET `/api/v2/jobs/{job_id}/events/stream` | Authenticated finite UTF-8 text/event-stream with durable scoped IDs, snapshots and explicit resync |
 | GET `/api/v2/jobs/{job_id}/result` | ReadResponse carrying the exact original committed domain Envelope with its original run/command/exit identity |
+| GET `/api/v2/jobs/{job_id}/outcome` | Compact aggregate state, item/attempt provenance, nullable retry_of and explicit original-result availability |
+| GET `/api/v2/jobs/{job_id}/attempts/{attempt_id}/result` | Exact original Envelope for that sealed attempt's immutable subset |
 
 Byte values/totals are canonical unsigned 64-bit decimal strings; unknown totals
 are null. Existing numeric wire rules are unchanged. Event IDs bind job ID,
@@ -1204,8 +1225,40 @@ establish the original outcome. Pending/uncertain result availability refuses
 terminal summary remains available; this does not make the job's outcome unknown
 or authorize replay. Unsafe result evidence refuses without rewriting it.
 
+The aggregate distinguishes `whole_job`, `partial_only`, `not_produced` and
+`expired` original availability. `not_produced` means no original result committed
+in this authority; it is not proof that execution never began. Queued cancellation
+and artifact-reconciled outcomes can have no original Envelope. `/result` remains
+whole-job original only; an available partial result is read through its exact
+attempt route. A successful metadata read does not establish domain success.
+
 The fixed stream budgets are documented in [jobs](jobs.md#advanced-event-observation).
 Every poll copies and encodes bounded SQL data before releasing its short metadata
 lease; network sends/waits hold none. New frames require current privacy proof.
 Authentication is checked on each new HTTP connection. A lost stream reconnects
 through fresh authenticated snapshot/event reads, never a repeated POST.
+
+### Desired SQL schedules
+
+These resources require Basic configuration administration and the selected SQL
+service. Ordinary bearer writer and all MCP credentials cannot administer them.
+They edit desired state; actual firing additionally requires a fresh separately
+provisioned scheduler qualification. No resource edit, import, controller resume
+or restore can open that protected gate.
+
+| Method/path | Request/result |
+| --- | --- |
+| GET `/api/v2/schedules` | Optional include_deleted boolean; at most64 schedules |
+| GET `/api/v2/schedules/{schedule_id}` | Current immutable revision and principal |
+| PUT `/api/v2/schedules/{schedule_id}` | Explicit schema1, expected_version and complete definition; create expects0 |
+| DELETE `/api/v2/schedules/{schedule_id}` | Empty body and expected_version query; append disabled tombstone |
+| GET `/api/v2/schedules/{schedule_id}/decisions` | Immutable due decisions, optional limit1..100 |
+
+IDs are canonical32-character lowercase hexadecimal. Unsafe Basic requests retain
+the existing exact-Origin/non-simple-header boundary; PUT requires JSON and DELETE
+has no body. CAS conflicts refuse rather than overwriting a revision. Calendars
+specify daily or weekly cadence, minute HH:MM, sorted ISO weekdays for weekly,
+explicit IANA timezone, gap skip, first fold, and skip/latest misfire policy.
+Create/edit/resume consume no past due interval. Imported source text/digest
+remains visible and disabled pending an authorized conversion and separate
+operator transition. See [schedule operation](operations.md#scheduling-and-capacity).

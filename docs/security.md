@@ -1701,3 +1701,40 @@ SQL transaction spans a network wait, including a client refresh that races with
 terminal completion. The browser observer retains bounded private state in RAM,
 clears it when authority changes, and has no browser-storage prerequisite.
 Observation loss grants no cancellation, publication, retry or host authority.
+
+### Recovery actions and desired schedules
+
+Cancellation and failed-item retry have fixed closed requests and permanent
+principal/action/key bindings. Writers can record actions for whole-archive jobs;
+the job retains its original principal. Readers can observe known job IDs but
+cannot recover another principal's action key. No action accepts a replacement
+revision, process selector, path, configuration or claimed stop proof. Retry copies
+only validated historical failed-item intent and original SHAs into a linked child.
+
+An authenticated joined operation outcome is distinct from a terminated worker.
+Unknown process loss requires fresh kernel identity/stop proof plus independently
+provisioned fencing that covers escaped descendants. Default constructors deny
+that assertion; a stored generation or previous recovery record cannot recreate
+it. Safe SQL reconciliation retains exact original and artifact evidence, and
+uncertain publication/helper effects remain held. Cancellation acceptance cannot
+override a committed publication or prove termination.
+
+Schedule resources require configuration administration, including the existing
+Basic Origin/header/body checks on PUT/DELETE. Bearer archive writers and MCP
+credentials do not gain these grants. Pure calendar validation admits only bounded
+explicit timezone keys; runtime qualification checks actual timezone availability.
+Legacy imported source is bounded nonsecret provenance and stays disabled. Database
+desired state, controller resume and restore cannot open the protected default-
+closed scheduler gate. Actual firing reauthenticates its retained principal;
+native due uniqueness prevents duplicate admission without inventing a credential
+identity. Host timer transitions remain separately authorized protected operations.
+
+The browser's new own-intention adapters require an immutable constructor-known
+authentication method and validate it with credential class and subject. They
+refuse a missing profile before transmitting and cannot infer a method from the
+subject string. This keeps valid Basic/bearer subject collisions distinct without
+restricting administrator identities. Cross-job reads and cancellation target
+attribution preserve the stored original principal. Schedule CAS validates the
+current writer's three-part identity; historical resource reads retain their
+recorded author. The profile supplies local response binding, while the server
+independently authenticates and grants each request.

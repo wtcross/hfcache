@@ -3,6 +3,38 @@
 AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.job_schedule_models.ScheduleDecision.scope",
+            "e7aad4eca279ede3780c0627768b859247399a96708f16ced70c069362ec69b4",
+        ),
+        (
+            "hfcache.job_schedule_models.JobSchedule.scope",
+            "404d50be3b313f9f4e017053a3ad0f2774c9a36dfa1481724b93df7ef68295f7",
+        ),
+        (
+            "hfcache.job_schedule_models.ImportedSchedule.digest",
+            "4362d16df0d5c62528ff416617b1aa36660f63a165be048b5bdfff028cd3bcdd",
+        ),
+        (
+            "hfcache.job_schedule_models.ScheduleCalendar.calendar",
+            "ac70ed65eff08b81a2663196b0d1f1beb8286fcd1bc071ad8d3ac3346fea4fab",
+        ),
+        (
+            "hfcache.job_recovery_models.JobAggregateOutcome.scope",
+            "6cc02d238baaa6397ca3c1b0c63916aac6aa0fcac5d788efb73971c7dc0c2b5d",
+        ),
+        (
+            "hfcache.job_recovery_models.JobAggregateAttempt.original",
+            "4d8aa41e9324c9883fd2ab97de8dac861d56cc30d05fbacdc6711b3b9e2c91bf",
+        ),
+        (
+            "hfcache.job_recovery_models.JobAggregateItem.provenance",
+            "fe13cf5929ba91b634ddf6a0fe9eb67d70002e24ce31ce9622a464306d849c4d",
+        ),
+        (
+            "hfcache.job_recovery_models.FrozenAttemptWork.selection",
+            "c8b9e645f37821b9e6305c2bf87cd0324c6a924ad29e7c9ebb4de2e8aee45404",
+        ),
+        (
             "hfcache.job_observation_models.JobEventPage.sequence_scope",
             "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec",
         ),
@@ -36,7 +68,7 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
         ),
         (
             "hfcache.job_models.JobEvent.payload_kind",
-            "c439a0ec7fdc94d6712554380a24f7eb10a1a24b9ec1baab0d556997f84d689c",
+            "10730827a15b9dd97a397fd894f4aed8eaaf659041dbbe12fc0a8105b143e859",
         ),
         (
             "hfcache.job_models.JobSubmission.canonical",
@@ -52,7 +84,7 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
         ),
         (
             "hfcache.job_models.JobTerminalSummary.outcome",
-            "3171bb71955126f33e07746fea13462861eddd4538095e78394d713dfa49b50d",
+            "10fc3cfd27628cb7a09a425a83836a10313dbd327cc68568db3e9f48af675c3f",
         ),
         (
             "hfcache.job_models.JobHeader.terminal_identity",
@@ -645,6 +677,22 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
 AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.api.job_schedules",
+            "cb9614b3c69a73089c16274c41a63514c289c64ac91b63a5056fa64e6f5f5d3c",
+        ),
+        (
+            "hfcache.job_action_models",
+            "c07c7b906e027dca3af088bdde629de42a00c07cc4101023c08040f84fddac84",
+        ),
+        (
+            "hfcache.job_schedule_models",
+            "7f61ec168b197ddc830f24b486075271f235322b92027b2b5012f268f11e9835",
+        ),
+        (
+            "hfcache.job_recovery_models",
+            "a1900d479459ae4b165248e00ade258e060e7c470eaa0f7cdce75b64a3e24adb",
+        ),
+        (
             "hfcache.job_measurements",
             "fc5545aa1761ca4b8e81e0eb666a207abfa3aaa24d74b5a2a9536eb33274311b",
         ),
@@ -652,15 +700,15 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
             "hfcache.job_observation_models",
             "586daff8026a4e56a69586a4ed0491755fcbe214ef6b0889c363f416cbc01902",
         ),
-        ("hfcache.client_jobs", "998af74396e6e07e7cb26d7d6c036e4d7f4410272a2506f84c7e8bc60cf2d8d2"),
-        ("hfcache.job_models", "17bf4f11b486223f59e99128ca573ece3e9c2aeb29a2821a401e2ad73a1c16f1"),
+        ("hfcache.client_jobs", "4105723b62e46f80619d9a0dad81e63a6b212acc1619864ea67d8d0e430b0625"),
+        ("hfcache.job_models", "9c54469e0ce8cda2db120d91913969460c5e2d984919c2a57bea7a532fcf842c"),
         (
             "hfcache.job_identity",
             "ce78ebc6e67c2290a9a45fc522f984a2313af9834a96ff0cdc75d77563313c3b",
         ),
         (
             "hfcache.api.durable_jobs",
-            "244cebc187037638f6192abbb4acee577980e11d02acfb390d25de1d90fc1162",
+            "1a7b0d4a6b18dba22e1b6d0fbfd730ffa48c213250a7dfbc2ffb87edd4851d18",
         ),
         ("hfcache.api.library", "b223522952008cdd2520074ff4db970da0476ef9bd60d959ed5362bb50b4084a"),
         (
@@ -759,7 +807,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.ui_models", "56f4aec7ff72687934575c364d590d53a67d7e51a17f5291001ec8d3d8e4307b"),
         (
             "hfcache.api.app",
-            "d9ed19e1bb7d7141ebf5d11826fd84dcfc894c9729ecdc43b53354cabd88d8d8",
+            "480ccf8cdec93a3b9a7d0cf52d87a11923035b2893445dc116c2feac092eebac",
         ),
         (
             "hfcache.api.catalog",
@@ -803,7 +851,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.client",
-            "d3f9e7c2a1f80ecad360afc36dc502bd9960aa95609a97741d2dc837b8501841",
+            "ea6585054b61e5917baeaac8d01fff4c4dac13e6c89089353d19f53ce4b27a9b",
         ),
         (
             "hfcache.client_catalog",

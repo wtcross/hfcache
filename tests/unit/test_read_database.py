@@ -124,6 +124,48 @@ def test_atomic_write_unit_rolls_back_before_later_success(tmp_path):
         assert generation(index) == 3
 
 
+def test_required_result_rolls_back_prior_write_and_owner_remains_healthy(tmp_path):
+    with open_index(tmp_path) as index:
+        with pytest.raises(ReadIndexError) as caught:
+            index.submit(
+                (
+                    Statement("UPDATE controller SET projection_generation=9"),
+                    Statement(
+                        "SELECT 1 FROM controller WHERE projection_generation=8", require_rows=True
+                    ),
+                )
+            ).result(timeout=5)
+        assert caught.value.problems[0].code == "HFAPI023"
+        assert generation(index) == 0
+        # A required condition observes the same transaction's writes, and a
+        # refused unit does not poison the owner or change legacy empty reads.
+        rows = index.submit(
+            (
+                Statement("UPDATE controller SET projection_generation=3"),
+                Statement("SELECT projection_generation FROM controller", require_rows=True),
+                Statement("SELECT 1 WHERE 0"),
+            )
+        ).result(timeout=5)
+        assert rows == ((3,),)
+        assert generation(index) == 3
+
+
+def test_required_result_rolls_back_a_successful_returning_prefix(tmp_path):
+    with open_index(tmp_path) as index:
+        with pytest.raises(ReadIndexError):
+            index.submit(
+                (
+                    Statement("UPDATE controller SET projection_generation=7 RETURNING singleton"),
+                    Statement(
+                        "UPDATE controller SET projection_generation=8 "
+                        "WHERE singleton=2 RETURNING singleton",
+                        require_rows=True,
+                    ),
+                )
+            ).result(timeout=5)
+        assert generation(index) == 0
+
+
 def test_second_controller_refuses_without_discarding_first_owner(tmp_path):
     with open_index(tmp_path) as index:
         set_generation(index, 2)

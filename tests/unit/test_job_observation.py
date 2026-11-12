@@ -13,13 +13,14 @@ from hfcache.errors import HfcacheError
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import JobEvent
 from hfcache.job_observation import JobObservations
-from hfcache.job_protocol import OutcomePayload
+from hfcache.job_protocol import OutcomePayload, ResolvedPayload
 from hfcache.read_database import Statement
 from hfcache.reporting import Envelope, RepositoryRunResult
 from tests.fixtures import examples
 from tests.unit.test_job_controller import (
     MODEL,
     _checkpoint,
+    _claim,
     _domain_result,
     _lease,
     _preflight,
@@ -46,6 +47,24 @@ def fail_after_progress(context, lease, sequence):
     _report(
         context[3], context[6], lease, sequence, OutcomePayload(kind="outcome", envelope=envelope)
     )
+    for _number in (2, 3):
+        lease = _claim(context[3], context[6]).lease
+        _started(context, lease)
+        _report(
+            context[3],
+            context[6],
+            lease,
+            2,
+            ResolvedPayload(
+                kind="resolved",
+                repository_type=MODEL[0],
+                repository_id=MODEL[1],
+                commit_sha=examples.SHA,
+            ),
+            ordinal=0,
+        )
+        envelope = _domain_result(lease, repositories=(row,), failed=True)
+        _report(context[3], context[6], lease, 3, OutcomePayload(kind="outcome", envelope=envelope))
     return envelope
 
 
@@ -126,8 +145,8 @@ def test_ordinary_progress_prunes_validated_prefix_and_expiry_handles_over_100_e
         observations.result(lease.scope.job_id)
     assert missing.value.problems[0].code == "HFAPI025"
     assert _rows(index, "SELECT count(*) FROM job_bindings") == ((1,),)
-    assert _rows(index, "SELECT count(*) FROM job_attempt_results") == ((1,),)
-    assert _rows(index, "SELECT count(*) FROM job_worker_messages") == ((273,),)
+    assert _rows(index, "SELECT count(*) FROM job_attempt_results") == ((3,),)
+    assert _rows(index, "SELECT count(*) FROM job_worker_messages") == ((279,),)
 
 
 def test_unknown_event_prefix_refuses_report_before_ack_and_is_never_evicted(context):

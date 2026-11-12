@@ -10,7 +10,7 @@ import {
 } from "../wire/json";
 import { isRecord, wireObject } from "../wire/runtime";
 import type { JsonObject } from "../wire/runtime";
-import { createApiScope, repositorySegments } from "./identity";
+import { canonicalHex, createApiScope, repositorySegments } from "./identity";
 import type { ApiScope, ExactPublication } from "./identity";
 import {
     applyBindings,
@@ -45,7 +45,7 @@ interface Contract<S, F> {
         | "job_stream"
         | "operation_result"
         | "ui_bootstrap";
-    readonly method: "GET" | "POST";
+    readonly method: "GET" | "POST" | "PUT" | "DELETE";
     readonly path: string;
     readonly commands: readonly string[];
     readonly bindingIds: readonly string[];
@@ -100,12 +100,42 @@ export type JournalQuery = Omit<Query<"host_journal_default">, "source"> & {
 };
 export interface ApiClientOptions {
     readonly scope: ApiScope;
+    /** Trusted authenticated construction profile for durable command/key attribution. */
+    readonly authenticationMethod?: "basic" | "bearer";
     readonly fetcher?: typeof globalThis.fetch;
     readonly timeoutMs?: number;
 }
 export interface SubmissionOptions extends Pick<ReadOptions, "signal"> {
     readonly idempotencyKey: string;
 }
+export type JobMutationResult<T> =
+    | {
+          readonly kind: "accepted";
+          readonly payload: T;
+          readonly idempotencyKey: string;
+          readonly route: string;
+      }
+    | {
+          readonly kind: "api_problem";
+          readonly status: number;
+          readonly problem: wire.ClientProblem;
+          readonly idempotencyKey: string;
+          readonly route: string;
+      }
+    | { readonly kind: "refused"; readonly reason: "schema" | "authority" }
+    | {
+          readonly kind: "uncertain";
+          readonly idempotencyKey: string;
+          readonly route: string;
+          readonly reason: "aborted" | "timeout" | "protocol" | "network";
+      };
+export interface ScheduleMutationUncertainty {
+    readonly kind: "uncertain";
+    readonly scheduleId: string;
+    readonly expectedVersion: number;
+    readonly reason: "aborted" | "timeout" | "protocol" | "network";
+}
+
 export type SubmissionResult =
     | {
           readonly kind: "accepted";
@@ -456,11 +486,26 @@ class JobFrameDecoder {
 export class ApiClient {
     readonly scope: ApiScope;
     private readonly fetcher: typeof globalThis.fetch;
+    private readonly authenticationMethod: "basic" | "bearer" | null;
     private readonly timeoutMs: number;
     private readonly operations = new Map<string, wire.ClientOperation>();
     private jobStreams = 0;
+    private readonly jobActions = new Map<
+        string,
+        {
+            readonly target?: string;
+            readonly actionId?: string;
+            readonly childId?: string;
+        }
+    >();
     constructor(options: ApiClientOptions) {
         this.scope = createApiScope(options.scope);
+        if (
+            options.authenticationMethod !== undefined &&
+            !["basic", "bearer"].includes(options.authenticationMethod)
+        )
+            throw new WireError("schema");
+        this.authenticationMethod = options.authenticationMethod ?? null;
         if (
             typeof location !== "undefined" &&
             location.origin !== this.scope.origin
@@ -608,7 +653,7 @@ export class ApiClient {
                           ),
                       };
             const headers = new Headers({ Accept: "application/json" });
-            if (body !== undefined) {
+            if (contract.method !== "GET") {
                 headers.set("Content-Type", "application/json");
                 headers.set("X-Hfcache-Request", "1");
             }
@@ -624,7 +669,7 @@ export class ApiClient {
                 cache: "no-store",
                 // ADR145: preserve Origin for strict Basic CSRF on JSON POSTs.
                 referrerPolicy:
-                    contract.method === "POST" ? "same-origin" : "no-referrer",
+                    contract.method !== "GET" ? "same-origin" : "no-referrer",
                 signal: controller.signal,
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
@@ -659,7 +704,9 @@ export class ApiClient {
                     "/api/v1/host/sync-schedule/validations",
                     "/api/v1/host/journal",
                 ].includes(contract.path);
-            const durableJob = contract.path.startsWith("/api/v2/jobs");
+            const durableJob =
+                contract.path.startsWith("/api/v2/jobs") ||
+                contract.path.startsWith("/api/v2/schedules");
             const historical =
                 durableJob ||
                 contract.path.startsWith("/api/v1/operations/") ||
@@ -1228,6 +1275,507 @@ export class ApiClient {
             idempotencyKey,
         );
     }
+    private readonly jobLineage = new Map<string, string | null>();
+    private rememberJobLineage(jobId: string, source: string | null): void {
+        if (this.jobLineage.has(jobId) && this.jobLineage.get(jobId) !== source)
+            throw new WireError("semantic");
+        this.jobLineage.set(jobId, source);
+        if (this.jobLineage.size > 128) {
+            const first = this.jobLineage.keys().next().value;
+            if (first !== undefined) this.jobLineage.delete(first);
+        }
+    }
+    private rememberJobAction(
+        kind: "cancel" | "retry",
+        retained: string,
+        value: {
+            readonly target?: string;
+            readonly actionId?: string;
+            readonly childId?: string;
+        },
+    ): void {
+        const identity = kind + ":" + retained,
+            previous = this.jobActions.get(identity);
+        if (
+            previous !== undefined &&
+            (["target", "actionId", "childId"] as const).some(
+                (name) =>
+                    previous[name] !== undefined &&
+                    value[name] !== undefined &&
+                    previous[name] !== value[name],
+            )
+        )
+            throw new WireError("semantic");
+        this.jobActions.set(identity, { ...previous, ...value });
+        if (this.jobActions.size > 128) {
+            const first = this.jobActions.keys().next().value;
+            if (first !== undefined) this.jobActions.delete(first);
+        }
+    }
+    private async jobWrite<B, S, F, T>(
+        contract: Contract<S, F> & { readonly decodeBody: Decoder<B> },
+        request: B,
+        options: SubmissionOptions,
+        expectedStatus: 200 | 202,
+        decode: (raw: unknown, response: Response) => T,
+    ): Promise<JobMutationResult<T>> {
+        let retained: string, body: B, url: URL;
+        try {
+            if (
+                this.authenticationMethod === null ||
+                this.scope.credentialClass !== "rest-writer"
+            )
+                return { kind: "refused", reason: "authority" };
+            if (
+                contract.method !== "POST" ||
+                !(expectedStatus === 202
+                    ? contract.responseKind === "job_acceptance"
+                    : contract.responseKind === "read")
+            )
+                throw new WireError("schema");
+            retained = key(options.idempotencyKey);
+            body = contract.decodeBody(
+                buildRequestInput(contract.path, request),
+            );
+            url = this.url(contract, {}, {});
+        } catch {
+            return { kind: "refused", reason: "schema" };
+        }
+        if (wasAborted(options.signal))
+            return { kind: "refused", reason: "schema" };
+        const controller = new AbortController(),
+            deadline = { expired: false };
+        const abort = () => {
+            controller.abort();
+        };
+        options.signal?.addEventListener("abort", abort, { once: true });
+        const timer = setTimeout(() => {
+            deadline.expired = true;
+            controller.abort();
+        }, this.timeoutMs);
+        try {
+            const response = await this.fetcher(url, {
+                method: "POST",
+                headers: {
+                    Accept: "application/json",
+                    "Content-Type": "application/json",
+                    "X-Hfcache-Request": "1",
+                    "Idempotency-Key": retained,
+                },
+                credentials: "same-origin",
+                mode: "same-origin",
+                redirect: "error",
+                cache: "no-store",
+                referrerPolicy: "same-origin",
+                signal: controller.signal,
+                body: serializeRequestJson(body),
+            });
+            const raw = await readBoundedJson(response, {
+                signal: controller.signal,
+            });
+            if (response.status >= 400 && response.status <= 599) {
+                const problem = wire.decodeClientProblem(raw);
+                validateApiProblem(problem);
+                return {
+                    kind: "api_problem",
+                    status: response.status,
+                    problem,
+                    idempotencyKey: retained,
+                    route: contract.path,
+                };
+            }
+            if (
+                response.status !== expectedStatus ||
+                wasAborted(controller.signal)
+            )
+                throw new WireError("semantic");
+            return {
+                kind: "accepted",
+                payload: decode(raw, response),
+                idempotencyKey: retained,
+                route: contract.path,
+            };
+        } catch (error) {
+            return {
+                kind: "uncertain",
+                idempotencyKey: retained,
+                route: contract.path,
+                reason: wasAborted(options.signal)
+                    ? "aborted"
+                    : deadline.expired
+                      ? "timeout"
+                      : error instanceof WireError
+                        ? "protocol"
+                        : "network",
+            };
+        } finally {
+            clearTimeout(timer);
+            options.signal?.removeEventListener("abort", abort);
+            controller.abort();
+        }
+    }
+    submitDurableSync(
+        request: wire.RequestJobSubmission,
+        options: SubmissionOptions,
+    ): Promise<JobMutationResult<wire.JobAcceptance>> {
+        const contract = wire.routeContracts.jobs_sync_default;
+        return this.jobWrite(
+            contract,
+            request,
+            options,
+            202,
+            (raw, response) => {
+                const accepted = contract.decodeSuccess(raw),
+                    status =
+                        this.scope.publicPrefix +
+                        "/api/v2/jobs/" +
+                        accepted.job.job_id;
+                if (
+                    (this.scope.archiveId !== null &&
+                        accepted.archive_id !== this.scope.archiveId) ||
+                    !canonicalHex(accepted.request_id, 32) ||
+                    accepted.job.command !== "sync" ||
+                    accepted.job.item_count < 1 ||
+                    ((request.selectors?.length ?? 0) > 0 &&
+                        accepted.job.item_count !==
+                            request.selectors?.length) ||
+                    accepted.job.principal.authentication_method !==
+                        this.authenticationMethod ||
+                    accepted.job.principal.credential_class !==
+                        this.scope.credentialClass ||
+                    accepted.job.principal.subject !== this.scope.subject ||
+                    accepted.links.status !== status ||
+                    accepted.links.history !== status + "/history" ||
+                    response.headers.get("Location") !== uriPath(status) ||
+                    ((accepted.created || accepted.coalesced) &&
+                        accepted.job.state !== "queued") ||
+                    (accepted.created &&
+                        (accepted.job.event_sequence !== 1 ||
+                            accepted.job.history_expired))
+                )
+                    throw new WireError("semantic");
+                if (accepted.created)
+                    this.rememberJobLineage(accepted.job.job_id, null);
+                return accepted;
+            },
+        );
+    }
+    cancelJob(
+        jobId: string,
+        options: SubmissionOptions,
+    ): Promise<
+        JobMutationResult<ReadResponse<wire.JobCancellationAcceptance>>
+    > {
+        const contract = wire.routeContracts.jobs_cancel_default;
+        return this.jobWrite(
+            contract,
+            { schema_version: 1, namespace: "jobs-v1", job_id: jobId },
+            options,
+            200,
+            (raw) => {
+                const decoded = wrapper(raw),
+                    response = decoded.response;
+                this.authority(response, true, false, true);
+                if (
+                    response.next_cursor !== null ||
+                    response.envelope.command !== "jobs cancel" ||
+                    response.envelope.exit_code !== 0
+                )
+                    throw new WireError("semantic");
+                const payload = contract.decodeSuccess(decoded.payload),
+                    complete = typedResponse(response, payload);
+                applyBindings(contract.bindingIds, complete, { jobId });
+                if (payload.job.job_id !== jobId)
+                    throw new WireError("semantic");
+                this.rememberJobAction("cancel", options.idempotencyKey, {
+                    target: jobId,
+                    actionId: payload.action_id,
+                });
+                return complete;
+            },
+        );
+    }
+    retryFailedJob(
+        sourceJobId: string,
+        options: SubmissionOptions,
+    ): Promise<JobMutationResult<wire.JobAcceptance>> {
+        const contract = wire.routeContracts.jobs_retry_default;
+        return this.jobWrite(
+            contract,
+            {
+                schema_version: 1,
+                namespace: "jobs-v1",
+                source_job_id: sourceJobId,
+            },
+            options,
+            202,
+            (raw, response) => {
+                const accepted = contract.decodeSuccess(raw),
+                    status =
+                        this.scope.publicPrefix +
+                        "/api/v2/jobs/" +
+                        accepted.job.job_id;
+                if (
+                    (this.scope.archiveId !== null &&
+                        accepted.archive_id !== this.scope.archiveId) ||
+                    !canonicalHex(accepted.request_id, 32) ||
+                    accepted.job.job_id === sourceJobId ||
+                    accepted.job.command !== "sync" ||
+                    accepted.job.item_count < 1 ||
+                    accepted.job.principal.authentication_method !==
+                        this.authenticationMethod ||
+                    accepted.job.principal.credential_class !==
+                        this.scope.credentialClass ||
+                    accepted.job.principal.subject !== this.scope.subject ||
+                    accepted.links.status !== status ||
+                    accepted.links.history !== status + "/history" ||
+                    response.headers.get("Location") !== uriPath(status) ||
+                    ((accepted.created || accepted.coalesced) &&
+                        accepted.job.state !== "queued") ||
+                    (accepted.created &&
+                        (accepted.job.event_sequence !== 1 ||
+                            accepted.job.history_expired))
+                )
+                    throw new WireError("semantic");
+                this.rememberJobAction("retry", options.idempotencyKey, {
+                    target: sourceJobId,
+                    childId: accepted.job.job_id,
+                });
+                this.rememberJobLineage(accepted.job.job_id, sourceJobId);
+                return accepted;
+            },
+        );
+    }
+    async readJobKey(originalKey: string, options: ReadOptions = {}) {
+        if (this.authenticationMethod === null)
+            return { kind: "protocol_failure", reason: "semantic" } as const;
+        const result = await this.read(
+            wire.routeContracts.jobs_lookup_default,
+            {},
+            {},
+            options,
+            {},
+            false,
+            undefined,
+            key(originalKey),
+        );
+        if (
+            result.kind === "success" &&
+            (result.payload.job.principal.authentication_method !==
+                this.authenticationMethod ||
+                result.payload.job.principal.credential_class !==
+                    this.scope.credentialClass ||
+                result.payload.job.principal.subject !== this.scope.subject)
+        )
+            return { kind: "protocol_failure", reason: "semantic" } as const;
+        return result;
+    }
+    async readCancellationKey(originalKey: string, options: ReadOptions = {}) {
+        if (this.authenticationMethod === null)
+            return { kind: "protocol_failure", reason: "semantic" } as const;
+        const retained = key(originalKey),
+            known = this.jobActions.get("cancel:" + retained);
+        const result = await this.read(
+            wire.routeContracts.jobs_cancel_lookup_default,
+            {},
+            {},
+            options,
+            {
+                ...(known?.target === undefined ? {} : { jobId: known.target }),
+                ...(known?.actionId === undefined
+                    ? {}
+                    : { actionId: known.actionId }),
+            },
+            false,
+            undefined,
+            retained,
+        );
+        if (result.kind === "success")
+            try {
+                this.rememberJobAction("cancel", retained, {
+                    target: result.payload.job.job_id,
+                    actionId: result.payload.action_id,
+                });
+            } catch {
+                return {
+                    kind: "protocol_failure",
+                    reason: "semantic",
+                } as const;
+            }
+        return result;
+    }
+    async readRetryKey(originalKey: string, options: ReadOptions = {}) {
+        if (this.authenticationMethod === null)
+            return { kind: "protocol_failure", reason: "semantic" } as const;
+        const retained = key(originalKey);
+        const result = await this.read(
+            wire.routeContracts.jobs_retry_lookup_default,
+            {},
+            {},
+            options,
+            {},
+            false,
+            undefined,
+            retained,
+        );
+        if (result.kind === "success")
+            try {
+                if (
+                    result.payload.job.command !== "sync" ||
+                    result.payload.job.principal.authentication_method !==
+                        this.authenticationMethod ||
+                    result.payload.job.item_count < 1 ||
+                    result.payload.job.principal.credential_class !==
+                        this.scope.credentialClass ||
+                    result.payload.job.principal.subject !== this.scope.subject
+                )
+                    throw new WireError("semantic");
+                this.rememberJobAction("retry", retained, {
+                    childId: result.payload.job.job_id,
+                });
+            } catch {
+                return {
+                    kind: "protocol_failure",
+                    reason: "semantic",
+                } as const;
+            }
+        return result;
+    }
+    readSchedules(
+        query: Query<"schedules_list_default"> = {},
+        options: ReadOptions = {},
+    ) {
+        return this.read(
+            wire.routeContracts.schedules_list_default,
+            {},
+            query,
+            options,
+        );
+    }
+    readSchedule(scheduleId: string, options: ReadOptions = {}) {
+        return this.read(
+            wire.routeContracts.schedules_detail_default,
+            { schedule_id: scheduleId },
+            {},
+            options,
+            { scheduleId },
+        );
+    }
+    readScheduleDecisions(
+        scheduleId: string,
+        query: Query<"schedules_decisions_default"> = {},
+        options: ReadOptions = {},
+    ) {
+        return this.read(
+            wire.routeContracts.schedules_decisions_default,
+            { schedule_id: scheduleId },
+            query,
+            options,
+            { scheduleId, limit: query.limit ?? 100 },
+        );
+    }
+    async saveSchedule(
+        scheduleId: string,
+        request: wire.RequestSaveSchedule,
+        options: ReadOptions = {},
+    ) {
+        if (this.authenticationMethod === null)
+            return { kind: "refused", reason: "authority" } as const;
+        const contract = wire.routeContracts.schedules_save_default,
+            body = contract.decodeBody(
+                buildRequestInput(contract.path, request),
+            );
+        this.url(contract, { schedule_id: scheduleId }, {});
+        if (wasAborted(options.signal)) return { kind: "aborted" } as const;
+        const result = await this.read(
+            contract,
+            { schedule_id: scheduleId },
+            {},
+            options,
+            {
+                scheduleId,
+                scheduleExpectedVersion: body.expected_version,
+                scheduleDefinition: body.definition,
+                scheduleDeleted: false,
+                scheduleSubject: this.scope.subject,
+                scheduleCredentialClass: this.scope.credentialClass,
+                scheduleAuthenticationMethod: this.authenticationMethod,
+            },
+            false,
+            body,
+        );
+        if (
+            result.kind === "protocol_failure" ||
+            result.kind === "transport_failure" ||
+            result.kind === "aborted"
+        )
+            return {
+                kind: "uncertain",
+                scheduleId,
+                expectedVersion: body.expected_version,
+                reason:
+                    result.kind === "protocol_failure"
+                        ? "protocol"
+                        : result.kind === "aborted"
+                          ? "aborted"
+                          : result.reason,
+            } as const;
+        if (result.kind === "api_problem")
+            return {
+                ...result,
+                scheduleId,
+                expectedVersion: body.expected_version,
+            };
+        return result;
+    }
+    async deleteSchedule(
+        scheduleId: string,
+        expectedVersion: number,
+        options: ReadOptions = {},
+    ) {
+        if (this.authenticationMethod === null)
+            return { kind: "refused", reason: "authority" } as const;
+        const contract = wire.routeContracts.schedules_delete_default;
+        this.url(
+            contract,
+            { schedule_id: scheduleId },
+            { expected_version: expectedVersion },
+        );
+        if (wasAborted(options.signal)) return { kind: "aborted" } as const;
+        const result = await this.read(
+            contract,
+            { schedule_id: scheduleId },
+            { expected_version: expectedVersion },
+            options,
+            {
+                scheduleId,
+                scheduleExpectedVersion: expectedVersion,
+                scheduleDeleted: true,
+                scheduleSubject: this.scope.subject,
+                scheduleCredentialClass: this.scope.credentialClass,
+                scheduleAuthenticationMethod: this.authenticationMethod,
+            },
+        );
+        if (
+            result.kind === "protocol_failure" ||
+            result.kind === "transport_failure" ||
+            result.kind === "aborted"
+        )
+            return {
+                kind: "uncertain",
+                scheduleId,
+                expectedVersion,
+                reason:
+                    result.kind === "protocol_failure"
+                        ? "protocol"
+                        : result.kind === "aborted"
+                          ? "aborted"
+                          : result.reason,
+            } as const;
+        if (result.kind === "api_problem")
+            return { ...result, scheduleId, expectedVersion: expectedVersion };
+        return result;
+    }
     listJobs(
         query: Query<"jobs_list_default"> = {},
         options: ReadOptions = {},
@@ -1297,6 +1845,93 @@ export class ApiClient {
             }
         }
         return result;
+    }
+    async readJobOutcome(
+        snapshot: wire.JobProgressSnapshot,
+        options: ReadOptions = {},
+    ) {
+        const checked = wire.decodeJobProgressSnapshot(
+            canonicalInput(snapshot),
+        );
+        const result = await this.read(
+            wire.routeContracts.jobs_outcome_default,
+            { job_id: checked.job.job_id },
+            {},
+            options,
+            { job: checked },
+        );
+        if (result.kind === "success") {
+            try {
+                this.rememberJobLineage(
+                    checked.job.job_id,
+                    result.payload.retry_of,
+                );
+            } catch {
+                return {
+                    kind: "protocol_failure",
+                    reason: "semantic",
+                } as const;
+            }
+        }
+        return result;
+    }
+    readJobAttemptResult(
+        snapshot: wire.JobProgressSnapshot,
+        detail: wire.JobDetail,
+        outcome: wire.JobAggregateOutcome,
+        attemptId: string,
+        options: ReadOptions = {},
+    ) {
+        const job = wire.decodeJobProgressSnapshot(canonicalInput(snapshot)),
+            frozen = wire.decodeJobDetail(canonicalInput(detail)),
+            aggregate = wire.decodeJobAggregateOutcome(canonicalInput(outcome));
+        const attempt = aggregate.attempts.find(
+            (value) => value.attempt_id === attemptId,
+        );
+        if (
+            attempt === undefined ||
+            aggregate.job_id !== job.job.job_id ||
+            frozen.job.job_id !== job.job.job_id
+        )
+            return Promise.resolve({
+                kind: "protocol_failure",
+                reason: "semantic",
+            } as const);
+        const path = { job_id: job.job.job_id, attempt_id: attemptId },
+            context = {
+                job,
+                jobDetail: frozen,
+                jobOutcome: aggregate,
+                jobAttempt: attempt,
+            };
+        if (job.job.command === "sync")
+            return this.read(
+                wire.routeContracts.jobs_attempt_result_sync,
+                path,
+                {},
+                options,
+                context,
+            );
+        if (job.job.command === "plan")
+            return this.read(
+                wire.routeContracts.jobs_attempt_result_plan,
+                path,
+                {},
+                options,
+                context,
+            );
+        if (job.job.command === "verify")
+            return this.read(
+                wire.routeContracts.jobs_attempt_result_verify,
+                path,
+                {},
+                options,
+                context,
+            );
+        return Promise.resolve({
+            kind: "protocol_failure",
+            reason: "semantic",
+        } as const);
     }
     readJobResult(job: wire.JobProgressSnapshot, options: ReadOptions = {}) {
         const checked = wire.decodeJobProgressSnapshot(canonicalInput(job));

@@ -30,6 +30,8 @@ from hfcache.job_protocol import (
     ReportAck,
     ReportPayload,
     WorkerClaim,
+    WorkerControlReply,
+    WorkerControlRequest,
     WorkerHello,
     WorkerIdentity,
     WorkerReport,
@@ -55,6 +57,9 @@ _MIN_FRAME_LIMIT = 1024
 class JobHandler(Protocol):
     def claim(self, request: WorkerClaim, peer: PeerProcess) -> ClaimReply: ...
     def report(self, report: WorkerReport, peer: PeerProcess, *, role: WorkerRole) -> ReportAck: ...
+    def control(
+        self, request: WorkerControlRequest, peer: PeerProcess, *, role: WorkerRole
+    ) -> WorkerControlReply: ...
     def drain(self) -> None: ...
 
 
@@ -302,6 +307,13 @@ class JobServer:
             return reply
         if request.scope.binding() != self.binding:
             raise JobProtocolError
+        if isinstance(request, WorkerControlRequest):
+            reply = decode_message(
+                WorkerControlReply, self.handler.control(request, peer, role=self.role)
+            )
+            if reply.scope != request.scope:
+                raise JobProtocolError
+            return reply
         reply = decode_message(ReportAck, self.handler.report(request, peer, role=self.role))
         if (
             reply.scope != request.scope
@@ -408,6 +420,7 @@ class JobClient:
         request = WorkerHello(
             schema_version=1,
             progress_version=1,
+            recovery_version=1,
             action="hello",
             role=self.role,
             worker=worker,
@@ -430,6 +443,7 @@ class JobClient:
             request = WorkerClaim(
                 schema_version=1,
                 progress_version=1,
+                recovery_version=1,
                 action="claim",
                 role=self.role,
                 worker=worker,
@@ -449,6 +463,24 @@ class JobClient:
                 self.lease = lease
                 self._sequence = lease.last_sequence
                 self._last_kind = None
+            return reply
+
+    def control(self) -> WorkerControlReply:
+        with self._mutex:
+            if self.lease is None or self.pending is not None:
+                raise JobProtocolError
+            reply = self._exchange(
+                WorkerControlRequest(
+                    schema_version=1,
+                    action="control",
+                    scope=self.lease.scope,
+                    capability=self.lease.capability,
+                ),
+                WorkerControlReply,
+            )
+            if not isinstance(reply, WorkerControlReply) or reply.scope != self.lease.scope:
+                raise JobProtocolError
+            self.draining = self.draining or reply.control == "drain"
             return reply
 
     def report(self, payload: ReportPayload, *, item_ordinal: int | None = None) -> ReportAck:

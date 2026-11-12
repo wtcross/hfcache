@@ -89,6 +89,7 @@ async function state(page: Page, view = "observation") {
         "jobId",
         "progress",
         "result",
+        "outcome",
         "cursor",
         "events",
         "omitted",
@@ -421,6 +422,12 @@ test("fresh browser follows the same job through actual progress, gap, finite SS
         evidence.productionObserverEofRecovery = true;
         evidence.eofObserver = secondary;
         expect(terminal.job.state).toBe("succeeded");
+        expect(object(settled["outcome"])["original_availability"]).toBe(
+            "whole_job",
+        );
+        expect(object(secondary["outcome"])["original_availability"]).toBe(
+            "whole_job",
+        );
         expect(terminal.job.terminal?.result_digest).toBe(
             facts["original_result_digest"],
         );

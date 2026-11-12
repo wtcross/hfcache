@@ -26,7 +26,12 @@ _SUCCESS = frozenset(
 
 
 def validate_result(  # noqa: PLR0912, PLR0915 - closed persisted command evidence
-    detail: JobDetail, stored: SQLRow, fingerprint: str, checkpoints: tuple[SQLRow, ...]
+    detail: JobDetail,
+    stored: SQLRow,
+    fingerprint: str,
+    checkpoints: tuple[SQLRow, ...],
+    *,
+    selected_ordinals: tuple[int, ...] | None = None,
 ) -> Envelope:
     """Check bytes, invocation and exact closed scope against committed evidence."""
     message = "retained result differs from its immutable invocation"
@@ -72,8 +77,21 @@ def validate_result(  # noqa: PLR0912, PLR0915 - closed persisted command eviden
         )
         for row in checkpoints
     )
+    items = (
+        detail.items
+        if selected_ordinals is None
+        else tuple(detail.items[ordinal] for ordinal in selected_ordinals)
+    )
+    if selected_ordinals is not None and (
+        not selected_ordinals
+        or selected_ordinals != tuple(sorted(set(selected_ordinals)))
+        or any(
+            value.ordinal is not None and value.ordinal not in selected_ordinals for value in proof
+        )
+    ):
+        raise ValueError(message)
     if not data and envelope.exit_code != 0:
-        if any(item.state.value != "failed" for item in detail.items) or any(
+        if any(item.state.value != "failed" for item in items) or any(
             item.phase not in {"failed"} for item in proof
         ):
             raise ValueError(message)
@@ -93,10 +111,10 @@ def validate_result(  # noqa: PLR0912, PLR0915 - closed persisted command eviden
         actual: dict[tuple[str, str], RepositoryRunResult] = {
             (row.repository_type, row.repository_id): row for row in run.repositories
         }
-        expected = {item.configuration.repository.key for item in detail.items}
+        expected = {item.configuration.repository.key for item in items}
         if set(actual) - expected:
             raise ValueError(message)
-        for item in detail.items:
+        for item in items:
             row = actual.get(item.configuration.repository.key)
             if row is None:
                 if envelope.exit_code == 0 or item.state.value != "failed":

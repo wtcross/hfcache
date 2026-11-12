@@ -1,0 +1,17 @@
+{
+  "decisions": [
+    {
+      "covered_from": "2026-11-10T12:00:00.000000Z",
+      "covered_through": "2026-11-11T12:00:00.000000Z",
+      "due_at": "2026-11-11T12:00:00.000000Z",
+      "intent_digest": "5555555555555555555555555555555555555555555555555555555555555555",
+      "job_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "admitted",
+      "qualification_generation": "88888888888888888888888888888888",
+      "schedule_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "schema_version": 1,
+      "version": 1
+    }
+  ],
+  "schema_version": 1
+}

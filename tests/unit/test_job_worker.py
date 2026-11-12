@@ -36,9 +36,11 @@ from hfcache.job_protocol import (
     JobLease,
     JobProtocolError,
     ReportAck,
+    WorkerControlReply,
     canonical_bytes,
     payload_digest,
 )
+from hfcache.job_recovery_models import FrozenAttemptWork
 from hfcache.logging import reset
 from hfcache.paths import ArchiveLayout
 from hfcache.storage import parse_mount_table
@@ -127,6 +129,13 @@ class Controller:
                     domain_run_id=self.domain_run,
                     config_fingerprint=materialize(self.intent, self.config).fingerprint(),
                     intent=self.intent,
+                    work=FrozenAttemptWork(
+                        schema_version=1,
+                        command=self.intent.command,
+                        selected_ordinals=tuple(range(len(self.intent.entries)))
+                        if self.intent.command == "sync"
+                        else None,
+                    ),
                     resolved=tuple(
                         ResolvedItem(
                             schema_version=1,
@@ -156,6 +165,13 @@ class Controller:
                 self.server.binding = self.binding.model_copy(update={"execution_id": new_run_id()})
             raise JobProtocolError
         return self.claimed
+
+    def control(self, request, peer, *, role):
+
+        assert request.capability == self.capability
+        return WorkerControlReply(
+            schema_version=1, scope=request.scope, cancel_requested=False, control="continue"
+        )
 
     def report(self, report, peer, *, role):
         with self.mutex:

@@ -2353,3 +2353,62 @@ Golden shapes are the [progress event](../tests/fixtures/schemas/job-progress-ev
 They are public observation shapes; none is an archive manifest, execution plan
 or authority to replay a job. Existing intent, report and ACK golden bytes remain
 unchanged.
+
+### Recovery, actions and desired schedules
+
+Migration9 appends immutable action bindings, explicit retry sources/item mapping,
+attempt work, joined-operation stop proof, recovery/item/aggregate evidence and
+safe stopped-cancellation completion. It preserves the first eight checksums.
+Each attempt's version1 `FrozenAttemptWork` has a command and nullable
+`selected_ordinals`: Sync requires a nonempty sorted unique subset; Plan/Verify
+require null. Empty never means all. The operational fingerprint remains that of
+the full admitted configuration. Retry children have separate immutable native
+lineage and initially seeded historical pins; existing canonical intent grammar
+and old specification digests are unchanged.
+
+`JobTerminalSummary` adds nullable `reconciliation_digest`, defaulting to null
+when reading predecessor JSON. Original run/exit/result digest must be all present
+or all absent. A reconciliation digest is mutually exclusive with that original
+tuple and cannot carry an invented report/transaction list. A queued cancelled
+job can have neither. New serializers emit the explicit nullable field; the
+predecessor outcome fixture remains in the format-drill provenance. Native
+migration compatibility prevents an old binary from opening this writable schema.
+
+`JobAggregateOutcome` version1 contains job/command/state/completion, required
+nullable `retry_of`, items, bounded attempts, reconciliation digest and explicit
+original availability. Each attempt carries its own frozen work/fingerprint and
+original digest/report metadata. Each item binds its ordinal/pin, source attempt,
+publication and evidence digest. Sources distinguish unresolved, original attempt,
+exact publication and no publication. `whole_job`, `partial_only`, `not_produced`
+and `expired` describe committed original availability; they do not guess whether
+unrecorded execution happened. An aggregate is not a domain Envelope.
+
+Cancellation and recovery events are typed additions to JobEvent: cancellation
+binds action_id and requested/cancelled state; recovery binds attempt/epoch,
+hold/retry_ready/adopted/cancelled action and nullable evidence digest. Action
+requests explicitly require schema1/jobs-v1 and only a job/source-job ID.
+Cancellation acceptance contains its action ID and current job header.
+
+Migration10 appends immutable schedule versions, current heads, imported source,
+due decisions and native due/job binding. It preserves the first nine migration
+identities. Due uniqueness and reciprocal admission/cursor guards prevent a
+committed firing without its job/binding/first event or consumption interval.
+Current schedule DTOs explicitly require schema1. A complete definition contains
+Sync request, calendar, enabled and paused; CAS uses expected_version (0 creates).
+Imported source retains exact bounded nonsecret text and SHA256, independently
+of its optional converted definition. Import creates disabled desired state.
+
+Calendar JSON contains daily/weekly cadence, exact minute HH:MM, ordered unique
+ISO weekdays for weekly, explicit bounded IANA key, gap skip, first fold, and
+skip/latest misfire policy. Host timezone availability is a runtime qualification,
+not an ambient dependency of pure JSON validation. Schedule decisions bind exact
+revision, UTC due/covered interval, admitted job/intent or explicit skipped state,
+and protected qualification generation. These observations cannot reopen that
+qualification. Global logical usage charges all action/recovery/schedule state.
+
+Golden shapes: [attempt work](../tests/fixtures/schemas/frozen-attempt-work.json),
+[aggregate](../tests/fixtures/schemas/job-aggregate-outcome.json),
+[cancellation event](../tests/fixtures/schemas/job-cancellation-event.json),
+[recovery event](../tests/fixtures/schemas/job-recovery-event.json),
+[desired schedules](../tests/fixtures/schemas/job-schedules.json) and
+[due decisions](../tests/fixtures/schemas/job-schedule-decisions.json).

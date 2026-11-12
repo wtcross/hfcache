@@ -45,6 +45,7 @@ from hfcache.api.host_routes import OBSERVER_STOPS, SCHEDULE_CHANGES
 from hfcache.api.host_status import HostHelper, install_host_status_route, open_host_helper
 from hfcache.api.indexed_reads import install_indexed_routes
 from hfcache.api.intent_routes import install_intent_routes
+from hfcache.api.job_schedules import install_schedule_routes, is_schedule_mutation
 from hfcache.api.job_streams import JobStreamLimits, JobStreams
 from hfcache.api.library import MUTATIONS as LIBRARY_MUTATIONS
 from hfcache.api.library import install_library_routes
@@ -479,13 +480,16 @@ class Boundary:
                     state.pop("mcp_transport_lease", None)
                     mcp_lease.release()
 
-    async def request_body(
+    async def request_body(  # noqa: PLR0912 - fixed command and schedule security ordering
         self, scope: Scope, receive: Receive, principal: Principal
     ) -> bytes | None:
         path, _ = self.project_path(scope)
-        command = scope["method"] == "POST" and path in getattr(
-            self.owner.state, "command_routes", ()
+        schedule_mutation = is_schedule_mutation(scope["method"], path)
+        command = schedule_mutation or (
+            scope["method"] == "POST" and path in getattr(self.owner.state, "command_routes", ())
         )
+        if schedule_mutation:
+            require_admin_capability(principal, AdminCapability.CONFIG_WRITE)
         administration = {
             PREFIX + "/config/applications": AdminCapability.CONFIG_WRITE,
             **dict.fromkeys(LIBRARY_MUTATIONS, AdminCapability.CONFIG_WRITE),
@@ -524,6 +528,8 @@ class Boundary:
                 return body
             return b"" if await _empty_body(receive, self.server.limits.max_request_bytes) else None
         if not command:
+            return b"" if await _empty_body(receive, self.server.limits.max_request_bytes) else None
+        if schedule_mutation and scope["method"] == "DELETE":
             return b"" if await _empty_body(receive, self.server.limits.max_request_bytes) else None
         body = await _json_body(receive, self.server.limits.max_request_bytes, scope["headers"])
         if body is None:
@@ -1494,6 +1500,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     install_configuration_route(app, render, server)
     install_library_routes(app, render, server)
     install_job_routes(app, render, server)
+    install_schedule_routes(app, render, server)
     install_host_action_routes(app, render, server)
 
     @app.get(PREFIX + "/version", response_model=ReadResponse)

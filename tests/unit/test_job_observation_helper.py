@@ -16,10 +16,13 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts/check-web-job-observatio
     ("ignore_term", "expected_termination", "graceful", "killed"),
     [(False, True, True, False), (False, False, False, False), (True, True, False, True)],
 )
+@pytest.mark.parametrize(
+    "script_name", ["check-web-job-observation-fixture.py", "check-web-job-recovery-fixture.py"]
+)
 def test_actual_process_exit_distinguishes_intentional_stop_from_fallback(
-    ignore_term, expected_termination, graceful, killed
+    ignore_term, expected_termination, graceful, killed, script_name
 ):
-    helper = runpy.run_path(str(SCRIPT))
+    helper = runpy.run_path(str(SCRIPT.with_name(script_name)))
     stop = helper["stop"]
     stop.__globals__["TERM_WAIT_SECONDS"] = 0.1
     handler = "signal.SIG_IGN" if ignore_term else "lambda *_: sys.exit(0)"

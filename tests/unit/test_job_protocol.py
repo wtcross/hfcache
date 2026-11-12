@@ -132,6 +132,11 @@ def _lease(instance_id=INSTANCE, *, command="sync", **changes):
         "domain_run_id": examples.RUN,
         "config_fingerprint": AUTHORITY,
         "intent": intent,
+        "work": {
+            "schema_version": 1,
+            "command": command,
+            "selected_ordinals": list(range(len(intent.entries))) if command == "sync" else None,
+        },
         "resolved": (),
         "metadata": metadata,
         "lease_deadline": 100.0,
@@ -144,6 +149,7 @@ def test_progress_capability_is_required_before_any_worker_execution(action):
     row = {
         "schema_version": 1,
         "progress_version": 1,
+        "recovery_version": 1,
         "action": action,
         "role": "writer",
         "worker": _identity().model_dump(mode="json"),

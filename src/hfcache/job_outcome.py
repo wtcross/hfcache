@@ -307,6 +307,7 @@ def classify_outcome(  # noqa: PLR0913 - explicit immutable scope and evidence i
     config_fingerprint: str,
     checkpoints: tuple[OutcomeCheckpoint, ...],
     transaction_ids: tuple[str, ...],
+    selected_ordinals: tuple[int, ...] | None = None,
 ) -> OutcomeDecision:
     """Retain the original Envelope; classify only matching explicit evidence."""
     expected_command = (
@@ -333,8 +334,26 @@ def classify_outcome(  # noqa: PLR0913 - explicit immutable scope and evidence i
     try:
         if "report" in envelope.data:
             report = TypeAdapter(ArchivePath).validate_json(_json(envelope.data["report"]))
+        scoped = detail
+        if selected_ordinals is not None:
+            if (
+                detail.intent.command != "sync"
+                or not selected_ordinals
+                or selected_ordinals != tuple(sorted(set(selected_ordinals)))
+                or any(value < 0 or value >= len(detail.items) for value in selected_ordinals)
+                or any(
+                    value.ordinal is not None and value.ordinal not in selected_ordinals
+                    for value in checkpoints
+                )
+            ):
+                raise ValueError(message)  # noqa: TRY301 - one pure classification refusal
+            # The full admitted configuration and its fingerprint remain intact;
+            # only this invocation's original result scope is reduced.
+            scoped = detail.model_copy(
+                update={"items": tuple(detail.items[i] for i in selected_ordinals)}
+            )
         items, reason = _classify_report(
-            detail,
+            scoped,
             envelope,
             report,
             config_fingerprint=config_fingerprint,

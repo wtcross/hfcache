@@ -116,6 +116,7 @@ const summary = {
     domain_run_id: "d".repeat(32),
     exit_code: 0,
     result_digest: "e".repeat(64),
+    reconciliation_digest: null,
     report: null,
     transaction_ids: [],
 };
@@ -729,6 +730,13 @@ const eventData: Readonly<Record<string, unknown>> = {
     },
     outcome: { attempt_id: attemptId, epoch, summary },
     attention: { attempt_id: attemptId, epoch, reason: "control_lost" },
+    cancellation: { action_id: "9".repeat(32), state: "cancel_requested" },
+    recovery: {
+        attempt_id: attemptId,
+        epoch,
+        action: "hold",
+        evidence_digest: null,
+    },
 };
 
 test("each event kind requires its actual closed typed payload", () => {

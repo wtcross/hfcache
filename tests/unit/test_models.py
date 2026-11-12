@@ -27,11 +27,13 @@ from hfcache.catalog_models import (
 from hfcache.catalog_storage import parse_record
 from hfcache.errors import ExitCode, HfcacheError, IntegrityError, SafetyError
 from hfcache.host_models import HostStatus
-from hfcache.job_contract import SyncIntent
+from hfcache.job_contract import JobModel, SyncIntent
 from hfcache.job_execution import LibraryMetadataSnapshot
 from hfcache.job_models import FrozenLibraryIntent, FrozenVerificationIntent, JobEvent
 from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
 from hfcache.job_protocol import ReportAck
+from hfcache.job_recovery_models import FrozenAttemptWork, JobAggregateOutcome
+from hfcache.job_schedule_models import JobSchedulePage, ScheduleDecisionPage
 from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import FileProvenance, RevisionManifest
 from hfcache.models import (
@@ -65,6 +67,12 @@ from tests.fixtures.examples import EXAMPLES, at
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
+    "frozen-attempt-work": FrozenAttemptWork,
+    "job-aggregate-outcome": JobAggregateOutcome,
+    "job-schedules": JobSchedulePage,
+    "job-schedule-decisions": ScheduleDecisionPage,
+    "job-cancellation-event": JobEvent,
+    "job-recovery-event": JobEvent,
     "job-progress-event": JobEvent,
     "job-progress-snapshot": JobProgressSnapshot,
     "job-event-page": JobEventPage,
@@ -149,6 +157,7 @@ def test_every_fixture_round_trips(name):
             JobProgressSnapshot,
             JobEventPage,
             JobStreamEnd,
+            JobModel,
         ),
     ):
         # Service-private/UI/SQL JSON formats carry their own required schema 1,

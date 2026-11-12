@@ -231,11 +231,13 @@ export function applyJobSemantic(id: string, value: unknown): void {
         case "hfcache.job_models.JobEvent.payload_kind": {
             const indicator: Readonly<Record<string, string>> = {
                 admitted: "command",
-                attempt: "action",
+                attempt: "worker_role",
                 phase: "phase",
                 progress: "measurements",
                 outcome: "summary",
                 attention: "reason",
+                cancellation: "action_id",
+                recovery: "evidence_digest",
             };
             const key = indicator[text(row.kind)];
             check(key !== undefined && Object.hasOwn(record(row.data), key));
@@ -293,14 +295,16 @@ export function applyJobSemantic(id: string, value: unknown): void {
             ].map((part) => part !== null);
             const all = present.every(Boolean),
                 any = present.some(Boolean);
+            const reconciled = (row.reconciliation_digest ?? null) !== null;
             check(
                 row.exit_code === null ||
                     (typeof row.exit_code === "number" &&
                         [0, 10, 20, 30, 40, 50].includes(row.exit_code)),
             );
             check(!any || all);
-            check(row.state === "cancelled" || all);
-            check(row.state !== "succeeded" || row.exit_code === 0);
+            check(!reconciled || !any);
+            check(row.state === "cancelled" || all || reconciled);
+            check(row.state !== "succeeded" || !all || row.exit_code === 0);
             check(row.state !== "failed" || row.exit_code !== 0);
             check(
                 all ||

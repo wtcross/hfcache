@@ -168,7 +168,8 @@ print('clean private worker imports')
     assert child.stdout == "clean private worker imports\n"
 
 
-def test_living_session_descendant_blocks_proof_after_original_peer_exits(tmp_path):
+@pytest.mark.parametrize("escaped", [False, True])
+def test_living_session_descendant_blocks_proof_after_original_peer_exits(tmp_path, escaped):
     path = tmp_path / "descendant.sock"
     # The dedicated driver is a subreaper only for its own disposable descendants.
     # It reaps both children so the test leaves no orphan/zombie process behind.
@@ -195,7 +196,14 @@ finally:
  if descendant is not None:
   try: os.kill(descendant,signal.SIGTERM);os.waitpid(descendant,0)
   except ProcessLookupError: pass
-""".replace("WORKER", repr(_WORKER))
+""".replace(
+        "WORKER",
+        repr(
+            _WORKER.replace("close_fds=True)", "close_fds=True,start_new_session=True)")
+            if escaped
+            else _WORKER
+        ),
+    )
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         listener.bind(str(path))
         path.chmod(0o600)
@@ -222,7 +230,10 @@ finally:
                     process.stdin.write(b"exit leader\n")
                     process.stdin.flush()
                     assert process.stdout.readline() == b"leader gone\n"
-                    assert peer.stop_proof() is None
+                    if escaped:
+                        assert peer.stop_proof() is not None  # Narrow session coverage only.
+                    else:
+                        assert peer.stop_proof() is None
                     process.stdin.write(b"stop descendant\n")
                     process.stdin.flush()
                     assert process.stdout.readline() == b"descendant gone\n"

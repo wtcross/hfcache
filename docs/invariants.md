@@ -1671,6 +1671,14 @@ The selected profile has this authority requirement.
   epoch until old owners/effects reconcile. Downgrade cannot revive old writers.
   Imported schedules remain disabled pending separate operator transition.
 
+Attempt replacement additionally freezes the approved unfinished-item selection;
+prior checkpoints cannot authorize a different attempt. A partial original domain
+result cannot become a whole-job original result, and aggregate reconciliation
+cannot invent missing domain identity. Scheduler firing commits its exact nominal
+UTC identity and due-to-job link with admission, using the real delegated principal
+and a separate protected default-closed deployment gate. Editable schedule state,
+controller resume and imported calendars cannot supply that qualification.
+
 Contract: [durable jobs](jobs.md), [decision 168](adr/decision-168.md).
 The profile is specified but not yet selectable. Pure contract enforcement:
 [lifecycle and immutable sync intent](../src/hfcache/job_contract.py),

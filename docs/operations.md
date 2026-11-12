@@ -290,6 +290,25 @@ not the published archive.
 
 ## Scheduling and capacity
 
+For the SQL authority, desired calendars are versioned resources under
+[`/api/v2/schedules`](api.md#desired-sql-schedules). Read the current version before
+saving a complete replacement with expected_version; a stale version conflicts.
+The calendar stores an explicit IANA timezone, daily/weekly minute and weekly
+ISO days. A missing spring-forward time is skipped; a repeated fall-back time
+uses its first occurrence. Misfire `skip` admits only a due time within60seconds;
+`latest` admits at most the latest missed firing and consumes the older interval.
+Create/edit/resume starts from the current time rather than backfilling history.
+Consumed UTC intervals never move backward, including after a wall-clock rollback.
+
+Imported calendars retain exact source text/digest and remain disabled. Editing
+desired state or restarting the controller does not qualify execution. Keep all
+imported schedules disabled until a separately authorized operator transition has
+drained and disabled predecessor systemd/application scheduling, qualified the
+selected scheduler gate and approved the workload. Never run both authorities for
+the same calendar. Read immutable due decisions to identify an admitted job;
+do not infer firing or success from an enabled flag. Source-fixture scheduler
+checks do not authorize a live transition.
+
 Enable schedules only after profile-specific startup, credentials and workload
 authority have been approved. Native scheduled services retain observation
 handles and repeat finite windows;

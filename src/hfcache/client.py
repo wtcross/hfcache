@@ -303,9 +303,19 @@ class ApiClient:
         body: Mapping[str, Any] | bytes | None = None,
         key: str | None = None,
         deadline: float | None = None,
+        expected_status: Literal[200, 202] | None = None,
     ) -> tuple[dict[str, Any], httpx.Headers]:
         if self._http.is_closed:
             raise ClientConnectionError
+        if expected_status is not None and (
+            type(expected_status) is not int or expected_status not in {200, 202}
+        ):
+            raise ClientProtocolError
+        required_status = (
+            expected_status
+            if expected_status is not None
+            else (202 if method == "POST" and key else 200)
+        )
         url = self._url(path)
         content = (
             body
@@ -351,7 +361,7 @@ class ApiClient:
                     payload = self._payload(response, deadline)
                     if response.status_code >= HTTPStatus.BAD_REQUEST:
                         self._remote_error(response.status_code, payload)
-                    if response.status_code != (202 if method == "POST" and key else 200):
+                    if response.status_code != required_status:
                         raise ClientProtocolError  # noqa: TRY301 - classified after transmission
                     return payload, response.headers
             except ClientProtocolError, httpx.DecodingError:

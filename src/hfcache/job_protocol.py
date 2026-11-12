@@ -17,6 +17,7 @@ from hfcache.job_execution import (  # noqa: TC001 - Pydantic runtime fields
 )
 from hfcache.job_measurements import MeasurementBatch
 from hfcache.job_models import FrozenJobIntent  # noqa: TC001 - Pydantic runtime union
+from hfcache.job_recovery_models import FrozenAttemptWork  # noqa: TC001 - runtime Pydantic field
 from hfcache.models import (
     ArchiveIdField,
     CommitShaField,
@@ -97,6 +98,7 @@ class JobLease(JobModel):
     domain_run_id: RunIdField
     config_fingerprint: Sha256
     intent: FrozenJobIntent
+    work: FrozenAttemptWork
     resolved: Annotated[tuple[ResolvedItem, ...], BeforeValidator(as_tuple), Field(max_length=100)]
     metadata: LibraryMetadataSnapshot | None
     lease_deadline: float = Field(strict=True, ge=0, allow_inf_nan=False)
@@ -109,6 +111,13 @@ class JobLease(JobModel):
             or (self.attempt_state == "claimed" and self.last_sequence != 0)
             or (self.attempt_state == "running" and self.last_sequence == 0)
             or self.scope.archive_id != self.intent.archive_id
+            or self.work.command != self.intent.command
+            or (
+                self.work.selected_ordinals is not None
+                and any(
+                    ordinal >= len(self.intent.entries) for ordinal in self.work.selected_ordinals
+                )
+            )
             or ordinals != tuple(sorted(set(ordinals)))
             or (self.intent.command != "sync" and self.resolved)
             or (self.intent.command != "verify" and self.metadata is None)
@@ -127,6 +136,7 @@ class JobLease(JobModel):
 class WorkerHello(JobModel):
     schema_version: SchemaOne
     progress_version: SchemaOne
+    recovery_version: SchemaOne
     action: Literal["hello"]
     role: WorkerRole
     worker: WorkerIdentity
@@ -142,6 +152,7 @@ class HelloReply(JobModel):
 class WorkerClaim(JobModel):
     schema_version: SchemaOne
     progress_version: SchemaOne
+    recovery_version: SchemaOne
     action: Literal["claim"]
     role: WorkerRole
     worker: WorkerIdentity
@@ -244,7 +255,24 @@ class ReportAck(JobModel):
     control: Literal["continue", "drain"]
 
 
-WorkerRequest = Annotated[WorkerHello | WorkerClaim | WorkerReport, Field(discriminator="action")]
+class WorkerControlRequest(JobModel):
+    schema_version: SchemaOne
+    action: Literal["control"]
+    scope: AttemptScope
+    capability: Sha256 = Field(repr=False)
+
+
+class WorkerControlReply(JobModel):
+    schema_version: SchemaOne
+    scope: AttemptScope
+    cancel_requested: bool
+    control: Literal["continue", "drain"]
+
+
+WorkerRequest = Annotated[
+    WorkerHello | WorkerClaim | WorkerReport | WorkerControlRequest,
+    Field(discriminator="action"),
+]
 
 
 def _json_values(value: object, depth: int, count: list[int]) -> None:

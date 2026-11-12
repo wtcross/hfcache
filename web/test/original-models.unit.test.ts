@@ -89,7 +89,7 @@ test.each(incorrect)(
 );
 test("every generated definition has an independently serialized source original", () => {
     // Exporter's separately audited coverage assertion owns the exact authority set.
-    expect(new Set(corpus.map((item) => item.definition)).size).toBe(258);
+    expect(new Set(corpus.map((item) => item.definition)).size).toBe(278);
 });
 test("observation counter originals and semantic refusals remain independently represented", () => {
     for (const value of ["18446744073709551615", "9007199254740993"]) {
@@ -146,6 +146,8 @@ test("every registered route decodes its independently chosen path/query inputs 
         run_id: "c".repeat(32),
         operation_id: "d".repeat(32),
         job_id: "e".repeat(32),
+        attempt_id: "f".repeat(32),
+        schedule_id: "9".repeat(32),
     };
     const queryValues: Readonly<Record<string, unknown>> = {
         type: "model",
@@ -170,6 +172,8 @@ test("every registered route decodes its independently chosen path/query inputs 
         after: 0,
         epoch: "1".repeat(32),
         source: "sync-observer",
+        include_deleted: false,
+        expected_version: 1,
     };
     const input = (value: unknown) => parseWireJson(JSON.stringify(value));
     for (const [key, contract] of Object.entries(routeContracts)) {

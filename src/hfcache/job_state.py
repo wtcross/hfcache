@@ -3,10 +3,11 @@
 # SQL fragments and identifiers below are constants. Values are bound parameters.
 # ruff: noqa: S608
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, overload
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -40,14 +41,23 @@ from hfcache.job_models import (
     JobTerminalSummary,
     JobVerificationSubmission,
 )
+from hfcache.job_recovery_schema import RECOVERY_USAGE
+from hfcache.job_schedule_models import ScheduledAdmission
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
 
 if TYPE_CHECKING:
     from hfcache.api.auth import Principal
+    from hfcache.job_action_models import (
+        JobCancellationAcceptance,
+        JobCancellationSubmission,
+        JobRetrySubmission,
+    )
+    from hfcache.job_admission import RetryAdmission
     from hfcache.job_observation import JobObservations, StoredJobResult
     from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot
+    from hfcache.job_recovery_models import JobAggregateOutcome
     from hfcache.library_state import LibraryState
     from hfcache.read_database import ReadSnapshot, SQLRow
 
@@ -56,6 +66,7 @@ _BINDING_BYTES = 1024
 _HEADER_BYTES = 4096
 _SUMMARY_BYTES = 65536
 _WORKER_ROW_BYTES = 1024
+_SAFE_INTEGER = 9007199254740991
 _HEADER_WIDTH = 13
 _SUPPORTED = frozenset({JobCommand.SYNC, JobCommand.PLAN, JobCommand.VERIFY})
 _INTENT = TypeAdapter(FrozenJobIntent)
@@ -89,6 +100,14 @@ _USAGE = f"""(
         FROM job_attempt_checkpoints)
     +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_progress_current)
     +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_event_retention)
+    {RECOVERY_USAGE}
+    +(SELECT COALESCE(SUM({_WORKER_ROW_BYTES}
+        +COALESCE(length(CAST(definition_json AS BLOB)),0)
+        +COALESCE(length(CAST(import_json AS BLOB)),0)),0) FROM job_schedule_versions)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_schedule_heads)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_schedule_progress)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_schedule_decisions)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_scheduler_qualification)
 )"""
 _POLICY_CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner o WHERE o.singleton=1
         AND o.bootstrap_digest=? AND o.policy_version=?)
@@ -124,9 +143,11 @@ _CAPTURE = (
         =json(?)"""
 )
 _COALESCE = """SELECT j.job_id FROM jobs j JOIN job_specifications s USING(job_id)
-    WHERE j.principal_method=? AND j.principal_class=? AND j.principal_subject=?
+    WHERE ?=1 AND j.principal_method=? AND j.principal_class=? AND j.principal_subject=?
         AND j.command=? AND j.intent_digest=? AND j.state='queued'
         AND j.cancellation_requested=0 AND j.admission_sealed=1
+        AND NOT EXISTS(SELECT 1 FROM job_items pinned
+            WHERE pinned.job_id=j.job_id AND pinned.commit_sha IS NOT NULL)
         AND s.schema_version=1 AND s.command=j.command AND s.intent_digest=j.intent_digest
         AND s.specification=? ORDER BY j.job_number LIMIT 1"""
 
@@ -326,6 +347,103 @@ class JobState:
                 return Admission(found[1], created=False, coalesced=False)
             raise
 
+    def _scheduled_existing(
+        self, capture: ScheduledAdmission, principal: Principal, digest: str, requested: str
+    ) -> Admission | None:
+        with self.index.snapshot() as view:
+            rows = view.query(
+                "SELECT " + _HEADER + " FROM job_schedule_decisions d "
+                "JOIN job_bindings b ON b.job_id=d.job_id AND b.key_digest=d.key_digest "
+                "JOIN jobs j ON j.job_id=d.job_id WHERE d.schedule_id=? AND d.version=? "
+                "AND d.due_at=? AND d.kind='admitted' AND b.namespace='jobs-v1' "
+                "AND b.principal_method=? AND b.principal_class=? AND b.principal_subject=? "
+                "AND b.key_digest=? AND b.request_digest=?",
+                (
+                    capture.schedule_id,
+                    capture.version,
+                    format_timestamp(capture.due_at),
+                    *principal_values(principal),
+                    digest,
+                    requested,
+                ),
+            )
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise _unsafe()
+        return Admission(_header(rows[0]), created=False, coalesced=False)
+
+    def admit_scheduled(
+        self, request: JobSubmission, principal: Principal, capture: ScheduledAdmission
+    ) -> Admission:
+        """Trusted runner admission; due identity and acceptance share one commit."""
+        require_capability(principal, Capability.WRITE)
+        try:
+            request = JobSubmission.model_validate_json(request.model_dump_json())
+            if (
+                type(capture) is not ScheduledAdmission
+                or type(capture.version) is not int
+                or not 1 <= capture.version <= _SAFE_INTEGER
+                or any(
+                    type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None
+                    for value in (
+                        capture.due_at,
+                        capture.expected_consumed_through,
+                        capture.consume_through,
+                    )
+                )
+                or not capture.expected_consumed_through < capture.due_at <= capture.consume_through
+            ):
+                raise ValueError  # noqa: TRY301 - classify invalid trusted capture uniformly
+            for value in (
+                capture.schedule_id,
+                capture.qualification_generation,
+                capture.execution_id,
+            ):
+                _identifier(value)
+        except ValidationError, ValueError, TypeError, AttributeError:
+            raise RequestError(code="HFAPI006", status_code=422) from None
+        digest_builder = hashlib.sha256(b"hfcache\0schedule-firing\0v1\0")
+        for value in (
+            *principal_values(principal),
+            capture.schedule_id,
+            format_timestamp(capture.due_at),
+        ):
+            encoded = value.encode("utf-8")
+            digest_builder.update(len(encoded).to_bytes(4, "big"))
+            digest_builder.update(encoded)
+        digest = digest_builder.hexdigest()
+        body = request.model_dump(mode="json")
+        requested = request_digest(JobCommand.SYNC, body)
+        if observed := self._scheduled_existing(capture, principal, digest, requested):
+            return observed
+        try:
+            with nonsecret_guard((body, capture.schedule_id)):
+                pass
+            intent = self._capture_intent(JobCommand.SYNC, request)
+            specification = _json(intent.model_dump(mode="json"))
+            if len(specification.encode()) > self.limits.max_specification_bytes:
+                raise RequestError(code="HFAPI006", status_code=413)
+            for _ in range(3):
+                admitted = self._commit(
+                    command=JobCommand.SYNC,
+                    request=request,
+                    intent=intent,
+                    specification=specification,
+                    principal=principal,
+                    key="scheduled-" + capture.schedule_id,
+                    digest=digest,
+                    requested=requested,
+                    scheduled=capture,
+                )
+                if admitted is not None:
+                    return admitted
+            raise OperationError(code="HFAPI009", status_code=503)
+        except HfcacheError:
+            if observed := self._scheduled_existing(capture, principal, digest, requested):
+                return observed
+            raise
+
     def _capture_intent(
         self, command: JobCommand, request: JobSubmission | JobVerificationSubmission
     ) -> FrozenJobIntent:
@@ -361,7 +479,7 @@ class JobState:
         except ValidationError, ValueError, TypeError:
             raise _unsafe() from None
 
-    def _commit(  # noqa: PLR0913 - explicit immutable transaction inputs
+    def _commit(  # noqa: PLR0912, PLR0913, PLR0915 - keep sealed atomic admission in one unit
         self,
         *,
         command: JobCommand,
@@ -372,7 +490,11 @@ class JobState:
         key: str,
         digest: str,
         requested: str,
+        scheduled: ScheduledAdmission | None = None,
+        retry: RetryAdmission | None = None,
     ) -> Admission | None:
+        if scheduled is not None and retry is not None:
+            raise _unsafe()
         job_id, now = new_run_id(), datetime.now(UTC)
         timestamp = format_timestamp(now)
         owner = principal_values(principal)
@@ -380,6 +502,14 @@ class JobState:
         intent_digest = specification_digest(intent_body)
         item_count = len(intent.entries) if command is JobCommand.SYNC else 0
         size = len(specification.encode())
+        extra_bytes = (
+            _WORKER_ROW_BYTES * (len(retry.items) + 2)
+            if retry is not None
+            else (_WORKER_ROW_BYTES if scheduled is not None else 0)
+        )
+        final_binding_bytes = _BINDING_BYTES + (
+            _WORKER_ROW_BYTES if retry is not None or scheduled is not None else 0
+        )
         reserved = (
             size
             + self.limits.max_result_bytes
@@ -401,7 +531,19 @@ class JobState:
                 len(intent.entries),
                 _json(intent.managed_repositories),
             )
-        coalesce = (*owner, command.value, intent_digest, specification)
+        if scheduled is not None:
+            from hfcache.job_admission_sql import schedule_capture  # noqa: PLC0415
+
+            predicate, parameters = schedule_capture(scheduled, principal)
+            capture_sql += " AND " + predicate
+            captured += parameters
+        if retry is not None:
+            from hfcache.job_admission_sql import retry_capture  # noqa: PLC0415
+
+            capture_sql, captured = retry_capture(
+                retry, principal, intent.authority_digest, intent.archive_id
+            )
+        coalesce = (int(retry is None), *owner, command.value, intent_digest, specification)
         binding = (*owner, digest)
         event = JobEvent(
             schema_version=1,
@@ -422,12 +564,26 @@ class JobState:
             raise _capacity()
         missing_binding = "NOT EXISTS(SELECT 1 FROM job_bindings b WHERE " + _BINDING + ")"
         new_job = "EXISTS(SELECT 1 FROM jobs WHERE job_id=? AND admission_sealed=0)"
+        retry_column = ",retry_source_job_id" if retry is not None else ""
+        retry_value = ",?" if retry is not None else ""
+        action_capacity = (
+            " AND (SELECT COUNT(*) FROM job_action_bindings)<?" if retry is not None else ""
+        )
+        pin = (
+            "(SELECT commit_sha FROM job_retry_items source "
+            "WHERE source.job_id=? AND source.ordinal=e.key)"
+            if retry is not None
+            else "NULL"
+        )
         units = (
             Statement(
                 "INSERT INTO jobs(job_id,command,state,principal_method,principal_class,"
                 "principal_subject,authority_digest,target_id,policy_version,intent_digest,"
-                "created_at,item_count,specification_bytes,reserved_bytes) "
-                "SELECT ?,?,'queued',?,?,?,?,'default',?,?,?,?,?,? WHERE "
+                "created_at,item_count,specification_bytes,reserved_bytes"
+                + retry_column
+                + ") SELECT ?,?,'queued',?,?,?,?,'default',?,?,?,?,?,?"
+                + retry_value
+                + " WHERE "
                 + missing_binding
                 + " AND NOT EXISTS("
                 + _COALESCE
@@ -438,7 +594,8 @@ class JobState:
                 + " AND "
                 + _USAGE
                 + "+?+?+?+?<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE job_id=?)"
-                " RETURNING 'created',job_id",
+                + action_capacity
+                + " RETURNING 'created',job_id",
                 (
                     job_id,
                     command.value,
@@ -450,18 +607,20 @@ class JobState:
                     item_count,
                     size,
                     reserved,
+                    *((retry.source_job_id,) if retry is not None else ()),
                     *binding,
                     *coalesce,
                     *captured,
                     self.limits.max_pending,
                     self.limits.max_jobs,
                     self.limits.max_bindings,
-                    reserved,
+                    reserved + extra_bytes,
                     _BINDING_BYTES,
                     len(event_json.encode("utf-8")),
                     _WORKER_ROW_BYTES,
                     self.limits.max_bytes,
                     job_id,
+                    *((self.limits.max_bindings,) if retry is not None else ()),
                 ),
             ),
             Statement(
@@ -472,13 +631,16 @@ class JobState:
             ),
             Statement(
                 "INSERT INTO job_items(job_id,ordinal,repository_key,configuration_version,"
-                "desired_revision,state) SELECT ?,e.key,r.repository_key,e.value->>'version',"
-                "e.value->>'$.repository.revision','queued' FROM json_each(?) e "
+                "desired_revision,state,commit_sha) SELECT ?,e.key,r.repository_key,"
+                "e.value->>'version',e.value->>'$.repository.revision','queued',"
+                + pin
+                + " FROM json_each(?) e "
                 "JOIN repositories r ON r.repository_type=e.value->>'$.repository.type' "
                 "AND r.repository_id=e.value->>'$.repository.id' "
                 "WHERE ?='sync' AND " + new_job,
                 (
                     job_id,
+                    *((job_id,) if retry is not None else ()),
                     _json([entry.model_dump(mode="json") for entry in intent.entries]),
                     command.value,
                     job_id,
@@ -513,7 +675,7 @@ class JobState:
                     *binding,
                     *captured,
                     self.limits.max_bindings,
-                    _BINDING_BYTES,
+                    final_binding_bytes,
                     self.limits.max_bytes,
                     job_id,
                     *coalesce,
@@ -537,6 +699,37 @@ class JobState:
                 (*captured, job_id),
             ),
         )
+        if retry is not None:
+            from hfcache.job_admission_sql import (  # noqa: PLC0415
+                retry_action_units,
+                retry_source_units,
+            )
+
+            actions = retry_action_units(retry, principal, job_id, timestamp, digest)
+            units = (
+                *units[:2],
+                *retry_source_units(retry, job_id, timestamp),
+                *units[2:4],
+                *actions[:1],
+                units[4],
+                *actions[1:],
+                *units[5:],
+            )
+        if scheduled is not None:
+            from hfcache.job_admission_sql import scheduled_decision_units  # noqa: PLC0415
+
+            units = (
+                *units[:5],
+                *scheduled_decision_units(
+                    scheduled,
+                    principal,
+                    key_digest=digest,
+                    request_digest=requested,
+                    intent_digest=intent_digest,
+                    specification=specification,
+                ),
+                *units[5:],
+            )
         payload = (
             key,
             request.model_dump(mode="json"),
@@ -550,6 +743,10 @@ class JobState:
             if len(observed) != 1 or observed[0][1] != requested:
                 raise _conflict()
             header = _header(observed[0][2:])
+            if retry is not None and ("retried", header.job_id) not in rows:
+                raise _unsafe()
+            if scheduled is not None and ("scheduled", header.job_id) not in rows:
+                raise _unsafe()
             created = any(row == ("created", header.job_id) for row in rows)
             coalesced = not created and any(row == ("bound", header.job_id) for row in rows)
             return Admission(header, created=created, coalesced=coalesced)
@@ -676,6 +873,43 @@ class JobState:
 
     def result(self, job_id: str) -> StoredJobResult:
         return self.observations.result(job_id)
+
+    def outcome(self, job_id: str) -> JobAggregateOutcome:
+        return self.observations.outcome(job_id)
+
+    def attempt_result(self, job_id: str, attempt_id: str) -> StoredJobResult:
+        return self.observations.attempt_result(job_id, attempt_id)
+
+    def cancel(
+        self, request: JobCancellationSubmission, principal: Principal, key: str
+    ) -> JobCancellationAcceptance:
+        from hfcache.job_actions import JobActions  # noqa: PLC0415 - DAO forwarding cycle
+
+        return JobActions(self).cancel(request, principal, key)
+
+    def retry_failed(
+        self, request: JobRetrySubmission, principal: Principal, key: str
+    ) -> Admission:
+        from hfcache.job_actions import JobActions  # noqa: PLC0415 - DAO forwarding cycle
+
+        return JobActions(self).retry_failed(request, principal, key)
+
+    @overload
+    def action_lookup(
+        self, action: Literal["cancel"], principal: Principal, key: str
+    ) -> JobCancellationAcceptance: ...
+
+    @overload
+    def action_lookup(
+        self, action: Literal["retry"], principal: Principal, key: str
+    ) -> Admission: ...
+
+    def action_lookup(
+        self, action: Literal["cancel", "retry"], principal: Principal, key: str
+    ) -> JobCancellationAcceptance | Admission:
+        from hfcache.job_actions import JobActions  # noqa: PLC0415 - DAO forwarding cycle
+
+        return JobActions(self).lookup(action, principal, key)
 
     def expire_history(self, *, now: datetime | None = None) -> int:
         return self.observations.expire_history(now)

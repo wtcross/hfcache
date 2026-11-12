@@ -1,7 +1,7 @@
 # Select one database authority for product intent and durable jobs
 
 - Decision identity: 168.
-- Status: Accepted; SQL resources, durable admission and claimed workers implemented, authority selection pending.
+- Status: Accepted; SQL resources, admission, typed workers, bounded recovery and desired schedules implemented; authority selection pending.
 - Date: 2026-11-11.
 
 ## Context and decision
@@ -197,3 +197,44 @@ Use a separate browser observer without the legacy local-storage registry.
 The initial application adapter supports direct job observation; the normal
 product interface retains its documented legacy workflow until explicitly
 selected database authority is available.
+
+## Reconciled attempts and schedule delegation
+
+Replace the initial first-attempt-only execution restriction with at most three
+sealed attempts per job. Freeze each attempt's approved unfinished ordinals while
+retaining the full admitted operational configuration/fingerprint. Prior owners
+must be proven stopped or effectively fenced, and exact publication effects must
+reconcile before replacement. Re-scope native checkpoint/result proofs by attempt;
+do not let an old checkpoint authorize a later execution. Explicit failed-item
+retry is a linked new admission from historical versions/pins, independent of
+current Library heads and separate from a new moving-ref Sync intention.
+
+Artifact adoption and partial-attempt domain results cannot fabricate a whole-job
+original Envelope. Retain exact originals with their frozen attempt scope and
+expose aggregate terminal evidence separately. Reconciled completion has its own
+provenance/time; absent original exit/run/result identity remains absent. Queued
+cancel races atomically with claim; running cancel remains a request until joined
+cooperative execution and stop/effect proof establish a safe outcome. Protected
+external uncertainty and unknown legacy histories keep their existing holds.
+
+Use bounded versioned daily/weekly application schedules with explicit IANA zone,
+DST gap-skip/fold-first and skip/latest misfire rules. Preserve a real authorizing
+principal and separate scheduler attribution; never invent an authentication
+subject. Commit nominal due identity, exact admission/binding, due link and cursor
+as one unit. A protected default-closed deployment qualification gate and fresh
+authorization remain separate from editable desired state. Imported calendars
+retain provenance and remain disabled. This does not operate systemd, qualify
+installed confinement or authorize a live scheduler transition.
+
+An independently admitted manual binding remains a manual intention when an
+identical queued job coalesces with a due schedule. Recognize that binding by
+excluding exact schedule-decision keys for the same job; a calendar key from
+another job cannot supply the distinction. Closing the scheduler gate revokes
+scheduled-only dispatch, while ordinary fresh authorization still governs the
+independent manual intention. Coalescing never invents a principal or widens scope.
+
+Trusted SQL units may require a nonempty result from a fixed statement. The sole
+write owner checks this data-only postcondition before COMMIT and rolls back the
+entire unit on failure. Scheduled admission uses it to require the exact due/job
+link and consumed cursor, so a conditional missing link cannot leave an admitted
+orphan. No callback, archive I/O or public SQL input enters that check.

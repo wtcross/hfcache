@@ -60,7 +60,8 @@ from hfcache.hashing import ObjectIdentity
 from hfcache.host_actions_models import HostActionRequest, ObserverStopRequest
 from hfcache.identity import CommitSha, PublicationId, RunId, TransactionId
 from hfcache.indexed_wire_models import _Projection, _SchemaOne
-from hfcache.job_contract import ItemState, JobState, LibraryVersion, ProductPolicy
+from hfcache.job_action_models import JobCancellationSubmission, JobRetrySubmission
+from hfcache.job_contract import AttemptState, ItemState, JobState, LibraryVersion, ProductPolicy
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import (
     AdmissionEventData,
@@ -81,6 +82,7 @@ from hfcache.job_models import (
     JobVerificationSubmission,
 )
 from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
+from hfcache.job_schedule_models import SaveSchedule
 from hfcache.library_models import (
     LibraryEntryView,
     LibraryInterchange,
@@ -132,6 +134,11 @@ from hfcache.wire_registry import AUTHORITIES, ROUTES, request_authorities, vali
 from hfcache.wire_schema import build_contracts
 from tests.fixtures import examples
 from tests.fixtures.host_actions_examples import EXPECTED, host_action_examples
+from tests.fixtures.job_recovery_examples import (
+    job_recovery_examples,
+    malformed_recovery_candidates,
+    recovery_request_bodies,
+)
 from tests.unit import test_read_ingest as ingest
 from tests.unit.test_hub import Entry, FakeApi, client
 from tests.web_functional_fixture import seed_archive, write_model
@@ -209,6 +216,7 @@ def request_samples() -> dict[str, dict[str, Any]]:
             "revision": selector + "@" + examples.SHA,
         },
     }
+    bodies.update(recovery_request_bodies())
     result = {}
     for name, model in request_authorities().items():
         parsed = model.model_validate(bodies[name])
@@ -222,6 +230,9 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 LibraryInterchange,
                 JobSubmission,
                 JobVerificationSubmission,
+                JobCancellationSubmission,
+                JobRetrySubmission,
+                SaveSchedule,
             ),
         ):
             body = parsed.model_dump(mode="json")
@@ -1033,7 +1044,10 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     durable_samples = _durable_job_samples()
     for value in durable_samples:
         model(value)
-    for authority in (JobCommand, JobState, ItemState):
+    header = next(value for value in durable_samples if isinstance(value, JobHeader))
+    for value in job_recovery_examples(header):
+        model(value)
+    for authority in (JobCommand, JobState, ItemState, AttemptState):
         for value in authority:
             add(authority.__name__, TypeAdapter(authority).dump_python(value, mode="json"))
     for value in host_action_examples():
@@ -1154,7 +1168,13 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     request_model(ConfigPreviewReference(operation_id=examples.RUN, key="owned-preview"))
     request_model(ObserverStopRequest.model_validate({"expected": EXPECTED}).expected)
     library_requests = request_samples()
-    for authority in (SaveLibraryEntry, RemoveLibraryEntry, SaveProductPolicy, LibraryInterchange):
+    for authority in (
+        SaveLibraryEntry,
+        RemoveLibraryEntry,
+        SaveProductPolicy,
+        LibraryInterchange,
+        SaveSchedule,
+    ):
         request_model(authority.model_validate(library_requests["Request" + authority.__name__]))
     add("PlanResultPayload", examples.managed_assessment().model_dump(mode="json"))
     for name, report in (
@@ -1347,6 +1367,16 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "jobs_progress",
         "jobs_events",
         "jobs_stream",
+        "jobs_cancel",
+        "jobs_cancel_lookup",
+        "jobs_retry",
+        "jobs_retry_lookup",
+        "jobs_outcome",
+        "schedules_list",
+        "schedules_detail",
+        "schedules_save",
+        "schedules_delete",
+        "schedules_decisions",
     }
     expected = {(name, "default") for name in defaults} | {
         ("operation_result", "by_original_operation"),
@@ -1364,6 +1394,9 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         ("jobs_result", "sync"),
         ("jobs_result", "plan"),
         ("jobs_result", "verify"),
+        ("jobs_attempt_result", "sync"),
+        ("jobs_attempt_result", "plan"),
+        ("jobs_attempt_result", "verify"),
     }
     if {(route.id, route.mode) for route in ROUTES} != expected:
         message = "Source-known route mode oracle needs explicit review"
@@ -1403,6 +1436,9 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.job_models",
         "hfcache.job_measurements",
         "hfcache.job_observation_models",
+        "hfcache.job_action_models",
+        "hfcache.job_recovery_models",
+        "hfcache.job_schedule_models",
     ):
         for value in vars(import_module(module)).values():
             if isinstance(value, type) and issubclass(value, BaseModel):
@@ -1471,6 +1507,7 @@ def _malformed_candidates(name, value):
     yield from _indexed_malformed_candidates(name, value)
     yield from _library_malformed_candidates(name, value)
     yield from _job_malformed_candidates(name, value)
+    yield from malformed_recovery_candidates(name, value)
     if name == "ClientOperation" and isinstance(value, dict):
         # Keep this original-result invariant represented under the fixed 2k budget.
         yield value | {"transaction_ids": [None]}
@@ -1493,6 +1530,9 @@ def _validate_original(model: type[BaseModel], value: object) -> BaseModel:
         "hfcache.job_models",
         "hfcache.job_measurements",
         "hfcache.job_observation_models",
+        "hfcache.job_action_models",
+        "hfcache.job_recovery_models",
+        "hfcache.job_schedule_models",
     }:
         return model.model_validate_json(json.dumps(value, allow_nan=False))
     return model.model_validate(value)
@@ -1677,11 +1717,12 @@ def malformed_serialized_corpus() -> list[dict[str, Any]]:
                 continue
             seen.add(identity)
             try:
-                if name in {"ReadCapability", "_Projection", "_SchemaOne"}:
+                if name in {"ReadCapability", "_Projection", "_SchemaOne", "AttemptState"}:
                     alias = {
                         "ReadCapability": ReadCapability,
                         "_Projection": _Projection,
                         "_SchemaOne": _SchemaOne,
+                        "AttemptState": AttemptState,
                     }[name]
                     TypeAdapter(alias).validate_python(candidate)
                 elif name in AUTHORITIES:

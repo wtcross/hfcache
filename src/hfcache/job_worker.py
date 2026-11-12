@@ -14,7 +14,12 @@ from typing import TYPE_CHECKING
 from hfcache.api.intents import IntentInterlock
 from hfcache.identity import RunId
 from hfcache.job_bootstrap import bootstrap_digest
-from hfcache.job_execution import ExecutionControlLost, ExecutionHooks, materialize
+from hfcache.job_execution import (
+    ExecutionCancelled,
+    ExecutionControlLost,
+    ExecutionHooks,
+    materialize,
+)
 from hfcache.job_measurements import MAX_BYTE_COUNTER, MAX_MEASUREMENTS, JobMeasurement
 from hfcache.job_models import FrozenVerificationIntent
 from hfcache.job_process import observed_identity
@@ -32,7 +37,7 @@ from hfcache.job_protocol import (
 )
 from hfcache.services.commands import CommandServices
 from hfcache.services.context import ExecutionContext
-from hfcache.services.requests import VerificationRequest
+from hfcache.services.requests import SelectionRequest, VerificationRequest
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -166,6 +171,12 @@ class JobWorker:
         with self._messages:
             if not self._flush_progress(all_items=True):
                 self._report(HeartbeatPayload(kind="heartbeat"))
+            self._read_control()
+
+    def _read_control(self) -> None:
+        reply = self.client.control()
+        if reply.cancel_requested and self._hooks is not None:
+            self._hooks.request_cancel()
 
     def _measure(self, ordinal: int | None, event: ExecutionProgress) -> None:
         """Producer-only accumulation; no network or SQL while holding this mutex."""
@@ -267,6 +278,7 @@ class JobWorker:
                     ),
                     ordinal=ordinal,
                 )
+                self._read_control()
 
         def checkpoint(event: ExecutionCheckpoint) -> None:
             key = (event.repository_type, event.repository_id)
@@ -284,6 +296,7 @@ class JobWorker:
                 self._report(
                     CheckpointPayload(kind="checkpoint", checkpoint=event), ordinal=ordinal
                 )
+                self._read_control()
 
         def transaction(identifier: TransactionId) -> None:
             self._report(TransactionPayload(kind="transaction", transaction_id=identifier))
@@ -327,7 +340,16 @@ class JobWorker:
         if isinstance(lease.intent, FrozenVerificationIntent):
             return service.verify(VerificationRequest(revision=lease.intent.request.revision))
         if lease.intent.command == "sync":
-            return service.synchronize()
+            selected = lease.work.selected_ordinals
+            if not selected:
+                raise JobProtocolError
+            return service.synchronize(
+                SelectionRequest(
+                    selectors=tuple(
+                        lease.intent.entries[ordinal].repository.selector for ordinal in selected
+                    )
+                )
+            )
         if lease.intent.command == "plan":
             return service.plan_sync()
         raise JobProtocolError
@@ -425,6 +447,14 @@ class JobWorker:
                 self._flush_progress(all_items=True)
                 self._report(OutcomePayload(kind="outcome", envelope=result.envelope(context)))
                 self.client.finish()
+        except ExecutionCancelled:
+            # Domain unwinding joins the producer before this point. Leave the
+            # original attempt/effects held until independent stop/reconciliation.
+            self._draining.set()
+            self._join_heartbeat()
+            self._report(DrainPayload(kind="drain"))
+            self.client.finish()
+            return True
         except Exception as error:
             if self._uncertain():
                 return True

@@ -25,6 +25,8 @@ from hfcache.api.lifecycle import open_directory
 from hfcache.errors import HfcacheError, SafetyError
 from hfcache.job_attempt_schema import JOB_ATTEMPT_SCHEMA
 from hfcache.job_progress_schema import JOB_PROGRESS_SCHEMA
+from hfcache.job_recovery_schema import JOB_RECOVERY_SCHEMA
+from hfcache.job_schedule_schema import JOB_SCHEDULE_SCHEMA
 from hfcache.job_schema import JOB_SCHEMA
 from hfcache.library_schema import LIBRARY_SCHEMA
 from hfcache.read_health_schema import HEALTH_SCHEMA
@@ -85,6 +87,12 @@ def require_runtime() -> None:
 class Statement:
     sql: str
     parameters: tuple[SQLValue, ...] = ()
+    require_rows: bool = False
+
+    def __post_init__(self) -> None:
+        if type(self.require_rows) is not bool:
+            message = "SQL result requirement must be an explicit boolean"
+            raise ValueError(message)
 
     @property
     def size_bytes(self) -> int:
@@ -135,6 +143,8 @@ MIGRATIONS = (
     Migration(JOB_SCHEMA),
     Migration(JOB_ATTEMPT_SCHEMA),
     Migration(JOB_PROGRESS_SCHEMA),
+    Migration(JOB_RECOVERY_SCHEMA),
+    Migration(JOB_SCHEDULE_SCHEMA),
 )
 
 
@@ -608,7 +618,10 @@ class ReadIndex:
                         for statement in unit.statements:
                             if time.monotonic() >= deadline:
                                 raise _failure(budget=True)
-                            rows.extend(result.query(statement.sql, statement.parameters))
+                            statement_rows = result.query(statement.sql, statement.parameters)
+                            if statement.require_rows and not statement_rows:
+                                raise _failure()
+                            rows.extend(statement_rows)
                         connection.set_authorizer(None)
                         if time.monotonic() >= deadline:
                             raise _failure(budget=True)

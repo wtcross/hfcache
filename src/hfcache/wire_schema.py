@@ -391,6 +391,7 @@ class Exporter:
                     "hfcache.job_identity.JobCommand",
                     "hfcache.job_contract.JobState",
                     "hfcache.job_contract.ItemState",
+                    "hfcache.job_contract.AttemptState",
                 }
                 or schema.get("sub_type") != "str"
                 or schema["members"] != list(enum)
@@ -660,6 +661,15 @@ def _audit_sources(exporter: Exporter) -> None:
             "hfcache.job_observation_models",
             "hfcache.client_jobs",
         ),
+        "job.outcome": ("hfcache.job_models", "hfcache.job_recovery_models", "hfcache.client_jobs"),
+        "job.attempt_result": (
+            "hfcache.job_models",
+            "hfcache.job_recovery_models",
+            "hfcache.client_jobs",
+        ),
+        "job.cancellation": ("hfcache.job_action_models", "hfcache.client_jobs"),
+        "schedule.resource": ("hfcache.job_schedule_models", "hfcache.client_jobs"),
+        "schedule.decisions": ("hfcache.job_schedule_models", "hfcache.client_jobs"),
         "catalog.response": ("hfcache.client_catalog", "hfcache.catalog_query_models"),
         "catalog.facet": ("hfcache.client_catalog", "hfcache.catalog_query_models"),
         "catalog.publication": ("hfcache.client", "hfcache.catalog_query_models"),
@@ -780,6 +790,8 @@ def _parameter(name: str) -> Node:
         "run_id": "hfcache.identity.parse_run_id",
         "operation_id": "hfcache.identity.parse_run_id",
         "job_id": "hfcache.identity.parse_run_id",
+        "attempt_id": "hfcache.identity.parse_run_id",
+        "schedule_id": "hfcache.identity.parse_run_id",
         "repository_type": "hfcache.identity.parse_repository_type",
     }
     node = {
@@ -813,6 +825,14 @@ def _job_query(group: str, name: str, node: Node) -> Node:
     return node
 
 
+def _schedule_query(name: str, node: Node) -> Node:
+    if name == "include_deleted":
+        return {"kind": "boolean", "semantic_ids": []}
+    if name == "expected_version":
+        node["maximum"] = "9007199254740991"
+    return node
+
+
 def _queries(group: str) -> list[Node]:
     groups: dict[str, tuple[str, ...]] = {
         "none": (),
@@ -820,6 +840,9 @@ def _queries(group: str) -> list[Node]:
         "library_entries": ("limit", "after"),
         "jobs_list": ("limit", "after"),
         "job_events": ("after", "limit", "epoch"),
+        "schedules_list": ("include_deleted",),
+        "schedules_delete": ("expected_version",),
+        "schedule_decisions": ("limit",),
         "library_entry": ("type", "id"),
         "inventory": ("limit", "cursor", "selector", "type"),
         "events": ("after", "limit"),
@@ -874,7 +897,7 @@ def _queries(group: str) -> list[Node]:
                 if name in {"q", "cursor", "selector"}
                 else 64
             )
-        if name in {"after", "limit", "bits", "max_variant_bytes"}:
+        if name in {"after", "limit", "bits", "max_variant_bytes", "expected_version"}:
             node = {
                 "kind": "integer",
                 "minimum": "0" if name in {"after", "max_variant_bytes"} else "1",
@@ -885,7 +908,8 @@ def _queries(group: str) -> list[Node]:
             }
             if name == "after":
                 node["maximum"] = "9999999999"
-        if group in {"library_entries", "jobs_list"} and name == "limit":
+        node = _schedule_query(name, node)
+        if group in {"library_entries", "jobs_list", "schedule_decisions"} and name == "limit":
             node["maximum"] = "100"
         node = _job_query(group, name, node)
         if group == "library_entries" and name == "after":

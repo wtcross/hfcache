@@ -4,6 +4,7 @@ import json
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from typing import Literal
 
 import pytest
 
@@ -12,6 +13,7 @@ from hfcache.job_execution import ExecutionCheckpoint, ExecutionControlLost, Exe
 from hfcache.job_ipc import JobClient
 from hfcache.job_measurements import MAX_BYTE_COUNTER, MetricKind
 from hfcache.job_protocol import AttemptScope, JobLease, JobProtocolError, WorkerIdentity
+from hfcache.job_recovery_models import FrozenAttemptWork
 from hfcache.job_worker import JobWorker
 from tests.unit import test_database_job_process as process_fixtures
 from tests.unit import test_job_worker as worker_fixtures
@@ -26,7 +28,7 @@ from tests.unit.test_job_worker import (
 owned = worker_fixtures.owned
 
 
-def setup_worker(owned, tmp_path, monkeypatch, command="sync"):
+def setup_worker(owned, tmp_path, monkeypatch, command: Literal["sync", "plan", "verify"] = "sync"):
     config = owned[0]
     intent = intent_for(owned, command)
     controller = Controller(config, intent, owned[3])
@@ -54,6 +56,11 @@ def setup_worker(owned, tmp_path, monkeypatch, command="sync"):
         domain_run_id=new_run_id(),
         config_fingerprint=config.fingerprint(),
         intent=intent,
+        work=FrozenAttemptWork(
+            schema_version=1,
+            command=command,
+            selected_ordinals=tuple(range(len(intent.entries))) if command == "sync" else None,
+        ),
         resolved=(),
         metadata=None if command == "verify" else owned[3],
         lease_deadline=1_000_000_000.0,
@@ -67,6 +74,7 @@ def setup_worker(owned, tmp_path, monkeypatch, command="sync"):
     hooks = worker._callbacks(lease)
     worker._hooks = hooks
     reports = []
+    monkeypatch.setattr(worker, "_read_control", lambda: None)
     monkeypatch.setattr(worker, "_report", lambda payload, **_: reports.append(payload))
     return worker, hooks, reports
 
@@ -228,11 +236,20 @@ def test_real_sql_worker_persists_measured_work_before_original_outcome(tmp_path
         assert h.detail(job)["job"]["terminal"] is None
         marker.with_name(marker.name + ".release").touch()
         h.finished(worker, "measured")
+        first_attempt = h.sql(
+            "SELECT attempt_id FROM job_attempts WHERE job_id=? ORDER BY attempt_number", (job,)
+        )[0]["attempt_id"]
+        if fail_transfer:
+            assert h.detail(job)["job"]["state"] == "needs_attention"
+            for number in (2, 3):
+                retry = h.worker(f"measured-{number}", mode="fail-transfer", retry_seconds=0.05)
+                h.finished(retry, f"measured-{number}")
         detail = h.terminal(job)
         assert detail["job"]["state"] == ("failed" if fail_transfer else "succeeded")
         final = h.sql(
-            "SELECT metric,value,total FROM job_progress_current WHERE job_id=? ORDER BY metric",
-            (job,),
+            "SELECT metric,value,total FROM job_progress_current WHE"
+            "RE job_id=? AND attempt_id=? ORDER BY metric",
+            (job, first_attempt),
         )
         if fail_transfer:
             assert detail["job"]["terminal"]["exit_code"] == 30
@@ -247,8 +264,9 @@ def test_real_sql_worker_persists_measured_work_before_original_outcome(tmp_path
                 {"metric": "verification_read_bytes", "value": expected, "total": expected},
             ]
         messages = h.sql(
-            "SELECT kind,payload_json FROM job_worker_messages WHERE job_id=? ORDER BY sequence",
-            (job,),
+            "SELECT kind,payload_json FROM job_worker_messages WHERE"
+            " job_id=? AND attempt_id=? ORDER BY sequence",
+            (job, first_attempt),
         )
         assert sum(message["kind"] == "started" for message in messages) == 1
         if not fail_transfer:

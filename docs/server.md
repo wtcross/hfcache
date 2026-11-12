@@ -1149,7 +1149,8 @@ The job graph and its first event are natively sealed together. SQL queued rows,
 not a retained callback or in-memory queue, are the execution source.
 
 Defaults permit16 pending jobs,10,000 retained identities,100,000 permanent key
-bindings and256MiB of charged logical state. A specification is at most1MiB by
+bindings per ordinary-job/action family and256MiB of charged logical state.
+A specification is at most1MiB by
 default; each active job reserves bounded result/event/summary space. These are
 logical admission budgets, not physical SQLite/NFS allocation measurements.
 Pressure refuses new jobs/bindings; exact duplicate observation still works.
@@ -1186,6 +1187,34 @@ observation remains available when new writes cannot fit. Refusing a complete
 metadata snapshot preserves queued intent rather than publishing partial labels.
 These source safeguards do not replace the installed process, credential and
 mount qualification in the [deployment guide](deployment-centos-stream-10.md#database-worker-profile-qualification).
+
+The recovery controller bounds a job to three sealed attempts. Each attempt
+freezes its approved unfinished selection and uses the admitted operational
+configuration and already resolved SHAs. An authenticated original result after
+producer join proves that operation ended, even when its idle worker process is
+still alive. Process-loss recovery instead needs fresh exact kernel stop evidence
+and protected descendant fencing, followed by guarded archive/journal inspection.
+The constructor's default fence denies recovery. Persisted qualifications cannot
+authorize another attempt after restart; elapsed leases and a free lock never do.
+
+Exact complete surviving reports and closed journals can finalize SQL aggregate
+bookkeeping. Publication-only or uncertain protected effects retain Needs attention.
+Reconciliation records never manufacture an original domain Envelope. Cancellation
+after a proven safe stop can finish without a new worker, while an already
+committed publication can finish with its original successful result. Current
+privacy, capacity and native transaction guards apply to every new proof/action.
+
+Desired schedules use the same owner and shared byte budget: at most64 resources,
+4096 versions and100,000 decisions. The runner examines at most16 resources and
+admits at most8 jobs per turn; it stops starting work after2s and ticks every1s.
+A firing binds
+schedule revision, nominal UTC due time, authenticating principal, frozen intent,
+key, first event and consumed interval in one transaction. The separate protected
+SchedulerGate defaults closed and is rechecked before admission and dispatch.
+An independently admitted manual binding remains ordinary manual execution intent
+when it coalesces with a schedule; closing the calendar gate cannot revoke that
+manual request. Restore/import/resume never opens the gate or enables imported
+calendars. See [schedules](operations.md#scheduling-and-capacity).
 
 ### Durable job event streams
 

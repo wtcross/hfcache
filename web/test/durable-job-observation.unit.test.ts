@@ -106,6 +106,7 @@ function summary(state: "succeeded" | "failed" = "succeeded") {
         domain_run_id: RUN,
         exit_code: state === "succeeded" ? 0 : 10,
         result_digest: "e".repeat(64),
+        reconciliation_digest: null,
         report: null,
         transaction_ids: [],
     };
@@ -201,6 +202,56 @@ function originalPlan(failed = false) {
                 : [],
         },
     };
+}
+function aggregateData(value: JobProgressSnapshot) {
+    const original = value.job.terminal?.result_digest ?? null;
+    return {
+        schema_version: 1,
+        job_id: value.job.job_id,
+        retry_of: null,
+        command: value.job.command,
+        state: value.job.state,
+        completed_at: value.job.terminal?.completed_at ?? null,
+        original_availability: original === null ? "not_produced" : "whole_job",
+        items: value.items.map((item) => ({
+            ordinal: item.ordinal,
+            state: item.state,
+            commit_sha: item.commit_sha,
+            publication_id: null,
+            attempt_id:
+                original === null ? null : (value.attempt?.attempt_id ?? null),
+            source: original === null ? "no_publication" : "original_attempt",
+            evidence_digest: "9".repeat(64),
+        })),
+        attempts:
+            value.attempt === null
+                ? []
+                : [
+                      {
+                          attempt_id: value.attempt.attempt_id,
+                          attempt_number: 1,
+                          execution_id: value.attempt.execution_id,
+                          epoch: value.attempt.epoch,
+                          domain_run_id: value.attempt.domain_run_id,
+                          config_fingerprint: value.attempt.config_fingerprint,
+                          state: value.attempt.state,
+                          work: {
+                              schema_version: 1,
+                              command: value.job.command,
+                              selected_ordinals:
+                                  value.job.command === "sync"
+                                      ? value.items.map((item) => item.ordinal)
+                                      : null,
+                          },
+                          original_result_digest: original,
+                          report: value.job.terminal?.report ?? null,
+                      },
+                  ],
+        reconciliation_digest: null,
+    };
+}
+function aggregate(value: JobProgressSnapshot) {
+    return response("jobs outcome", aggregateData(value));
 }
 function frame(name: string, value: unknown, id?: DurableJobCursor): string {
     return (
@@ -386,7 +437,9 @@ test("fresh server-owned observation needs no registry and preserves original no
                 jsonResponse(
                     path(input).endsWith("/result")
                         ? originalPlan(true)
-                        : response("jobs progress", terminal),
+                        : path(input).endsWith("/outcome")
+                          ? aggregate(terminal)
+                          : response("jobs progress", terminal),
                 ),
             );
         },
@@ -402,9 +455,133 @@ test("fresh server-owned observation needs no registry and preserves original no
             },
         },
     });
-    expect(calls).toEqual(["GET", "GET"]);
+    expect(calls).toEqual(["GET", "GET", "GET"]);
     observer.dispose();
     expect(retention.usedBytes).toBe(0);
+});
+
+test("cancel before an attempt settles with compact evidence and never fetches an original", async () => {
+    const { observer, retention } = setup();
+    const terminal = snapshot({
+        job: header({
+            command: "plan",
+            state: "cancelled",
+            item_count: 0,
+            terminal: {
+                state: "cancelled",
+                completed_at: AT,
+                domain_run_id: null,
+                exit_code: null,
+                result_digest: null,
+                reconciliation_digest: null,
+                report: null,
+                transaction_ids: [],
+            },
+        }),
+        items: [],
+        attempt: null,
+        execution_id: null,
+    });
+    const calls: string[] = [];
+    const client = new ApiClient({
+        scope,
+        fetcher: (input) => {
+            const url = path(input);
+            calls.push(url);
+            if (url.endsWith("/outcome"))
+                return Promise.resolve(jsonResponse(aggregate(terminal)));
+            expect(url.endsWith("/progress")).toBe(true);
+            return Promise.resolve(
+                jsonResponse(response("jobs progress", terminal)),
+            );
+        },
+    });
+    await observer.observe(JOB, client, 1);
+    expect(observer.snapshot()).toMatchObject({
+        phase: "settled",
+        result: null,
+        outcome: {
+            state: "cancelled",
+            original_availability: "not_produced",
+            attempts: [],
+        },
+    });
+    expect(calls).toHaveLength(2);
+    observer.dispose();
+    expect(retention.usedBytes).toBe(0);
+});
+
+test("aggregate terminal disagreement is refused before original result retrieval", async () => {
+    const { observer } = setup(),
+        terminal = plan("succeeded");
+    const changed = response("jobs outcome", {
+        ...aggregateData(terminal),
+        completed_at: "2026-11-11T18:00:01.000000Z",
+    });
+    const paths: string[] = [];
+    const client = new ApiClient({
+        scope,
+        fetcher: (input) => {
+            const url = path(input);
+            paths.push(url);
+            return Promise.resolve(
+                jsonResponse(
+                    url.endsWith("/outcome")
+                        ? changed
+                        : response("jobs progress", terminal),
+                ),
+            );
+        },
+    });
+    await observer.observe(JOB, client, 1);
+    expect(observer.snapshot()).toMatchObject({
+        phase: "paused",
+        pauseReason: "protocol",
+        failure: { kind: "protocol_failure", reason: "semantic" },
+    });
+    expect(observer.snapshot().result).toBeNull();
+    expect(paths.some((url) => url.endsWith("/result"))).toBe(false);
+    observer.dispose();
+});
+
+test("authority revocation during aggregate publication clears evidence before original GET", async () => {
+    const { observer, retention } = setup(),
+        terminal = plan("succeeded");
+    const paths: string[] = [];
+    const client = new ApiClient({
+        scope,
+        fetcher: (input) => {
+            const url = path(input);
+            paths.push(url);
+            return Promise.resolve(
+                jsonResponse(
+                    url.endsWith("/outcome")
+                        ? aggregate(terminal)
+                        : response("jobs progress", terminal),
+                ),
+            );
+        },
+    });
+    let revoked = false;
+    const unsubscribe = observer.subscribe(() => {
+        if (!revoked && observer.snapshot().outcome !== null) {
+            revoked = true;
+            observer.setAuthority({ scope, authGeneration: 2 });
+        }
+    });
+    await observer.observe(JOB, client, 1);
+    expect(revoked).toBe(true);
+    expect(observer.snapshot()).toMatchObject({
+        progress: null,
+        result: null,
+        outcome: null,
+        cursor: null,
+        events: [],
+    });
+    expect(paths.some((url) => url.endsWith("/result"))).toBe(false);
+    expect(retention.usedBytes).toBe(0);
+    unsubscribe();
+    observer.dispose();
 });
 
 test("unavailable streaming falls back to authenticated JSON and same committed result", async () => {
@@ -429,6 +606,10 @@ test("unavailable streaming falls back to authenticated JSON and same committed 
                 );
             if (path(input).endsWith("/result"))
                 return Promise.resolve(jsonResponse(originalPlan()));
+            if (path(input).endsWith("/outcome"))
+                return Promise.resolve(
+                    jsonResponse(aggregate(plan("succeeded"))),
+                );
             return Promise.resolve(
                 jsonResponse(
                     response(
@@ -512,7 +693,9 @@ test("explicit retention resync reloads authoritative measurements without repla
                 jsonResponse(
                     path(input).endsWith("/result")
                         ? originalPlan()
-                        : response("jobs progress", terminal),
+                        : path(input).endsWith("/outcome")
+                          ? aggregate(terminal)
+                          : response("jobs progress", terminal),
                 ),
             );
         },
@@ -527,7 +710,7 @@ test("explicit retention resync reloads authoritative measurements without repla
         resync: "retention_gap",
         events: [],
     });
-    expect(methods).toEqual(["GET", "GET", "GET"]);
+    expect(methods).toEqual(["GET", "GET", "GET", "GET"]);
     observer.dispose();
 });
 
@@ -539,6 +722,10 @@ test("known terminal observation survives a contradictory reconnect", async () =
         fetcher: (input) => {
             if (path(input).endsWith("/result"))
                 return Promise.resolve(jsonResponse(originalPlan()));
+            if (path(input).endsWith("/outcome"))
+                return Promise.resolve(
+                    jsonResponse(aggregate(plan("succeeded"))),
+                );
             if (path(input).endsWith("/events"))
                 return Promise.resolve(
                     jsonResponse(
@@ -679,12 +866,14 @@ test.each(["succeeded", "failed"] as const)(
                         : jsonResponse(
                               path(input).endsWith("/result")
                                   ? originalPlan(terminal === "failed")
-                                  : response(
-                                        "jobs progress",
-                                        ++reads === 1
-                                            ? claimed
-                                            : plan(terminal),
-                                    ),
+                                  : path(input).endsWith("/outcome")
+                                    ? aggregate(plan(terminal))
+                                    : response(
+                                          "jobs progress",
+                                          ++reads === 1
+                                              ? claimed
+                                              : plan(terminal),
+                                      ),
                           ),
                 ),
         });

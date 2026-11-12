@@ -180,6 +180,49 @@ class StoppedOwnerProof(JobModel):
     observed_at: Timestamp
 
 
+def stopped_identity(identity: WorkerIdentity) -> StoppedOwnerProof | None:  # noqa: PLR0911 - every unknown owner fact closes recovery
+    """Reobserve an immutable historical owner after controller restart.
+
+    A complete proc view, original boot/start identity and two empty session
+    observations are required. This still grants no escaped-descendant coverage.
+    """
+    try:
+        boot = _read(Path("/proc/sys/kernel/random/boot_id"), 128).decode("ascii").strip()
+        if boot != identity.boot_id:
+            return None  # A changed host boot needs its separate protected fence.
+        if not _complete_proc_view():
+            return None
+        try:
+            current = observed_process_identity(identity.instance_id, identity.pid)
+        except ProcessLookupError, FileNotFoundError:
+            current = None
+        except JobProtocolError:
+            # observed_process_identity deliberately closes OS errors; absence
+            # must be independently visible in the complete proc namespace.
+            if Path(f"/proc/{identity.pid}").exists():
+                return None
+            current = None
+        if current is not None and current.start_ticks == identity.start_ticks:
+            return None
+        if not (
+            _kernel_group_absent(identity.process_group)
+            and _empty_group(identity)
+            and _empty_group(identity)
+            and _kernel_group_absent(identity.process_group)
+        ):
+            return None
+        return StoppedOwnerProof(
+            worker=identity,
+            original_process_exited=True,
+            process_group_empty=True,
+            session_empty=True,
+            coverage="original-process-and-session-group",
+            observed_at=datetime.now(UTC),
+        )
+    except OSError, ValueError, UnicodeError:
+        return None
+
+
 @dataclass(slots=True)
 class PeerProcess:
     identity: WorkerIdentity

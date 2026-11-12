@@ -1,0 +1,41 @@
+{
+  "attempts": [
+    {
+      "attempt_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attempt_number": 1,
+      "config_fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+      "domain_run_id": "dddddddddddddddddddddddddddddddd",
+      "epoch": 1,
+      "execution_id": "cccccccccccccccccccccccccccccccc",
+      "original_result_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+      "report": "runs/original.json",
+      "state": "succeeded",
+      "work": {
+        "command": "sync",
+        "schema_version": 1,
+        "selected_ordinals": [
+          0
+        ]
+      }
+    }
+  ],
+  "command": "sync",
+  "completed_at": "2026-11-11T12:00:00.000000Z",
+  "items": [
+    {
+      "attempt_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "commit_sha": "1111111111111111111111111111111111111111",
+      "evidence_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "ordinal": 0,
+      "publication_id": null,
+      "source": "original_attempt",
+      "state": "succeeded"
+    }
+  ],
+  "job_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "original_availability": "whole_job",
+  "reconciliation_digest": null,
+  "retry_of": null,
+  "schema_version": 1,
+  "state": "succeeded"
+}

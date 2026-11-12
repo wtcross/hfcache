@@ -1,8 +1,34 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "schedule.decisions":
+            "b01935571931b8318357164088959594a1e6415868b91b7954329cc359eb17f0",
+        "schedule.resource":
+            "b01935571931b8318357164088959594a1e6415868b91b7954329cc359eb17f0",
+        "job.cancellation":
+            "f37f3db8fb6c4f999727a2526a10e5525e4070b4ba5c81f4f0904a8375bc6740",
+        "job.attempt_result":
+            "9e55a7590120141cf2e3c2f5406e105275fdd7d2d3516cc9eb60c8d80f990f84",
+        "job.outcome":
+            "9e55a7590120141cf2e3c2f5406e105275fdd7d2d3516cc9eb60c8d80f990f84",
+        "hfcache.job_schedule_models.ScheduleDecision.scope":
+            "e7aad4eca279ede3780c0627768b859247399a96708f16ced70c069362ec69b4",
+        "hfcache.job_schedule_models.JobSchedule.scope":
+            "404d50be3b313f9f4e017053a3ad0f2774c9a36dfa1481724b93df7ef68295f7",
+        "hfcache.job_schedule_models.ImportedSchedule.digest":
+            "4362d16df0d5c62528ff416617b1aa36660f63a165be048b5bdfff028cd3bcdd",
+        "hfcache.job_schedule_models.ScheduleCalendar.calendar":
+            "ac70ed65eff08b81a2663196b0d1f1beb8286fcd1bc071ad8d3ac3346fea4fab",
+        "hfcache.job_recovery_models.JobAggregateOutcome.scope":
+            "6cc02d238baaa6397ca3c1b0c63916aac6aa0fcac5d788efb73971c7dc0c2b5d",
+        "hfcache.job_recovery_models.JobAggregateAttempt.original":
+            "4d8aa41e9324c9883fd2ab97de8dac861d56cc30d05fbacdc6711b3b9e2c91bf",
+        "hfcache.job_recovery_models.JobAggregateItem.provenance":
+            "fe13cf5929ba91b634ddf6a0fe9eb67d70002e24ce31ce9622a464306d849c4d",
+        "hfcache.job_recovery_models.FrozenAttemptWork.selection":
+            "c8b9e645f37821b9e6305c2bf87cd0324c6a924ad29e7c9ebb4de2e8aee45404",
         "job.result":
-            "90308957a0893d3320f394d129e402fbb3a7d719ef7713c3f9c3c2dcacf35a72",
+            "7cdfae9a062053b945700388fdc1119589b32b8dbe9a718ca27d722fd5063f12",
         "hfcache.job_observation_models.JobEventPage.sequence_scope":
             "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec",
         "hfcache.job_observation_models.JobProgressSnapshot.scope":
@@ -20,7 +46,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.job_models.AdmissionEventData.selection":
             "214de1263064658f05655f1d9e2daa4d1bbe980644f473c3974b17fb2840d2b2",
         "hfcache.job_models.JobEvent.payload_kind":
-            "c439a0ec7fdc94d6712554380a24f7eb10a1a24b9ec1baab0d556997f84d689c",
+            "10730827a15b9dd97a397fd894f4aed8eaaf659041dbbe12fc0a8105b143e859",
 
         "hfcache.job_models.JobSubmission.canonical":
             "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
@@ -29,7 +55,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.job_models.JobPrincipal.identity":
             "a3635c5cbff32042e29b163885fc1adc350f6433fc185d89363fb664d2b772ae",
         "hfcache.job_models.JobTerminalSummary.outcome":
-            "3171bb71955126f33e07746fea13462861eddd4538095e78394d713dfa49b50d",
+            "10fc3cfd27628cb7a09a425a83836a10313dbd327cc68568db3e9f48af675c3f",
         "hfcache.job_models.JobHeader.terminal_identity":
             "79aac43d9ac7425e019865d732493055257ea355a5cafc4c236576fba0063b9c",
         "hfcache.job_models.JobDetail.scope":
@@ -200,19 +226,19 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.ui_models.UiAdminPermission._permission":
             "a7120e9d18e2d04e4c902a4b4264b9be90327769397e99d8825a40b1259120dd",
         "api.problem.classification":
-            "af3e39c9fe59298896de0b90800581bf9e1cae7d84034166d8c64c74151eb7f8",
+            "aa64d0c71524feb14f236c76437cb5431142c50be064e4601fab81a78df876ca",
         "catalog.facet":
             "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5",
         "catalog.publication":
-            "46fe80b6bd2e014a510720baf2e3163d13099059c01ad24915e80ae36e5c7ee8",
+            "a67a1c2ae0c2ee79a794373e57aba00099ffa3c3aba6a9f5a749222ba7ac61d1",
         "catalog.response":
             "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5",
         "operation.events":
-            "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e",
+            "224040da9171251abf2c0451f98b970dacc174a9ab2a9ad69261b8a0eb9baa75",
         "operation.identity":
-            "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e",
+            "224040da9171251abf2c0451f98b970dacc174a9ab2a9ad69261b8a0eb9baa75",
         "operation.result":
-            "05bf754cae3c55ec56c93a97cb900a15dd0177658ba220e92820ebd803fa311e",
+            "224040da9171251abf2c0451f98b970dacc174a9ab2a9ad69261b8a0eb9baa75",
         // WEB009 adds a separate card namespace; existing manifest/reference
         // path construction and public validation behavior are unchanged.
         "publication.manifest":
@@ -222,7 +248,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "publication.reference":
             "217f940bf4a5e067372a49632c127608ac117a542543335dda12278ad939e09a",
         "run.report":
-            "d7bfeb25369518ac06a6af49a2499292cd4ed6a30d93819e97db149c0bb945e6",
+            "bb73c9e40e7579c1bd762f65eeff764151cc68ece3948e91ff75cb71dee8f32a",
         "hfcache.api.command_models.CatalogRefreshSubmission.canonical":
             "8267cec4ab3f2c8106415d0ccb3855dbe4e556c7b97ba282ee44ef644025e91e",
         "hfcache.api.command_models.PlanSubmission.explicit_candidate":

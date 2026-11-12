@@ -113,7 +113,7 @@ def _verification(values: list[str] | None) -> JobVerificationSubmission:
         raise ConfigurationError.single(message, code="HFARG002") from None
 
 
-def _admission(submitted: DurableSubmission) -> str:
+def _admission(submitted: DurableSubmission, *, action_route: str | None = None) -> str:
     payload = {
         "schema_version": 1,
         "kind": "job_admission",
@@ -121,7 +121,7 @@ def _admission(submitted: DurableSubmission) -> str:
         "acceptance": submitted.acceptance.model_dump(mode="json"),
     }
     if not is_sanitized_json(payload):
-        route = "/api/v2/jobs/" + {
+        route = action_route or "/api/v2/jobs/" + {
             "sync": "syncs",
             "plan": "plans",
             "verify": "verifications",
@@ -211,6 +211,103 @@ def _header_lines(header: JobHeader) -> dict[str, str]:
         lines["domain run"] = header.terminal.domain_run_id
         lines["exit code"] = str(header.terminal.exit_code)
     return lines
+
+
+@jobs_app.command("cancel")
+def jobs_cancel(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> None:
+    """Record cancellation; running work remains requested until proven safe."""
+    started_at, options = _started_at(), _options(ctx)
+    identifier = None
+    try:
+        _check(options, submitting=True)
+        identifier = _identifier(job_id)
+        with cli_client.connect(options) as api:
+            submitted = DurableJobClient(api).cancel(
+                identifier,
+                key=options.idempotency_key,
+                on_key=lambda key: typer.echo("Idempotency key: " + redact_text(key), err=True),
+            )
+    except HfcacheError as error:
+        _fail(
+            ctx,
+            "jobs cancel",
+            started_at,
+            error,
+            {"job_id": identifier}
+            if identifier is not None and redact_text(identifier) == identifier
+            else None,
+        )
+    typer.echo(
+        "Cancellation recorded: "
+        + submitted.read.data.job.state.value
+        + "; this does not prove running work stopped.",
+        err=True,
+    )
+    _show(ctx, submitted.read, lines=_header_lines(submitted.read.data.job))
+
+
+@jobs_app.command("retry-failed")
+def jobs_retry_failed(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> None:
+    """Admit a linked new job from failed items' original versions and SHAs."""
+    started_at, options = _started_at(), _options(ctx)
+    identifier = None
+    try:
+        _check(options, submitting=True)
+        identifier = _identifier(job_id)
+        with cli_client.connect(options) as api:
+            submitted = DurableJobClient(api).retry_failed(
+                identifier,
+                key=options.idempotency_key,
+                on_key=lambda key: typer.echo("Idempotency key: " + redact_text(key), err=True),
+            )
+        encoded = _admission(submitted, action_route="/api/v2/jobs/retries")
+    except HfcacheError as error:
+        _fail(
+            ctx,
+            "jobs retry-failed",
+            started_at,
+            error,
+            {"source_job_id": identifier}
+            if identifier is not None and redact_text(identifier) == identifier
+            else None,
+        )
+    typer.echo("Job: " + redact_text(submitted.acceptance.job.job_id), err=True)
+    if options.json_output:
+        sys.stdout.write(encoded)
+    elif not options.quiet:
+        typer.echo(
+            "Retry job "
+            + redact_text(submitted.acceptance.job.job_id)
+            + " ("
+            + submitted.acceptance.job.state.value
+            + ")"
+        )
+
+
+@jobs_app.command("cancellation-lookup")
+def jobs_cancellation_lookup(ctx: typer.Context, key: Annotated[str, typer.Argument()]) -> None:
+    """Read the current principal's exact cancellation binding without POST."""
+    started_at, options = _started_at(), _options(ctx)
+    try:
+        _check(options)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).cancellation_by_key(key)
+    except HfcacheError as error:
+        _fail(ctx, "jobs cancellation lookup", started_at, error)
+    _show(ctx, read, lines=_header_lines(read.data.job))
+
+
+@jobs_app.command("retry-lookup")
+def jobs_retry_lookup(ctx: typer.Context, key: Annotated[str, typer.Argument()]) -> None:
+    """Read the current principal's exact retry binding without POST."""
+    started_at, options = _started_at(), _options(ctx)
+    try:
+        _check(options)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).retry_by_key(key)
+    except HfcacheError as error:
+        _fail(ctx, "jobs retry lookup", started_at, error)
+    _show(ctx, read, lines=_header_lines(read.data))
 
 
 @jobs_app.command("list")
@@ -369,6 +466,47 @@ def _show_original[DataT](ctx: typer.Context, read: JobRead[DataT]) -> None:
     )
 
 
+@jobs_app.command("outcome")
+def jobs_outcome(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> None:
+    """Read aggregate evidence without manufacturing an original domain result."""
+    started_at, options = _started_at(), _options(ctx)
+    try:
+        _check(options)
+        identifier = _identifier(job_id)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).outcome(identifier)
+    except HfcacheError as error:
+        _fail(ctx, "jobs outcome", started_at, error)
+    _show(
+        ctx,
+        read,
+        lines={
+            "job": read.data.job_id,
+            "state": read.data.state.value,
+            "original result": read.data.original_availability,
+        },
+    )
+
+
+@jobs_app.command("attempt-result")
+def jobs_attempt_result(
+    ctx: typer.Context,
+    job_id: Annotated[str, typer.Argument()],
+    attempt_id: Annotated[str, typer.Argument()],
+) -> None:
+    """Return one attempt's exact original, never relabel it as the whole job."""
+    started_at, options = _started_at(), _options(ctx)
+    try:
+        _check(options)
+        identifier, attempt = _identifier(job_id), _identifier(attempt_id)
+        with cli_client.connect(options) as api:
+            read = DurableJobClient(api).attempt_result(identifier, attempt)
+    except HfcacheError as error:
+        _fail(ctx, "jobs attempt result", started_at, error)
+    typer.echo("Original result scope: attempt " + redact_text(attempt), err=True)
+    _show_original(ctx, read)
+
+
 @jobs_app.command("result")
 def jobs_result(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> None:
     """Return the original committed domain Envelope and its original exit code."""
@@ -426,7 +564,7 @@ def jobs_watch(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> 
         if redact_text(identifier) == identifier:
             typer.echo("Job: " + identifier, err=True)
         with cli_client.connect(options) as api:
-            read = DurableJobClient(api).observe(
+            observed = DurableJobClient(api).observe_terminal(
                 identifier,
                 timeout=options.wait_timeout,
                 on_snapshot=lambda snapshot: _watch_snapshot(ctx, snapshot),
@@ -439,6 +577,28 @@ def jobs_watch(ctx: typer.Context, job_id: Annotated[str, typer.Argument()]) -> 
             "jobs watch",
             started_at,
             error,
-            {"job_id": identifier} if identifier is not None else None,
+            {"job_id": identifier}
+            if identifier is not None and redact_text(identifier) == identifier
+            else None,
         )
-    _show_original(ctx, read)
+    if observed.original is not None:
+        _show_original(ctx, observed.original)
+    else:
+        outcome = observed.outcome
+        typer.echo(
+            "Observed terminal job state: "
+            + outcome.data.state.value
+            + "; no whole-job original result ("
+            + outcome.data.original_availability
+            + "). This output is aggregate observation, not a domain exit.",
+            err=True,
+        )
+        _show(
+            ctx,
+            outcome,
+            lines={
+                "job": outcome.data.job_id,
+                "state": outcome.data.state.value,
+                "original result": outcome.data.original_availability,
+            },
+        )

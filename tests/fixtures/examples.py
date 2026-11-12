@@ -63,6 +63,7 @@ from hfcache.job_observation_models import (
     JobStreamEnd,
 )
 from hfcache.job_protocol import AttemptScope, ReportAck
+from hfcache.job_recovery_models import FrozenAttemptWork
 from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import (
     DependencyObservation,
@@ -108,6 +109,7 @@ from hfcache.reporting import (
 )
 from hfcache.scheduled_client import ScheduledObservation
 from tests.fixtures.host_examples import host_status
+from tests.fixtures.job_recovery_examples import job_recovery_examples
 from tests.fixtures.ui_examples import ui_asset_manifest, ui_bootstrap
 
 ARCHIVE_ID = "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90"
@@ -1065,7 +1067,37 @@ def job_stream_end() -> JobStreamEnd:
     return JobStreamEnd(schema_version=1, job_id=RUN, reason="duration")
 
 
+def frozen_attempt_work() -> FrozenAttemptWork:
+    return FrozenAttemptWork(schema_version=1, command="sync", selected_ordinals=(0,))
+
+
+def job_aggregate_outcome():
+    return job_recovery_examples(job_progress_snapshot().job)[1]
+
+
+def job_schedules():
+    return job_recovery_examples(job_progress_snapshot().job)[3]
+
+
+def job_schedule_decisions():
+    return job_recovery_examples(job_progress_snapshot().job)[4]
+
+
+def job_cancellation_event():
+    return job_recovery_examples(job_progress_snapshot().job)[5]
+
+
+def job_recovery_event():
+    return job_recovery_examples(job_progress_snapshot().job)[6]
+
+
 EXAMPLES = {
+    "frozen-attempt-work": frozen_attempt_work,
+    "job-aggregate-outcome": job_aggregate_outcome,
+    "job-schedules": job_schedules,
+    "job-schedule-decisions": job_schedule_decisions,
+    "job-cancellation-event": job_cancellation_event,
+    "job-recovery-event": job_recovery_event,
     "job-progress-event": job_progress_event,
     "job-progress-snapshot": job_progress_snapshot,
     "job-event-page": job_event_page,

@@ -718,7 +718,7 @@ Lost-response checks prove one POST and authoritative subsequent observation.
 They do not prove worker execution, publication recovery or production cutover.
 
 New job enums use strict JSON input semantics. The audited browser exporter ports
-only the three pinned enums and the named job invariants; differential tests use
+only the four pinned enums and the named job invariants; differential tests use
 hand-authored original models. Distinct job_acceptance responses cannot enter the
 legacy operation adapter. Run the complete applicable gate after focused checks;
 stage acceptance also requires built UI, migration/restore and worker drills.
@@ -767,3 +767,44 @@ Caddy and NSS tools as the [indexed fixture](#indexed-browsing-fixture).
 It qualifies source behavior in its owned fixture, not installed confinement or
 deployment authority. Existing production-UI workflows, legacy recovery and
 separately authorized cutover requirements remain applicable.
+
+### Validate recovery and desired schedules
+
+```bash
+uv run --locked --extra server --extra mcp pytest tests/unit/test_job_recovery_models.py tests/unit/test_job_recovery_schema.py tests/unit/test_job_recovery.py tests/unit/test_job_actions.py tests/unit/test_job_schedule_models.py tests/unit/test_job_schedule_calendar.py tests/unit/test_job_schedule_state.py tests/unit/test_job_schedule_schema.py tests/unit/test_job_schedule_admission.py tests/unit/test_job_schedule_runner.py tests/unit/test_job_schedule_process.py tests/unit/test_job_schedule_execution.py tests/unit/test_durable_job_actions_api.py tests/unit/test_job_schedule_api.py
+```
+
+These owned fixtures use actual SQLite transactions, process loss, exact stopped
+identity and protected fixture fencing. Crash windows distinguish complete original
+report/journal bookkeeping from publication-only or unknown evidence. Retry keeps
+the admitted full configuration and sealed unfinished selection; explicit child
+retry keeps historical failed-entry versions/pins. Cancellation races with claim,
+joined retry and publication, with no invented original result. A prior reference
+whose initial identity was not captured can require Needs attention rather than
+an unjustified no-publication cancellation. Existing grace/cleanup rules remain.
+
+Schedule fixtures cover gap/fold timezones (including half-hour changes), skipped/
+latest misfires, wall-clock rollback, desired-state pause/edit, due admission races,
+full global byte accounting, SIGKILL before commit and after commit before ACK,
+and independently admitted manual intent after coalescing. Imports stay disabled
+and the protected gate defaults closed. Passing these source checks does not
+qualify installed fencing or authorize a production timer transition.
+
+The independent wire oracle uses original JSON-mode serializers, bounded malformed
+examples and hand-authored source inputs rather than synthesizing samples from
+the exported IR. Aggregate/attempt original scope, imported-source SHA256 and
+calendar grammar have matching pure browser ports. Native format changes need an
+actual retained predecessor-binary refusal/read drill, with unchanged logical
+state proved before and after. Preserve failed attempts and exact source/artifact
+identities along with the final full strict web/build gate.
+
+The required web gate also runs `scripts/check-web-job-recovery-fixture.py`,
+building a test entry that imports the production typed client and observer.
+Its real Caddy/TLS/Basic/SQLite/worker journey covers historical failed-item retry,
+queued and cooperative cancellation, separate partial originals, fresh CLI
+discovery, controller restart and disabled imported calendars at both prefixes.
+It uses the same preprovisioned tools as the indexed fixture. Acceptance requires
+all workers, API/control/database owners and the exact browser process to join;
+fallback killing or an incomplete close report fails the fixture. Retained failed
+journeys remain diagnostic evidence, without establishing installed or live
+authority. No production schedule activation follows from this source check.

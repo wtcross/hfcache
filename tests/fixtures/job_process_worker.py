@@ -151,7 +151,10 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
                                     metric="transferred_bytes",
                                     delta=written,
                                 )
-                                if spec["mode"] == "fail-transfer":
+                                if (
+                                    spec["mode"] == "fail-transfer"
+                                    and spec.get("fail_repository", repo_id) == repo_id
+                                ):
                                     message = "owned transfer interrupted after measured work"
                                     raise OSError(message)
                     target = snapshot / path
@@ -172,9 +175,15 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
 
     class FixtureClient(JobClient):
         def report(self, payload, *, item_ordinal=None):
+            if payload.kind == "outcome":
+                barrier("before-outcome", run_id=payload.envelope.run_id)
             ack = super().report(payload, item_ordinal=item_ordinal)
-            if payload.kind == "checkpoint" and payload.checkpoint.phase == "committed":
-                barrier("committed", **payload.checkpoint.model_dump(mode="json"))
+            if payload.kind == "checkpoint" and payload.checkpoint.phase in {
+                "prepared",
+                "publishing",
+                "committed",
+            }:
+                barrier(payload.checkpoint.phase, **payload.checkpoint.model_dump(mode="json"))
             return ack
 
     identity = observed_identity(new_run_id())
@@ -211,6 +220,7 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
         retry_seconds=spec.get("retry_seconds", 1.0),
     )
     result = worker.run_once()
+    barrier("after-outcome", executed=result)
     record(
         "finished",
         executed=result,

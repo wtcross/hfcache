@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-11T12:00:00.000000Z",
+  "data": {
+    "action": "hold",
+    "attempt_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "epoch": 1,
+    "evidence_digest": null
+  },
+  "job_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kind": "recovery",
+  "schema_version": 1,
+  "sequence": 3
+}

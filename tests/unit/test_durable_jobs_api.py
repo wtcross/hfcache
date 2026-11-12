@@ -63,8 +63,18 @@ OBSERVATION_ROUTES = (
     ("GET", ROOT + "/{job_id}/events"),
     ("GET", ROOT + "/{job_id}/events/stream"),
     ("GET", ROOT + "/{job_id}/result"),
+    ("GET", ROOT + "/{job_id}/outcome"),
+    ("GET", ROOT + "/{job_id}/attempts/{attempt_id}/result"),
+    ("GET", ROOT + "/cancellations/keys"),
+    ("GET", ROOT + "/retries/keys"),
 )
-ALL_JOB_ROUTES = (*ROUTES, ("POST", ROOT + "/verifications"), *OBSERVATION_ROUTES)
+ALL_JOB_ROUTES = (
+    *ROUTES,
+    ("POST", ROOT + "/verifications"),
+    ("POST", ROOT + "/cancellations"),
+    ("POST", ROOT + "/retries"),
+    *OBSERVATION_ROUTES,
+)
 
 
 class Authority(NamedTuple):
@@ -408,7 +418,7 @@ def test_actual_tcp_missing_job_service_refuses_every_route_and_never_uses_legac
             base_url=address, trust_env=False, headers=_headers(token)
         ) as client:
             for method, route in ALL_JOB_ROUTES:
-                path = route.format(job_id=examples.RUN)
+                path = route.format(job_id=examples.RUN, attempt_id=examples.PLAN)
                 body = (
                     {
                         "schema_version": 1,
@@ -419,6 +429,14 @@ def test_actual_tcp_missing_job_service_refuses_every_route_and_never_uses_legac
                     if route.endswith("/verifications")
                     else BODY
                 )
+                if route.endswith("/cancellations"):
+                    body = {"schema_version": 1, "namespace": "jobs-v1", "job_id": examples.RUN}
+                elif route.endswith("/retries"):
+                    body = {
+                        "schema_version": 1,
+                        "namespace": "jobs-v1",
+                        "source_job_id": examples.RUN,
+                    }
                 response = await client.request(
                     method,
                     path,

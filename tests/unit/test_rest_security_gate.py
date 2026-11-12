@@ -114,9 +114,27 @@ JOBS_READ_PATHS = (
     "/api/v2/jobs/{job_id}/events",
     "/api/v2/jobs/{job_id}/events/stream",
     "/api/v2/jobs/{job_id}/result",
+    "/api/v2/jobs/{job_id}/outcome",
+    "/api/v2/jobs/{job_id}/attempts/{attempt_id}/result",
+    "/api/v2/jobs/cancellations/keys",
+    "/api/v2/jobs/retries/keys",
 )
 JOBS_READER_POST_PATHS = ("/api/v2/jobs/plans",)
-JOBS_WRITER_POST_PATHS = ("/api/v2/jobs/syncs", "/api/v2/jobs/verifications")
+JOBS_WRITER_POST_PATHS = (
+    "/api/v2/jobs/syncs",
+    "/api/v2/jobs/verifications",
+    "/api/v2/jobs/cancellations",
+    "/api/v2/jobs/retries",
+)
+SCHEDULE_READ_PATHS = (
+    "/api/v2/schedules",
+    "/api/v2/schedules/{schedule_id}",
+    "/api/v2/schedules/{schedule_id}/decisions",
+)
+SCHEDULE_MUTATIONS = (
+    ("PUT", "/api/v2/schedules/{schedule_id}"),
+    ("DELETE", "/api/v2/schedules/{schedule_id}"),
+)
 ROUTES = (
     tuple(("GET", PREFIX + path) for path in READ_PATHS)
     + tuple(("GET", PREFIX + path) for path in ADMIN_READ_PATHS)
@@ -125,6 +143,8 @@ ROUTES = (
     + tuple(("POST", path) for path in LIBRARY_POST_PATHS)
     + tuple(("GET", path) for path in JOBS_READ_PATHS)
     + tuple(("POST", path) for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS))
+    + tuple(("GET", path) for path in SCHEDULE_READ_PATHS)
+    + SCHEDULE_MUTATIONS
 )
 
 
@@ -171,6 +191,8 @@ def concrete(path):
         run_id="c" * 32,
         operation_id="d" * 32,
         job_id="e" * 32,
+        attempt_id="f" * 32,
+        schedule_id="9" * 32,
     )
 
 
@@ -229,7 +251,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (73 if docs_enabled else 72)
+    assert len(actual) == (84 if docs_enabled else 83)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -249,15 +271,28 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     jobs_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
-    assert len(jobs_documented) == 7
+    assert len(jobs_documented) == 11
     section = document.split("### Durable job progress and events\n", 1)[1].split("\n### ", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("| ")]
     assert lines[0] == "| Route | Meaning |"
     observations_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
-    assert len(observations_documented) == 4
-    assert documented | library_documented | jobs_documented | observations_documented == actual
+    assert len(observations_documented) == 6
+    section = document.split("### Desired SQL schedules\n", 1)[1].split("\n### ", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("| ")]
+    assert lines[0] == "| Method/path | Request/result |"
+    schedules_documented = {
+        tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
+    }
+    assert len(schedules_documented) == 5
+    assert (
+        documented
+        | library_documented
+        | jobs_documented
+        | observations_documented
+        | schedules_documented
+    ) == actual
     assert not archive.exists()
     assert not lock.exists()
 
@@ -461,7 +496,10 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                         body=b"{" if method == "POST" else b"",
                         extra=((b"idempotency-key", b"role-audit"),),
                     )
-                    if method == "POST":
+                    if (method, path) in SCHEDULE_MUTATIONS:
+                        assert status == 403, (token, path, payload)
+                        assert received == 0
+                    elif method == "POST":
                         refused = (
                             path in LIBRARY_POST_PATHS
                             or path.removeprefix(PREFIX) in ADMIN_POST_PATHS
@@ -475,7 +513,8 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                         assert status == (403 if refused else 422), (token, path, payload)
                         assert received == (0 if refused else 1), (token, path)
                     elif (
-                        path in LIBRARY_READ_PATHS or path.removeprefix(PREFIX) in ADMIN_READ_PATHS
+                        path in (*LIBRARY_READ_PATHS, *SCHEDULE_READ_PATHS)
+                        or path.removeprefix(PREFIX) in ADMIN_READ_PATHS
                     ):
                         assert status == 403, (path, payload)
                         assert json.loads(payload)["code"] == "HFAPI002"
@@ -592,9 +631,11 @@ def test_durable_job_posts_have_explicit_closed_namespace_and_no_host_fields(con
     schema = create_app(server, instance_lock_path=lock).openapi()
     for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS):
         body = schema["paths"][path]["post"]["requestBody"]
-        expected = (
-            "JobVerificationSubmission" if path == "/api/v2/jobs/verifications" else "JobSubmission"
-        )
+        expected = {
+            "/api/v2/jobs/verifications": "JobVerificationSubmission",
+            "/api/v2/jobs/cancellations": "JobCancellationSubmission",
+            "/api/v2/jobs/retries": "JobRetrySubmission",
+        }.get(path, "JobSubmission")
         assert body["content"]["application/json"]["schema"]["$ref"] == (
             "#/components/schemas/" + expected
         )

@@ -181,6 +181,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
         "configuration",
         "library",
         "durable_jobs",
+        "job_schedules",
         "intent_routes",
     ):
         tree = ast.parse(Path(f"src/hfcache/api/{module}.py").read_text())
@@ -194,10 +195,15 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
             assert isinstance(node, ast.Name)
             return {
                 "PREFIX": prefix,
-                "ROOT": "/api/v2/jobs" if module == "durable_jobs" else "/api/v2/library",
+                "ROOT": {
+                    "durable_jobs": "/api/v2/jobs",
+                    "job_schedules": "/api/v2/schedules",
+                }.get(module, "/api/v2/library"),
                 "SYNC": "/api/v2/jobs/syncs",
                 "PLAN": "/api/v2/jobs/plans",
                 "VERIFY": "/api/v2/jobs/verifications",
+                "CANCEL": "/api/v2/jobs/cancellations",
+                "RETRY": "/api/v2/jobs/retries",
                 "publication_path": "/api/v2/repositories/{repository_type}/{namespace}/{name}",
                 "ROUTE": prefix + "/catalog/refreshes",
                 "_APPLICATIONS": "/api/v1/config/applications",
@@ -214,7 +220,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
                 and isinstance(node.func, ast.Attribute)
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "app"
-                and node.func.attr in {"get", "post"}
+                and node.func.attr in {"get", "post", "put", "delete"}
             ):
                 actual.add((node.func.attr.upper(), spelling(node.args[0])))
     # These authenticated documents deliberately have no domain payload decoder.

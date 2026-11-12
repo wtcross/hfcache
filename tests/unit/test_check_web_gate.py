@@ -48,12 +48,19 @@ WEB_FILES = (
     "test/job-observation-api/entry.tsx",
     "test/job-observation-api/index.html",
     "test/job-observation-api/vite.config.ts",
+    "test/job-recovery-api/run.ts",
+    "test/job-recovery-api/job-recovery.spec.ts",
+    "test/job-recovery-api/playwright.config.ts",
+    "test/job-recovery-api/entry.tsx",
+    "test/job-recovery-api/index.html",
+    "test/job-recovery-api/vite.config.ts",
 )
 WEB_HELPERS = (
     "export-web-contracts.py",
     "check-web-read-fixture.py",
     "check-web-indexed-fixture.py",
     "check-web-job-observation-fixture.py",
+    "check-web-job-recovery-fixture.py",
 )
 
 
@@ -174,15 +181,20 @@ def test_required_web_preserves_backend_and_extended_build_order(tmp_path):
     export = next(i for i, call in enumerate(invocations) if "export-web-contracts.py" in call)
     assert invocations[export].endswith("|python|scripts/export-web-contracts.py|--check")
     assert export < first_web_index
-    assert invocations[-4].endswith("|python|scripts/check-web-read-fixture.py")
+    assert invocations[-5].endswith("|python|scripts/check-web-read-fixture.py")
     tools = Path(environment["PATH"])
-    assert invocations[-3] == (
+    assert invocations[-4] == (
         "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-indexed-fixture.py"
         f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
         f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
     )
-    assert invocations[-2] == (
+    assert invocations[-3] == (
         "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-job-observation-fixture.py"
+        f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
+        f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
+    )
+    assert invocations[-2] == (
+        "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-job-recovery-fixture.py"
         f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
         f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
     )

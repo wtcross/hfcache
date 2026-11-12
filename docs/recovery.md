@@ -75,6 +75,49 @@ be its previous live instance and marks unresolved private receipts interrupted.
 Healthy exact-ID/metadata observation remains available for diagnosis. No crash
 protocol promises automatic exactly-once execution after history loss.
 
+## Reconcile a database-owned job
+
+The preceding receipt non-resumption rules apply to the legacy authority. The
+separate SQL controller can safely resume only supported frozen steps after the
+proofs below; importing an old receipt never makes it executable. Discover the
+job through `jobs list`, then read `jobs progress`, `jobs history` and `jobs
+outcome` using the same protected client. Keep the job, attempt, original domain
+run and transaction IDs distinct. Reconnecting and watching use GETs only.
+
+1. Preserve the admitted Library versions, resolved SHAs, original results and
+   journals. A fresh current configuration or moving branch cannot replace them.
+2. Reattach an exact still-live worker or adopt its authenticated joined outcome.
+   Missing heartbeat, lost socket, timeout and a free lock do not prove it stopped.
+3. For process-loss recovery, require current kernel stop identity and qualified
+   descendant fencing. The source constructor defaults to denial. A prior stored
+   qualification does not survive as permission after a restart or restore.
+4. Under global archive exclusion, reconcile exact target/publication/manifest/
+   reference and complete report/journal evidence. Completed effects can close
+   SQL bookkeeping; a known safe unfinished subset can use a bounded new attempt.
+   Publication-only, corrupt, unknown or protected-effect ambiguity remains held.
+
+At most three attempts are sealed per job. Automatic retries keep the same
+immutable intent and already resolved pins. `jobs retry-failed` is a separate
+writer action for eligible original failed items; it creates a linked child and
+preserves the parent's result and successful siblings. To observe a lost action
+reply use its original `retry-lookup` or `cancellation-lookup` key. Never submit a
+new latest-head Sync to recover an existing job.
+
+`jobs cancel` cancels queued work atomically. Running work remains cancellation
+requested until safe boundaries and actual stopped-operation proof. If publication
+already committed, its original success can win. A proven safe stopped retry can
+be cancelled without launching another worker; unknown effects stay Needs attention.
+Cancellation never authorizes deletion, journal cleanup or grace-period bypass.
+Staging/cache/journal retention can remain after a safely cancelled job; the job
+state makes no clean-archive claim. Existing recovery ages and quarantine rules
+still govern separate archive cleanup.
+
+An aggregate read is not an original executed Envelope. `/result` is available only
+for an exact whole-job original; a partial original is scoped to its attempt.
+Queued cancellation and reconciled artifact outcomes can have none. Read compact
+provenance instead of inventing a domain exit. See [job recovery](jobs.md#execution-and-recovery-boundary)
+and [advanced event observation](jobs.md#advanced-event-observation).
+
 ## Inspect before changing archive state
 
 These reader metadata commands use authenticated HTTP without Hub contact,

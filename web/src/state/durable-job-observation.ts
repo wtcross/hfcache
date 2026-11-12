@@ -12,6 +12,7 @@ import type {
     JobEvent,
     JobEventPage,
     JobProgressSnapshot,
+    JobAggregateOutcome,
 } from "../wire/generated";
 import { WireError } from "../wire/json";
 import { timestampParts } from "../wire/semantics";
@@ -31,6 +32,7 @@ export type DurableJobReadPort = Pick<
     | "readJobProgress"
     | "readJobEvents"
     | "readJobResult"
+    | "readJobOutcome"
     | "streamJobEvents"
 >;
 export type DurableJobResult = Awaited<ReturnType<ApiClient["readJobResult"]>>;
@@ -55,6 +57,7 @@ export interface DurableJobObservation {
     readonly jobId: string | null;
     readonly progress: JobProgressSnapshot | null;
     readonly result: DurableJobResult | null;
+    readonly outcome: JobAggregateOutcome | null;
     readonly cursor: DurableJobCursor | null;
     readonly events: readonly JobEvent[];
     readonly omitted: number;
@@ -219,6 +222,50 @@ function consistent(
     )
         throw new WireError("semantic");
 }
+function consistentOutcome(
+    previous: JobAggregateOutcome | null,
+    current: JobAggregateOutcome,
+): void {
+    if (previous === null) return;
+    if (
+        previous.job_id !== current.job_id ||
+        previous.command !== current.command ||
+        previous.retry_of !== current.retry_of ||
+        (TERMINAL.has(previous.state) &&
+            (previous.state !== current.state ||
+                previous.completed_at !== current.completed_at ||
+                previous.reconciliation_digest !==
+                    current.reconciliation_digest ||
+                JSON.stringify(previous.items) !==
+                    JSON.stringify(current.items) ||
+                previous.attempts.length !== current.attempts.length)) ||
+        (previous.original_availability === "whole_job" &&
+            !["whole_job", "expired"].includes(current.original_availability))
+    )
+        throw new WireError("semantic");
+    for (const [index, old] of previous.attempts.entries()) {
+        const fresh = current.attempts[index];
+        if (
+            fresh === undefined ||
+            (
+                [
+                    "attempt_id",
+                    "attempt_number",
+                    "execution_id",
+                    "epoch",
+                    "domain_run_id",
+                    "config_fingerprint",
+                ] as const
+            ).some((name) => old[name] !== fresh[name]) ||
+            JSON.stringify(old.work) !== JSON.stringify(fresh.work) ||
+            !reachable(old.state, fresh.state) ||
+            (old.original_result_digest !== null &&
+                old.original_result_digest !== fresh.original_result_digest) ||
+            (old.report !== null && old.report !== fresh.report)
+        )
+            throw new WireError("semantic");
+    }
+}
 function initial(generation: number): DurableJobObservation {
     return Object.freeze({
         phase: "idle",
@@ -227,6 +274,7 @@ function initial(generation: number): DurableJobObservation {
         jobId: null,
         progress: null,
         result: null,
+        outcome: null,
         cursor: null,
         events: Object.freeze([]),
         omitted: 0,
@@ -298,6 +346,7 @@ export function createDurableJobObserver(options: DurableObserverOptions) {
         const result = candidate.result;
         const bytes = encodedBytes({
             progress: candidate.progress,
+            outcome: candidate.outcome,
             events: candidate.events,
             result:
                 result !== null &&
@@ -629,6 +678,27 @@ export function createDurableJobObserver(options: DurableObserverOptions) {
                         continue;
                     }
                     const terminal = current;
+                    const aggregate = await read(() =>
+                        client.readJobOutcome(terminal, readOptions),
+                    );
+                    if (aggregate === null) return;
+                    if (aggregate.kind !== "success") {
+                        fail(aggregate);
+                        return;
+                    }
+                    consistentOutcome(state.outcome, aggregate.payload);
+                    if (
+                        aggregate.payload.original_availability !== "whole_job"
+                    ) {
+                        publish({
+                            phase: "settled",
+                            outcome: aggregate.payload,
+                            failure: null,
+                        });
+                        return;
+                    }
+                    publish({ outcome: aggregate.payload, failure: null });
+                    if (!live()) return;
                     const result = await read<DurableJobResult>(() =>
                         client.readJobResult(terminal, readOptions),
                     );

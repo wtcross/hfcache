@@ -19,6 +19,7 @@ from hfcache.job_protocol import (
     Claimed,
     JobProtocolError,
     ReportAck,
+    WorkerControlReply,
     capability_digest,
     payload_digest,
     valid_capability,
@@ -37,6 +38,7 @@ class _Handler:
     def __init__(self):
         self.claims = []
         self.reports = []
+        self.controls = []
         self.peer = None
         self.inbox = {}
         self.sequence = 0
@@ -44,7 +46,7 @@ class _Handler:
         self.bad_ack = False
         self.claim_state = "claimed"
         self.claim_sequence = 0
-        self.control: Literal["continue", "drain"] = "continue"
+        self.ack_control: Literal["continue", "drain"] = "continue"
         self.drain_started = threading.Event()
         self.drain_release = threading.Event()
         self.drain_release.set()
@@ -90,7 +92,7 @@ class _Handler:
             scope=report.scope,
             sequence=report.sequence,
             payload_digest=payload_digest(report.payload),
-            control=self.control,
+            control=self.ack_control,
         )
         self.inbox[report.sequence] = (identity, ack)
         self.sequence = report.sequence
@@ -102,6 +104,20 @@ class _Handler:
                 update={"scope": ack.scope.model_copy(update={"item_ordinal": 1})}
             )
         return ack
+
+    def control(self, request, peer, *, role):
+        peer.check()
+        if (
+            role != "writer"
+            or self.peer != peer.identity
+            or request.scope != _lease(peer.identity.instance_id).scope
+            or not valid_capability(capability_digest(CAPABILITY), request.capability)
+        ):
+            raise JobProtocolError
+        self.controls.append(request)
+        return WorkerControlReply(
+            schema_version=1, scope=request.scope, cancel_requested=False, control=self.ack_control
+        )
 
     def drain(self):
         self.drain_started.set()
@@ -196,6 +212,31 @@ print('exact claimed execution acknowledged')
         assert handler.sequence == 2
         assert server.rejected_messages == 0
         assert CAPABILITY not in str(handler.inbox)
+
+
+def test_authenticated_control_reads_do_not_replace_or_advance_report_ack(tmp_path):
+    with _server(tmp_path) as (path, server, handler):
+        _run(
+            path,
+            """
+from hfcache.job_protocol import WorkerControlRequest,WorkerControlReply
+reply=client.claim(identity,binding)
+first=client.control();second=client.control()
+assert first==second and not first.cancel_requested and first.control=='continue'
+assert client.pending is None
+bad=WorkerControlRequest(schema_version=1,action='control',scope=reply.lease.scope,capability='e'*64)
+try:client._exchange(bad,WorkerControlReply)
+except JobProtocolError:pass
+else:raise AssertionError('unauthenticated cancellation control accepted')
+ack=client.report(StartedPayload(kind='started',companion_device=1,companion_inode=2))
+assert ack.sequence==1
+client.report(DrainPayload(kind='drain'));client.finish()
+""",
+        )
+        assert len(handler.controls) == 2
+        assert handler.sequence == 2
+        assert [r.sequence for r in handler.reports] == [1, 2]
+        assert server.rejected_messages == 1
 
 
 def test_lost_ack_preserves_one_exact_pending_frame_and_never_reruns_domain(tmp_path):
@@ -308,7 +349,7 @@ for change in ({'sequence':2},{'capability':'e'*64}):
 def test_drain_gates_claims_but_keeps_hello_and_current_reports_until_owner_join(tmp_path):
     handler = _Handler()
     handler.drain_release.clear()
-    handler.control = "drain"
+    handler.ack_control = "drain"
     with _server(tmp_path, handler) as (path, server, handler):
         process = subprocess.Popen(
             [

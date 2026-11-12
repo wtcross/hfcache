@@ -40,6 +40,8 @@ from hfcache.job_protocol import (
     canonical_bytes,
     payload_digest,
 )
+from hfcache.job_recovery_schema import JOB_RECOVERY_SCHEMA
+from hfcache.job_schedule_schema import JOB_SCHEDULE_SCHEMA
 from hfcache.models import format_timestamp
 from hfcache.read_database import Migration, Statement
 from hfcache.redaction import register_secret
@@ -91,7 +93,13 @@ def context(tmp_path, monkeypatch):
     monkeypatch.setattr(
         database,
         "MIGRATIONS",
-        (*database.MIGRATIONS[:6], Migration(JOB_ATTEMPT_SCHEMA), Migration(JOB_PROGRESS_SCHEMA)),
+        (
+            *database.MIGRATIONS[:6],
+            Migration(JOB_ATTEMPT_SCHEMA),
+            Migration(JOB_PROGRESS_SCHEMA),
+            Migration(JOB_RECOVERY_SCHEMA),
+            Migration(JOB_SCHEDULE_SCHEMA),
+        ),
     )
     companion = tmp_path / "companion"
     companion.touch(mode=0o600)
@@ -116,6 +124,7 @@ def _claim(controller, peer, *, role: WorkerRole = "writer"):
             schema_version=1,
             action="claim",
             progress_version=1,
+            recovery_version=1,
             role=role,
             worker=peer.identity,
             binding=controller.binding,
@@ -355,6 +364,20 @@ def test_fresh_authorization_refusal_preserves_queue_and_claimed_dispatch(contex
     assert _claim(controller, peer).reason == "authorization"
     assert _attempt(index) == (("claimed", 0, 0, 1),)
     assert lease.last_sequence == 0
+
+
+@pytest.mark.parametrize("mode", ["paused", "draining"])
+def test_claimed_grant_replay_cannot_dispatch_while_current_control_is_stopped(context, mode):
+    index, _library, _jobs, controller, _path, _child, peer = context
+    lease = _lease(context)
+    index.submit((Statement("UPDATE execution_control SET mode=?", (mode,)),)).result()
+    reply = _claim(controller, peer)
+    assert isinstance(reply, ClaimIdle)
+    assert reply.reason == mode
+    assert _attempt(index) == (("claimed", 0, 0, 1),)
+    assert _rows(index, "SELECT attempt_id,domain_run_id FROM job_attempts") == (
+        (lease.scope.attempt_id, lease.domain_run_id),
+    )
 
 
 def test_evidence_capacity_refusal_cannot_commit_a_partial_claim(context):
@@ -612,6 +635,7 @@ def test_hello_binds_actual_worker_bootstrap_and_archive(context):
         schema_version=1,
         action="hello",
         progress_version=1,
+        recovery_version=1,
         role="writer",
         worker=peer.identity,
         archive_id=controller.binding.archive_id,

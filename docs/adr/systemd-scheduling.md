@@ -68,3 +68,14 @@ non-resumption and TOML-only product intent for that selected profile. Legacy
 receipts/fences, archive evidence authority, protected bootstrap/helper effects,
 private verification and global archive exclusion remain in force. The profile
 is not yet selectable; this amendment grants no migration or schedule activation.
+
+## Qualified application schedule ownership
+
+For the selected database profile, [decision168](decision-168.md#reconciled-attempts-and-schedule-delegation)
+defines atomic nominal-due admission and explicit principal delegation behind a
+separate protected qualification gate. Imported native calendar bytes remain
+disabled provenance; they are not silently translated into application DST or
+misfire semantics. Desired schedule edits cannot operate a manager or prove old
+timers/observers drained. Legacy native scheduling and its pending-handle recovery
+remain supported until the separately authorized operator transition; simultaneous
+host/application schedule ownership is forbidden.

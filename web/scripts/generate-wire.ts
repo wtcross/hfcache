@@ -25,6 +25,7 @@ for (const [relative, exportName] of [
     ["indexed-semantics.ts", "indexedSemanticIds"],
     ["indexed-semantics.ts", "indexedContextSemanticIds"],
     ["job-semantics.ts", "jobSemanticIds"],
+    ["job-recovery-semantics.ts", "jobRecoverySemanticIds"],
 ]) {
     if (relative === undefined || exportName === undefined)
         throw new Error("Missing semantic registry.");
@@ -207,6 +208,7 @@ const auditedPatterns = new Set([
     "^/api/v1/[a-z0-9_/-]{1,200}$",
     "^[a-z][a-z0-9_.-]{0,63}$",
     "^(?:0|[1-9][0-9]{0,19})$",
+    "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
 ]);
 function nodeInfo(rawNode: unknown, depth: number): Record<string, unknown> {
     if (depth > 64) throw new Error("IR nesting exceeds generator budget.");
@@ -406,7 +408,7 @@ const routes = array(ir.routes).map((entry) => {
     name(route.id);
     name(route.mode);
     if (
-        !["GET", "POST"].includes(string(route.method)) ||
+        !["GET", "POST", "PUT", "DELETE"].includes(string(route.method)) ||
         !(
             /^\/api\/v[12]\/[A-Za-z0-9_{}\/-]+$/u.test(string(route.path)) ||
             (route.path === "/ui/bootstrap.json" &&

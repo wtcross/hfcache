@@ -44,6 +44,7 @@ from hfcache.host_actions_models import (
     ScheduleValidation,
 )
 from hfcache.host_models import HostStatus
+from hfcache.job_action_models import JobCancellationAcceptance
 from hfcache.job_contract import ItemState, JobState
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import (
@@ -56,6 +57,8 @@ from hfcache.job_models import (
     JobPage,
 )
 from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
+from hfcache.job_recovery_models import JobAggregateOutcome
+from hfcache.job_schedule_models import JobSchedule, JobSchedulePage, ScheduleDecisionPage
 from hfcache.library_models import (
     LibraryEntryView,
     LibraryInterchange,
@@ -121,6 +124,11 @@ AUTHORITIES: dict[str, Any] = {
     "JobProgressSnapshot": JobProgressSnapshot,
     "JobEventPage": JobEventPage,
     "JobStreamEnd": JobStreamEnd,
+    "JobCancellationAcceptance": JobCancellationAcceptance,
+    "JobAggregateOutcome": JobAggregateOutcome,
+    "JobSchedule": JobSchedule,
+    "JobSchedulePage": JobSchedulePage,
+    "ScheduleDecisionPage": ScheduleDecisionPage,
 }
 AUTHORITIES.update(
     (name, value)
@@ -434,6 +442,11 @@ REQUEST_MODELS = (
         name: "hfcache.job_models:" + name
         for name in ("JobSubmission", "JobVerificationSubmission")
     }
+    | {
+        name: "hfcache.job_action_models:" + name
+        for name in ("JobCancellationSubmission", "JobRetrySubmission")
+    }
+    | {"SaveSchedule": "hfcache.job_schedule_models:SaveSchedule"}
     | {
         name: "hfcache.library_models:" + name
         for name in (
@@ -859,6 +872,75 @@ LIBRARY_RESOURCE_ROUTES = (
 
 DURABLE_JOB_ROUTES = (
     Route(
+        "jobs_cancel",
+        "POST",
+        "/api/v2/jobs/cancellations",
+        "default",
+        "read",
+        ("jobs cancel",),
+        "JobCancellationAcceptance",
+        binding_ids=("job.cancellation",),
+        request_body="JobCancellationSubmission",
+    ),
+    Route(
+        "jobs_cancel_lookup",
+        "GET",
+        "/api/v2/jobs/cancellations/keys",
+        "default",
+        "read",
+        ("jobs cancellation lookup",),
+        "JobCancellationAcceptance",
+        binding_ids=("job.cancellation",),
+    ),
+    Route(
+        "jobs_retry",
+        "POST",
+        "/api/v2/jobs/retries",
+        "default",
+        "job_acceptance",
+        ("sync",),
+        "JobAcceptance",
+        (),
+        request_body="JobRetrySubmission",
+    ),
+    Route(
+        "jobs_retry_lookup",
+        "GET",
+        "/api/v2/jobs/retries/keys",
+        "default",
+        "read",
+        ("jobs retry lookup",),
+        "JobLookup",
+    ),
+    Route(
+        "jobs_outcome",
+        "GET",
+        "/api/v2/jobs/{job_id}/outcome",
+        "default",
+        "read",
+        ("jobs outcome",),
+        "JobAggregateOutcome",
+        binding_ids=("job.outcome",),
+    ),
+    *(
+        Route(
+            "jobs_attempt_result",
+            "GET",
+            "/api/v2/jobs/{job_id}/attempts/{attempt_id}/result",
+            mode,
+            "read",
+            (command,),
+            model,
+            (model, "EmptyPayload"),
+            binding_ids=("job.attempt_result",),
+        )
+        for mode, command, model in (
+            ("sync", "sync", "RunResultPayload"),
+            ("plan", "plan", "PlanPayload"),
+            ("verify", "verify --revision", "VerificationResultPayload"),
+        )
+    ),
+    Route(
         "jobs_sync",
         "POST",
         "/api/v2/jobs/syncs",
@@ -978,12 +1060,69 @@ DURABLE_JOB_ROUTES = (
     ),
 )
 
+SCHEDULE_RESOURCE_ROUTES = (
+    Route(
+        "schedules_list",
+        "GET",
+        "/api/v2/schedules",
+        "default",
+        "read",
+        ("schedules list",),
+        "JobSchedulePage",
+        query_group="schedules_list",
+    ),
+    Route(
+        "schedules_detail",
+        "GET",
+        "/api/v2/schedules/{schedule_id}",
+        "default",
+        "read",
+        ("schedules show",),
+        "JobSchedule",
+        binding_ids=("schedule.resource",),
+    ),
+    Route(
+        "schedules_save",
+        "PUT",
+        "/api/v2/schedules/{schedule_id}",
+        "default",
+        "read",
+        ("schedules save",),
+        "JobSchedule",
+        binding_ids=("schedule.resource",),
+        request_body="SaveSchedule",
+    ),
+    Route(
+        "schedules_delete",
+        "DELETE",
+        "/api/v2/schedules/{schedule_id}",
+        "default",
+        "read",
+        ("schedules delete",),
+        "JobSchedule",
+        binding_ids=("schedule.resource",),
+        query_group="schedules_delete",
+    ),
+    Route(
+        "schedules_decisions",
+        "GET",
+        "/api/v2/schedules/{schedule_id}/decisions",
+        "default",
+        "read",
+        ("schedules decisions",),
+        "ScheduleDecisionPage",
+        binding_ids=("schedule.decisions",),
+        query_group="schedule_decisions",
+    ),
+)
+
 
 ROUTES = (
     READ_ROUTES
     + INDEXED_ROUTES
     + LIBRARY_RESOURCE_ROUTES
     + DURABLE_JOB_ROUTES
+    + SCHEDULE_RESOURCE_ROUTES
     + job_routes()
     + (
         Route(
@@ -1059,6 +1198,9 @@ def validate_payload(name: str, value: object) -> object:
     if isinstance(authority, type) and authority.__module__ in {
         "hfcache.job_models",
         "hfcache.job_observation_models",
+        "hfcache.job_action_models",
+        "hfcache.job_recovery_models",
+        "hfcache.job_schedule_models",
     }:
         # Strict enum-bearing resources are validated in their actual JSON wire mode.
         return TypeAdapter(authority).validate_json(json.dumps(value, allow_nan=False))

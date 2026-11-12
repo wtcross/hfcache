@@ -114,6 +114,24 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   Local delivery only; no production/deployment/publication or schedule activation.
   Stages3–5 remain draft.
 
+- [x] DBJ-006 Implement safe job recovery, retry and schedules
+  (2026-11-12, this local commit — [task](plans/tasks/dbj-006-recovery-and-scheduler.md)).
+  Appended migrations9/10 bind proven stopped/joined ownership, frozen unfinished
+  attempts, principal-scoped cancellation/linked historical pinned retry and durable
+  disabled schedules with due-run/DST/misfire policy. Uncertain effects retain holds;
+  aggregate evidence stays distinct from whole/partial original domain results.
+  Actual SQLite/process/transfer/publication crashes, cooperative/inactive cancellation,
+  fresh CLI and root/prefix Caddy retry/restart/import journeys pass. The retained
+  schema8→10/extended-JSON source drill proves predecessor refusal and current reopen.
+  Strict gate2 passes12943backend/52opt-ins deselected,4536webunit/4907combined,
+  16builtChromium,actualzoom,allfour real public fixture journeys,three locked wheel
+  profiles and16wheel/CLI smoke cases. All1139inputs unchanged; tested schema10wheel
+  retained with186source-module matches. Exact hashes and all failed attempts remain
+  in the task. Human guides, ADR168/INV025,20-page dispositions and221document/
+  34helper alignment pass. Source cutover/backup/restore, routine UI and stage
+  acceptance remain required. Stage2 continues; stages3–5 stay draft. Local delivery
+  only; no production/publication/deployment or live schedule activation follows.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts
@@ -3296,6 +3314,22 @@ and a README, so publication and hashing are exercised over both profiles.
 item 1 for the separate production-list question that does need an operator.
 
 ## Operator handoff
+
+2026-11-12 source-only DBJ006 recovery/retry/cancellation/schedules is accepted as
+this local commit; [its task record](plans/tasks/dbj-006-recovery-and-scheduler.md)
+owns exact validation, failures and compatibility limits. The existing selector
+continues stage2; DBJ007 is eligible next. Strict gate2 and1139unchanged inputs
+pass; actual Caddy root/prefix, disabled-import restart and schema8→10/JSON evidence
+are retained. Source-format refusal/reopen is not installed upgrade, one-writer
+cutover, backup restore or production recovery acceptance. Complete the remaining
+authorized source cutover/backup/restore/UI/stage acceptance work. Production rollout
+needs separately authorized drain/import/backup/verify/cutover, fenced restore and
+controlled downgrade, with protected bootstrap/credentials/host authority qualified
+without inferred grants. Imported schedules remain disabled until a separately
+authorized transition proves no duplicate host/application writers. Push/publication/
+deployment, production data, live schedules, NAS/mount/security changes and existing
+archive initialization remain outside authority. Stages3–5 remain draft. Older
+installed acceptances/holds below preserve their original historical scope.
 
 2026-11-11 source-only stage1 is accepted and
 [the existing selector](plans/current.md) is cleared. Canonical completed status,

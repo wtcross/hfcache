@@ -4,6 +4,9 @@ import type {
     ClientProblem,
     ClientRead,
     JobProgressSnapshot,
+    JobDetail,
+    JobAggregateOutcome,
+    JobAggregateAttempt,
 } from "../wire/generated";
 import { WireError } from "../wire/json";
 import { isRecord } from "../wire/runtime";
@@ -48,6 +51,11 @@ export const contextSemanticIds: readonly string[] = [
     "operation.identity",
     "operation.result",
     "job.result",
+    "job.outcome",
+    "job.attempt_result",
+    "job.cancellation",
+    "schedule.resource",
+    "schedule.decisions",
     "publication.manifest",
     "publication.card",
     "publication.reference",
@@ -113,6 +121,18 @@ export interface RequestBinding {
     readonly operationId?: string;
     readonly operation?: ClientOperation;
     readonly job?: JobProgressSnapshot;
+    readonly jobDetail?: JobDetail;
+    readonly jobOutcome?: JobAggregateOutcome;
+    readonly jobAttempt?: JobAggregateAttempt;
+    readonly jobId?: string;
+    readonly actionId?: string;
+    readonly scheduleId?: string;
+    readonly scheduleExpectedVersion?: number;
+    readonly scheduleDefinition?: unknown;
+    readonly scheduleDeleted?: boolean;
+    readonly scheduleSubject?: string;
+    readonly scheduleCredentialClass?: string;
+    readonly scheduleAuthenticationMethod?: "basic" | "bearer";
     readonly after?: number;
     readonly limit?: number;
     readonly facet?: string;
@@ -304,6 +324,288 @@ export function applyBindings(
                                     (sequences[index - 1] ?? sequence) + 1),
                     ),
                 );
+                break;
+            }
+            case "job.cancellation": {
+                if (response.envelope.exit_code !== 0) break;
+                const header = record(payload.job);
+                check(
+                    response.next_cursor === null &&
+                        (context.jobId === undefined ||
+                            header.job_id === context.jobId) &&
+                        (context.actionId === undefined ||
+                            payload.action_id === context.actionId),
+                );
+                break;
+            }
+            case "schedule.resource": {
+                if (response.envelope.exit_code !== 0) break;
+                check(
+                    response.next_cursor === null &&
+                        payload.schedule_id === context.scheduleId,
+                );
+                if (context.scheduleExpectedVersion !== undefined)
+                    check(
+                        payload.version === context.scheduleExpectedVersion + 1,
+                    );
+                if (context.scheduleDefinition !== undefined)
+                    check(
+                        JSON.stringify(payload.definition) ===
+                            JSON.stringify(context.scheduleDefinition),
+                    );
+                if (context.scheduleDeleted !== undefined)
+                    check(payload.deleted === context.scheduleDeleted);
+                if (context.scheduleSubject !== undefined) {
+                    const principal = record(payload.principal);
+                    check(
+                        principal.authentication_method ===
+                            context.scheduleAuthenticationMethod &&
+                            principal.subject === context.scheduleSubject &&
+                            principal.credential_class ===
+                                context.scheduleCredentialClass,
+                    );
+                }
+                break;
+            }
+            case "schedule.decisions": {
+                if (response.envelope.exit_code !== 0) break;
+                const rows = array(payload.decisions).map(record);
+                check(
+                    response.next_cursor === null &&
+                        rows.length <= (context.limit ?? 100) &&
+                        rows.every(
+                            (value) => value.schedule_id === context.scheduleId,
+                        ),
+                );
+                break;
+            }
+            case "job.outcome": {
+                const snapshot = context.job;
+                if (snapshot === undefined) throw new WireError("semantic");
+                check(
+                    response.next_cursor === null &&
+                        response.archive_id === snapshot.archive_id &&
+                        payload.job_id === snapshot.job.job_id &&
+                        payload.command === snapshot.job.command,
+                );
+                const items = array(payload.items).map(record),
+                    attempts = array(payload.attempts).map(record);
+                check(items.length === snapshot.items.length);
+                for (const [index, current] of items.entries()) {
+                    const old = snapshot.items[index];
+                    check(
+                        old !== undefined &&
+                            current.ordinal === old.ordinal &&
+                            (old.commit_sha === null ||
+                                old.commit_sha === current.commit_sha),
+                    );
+                }
+                const terminal = snapshot.job.terminal;
+                if (terminal !== null)
+                    check(
+                        payload.state === snapshot.job.state &&
+                            payload.completed_at === terminal.completed_at &&
+                            payload.reconciliation_digest ===
+                                terminal.reconciliation_digest,
+                    );
+                const latest = attempts.at(-1);
+                if (snapshot.attempt !== null)
+                    check(
+                        latest !== undefined &&
+                            (
+                                [
+                                    "attempt_id",
+                                    "execution_id",
+                                    "epoch",
+                                    "domain_run_id",
+                                    "config_fingerprint",
+                                ] as const
+                            ).every(
+                                (name) =>
+                                    latest[name] === snapshot.attempt?.[name],
+                            ),
+                    );
+                if (payload.original_availability === "whole_job") {
+                    check(
+                        terminal !== null &&
+                            attempts.some((value) => {
+                                const work = record(value.work);
+                                return (
+                                    value.domain_run_id ===
+                                        terminal.domain_run_id &&
+                                    value.original_result_digest ===
+                                        terminal.result_digest &&
+                                    value.report === terminal.report &&
+                                    (snapshot.job.command === "sync"
+                                        ? JSON.stringify(
+                                              work.selected_ordinals,
+                                          ) ===
+                                          JSON.stringify(
+                                              snapshot.items.map(
+                                                  (item) => item.ordinal,
+                                              ),
+                                          )
+                                        : work.selected_ordinals === null)
+                                );
+                            }),
+                    );
+                }
+                break;
+            }
+            case "job.attempt_result": {
+                const snapshot = context.job,
+                    detail = context.jobDetail,
+                    aggregate = context.jobOutcome,
+                    attempt = context.jobAttempt;
+                if (
+                    snapshot === undefined ||
+                    detail === undefined ||
+                    aggregate === undefined ||
+                    attempt === undefined
+                )
+                    throw new WireError("semantic");
+                const expectedCommand =
+                    snapshot.job.command === "verify"
+                        ? "verify --revision"
+                        : snapshot.job.command;
+                check(
+                    detail.job.job_id === snapshot.job.job_id &&
+                        detail.job.intent_digest ===
+                            snapshot.job.intent_digest &&
+                        aggregate.job_id === snapshot.job.job_id &&
+                        aggregate.command === snapshot.job.command &&
+                        aggregate.attempts.some(
+                            (value) =>
+                                JSON.stringify(value) ===
+                                JSON.stringify(attempt),
+                        ) &&
+                        attempt.work.command === snapshot.job.command &&
+                        attempt.original_result_digest !== null,
+                );
+                check(
+                    response.next_cursor === null &&
+                        response.archive_id === snapshot.archive_id &&
+                        response.archive_id === detail.intent.archive_id &&
+                        response.config_fingerprint ===
+                            attempt.config_fingerprint &&
+                        response.envelope.command === expectedCommand &&
+                        response.envelope.run_id === attempt.domain_run_id,
+                );
+                check((payload.report ?? null) === attempt.report);
+                if (Object.hasOwn(payload, "archive_id"))
+                    check(
+                        payload.archive_id === snapshot.archive_id &&
+                            payload.config_fingerprint ===
+                                attempt.config_fingerprint &&
+                            payload.run_id === attempt.domain_run_id &&
+                            payload.command === expectedCommand &&
+                            payload.exit_code === response.envelope.exit_code,
+                    );
+                if (
+                    snapshot.job.command === "sync" &&
+                    Array.isArray(payload.repositories)
+                ) {
+                    const selection = attempt.work.selected_ordinals;
+                    if (selection === null) throw new WireError("semantic");
+                    const expected = new Map(
+                        selection.map((ordinal) => {
+                            const item = detail.items[ordinal];
+                            if (item === undefined)
+                                throw new WireError("semantic");
+                            return [
+                                item.configuration.repository.type +
+                                    ":" +
+                                    item.configuration.repository.id,
+                                item,
+                            ] as const;
+                        }),
+                    );
+                    const rows = array(payload.repositories).map(record),
+                        seen = new Set<string>();
+                    for (const row of rows) {
+                        const key =
+                                text(row.repository_type) +
+                                ":" +
+                                text(row.repository_id),
+                            item = expected.get(key);
+                        check(item !== undefined && !seen.has(key));
+                        seen.add(key);
+                        check(
+                            row.requested_revision ===
+                                item?.configuration.repository.revision &&
+                                (row.resolved_commit_sha === null ||
+                                    row.resolved_commit_sha ===
+                                        item?.commit_sha),
+                        );
+                        if (response.envelope.exit_code === 0)
+                            check(
+                                row.resolved_commit_sha !== null &&
+                                    array(row.errors).length === 0 &&
+                                    row.status !== "failed",
+                            );
+                    }
+                    if (response.envelope.exit_code === 0)
+                        check(rows.length === expected.size);
+                }
+                if (
+                    snapshot.job.command === "plan" &&
+                    Array.isArray(payload.repositories)
+                ) {
+                    const expected = new Map(
+                            detail.intent.entries.map((entry) => [
+                                entry.repository.type +
+                                    ":" +
+                                    entry.repository.id,
+                                entry.repository.revision,
+                            ]),
+                        ),
+                        rows = array(payload.repositories).map(record),
+                        seen = new Set<string>();
+                    for (const row of rows) {
+                        const identity =
+                            text(row.repository_type) +
+                            ":" +
+                            text(row.repository_id);
+                        check(
+                            expected.has(identity) &&
+                                !seen.has(identity) &&
+                                row.requested_revision ===
+                                    expected.get(identity),
+                        );
+                        seen.add(identity);
+                    }
+                    check(seen.size === expected.size);
+                }
+                if (
+                    snapshot.job.command === "verify" &&
+                    Object.hasOwn(payload, "scope")
+                ) {
+                    const request = record(detail.intent.request),
+                        revision = text(request.revision),
+                        at = revision.lastIndexOf("@"),
+                        colon = revision.indexOf(":"),
+                        scope = record(payload.scope);
+                    check(
+                        payload.mode === "revision" &&
+                            response.envelope.exit_code ===
+                                (array(payload.findings).length > 0 ? 40 : 0) &&
+                            (response.envelope.exit_code === 0
+                                ? scope.repositories === 1 &&
+                                  scope.revisions === 1
+                                : number(scope.repositories) <= 1 &&
+                                  number(scope.revisions) <= 1),
+                    );
+                    for (const finding of array(payload.findings).map(record))
+                        check(
+                            finding.repository_type ===
+                                revision.slice(0, colon) &&
+                                finding.repository_id ===
+                                    revision.slice(colon + 1, at) &&
+                                (finding.commit_sha === null ||
+                                    finding.commit_sha ===
+                                        revision.slice(at + 1)),
+                        );
+                }
                 break;
             }
             case "job.result": {

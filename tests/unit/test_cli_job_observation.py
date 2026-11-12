@@ -11,6 +11,7 @@ from hfcache import cli_client
 from hfcache.client import ApiClient
 from tests.unit.test_cli_jobs import remote as remote  # noqa: PLC0414 - shared protected fixture
 from tests.unit.test_client_jobs import JOB, ROOT, TIME, _read, _response
+from tests.unit.test_job_action_client import aggregate_body
 from tests.unit.test_job_observation_client import (
     EXECUTION,
     _page,
@@ -91,6 +92,8 @@ def test_original_failed_result_retains_run_command_errors_and_exit_class(
     def reply(request):
         if request.url.path.endswith("/progress"):
             return _response(_read("jobs progress", state))
+        if request.url.path.endswith("/outcome"):
+            return _response(_read("jobs outcome", aggregate_body(state)))
         assert request.url.path.endswith("/result")
         return _response(original)
 
@@ -188,6 +191,8 @@ def test_interactive_watch_prints_typed_item_phase_only_to_stderr(remote, monkey
             return _response(
                 _read("jobs events", _page(3, sequence=5, execution=EXECUTION, events=events))
             )
+        if request.url.path.endswith("/outcome"):
+            return _response(_read("jobs outcome", aggregate_body(terminal)))
         assert request.url.path.endswith("/result")
         return _response(original)
 

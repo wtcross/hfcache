@@ -1,0 +1,65 @@
+{
+  "schedules": [
+    {
+      "consumed_through": "2026-11-11T12:00:00.000000Z",
+      "created_at": "2026-11-11T12:00:00.000000Z",
+      "definition": {
+        "calendar": {
+          "cadence": "weekly",
+          "fold_policy": "first",
+          "gap_policy": "skip",
+          "local_time": "01:30",
+          "misfire_policy": "latest",
+          "timezone": "America/New_York",
+          "weekdays": [
+            1,
+            7
+          ]
+        },
+        "command": "sync",
+        "enabled": false,
+        "paused": true,
+        "request": {
+          "namespace": "jobs-v1",
+          "schema_version": 1,
+          "selectors": []
+        },
+        "schema_version": 1
+      },
+      "deleted": false,
+      "imported": null,
+      "principal": {
+        "authentication_method": "bearer",
+        "credential_class": "rest-writer",
+        "subject": "credential-class:rest-writer"
+      },
+      "schedule_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "schema_version": 1,
+      "updated_at": "2026-11-11T12:00:00.000000Z",
+      "version": 1
+    },
+    {
+      "consumed_through": "2026-11-11T12:00:00.000000Z",
+      "created_at": "2026-11-11T12:00:00.000000Z",
+      "definition": null,
+      "deleted": false,
+      "imported": {
+        "raw_calendar": "Sat *-*-* 02:30:00",
+        "raw_source": "# imported disabled schedule\nOnCalendar=Sat *-*-* 02:30:00\n# café\n",
+        "schema_version": 1,
+        "source_digest": "764feff266ceab00fb7cacfdb6298fb208b2c5d37e7aedcacdd43df02df43b01",
+        "source_id": "owned-legacy-timer"
+      },
+      "principal": {
+        "authentication_method": "bearer",
+        "credential_class": "rest-writer",
+        "subject": "credential-class:rest-writer"
+      },
+      "schedule_id": "ffffffffffffffffffffffffffffffff",
+      "schema_version": 1,
+      "updated_at": "2026-11-11T12:00:00.000000Z",
+      "version": 1
+    }
+  ],
+  "schema_version": 1
+}

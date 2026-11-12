@@ -146,6 +146,12 @@ hfcache [CLIENT OPTIONS] jobs lookup KEY
 hfcache [CLIENT OPTIONS] jobs progress JOB_ID
 hfcache [CLIENT OPTIONS] jobs events JOB_ID [--after N] [--limit N] [--epoch EXECUTION_ID]
 hfcache [CLIENT OPTIONS] jobs result JOB_ID
+hfcache [CLIENT OPTIONS] jobs outcome JOB_ID
+hfcache [CLIENT OPTIONS] jobs attempt-result JOB_ID ATTEMPT_ID
+hfcache [CLIENT OPTIONS] [--idempotency-key KEY] jobs cancel JOB_ID
+hfcache [CLIENT OPTIONS] [--idempotency-key KEY] jobs retry-failed JOB_ID
+hfcache [CLIENT OPTIONS] jobs cancellation-lookup KEY
+hfcache [CLIENT OPTIONS] jobs retry-lookup KEY
 hfcache [CLIENT OPTIONS] [--wait-timeout SECONDS] jobs watch JOB_ID
 ```
 
@@ -185,13 +191,28 @@ execution identity explicitly requires a fresh progress snapshot. The advanced
 [event reference](jobs.md#advanced-event-observation) defines cursor bounds.
 
 `jobs watch` follows an already accepted job with bounded authenticated GETs and
-returns its original committed domain Envelope. Only this observation command
+returns its original committed domain Envelope when available. Only this observation command
 accepts global `--wait-timeout`; its single deadline includes all polls/result
 reads. Stopping or timing out observation leaves server work running. Reconnect
 with the same job ID. Progress goes to stderr only on interactive terminals;
 event-gap notices and the safe job ID remain visible. No watch/reconnect submits
 another POST or relies on a local registry. A fresh session can find the job with
 `jobs list` and inspect it with `jobs show`.
+
+When a terminal job has no whole-job original, watch returns the real `jobs
+outcome` metadata Envelope, prints the terminal state and absent-original notice
+on stderr, and exits0 for the completed read. This is not a domain execution exit.
+`jobs outcome` exposes compact item/attempt provenance and original availability;
+`jobs attempt-result` reads one exact partial original. A normal original result
+still preserves its domain exit, including verification integrity exit40.
+
+`jobs cancel` records one keyed action; its successful read/acceptance is not
+proof that a running owner stopped. `jobs retry-failed` admits an eligible failed
+Sync's historical failed items as a linked child with original SHAs. It never
+changes the source result or successful siblings. Both commands retain their key
+before one POST and accept the global idempotency flag, without waiting. After a
+lost acknowledgement use the corresponding GET-only `cancellation-lookup` or
+`retry-lookup` under the same principal. They do not need a local registry.
 
 `jobs result` returns the same original Envelope without waiting. Its JSON command,
 run identity, partial evidence and exit classification are those of the executed

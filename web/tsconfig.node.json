@@ -15,6 +15,8 @@
     "test/read-api/*.tsx",
     "test/indexed-api/*.ts",
     "test/job-observation-api/*.ts",
-    "test/job-observation-api/*.tsx"
+    "test/job-observation-api/*.tsx",
+    "test/job-recovery-api/*.ts",
+    "test/job-recovery-api/*.tsx"
   ]
 }

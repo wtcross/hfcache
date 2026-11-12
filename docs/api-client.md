@@ -792,7 +792,8 @@ Sync and Plan freeze saved Library selection; Verify freezes its explicit
 canonical `TYPE:ID@SHA` scope and policy with no transfer items. Verify requires
 writer admission permission and executes only through the offline verifier role.
 Other verification scopes remain refused. Attempt/phase/outcome events are typed
-observations; terminal state comes from the preserved original domain result.
+observations; original domain results and separately labelled reconciliation
+evidence retain their distinct authority.
 
 `progress()` returns a coherent `JobProgressSnapshot`; exact byte counters are
 canonical unsigned64 decimal strings and unknown totals are null. `events()`
@@ -814,6 +815,31 @@ HFAPI025 while compact state remains. Result validation binds the sealed attempt
 archive, frozen fingerprint, command, run, scope and stored digest. It never
 constructs a new successful result from progress or elapsed time.
 
+Use `outcome(job_id)` for compact state, item/attempt evidence and original
+availability. `observe_terminal(...)` follows the same bounded GET workflow and
+returns `JobTerminalObservation`: `outcome` is the real aggregate read, and
+`original` is an exact whole-job original read or null. This handles queued
+cancellation and recovered/partial outcomes without inventing a domain Envelope.
+`attempt_result(job_id, attempt_id)` binds an original to that attempt's own
+fingerprint and immutable subset. A partial original is never presented as the
+outcome of the whole job. Expiration retains compact identity and result digests.
+
+`cancel(job_id, key=...)` performs one keyed POST and returns its retained key
+plus recorded cancellation metadata. Running cancellation remains requested until
+stop/effect proof. `cancellation_by_key(key)` is GET-only. `retry_failed(job_id,
+key=...)` admits a linked child for eligible failed historical items and their
+original pins; `retry_by_key(key)` observes the child. Both action namespaces are
+principal scoped. An uncertain acknowledgement retains its original route/key
+and never automatically repeats the action. A fresh client can use discovery
+and these GET lookups without a browser registry.
+
+Typed `schedules`, `schedule`, `save_schedule`, `delete_schedule` and
+`schedule_decisions` methods use the fixed resource routes and CAS versions. The
+existing bearer-only ApiClient profile cannot gain Basic administration through
+those methods; the server returns403. Schedule administration uses the existing
+Basic browser/HTTP boundary. A lost CAS reply retains resource ID/version for
+observation and never automatically replays PUT/DELETE.
+
 The browser durable observer uses the separately bounded authenticated SSE path
 with JSON polling fallback. It scopes all state to API/authentication identity,
 aborts hidden/offline or changed-scope observation, and uses no browser storage
@@ -821,8 +847,18 @@ prerequisite. Reconnect uses only GETs. Streams are finite and release SQL lease
 before network waits. See the [event reference](jobs.md#advanced-event-observation)
 for retention, cursor, privacy and connection budgets.
 
+Browser callers supply the immutable constructor option `authenticationMethod`
+(`basic` or `bearer`) from their known authentication profile before new durable
+job mutations, own-key lookups or schedule CAS writes. An absent profile refuses
+before transmission. Own receipts/keys and current schedule-write responses bind
+method, credential class and subject together; a Basic subject can legitimately
+equal a bearer subject string, so subject text cannot identify the method.
+Known-ID reads retain whole-archive visibility, including another principal's
+job, and cancellation metadata retains the target job's original principal.
+Server authentication and protected grants continue to determine permission.
+
 Browser contracts identify durable202 responses as `job_acceptance`, separately
 from legacy `acceptance`. Legacy submit/read adapters refuse the wrong kind.
 Generated job decoders do not add a callable UI workflow or MCP tool. The audited
-wire grammar supports only the three pinned closed job enums; original JSON
+wire grammar supports only the four pinned closed job enums; original JSON
 validation, rather than coercion, defines their input semantics.

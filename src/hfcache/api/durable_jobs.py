@@ -19,6 +19,11 @@ from hfcache.api.job_streams import (
 )
 from hfcache.api.models import ReadResponse
 from hfcache.errors import OperationError, RequestError
+from hfcache.job_action_models import (
+    JobCancellationAcceptance,
+    JobCancellationSubmission,
+    JobRetrySubmission,
+)
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import (
     MAX_JOB_ITEMS,
@@ -40,6 +45,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from hfcache.api.commands import Render
+    from hfcache.job_observation import StoredJobResult
     from hfcache.job_state import Admission, JobState
     from hfcache.server_config import ServerConfig
 
@@ -47,8 +53,10 @@ ROOT = "/api/v2/jobs"
 SYNC = ROOT + "/syncs"
 PLAN = ROOT + "/plans"
 VERIFY = ROOT + "/verifications"
-MUTATIONS = frozenset({SYNC, PLAN, VERIFY})
-WRITER_MUTATIONS = frozenset({SYNC, VERIFY})
+CANCEL = ROOT + "/cancellations"
+RETRY = ROOT + "/retries"
+MUTATIONS = frozenset({SYNC, PLAN, VERIFY, CANCEL, RETRY})
+WRITER_MUTATIONS = frozenset({SYNC, VERIFY, CANCEL, RETRY})
 _MAX_LIMIT_DIGITS = 5
 _SEQUENCE = re.compile(r"0|[1-9][0-9]{0,15}")
 _SAFE_INTEGER = 9007199254740991
@@ -186,6 +194,61 @@ def install_job_routes(app: FastAPI, render: Render, server: ServerConfig) -> No
 
         return await _publish(request, work)
 
+    @app.post(CANCEL, response_model=ReadResponse)
+    async def cancel(request: Request, body: JobCancellationSubmission) -> Response:
+        _no_query(request)
+        state, key = _state(request, write=True), _key(request)
+
+        def work() -> _PreparedJob:
+            accepted = state.cancel(body, request.state.principal, key)
+            return rendered(request, ServiceResult("jobs cancel", accepted.model_dump(mode="json")))
+
+        return await _publish(request, work)
+
+    @app.post(RETRY, response_model=JobAcceptance, status_code=202)
+    async def retry(request: Request, body: JobRetrySubmission) -> Response:
+        _no_query(request)
+        state, key = _state(request, write=True), _key(request)
+
+        def work() -> _PreparedJob:
+            admitted = state.retry_failed(body, request.state.principal, key)
+            return _accepted(request, admitted, server)
+
+        return await _publish(request, work)
+
+    @app.get(CANCEL + "/keys", response_model=ReadResponse)
+    async def cancellation_lookup(request: Request) -> Response:
+        _no_query(request)
+        state, key = _state(request), _key(request)
+
+        def work() -> _PreparedJob:
+            accepted = state.action_lookup("cancel", request.state.principal, key)
+            if not isinstance(accepted, JobCancellationAcceptance):
+                raise OperationError(
+                    code="HFAPI023", status_code=503, message="Job action evidence is unsafe"
+                )
+            return rendered(
+                request, ServiceResult("jobs cancellation lookup", accepted.model_dump(mode="json"))
+            )
+
+        return await _publish(request, work)
+
+    @app.get(RETRY + "/keys", response_model=ReadResponse)
+    async def retry_lookup(request: Request) -> Response:
+        _no_query(request)
+        state, key = _state(request), _key(request)
+
+        def work() -> _PreparedJob:
+            admitted = state.action_lookup("retry", request.state.principal, key)
+            return rendered(
+                request,
+                ServiceResult(
+                    "jobs retry lookup", JobLookup(job=admitted.job).model_dump(mode="json")
+                ),
+            )
+
+        return await _publish(request, work)
+
     @app.get(ROOT, response_model=ReadResponse)
     async def listing(request: Request) -> Response:
         state = _state(request)
@@ -273,28 +336,51 @@ def install_job_routes(app: FastAPI, render: Render, server: ServerConfig) -> No
 
         return await _publish(request, work)
 
+    @app.get(ROOT + "/{job_id}/outcome", response_model=ReadResponse)
+    async def outcome(request: Request, job_id: str) -> Response:
+        _no_query(request)
+        state = _state(request)
+
+        def work() -> _PreparedJob:
+            return rendered(
+                request,
+                ServiceResult("jobs outcome", state.outcome(job_id).model_dump(mode="json")),
+            )
+
+        return await _publish(request, work)
+
+    @app.get(ROOT + "/{job_id}/attempts/{attempt_id}/result", response_model=ReadResponse)
+    async def attempt_result(request: Request, job_id: str, attempt_id: str) -> Response:
+        _no_query(request)
+        state = _state(request)
+        return await _publish(
+            request, lambda: original(request, state.attempt_result(job_id, attempt_id))
+        )
+
+    def original(request: Request, stored: StoredJobResult) -> _PreparedJob:
+        body = ReadResponse(
+            request_id=request.state.execution_context.request_id or "",
+            archive_id=stored.archive_id,
+            config_fingerprint=stored.config_fingerprint,
+            envelope=stored.envelope.to_payload(),
+            next_cursor=None,
+        ).model_dump(mode="json")
+        with nonsecret_guard(body, reading=True):
+            privacy = RedactionSnapshot.capture()
+            encoded = json.dumps(
+                body, ensure_ascii=True, allow_nan=False, separators=(",", ":")
+            ).encode("ascii")
+            if len(encoded) > server.limits.max_response_bytes:
+                raise RequestError(status_code=413)
+            return _PreparedJob(Response(encoded, media_type="application/json"), privacy)
+
     @app.get(ROOT + "/{job_id}/result", response_model=ReadResponse)
     async def result(request: Request, job_id: str) -> Response:
         _no_query(request)
         state = _state(request)
 
         def work() -> _PreparedJob:
-            stored = state.result(job_id)
-            body = ReadResponse(
-                request_id=request.state.execution_context.request_id or "",
-                archive_id=stored.archive_id,
-                config_fingerprint=stored.config_fingerprint,
-                envelope=stored.envelope.to_payload(),
-                next_cursor=None,
-            ).model_dump(mode="json")
-            with nonsecret_guard(body, reading=True):
-                privacy = RedactionSnapshot.capture()
-                encoded = json.dumps(
-                    body, ensure_ascii=True, allow_nan=False, separators=(",", ":")
-                ).encode("ascii")
-                if len(encoded) > server.limits.max_response_bytes:
-                    raise RequestError(status_code=413)
-                return _PreparedJob(Response(encoded, media_type="application/json"), privacy)
+            return original(request, state.result(job_id))
 
         return await _publish(request, work)
 

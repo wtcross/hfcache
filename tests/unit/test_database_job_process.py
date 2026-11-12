@@ -230,7 +230,16 @@ class Harness:
             connection.row_factory = sqlite3.Row
             return [dict(row) for row in connection.execute(statement, parameters)]
 
-    def worker(self, name, *, role="writer", mode="run", barrier=None, retry_seconds=1.0):
+    def worker(  # noqa: PLR0913 - explicit owned worker fault dimensions
+        self,
+        name,
+        *,
+        role="writer",
+        mode="run",
+        barrier=None,
+        retry_seconds=1.0,
+        fail_repository=None,
+    ):
         observations = self.runtime / (name + ".jsonl")
         spec = self.runtime / (name + ".json")
         body = {
@@ -247,6 +256,8 @@ class Harness:
             "observations": str(observations),
             "lock_directory": str(self.runtime / "command-lock"),
         }
+        if fail_repository is not None:
+            body["fail_repository"] = fail_repository
         assert str(self.database) not in json.dumps(body)
         assert str(self.private) not in json.dumps(body)
         spec.write_text(json.dumps(body))
@@ -693,6 +704,9 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
             def drain(self):
                 controller.drain()
 
+            def control(self, request, peer, *, role):
+                return controller.control(request, peer, role=role)
+
         handler = CommitAcknowledgementLoss()
         settings = validate_server_config_mapping(
             {
@@ -765,7 +779,23 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
                     )
                 )
                 while not (runtime / "stop").exists():
+                    cancel_path = runtime / "controls" / "cancel-request.json"
+                    accepted = runtime / "controls" / "cancel-accepted.json"
+                    if cancel_path.exists() and not accepted.exists():
+                        from hfcache.job_action_models import (  # noqa: PLC0415 - owned controller fixture
+                            JobCancellationSubmission,
+                        )
+
+                        request = JobCancellationSubmission.model_validate_json(
+                            cancel_path.read_text()
+                        )
+                        result = jobs.cancel(
+                            request, Principal(CredentialClass.REST_WRITER), "owned-running-cancel"
+                        )
+                        accepted.write_text(result.model_dump_json())
                     controller.mark_suspect()
+                    if (runtime / "controls" / "reconcile-cancellations").exists():
+                        controller.reconcile_cancellations()
                     if (runtime / "controls" / "observe-stopped").exists():
                         controller.observe_stopped()
                     await asyncio.sleep(0.03)

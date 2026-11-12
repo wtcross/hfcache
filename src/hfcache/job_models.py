@@ -163,6 +163,7 @@ class JobTerminalSummary(JobModel):
     domain_run_id: RunIdField | None
     exit_code: Annotated[int, Field(strict=True, ge=0, le=50)] | None
     result_digest: Sha256 | None
+    reconciliation_digest: Sha256 | None = None
     report: ArchivePath | None = None
     transaction_ids: Annotated[
         tuple[TransactionIdField, ...], BeforeValidator(as_tuple), Field(max_length=1000)
@@ -173,10 +174,15 @@ class JobTerminalSummary(JobModel):
         evidence = (self.domain_run_id, self.exit_code, self.result_digest)
         present = tuple(value is not None for value in evidence)
         if (
-            self.exit_code not in {None, 0, 10, 20, 30, 40, 50}
+            (self.reconciliation_digest is not None and any(present))
+            or self.exit_code not in {None, 0, 10, 20, 30, 40, 50}
             or (any(present) and not all(present))
-            or (self.state != "cancelled" and not all(present))
-            or (self.state == "succeeded" and self.exit_code != 0)
+            or (
+                self.state != "cancelled"
+                and not all(present)
+                and self.reconciliation_digest is None
+            )
+            or (self.state == "succeeded" and all(present) and self.exit_code != 0)
             or (self.state == "failed" and self.exit_code == 0)
             or (not all(present) and (self.report is not None or self.transaction_ids))
         ):
@@ -315,11 +321,32 @@ class AttentionEventData(JobModel):
     ]
 
 
+class CancellationEventData(JobModel):
+    action_id: RunIdField
+    state: Literal["cancel_requested", "cancelled"]
+
+
+class RecoveryEventData(JobModel):
+    attempt_id: RunIdField
+    epoch: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    action: Literal["hold", "retry_ready", "adopted", "cancelled"]
+    evidence_digest: Sha256 | None
+
+
 class JobEvent(JobVersionedModel):
     schema_version: SchemaOne
     job_id: RunIdField
     sequence: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
-    kind: Literal["admitted", "attempt", "phase", "progress", "outcome", "attention"]
+    kind: Literal[
+        "admitted",
+        "attempt",
+        "phase",
+        "progress",
+        "outcome",
+        "attention",
+        "cancellation",
+        "recovery",
+    ]
     at: Timestamp
     data: (
         AdmissionEventData
@@ -328,6 +355,8 @@ class JobEvent(JobVersionedModel):
         | ProgressEventData
         | OutcomeEventData
         | AttentionEventData
+        | CancellationEventData
+        | RecoveryEventData
     )
 
     @model_validator(mode="after")
@@ -339,6 +368,8 @@ class JobEvent(JobVersionedModel):
             "progress": ProgressEventData,
             "outcome": OutcomeEventData,
             "attention": AttentionEventData,
+            "cancellation": CancellationEventData,
+            "recovery": RecoveryEventData,
         }
         if not isinstance(self.data, expected[self.kind]):
             message = "job event kind differs from its typed payload"

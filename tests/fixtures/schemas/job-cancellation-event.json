@@ -1,0 +1,11 @@
+{
+  "at": "2026-11-11T12:00:00.000000Z",
+  "data": {
+    "action_id": "99999999999999999999999999999999",
+    "state": "cancel_requested"
+  },
+  "job_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kind": "cancellation",
+  "schema_version": 1,
+  "sequence": 2
+}

@@ -55,6 +55,13 @@ class ExecutionControlLostError(RuntimeError):
 ExecutionControlLost = ExecutionControlLostError
 
 
+class ExecutionCancelledError(RuntimeError):
+    """A requested cancellation reached a boundary that can unwind and join."""
+
+
+ExecutionCancelled = ExecutionCancelledError
+
+
 class LibraryMetadataEntry(JobModel):
     repository_type: RepositoryTypeField
     repository_id: RepositoryIdField
@@ -182,6 +189,7 @@ class ExecutionHooks:
     transaction: Callable[[TransactionId], None] | None = None
     progress: Callable[[ExecutionProgress], None] | None = None
     _lost: Event = field(default_factory=Event, init=False, repr=False, compare=False)
+    _cancelled: Event = field(default_factory=Event, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if len(self.config_fingerprint) != _DIGEST_LENGTH or any(
@@ -205,6 +213,15 @@ class ExecutionHooks:
 
     def lose_control(self) -> None:
         self._lost.set()
+
+    def request_cancel(self) -> None:
+        self._cancelled.set()
+
+    def require_work(self) -> None:
+        self.require_control()
+        if self._cancelled.is_set():
+            message = "cancellation reached a joined execution boundary"
+            raise ExecutionCancelled(message)
 
     def record_progress(self, event: ExecutionProgress) -> None:
         """A captured-safe callback for SDK threads; no ambient context is needed."""
@@ -268,9 +285,13 @@ def acknowledge(checkpoint: ExecutionCheckpoint) -> None:
     hooks = current_execution()
     if hooks is None:
         return
-    hooks.require_control()
+    safe = checkpoint.phase not in {"committed"}
+    (hooks.require_work if safe else hooks.require_control)()
     try:
         hooks.checkpoint(checkpoint)
+        (hooks.require_work if safe else hooks.require_control)()
+    except ExecutionCancelled:
+        raise
     except ExecutionControlLost:
         hooks.lose_control()
         raise
@@ -284,13 +305,16 @@ def acknowledge_resolution(identity: RepositoryIdentity, sha: CommitSha) -> None
     hooks = current_execution()
     if hooks is None:
         return
-    hooks.require_control()
+    hooks.require_work()
     if (pinned := hooks.pinned_shas.get(identity.selector)) is not None and pinned != sha:
         message = "upstream facts differ from the persisted immutable revision"
         hooks.lose_control()
         raise ExecutionControlLost(message)
     try:
         hooks.resolved(identity, sha)
+        hooks.require_work()
+    except ExecutionCancelled:
+        raise
     except ExecutionControlLost:
         hooks.lose_control()
         raise

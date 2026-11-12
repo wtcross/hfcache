@@ -7,6 +7,7 @@
       "completed_at": "2026-11-11T12:01:00.000000Z",
       "domain_run_id": "b71d0e4a3c8f42d190a6c5b3e7f18d24",
       "exit_code": 0,
+      "reconciliation_digest": null,
       "report": "runs/owned-job-result.json",
       "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "state": "succeeded",

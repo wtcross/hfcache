@@ -17,8 +17,13 @@ from hfcache.client_errors import (
     UncertainSubmission,
 )
 from hfcache.client_models import ClientRead
-from hfcache.errors import HfcacheError
+from hfcache.errors import ExitCode, HfcacheError
 from hfcache.identity import parse_run_id
+from hfcache.job_action_models import (
+    JobCancellationAcceptance,
+    JobCancellationSubmission,
+    JobRetrySubmission,
+)
 from hfcache.job_contract import ATTEMPT_TRANSITIONS, AttemptState
 from hfcache.job_identity import specification_digest
 from hfcache.job_models import (
@@ -34,6 +39,13 @@ from hfcache.job_models import (
     JobVerificationSubmission,
 )
 from hfcache.job_observation_models import JobEventCursor, JobEventPage, JobProgressSnapshot
+from hfcache.job_recovery_models import JobAggregateAttempt, JobAggregateOutcome
+from hfcache.job_schedule_models import (
+    JobSchedule,
+    JobSchedulePage,
+    SaveSchedule,
+    ScheduleDecisionPage,
+)
 from hfcache.models import ArchivePath, parse_timestamp
 from hfcache.redaction import is_sanitized_json, redact_text, stable_registry
 from hfcache.reporting import Envelope, RunReport, VerificationReport
@@ -55,6 +67,7 @@ _KEY = re.compile(r"[A-Za-z0-9._~+-]{1,128}")
 _MAX_REMEMBERED = 128
 _SAFE_SEQUENCE = 9007199254740991
 _MAX_EVENT_PAGE = 100
+_MAX_SCHEDULE_DECISIONS = 100
 _TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
 _IDENTITY_FIELDS = (
     "command",
@@ -76,6 +89,20 @@ class JobRead[DataT]:
 class DurableSubmission:
     key: str
     acceptance: JobAcceptance
+
+
+@dataclass(frozen=True, slots=True)
+class DurableCancellation:
+    key: str
+    read: JobRead[JobCancellationAcceptance]
+
+
+@dataclass(frozen=True, slots=True)
+class JobTerminalObservation:
+    """Aggregate evidence is separate from an optional exact whole-job original."""
+
+    outcome: JobRead[JobAggregateOutcome]
+    original: JobRead[Envelope] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +174,10 @@ class DurableJobClient:
         self._headers: dict[str, JobHeader] = {}
         self._snapshots: dict[str, JobProgressSnapshot] = {}
         self._rebases: dict[str, str | None] = {}
+        self._cancellations: dict[str, tuple[str, str]] = {}
+        self._retries: dict[str, str] = {}
+        self._lineage: dict[str, str | None] = {}
+        self._outcomes: dict[str, JobAggregateOutcome] = {}
         self._deadline = api.observation_deadline
         self._clock, self._sleep = api.monotonic, api.sleep
         self._poll_seconds, self._max_pages = api.config.poll_interval, api.config.max_pages
@@ -184,7 +215,6 @@ class DurableJobClient:
         ):
             raise ClientProtocolError
         route = _SUBMISSIONS[command]
-        retained = _key(uuid4().hex if key is None else key)
         try:
             request = (
                 _decode(JobVerificationSubmission, body.model_dump(mode="json", warnings="error"))
@@ -193,6 +223,18 @@ class DurableJobClient:
             )
         except ValueError, HfcacheError:
             raise ClientProtocolError from None
+        return self._submit_request(route, command, request, key=key, on_key=on_key)
+
+    def _submit_request(
+        self,
+        route: str,
+        command: Literal["sync", "plan", "verify"],
+        request: JobSubmission | JobVerificationSubmission | JobRetrySubmission,
+        *,
+        key: str | None,
+        on_key: Callable[[str], None] | None,
+    ) -> DurableSubmission:
+        retained = _key(uuid4().hex if key is None else key)
         with stable_registry():
             payload = request.model_dump(mode="json")
             if not is_sanitized_json(payload):
@@ -236,9 +278,114 @@ class DurableJobClient:
                     raise ClientProtocolError
                 self._identity(accepted.archive_id)
                 self._remember(accepted.job)
+                if isinstance(request, JobRetrySubmission) or accepted.created:
+                    self._remember_lineage(
+                        accepted.job.job_id,
+                        request.source_job_id if isinstance(request, JobRetrySubmission) else None,
+                    )
         except ValueError, HfcacheError:
             raise UncertainSubmission(retained, route) from None
+        if isinstance(request, JobRetrySubmission) and accepted.job.job_id == request.source_job_id:
+            raise UncertainSubmission(retained, route)
         return DurableSubmission(retained, accepted)
+
+    def retry_failed(
+        self,
+        source_job_id: str,
+        *,
+        key: str | None = None,
+        on_key: Callable[[str], None] | None = None,
+    ) -> DurableSubmission:
+        request = JobRetrySubmission(
+            schema_version=1, namespace="jobs-v1", source_job_id=_identifier(source_job_id)
+        )
+        submitted = self._submit_request(
+            _ROOT + "/retries", "sync", request, key=key, on_key=on_key
+        )
+        try:
+            self._remember_retry(submitted.key, submitted.acceptance.job)
+        except ClientProtocolError:
+            raise UncertainSubmission(submitted.key, _ROOT + "/retries") from None
+        return submitted
+
+    def cancel(
+        self,
+        job_id: str,
+        *,
+        key: str | None = None,
+        on_key: Callable[[str], None] | None = None,
+    ) -> DurableCancellation:
+        identifier = _identifier(job_id)
+        retained = _key(uuid4().hex if key is None else key)
+        request = JobCancellationSubmission(
+            schema_version=1, namespace="jobs-v1", job_id=identifier
+        )
+        route = _ROOT + "/cancellations"
+        with stable_registry():
+            payload = request.model_dump(mode="json")
+            if not is_sanitized_json(payload):
+                raise ClientProtocolError
+            content = self._encode(payload)
+            self._url(route)
+        if on_key is not None:
+            on_key(retained)
+        payload, _ = self._exchange("POST", route, body=content, key=retained, expected_status=200)
+        try:
+            read = self._decode_read(payload, "jobs cancel", JobCancellationAcceptance)
+            if read.data.job.job_id != identifier:
+                raise ClientProtocolError
+            self._remember_cancellation(retained, read.data)
+        except ValueError, HfcacheError:
+            raise UncertainSubmission(retained, route) from None
+        return DurableCancellation(retained, read)
+
+    def _remember_cancellation(self, key: str, value: JobCancellationAcceptance) -> None:
+        identity = (value.action_id, value.job.job_id)
+        previous = self._cancellations.get(key)
+        if previous is not None and previous != identity:
+            raise ClientProtocolError
+        self._remember(value.job)
+        self._cancellations[key] = identity
+        if len(self._cancellations) > _MAX_REMEMBERED:
+            self._cancellations.pop(next(iter(self._cancellations)))
+
+    def cancellation_by_key(self, key: str) -> JobRead[JobCancellationAcceptance]:
+        retained = _key(key)
+        read = self._read(
+            _ROOT + "/cancellations/keys",
+            "jobs cancellation lookup",
+            JobCancellationAcceptance,
+            key=retained,
+        )
+        self._remember_cancellation(retained, read.data)
+        return read
+
+    def _remember_lineage(self, identifier: str, source: str | None) -> None:
+        if identifier in self._lineage and self._lineage[identifier] != source:
+            raise ClientProtocolError
+        self._lineage[identifier] = source
+        if len(self._lineage) > _MAX_REMEMBERED:
+            self._lineage.pop(next(iter(self._lineage)))
+
+    def _remember_retry(self, key: str, header: JobHeader) -> None:
+        if (
+            header.command.value != "sync"
+            or header.item_count < 1
+            or header.principal.authentication_method != "bearer"
+            or header.principal.credential_class != "rest-writer"
+            or (key in self._retries and self._retries[key] != header.job_id)
+        ):
+            raise ClientProtocolError
+        self._remember(header)
+        self._retries[key] = header.job_id
+        if len(self._retries) > _MAX_REMEMBERED:
+            self._retries.pop(next(iter(self._retries)))
+
+    def retry_by_key(self, key: str) -> JobRead[JobHeader]:
+        retained = _key(key)
+        read = self._read(_ROOT + "/retries/keys", "jobs retry lookup", JobLookup, key=retained)
+        self._remember_retry(retained, read.data.job)
+        return JobRead(read.response, read.data.job)
 
     def _read[DataT: BaseModel](  # noqa: PLR0913 - one trusted read context, key and deadline
         self,
@@ -251,6 +398,11 @@ class DurableJobClient:
         deadline: float | None = None,
     ) -> JobRead[DataT]:
         payload, _ = self._exchange("GET", path, params=params, key=key, deadline=deadline)
+        return self._decode_read(payload, command, model)
+
+    def _decode_read[DataT: BaseModel](
+        self, payload: object, command: str, model: type[DataT]
+    ) -> JobRead[DataT]:
         with stable_registry():
             if not is_sanitized_json(payload):
                 raise ClientProtocolError
@@ -455,6 +607,259 @@ class DurableJobClient:
                 self._rebases.pop(next(iter(self._rebases)))
         return read
 
+    def outcome(
+        self, job_id: str, *, _deadline: float | None = None
+    ) -> JobRead[JobAggregateOutcome]:
+        identifier = _identifier(job_id)
+        snapshot = self._snapshots.get(identifier)
+        if snapshot is None:
+            snapshot = self.progress(identifier, _deadline=_deadline).data
+        read = self._read(
+            _ROOT + "/" + identifier + "/outcome",
+            "jobs outcome",
+            JobAggregateOutcome,
+            deadline=_deadline,
+        )
+        value = read.data
+        if (value.state.value in _TERMINAL and snapshot.job.state.value not in _TERMINAL) or (
+            value.attempts
+            and (
+                snapshot.attempt is None
+                or value.attempts[-1].attempt_id != snapshot.attempt.attempt_id
+            )
+        ):
+            snapshot = self.progress(identifier, _deadline=_deadline).data
+        self._bind_outcome(snapshot, read)
+        self._remember_lineage(identifier, value.retry_of)
+        old = self._outcomes.get(identifier)
+        if old is not None:
+            if value.retry_of != old.retry_of:
+                raise ClientProtocolError
+            if old.state.value in _TERMINAL and (
+                value.state != old.state
+                or value.completed_at != old.completed_at
+                or value.reconciliation_digest != old.reconciliation_digest
+                or len(value.attempts) != len(old.attempts)
+                or value.items != old.items
+            ):
+                raise ClientProtocolError
+            if old.original_availability == "whole_job" and value.original_availability not in {
+                "whole_job",
+                "expired",
+            }:
+                raise ClientProtocolError
+            for previous, current in zip(old.attempts, value.attempts, strict=False):
+                if any(
+                    getattr(previous, name) != getattr(current, name)
+                    for name in (
+                        "attempt_id",
+                        "attempt_number",
+                        "execution_id",
+                        "epoch",
+                        "domain_run_id",
+                        "config_fingerprint",
+                        "work",
+                    )
+                ) or not _reachable_attempt(previous.state, current.state):
+                    raise ClientProtocolError
+                if (
+                    previous.original_result_digest is not None
+                    and previous.original_result_digest != current.original_result_digest
+                ):
+                    raise ClientProtocolError
+                if previous.report is not None and previous.report != current.report:
+                    raise ClientProtocolError
+        self._outcomes[identifier] = value
+        if len(self._outcomes) > _MAX_REMEMBERED:
+            self._outcomes.pop(next(iter(self._outcomes)))
+        return read
+
+    @staticmethod
+    def _bind_outcome(snapshot: JobProgressSnapshot, read: JobRead[JobAggregateOutcome]) -> None:
+        value = read.data
+        if (
+            read.response.archive_id != snapshot.archive_id
+            or value.job_id != snapshot.job.job_id
+            or value.command != snapshot.job.command
+            or len(value.items) != len(snapshot.items)
+            or (
+                snapshot.job.state.value in _TERMINAL
+                and (
+                    value.state != snapshot.job.state
+                    or snapshot.job.terminal is None
+                    or value.completed_at != snapshot.job.terminal.completed_at
+                    or value.reconciliation_digest != snapshot.job.terminal.reconciliation_digest
+                )
+            )
+            or any(
+                old.ordinal != current.ordinal
+                or (old.commit_sha is not None and current.commit_sha != old.commit_sha)
+                for old, current in zip(snapshot.items, value.items, strict=True)
+            )
+        ):
+            raise ClientProtocolError
+        if snapshot.attempt is not None:
+            if not value.attempts:
+                raise ClientProtocolError
+            current = value.attempts[-1]
+            if any(
+                getattr(snapshot.attempt, name) != getattr(current, name)
+                for name in (
+                    "attempt_id",
+                    "execution_id",
+                    "epoch",
+                    "domain_run_id",
+                    "config_fingerprint",
+                )
+            ) or not _reachable_attempt(snapshot.attempt.state, current.state):
+                raise ClientProtocolError
+        if value.original_availability == "whole_job":
+            terminal = snapshot.job.terminal
+            if terminal is None or not any(
+                attempt.domain_run_id == terminal.domain_run_id
+                and attempt.original_result_digest == terminal.result_digest
+                and attempt.report == terminal.report
+                and (
+                    attempt.work.selected_ordinals == tuple(range(len(value.items)))
+                    if value.command.value == "sync"
+                    else attempt.work.selected_ordinals is None
+                )
+                for attempt in value.attempts
+            ):
+                raise ClientProtocolError
+
+    def attempt_result(
+        self, job_id: str, attempt_id: str, *, _deadline: float | None = None
+    ) -> JobRead[Envelope]:
+        identifier, selected = _identifier(job_id), _identifier(attempt_id)
+        aggregate = self.outcome(identifier, _deadline=_deadline)
+        detail = self.detail(identifier, _deadline=_deadline).data
+        payload, _ = self._exchange(
+            "GET",
+            _ROOT + "/" + identifier + "/attempts/" + selected + "/result",
+            deadline=_deadline,
+        )
+        with stable_registry():
+            if not is_sanitized_json(payload):
+                raise ClientProtocolError
+            response = _decode(ClientRead, payload)
+            self._identity(response.archive_id)
+            attempt = next(
+                (value for value in aggregate.data.attempts if value.attempt_id == selected), None
+            )
+            envelope = response.envelope
+            canonical = json.dumps(
+                envelope.model_dump(mode="json"),
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+            if (
+                attempt is None
+                or response.next_cursor is not None
+                or response.archive_id != aggregate.response.archive_id
+                or response.config_fingerprint != attempt.config_fingerprint
+                or envelope.run_id != attempt.domain_run_id
+                or envelope.command
+                != (
+                    "verify --revision"
+                    if detail.job.command.value == "verify"
+                    else detail.job.command.value
+                )
+                or hashlib.sha256(canonical.encode()).hexdigest() != attempt.original_result_digest
+            ):
+                raise ClientProtocolError
+            self._attempt_payload(detail, attempt, envelope)
+            return JobRead(response, envelope)
+
+    @staticmethod
+    def _attempt_payload(  # noqa: PLR0912 - three fixed original commands and frozen attempt scope
+        detail: JobDetail, attempt: JobAggregateAttempt, envelope: Envelope
+    ) -> None:
+        report = envelope.data.get("report")
+        if report is not None:
+            TypeAdapter(ArchivePath).validate_json(json.dumps(report))
+        if report != attempt.report:
+            raise ClientProtocolError
+        data = {key: value for key, value in envelope.data.items() if key != "report"}
+        if not data and envelope.exit_code != 0:
+            return
+        command = detail.job.command.value
+        if command == "plan":
+            planned = _decode(PlanPayload, data)
+            expected = {
+                entry.repository.key: entry.repository.revision for entry in detail.intent.entries
+            }
+            actual = {
+                (row.repository_type, row.repository_id): row.requested_revision
+                for row in planned.repositories
+            }
+            if actual != expected or len(actual) != len(planned.repositories):
+                raise ClientProtocolError
+            return
+        original = (
+            _decode(RunReport, data) if command == "sync" else _decode(VerificationReport, data)
+        )
+        if (
+            original.archive_id != detail.intent.archive_id
+            or original.config_fingerprint != attempt.config_fingerprint
+            or original.run_id != attempt.domain_run_id
+            or original.command != envelope.command
+            or original.exit_code != envelope.exit_code
+            or (original.exit_code == 0 and original.errors)
+            or original.started_at != parse_timestamp(envelope.started_at)
+            or original.completed_at > parse_timestamp(envelope.completed_at)
+        ):
+            raise ClientProtocolError
+        if command == "sync":
+            if not isinstance(original, RunReport) or attempt.work.selected_ordinals is None:
+                raise ClientProtocolError
+            expected = {
+                detail.items[ordinal].configuration.repository.key: detail.items[ordinal]
+                for ordinal in attempt.work.selected_ordinals
+            }
+            actual = {
+                (row.repository_type, row.repository_id): row for row in original.repositories
+            }
+            if (
+                len(actual) != len(original.repositories)
+                or set(actual) - set(expected)
+                or (envelope.exit_code == 0 and set(actual) != set(expected))
+            ):
+                raise ClientProtocolError
+            for identity, row in actual.items():
+                item = expected[identity]
+                if (
+                    row.requested_revision != item.configuration.repository.revision
+                    or row.resolved_commit_sha not in {None, item.commit_sha}
+                    or (row.status != "failed" and row.resolved_commit_sha != item.commit_sha)
+                ):
+                    raise ClientProtocolError
+        else:
+            from hfcache.identity import parse_selector  # noqa: PLC0415 - closed revision scope
+
+            if not isinstance(original, VerificationReport) or detail.intent.command != "verify":
+                raise ClientProtocolError
+            revision = parse_selector(detail.intent.request.revision)
+            if (
+                original.mode != "revision"
+                or original.exit_code
+                != (ExitCode.INTEGRITY if original.findings else ExitCode.SUCCESS)
+                or (
+                    (original.scope.repositories != 1 or original.scope.revisions != 1)
+                    if original.exit_code == 0
+                    else (original.scope.repositories > 1 or original.scope.revisions > 1)
+                )
+                or any(
+                    finding.repository_type != revision.identity.type
+                    or finding.repository_id != revision.identity.id
+                    or finding.commit_sha not in {None, revision.commit_sha}
+                    for finding in original.findings
+                )
+            ):
+                raise ClientProtocolError
+
     def result(self, job_id: str, *, _deadline: float | None = None) -> JobRead[Envelope]:
         identifier = _identifier(job_id)
         snapshot = self.progress(identifier, _deadline=_deadline).data
@@ -559,6 +964,49 @@ class DurableJobClient:
             _retain_job(error, identifier)
             raise
 
+    def observe_terminal(  # noqa: PLR0913 - shared finite observer with explicit callbacks
+        self,
+        job_id: str,
+        *,
+        timeout: float | None = None,
+        on_snapshot: Callable[[JobProgressSnapshot], None] | None = None,
+        on_event: Callable[[JobEvent], None] | None = None,
+        on_resync: Callable[[JobEventPage], None] | None = None,
+        on_outcome: Callable[[JobAggregateOutcome], None] | None = None,
+        after: JobEventCursor | None = None,
+    ) -> JobTerminalObservation:
+        identifier = _identifier(job_id)
+        if after is not None and (
+            not isinstance(after, JobEventCursor) or after.job_id != identifier
+        ):
+            raise ClientProtocolError
+        cursor = after
+        old = self._snapshots.get(identifier)
+        if cursor is None and old is not None:
+            cursor = JobEventCursor(identifier, old.execution_id, old.job.event_sequence)
+        callbacks = _Callbacks(on_snapshot, on_event, on_resync)
+
+        def finish(job: str, end: float) -> JobTerminalObservation:
+            outcome = self.outcome(job, _deadline=end)
+            if outcome.data.state.value not in _TERMINAL:
+                raise ClientProtocolError
+            if on_outcome is not None:
+                on_outcome(outcome.data)
+            original = (
+                self.result(job, _deadline=end)
+                if outcome.data.original_availability == "whole_job"
+                else None
+            )
+            return JobTerminalObservation(outcome, original)
+
+        try:
+            return self._follow(identifier, self._deadline(timeout), cursor, callbacks, finish)
+        except KeyboardInterrupt:
+            raise _retain_job(ClientConnectionError(), identifier) from None
+        except HfcacheError as error:
+            _retain_job(error, identifier)
+            raise
+
     def _drain_events(
         self, identifier: str, cursor: JobEventCursor, deadline: float, callbacks: _Callbacks
     ) -> JobEventCursor | None:
@@ -584,6 +1032,22 @@ class DurableJobClient:
     def _observe(
         self, identifier: str, deadline: float, cursor: JobEventCursor | None, callbacks: _Callbacks
     ) -> JobRead[Envelope]:
+        return self._follow(
+            identifier,
+            deadline,
+            cursor,
+            callbacks,
+            lambda job, end: self.result(job, _deadline=end),
+        )
+
+    def _follow[CompletionT](
+        self,
+        identifier: str,
+        deadline: float,
+        cursor: JobEventCursor | None,
+        callbacks: _Callbacks,
+        finish: Callable[[str, float], CompletionT],
+    ) -> CompletionT:
         while True:
             if self._clock() >= deadline:
                 raise ClientConnectionError
@@ -613,11 +1077,99 @@ class DurableJobClient:
             if snapshot.job.state in _TERMINAL:
                 if cursor.sequence < snapshot.job.event_sequence:
                     continue
-                return self.result(identifier, _deadline=deadline)
+                return finish(identifier, deadline)
             remaining = deadline - self._clock()
             if remaining <= 0:
                 raise ClientConnectionError
             self._sleep(min(self._poll_seconds, remaining))
+
+    def schedules(self, *, include_deleted: bool = False) -> JobRead[JobSchedulePage]:
+        if type(include_deleted) is not bool:
+            raise ClientProtocolError
+        return self._read(
+            "/api/v2/schedules",
+            "schedules list",
+            JobSchedulePage,
+            params={"include_deleted": "true" if include_deleted else "false"},
+        )
+
+    def schedule(self, schedule_id: str) -> JobRead[JobSchedule]:
+        identifier = _identifier(schedule_id)
+        read = self._read("/api/v2/schedules/" + identifier, "schedules show", JobSchedule)
+        if read.data.schedule_id != identifier:
+            raise ClientProtocolError
+        return read
+
+    def schedule_decisions(
+        self, schedule_id: str, *, limit: int = 100
+    ) -> JobRead[ScheduleDecisionPage]:
+        identifier = _identifier(schedule_id)
+        if type(limit) is not int or not 1 <= limit <= _MAX_SCHEDULE_DECISIONS:
+            raise ClientProtocolError
+        read = self._read(
+            "/api/v2/schedules/" + identifier + "/decisions",
+            "schedules decisions",
+            ScheduleDecisionPage,
+            params={"limit": limit},
+        )
+        if any(row.schedule_id != identifier for row in read.data.decisions):
+            raise ClientProtocolError
+        return read
+
+    def save_schedule(self, schedule_id: str, request: SaveSchedule) -> JobRead[JobSchedule]:
+        identifier = _identifier(schedule_id)
+        body = _decode(SaveSchedule, request.model_dump(mode="json"))
+        return self._schedule_write(identifier, body.expected_version, "PUT", body)
+
+    def delete_schedule(self, schedule_id: str, *, expected_version: int) -> JobRead[JobSchedule]:
+        identifier = _identifier(schedule_id)
+        if type(expected_version) is not int or not 1 <= expected_version <= _SAFE_SEQUENCE:
+            raise ClientProtocolError
+        return self._schedule_write(identifier, expected_version, "DELETE", None)
+
+    def _schedule_write(
+        self,
+        identifier: str,
+        version: int,
+        method: Literal["PUT", "DELETE"],
+        body: SaveSchedule | None,
+    ) -> JobRead[JobSchedule]:
+        # CAS resource/version are the recovery handles. This bearer transport
+        # does not gain administrative grants and never replays a mutation.
+        path = "/api/v2/schedules/" + identifier
+        content = self._encode(body.model_dump(mode="json")) if body is not None else None
+        self._url(path)
+        try:
+            payload, _ = self._exchange(
+                method,
+                path,
+                body=content,
+                params={"expected_version": version} if method == "DELETE" else None,
+            )
+            read = self._decode_read(
+                payload, "schedules save" if method == "PUT" else "schedules delete", JobSchedule
+            )
+            if (
+                read.data.schedule_id != identifier
+                or read.data.version != version + 1
+                or (
+                    body is not None
+                    and (read.data.deleted or read.data.definition != body.definition)
+                )
+                or (method == "DELETE" and not read.data.deleted)
+            ):
+                raise ClientProtocolError  # noqa: TRY301 - post-transmission CAS uncertainty
+        except (ClientProtocolError, ClientConnectionError) as error:
+            if redact_text(identifier) == identifier:
+                for name, value in (
+                    ("schedule_id", identifier),
+                    ("expected_version", version),
+                    ("route", path),
+                ):
+                    setattr(error, name, value)
+            raise
+        else:
+            return read
 
     def history(self, job_id: str) -> JobRead[JobHistory]:
         identifier = _identifier(job_id)
