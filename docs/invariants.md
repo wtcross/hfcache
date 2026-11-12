@@ -1392,12 +1392,12 @@ rollback prerequisites and preservation of unknown original outcomes.
   retain rejection ownership without extending their deadline.
   [Decision 145](adr/decision-145.md) defines this independent browser boundary;
   it changes no server wire format, archive authority or CLI/MCP authentication.
-  Independent UI schema1 and context binding under decision147 use generated
+  Independent UI schemas and context binding under decision147 use generated
   structural semantics plus platform crypto before trusted bootstrap/mount.
   Configured identity never substitutes for archive health. JSON operation links
   retain raw identity; URI headers/navigation encode trusted complete paths.
   Malformed acknowledgments still retain the original key without replay.
-  A route-independent browser controller persists the original key before POST
+  For legacy admission, a route-independent browser controller persists the original key before POST
   under a closed32-record/64KiB recovery bound; storage failure or unresolved
   work blocks conflicting submission without evicting handles. Restored records
   are unverified. Only a proven fresh pre-fetch refusal may durably remove its
@@ -1419,7 +1419,13 @@ rollback prerequisites and preservation of unknown original outcomes.
   finite concurrency/retry/time/cycle/event bounds and advisory cross-tab notices
   never manufacture outcomes or execution authority. API interruption cannot
   clear separate unknown protected configuration effects.
-  A reviewed configuration draft binds its exact base, managed edits and original
+  Selected database resource/job flows use explicit configured authority and
+  current grants independently of legacy storage/readiness. They share the same
+  bounded RAM/read budgets and authentication/visibility fences. Fresh sessions
+  discover server jobs; lost acknowledgements retain the original RAM key for
+  GET-only reconciliation. Save preserves raw edits on conflict/uncertainty;
+  Save and sync admits only the saved version, without a browser-storage prerequisite.
+  A reviewed legacy managed-configuration draft binds its exact base, managed edits and original
   successful complete preview. Local intent review and synchronous validation
   cannot substitute for that assessment or installed confirmation. Explicit
   original-key-bound host outcome reads remain separate from generic receipt
@@ -1671,6 +1677,12 @@ The selected profile has this authority requirement.
   execution identity until old owners/effects reconcile, preserving claim high-water.
   Downgrade cannot revive old writers.
   Imported schedules remain disabled pending separate operator transition.
+
+Guarded schema2 Sync intake checks saved entry/policy versions atomically and hashes
+the complete request, while retaining existing schema1 frozen execution intent and
+key compatibility. Matching bindings are observed before current-version checks.
+Legacy uncertainty remains inspectable without becoming a gratuitous global block
+on independently authorized database resource edits or jobs.
 
 The protected selection barrier lives outside restored SQL state and binds the
 selected generation/identity. Selected opens require an existing database; no

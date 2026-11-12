@@ -4,6 +4,40 @@ Start with the symptom below. Preserve safe error codes and original operation
 handles; an unavailable page or timed-out observer does not prove a job stopped.
 For provisioning, use the [deployment guide](deployment.md).
 
+## Save, Settings and durable Jobs
+
+For an explicitly selected database-authority installation, use **Library**
+(`/ui/library`), **Settings** (`/ui/settings`) and **Jobs** (`/ui/jobs`). Keep the
+installation's public prefix. **Cached content** (`/ui/library/cached`) reads
+qualified archive observations separately; an unavailable catalog does not
+establish that a SQL resource is absent. Follow the
+[resource workflow](configuration-and-tags.md#save-and-sync-with-database-authority).
+
+| Problem | Meaning and safe next step |
+| --- | --- |
+| Hub, storage or index observations are unavailable | Valid Save still records offline intent when database authority and configuration grants are available. Save is not a sizing or transfer check. Resolve execution readiness separately before Sync; do not change protected authority or initialize an archive. |
+| Save or Save policy reports a version conflict / HTTP409 | Another writer changed that resource. Keep the complete raw draft, choose **Read current version** and review the comparison. **Use current version** discards the draft; **Keep draft on current version** explicitly adopts the reviewed base while retaining it for a new Save. Entry and policy versions are independent. |
+| Save outcome is unknown after timeout, malformed response or server failure | The change may already have committed. No Sync is submitted by that uncertain Save. Read the current resource and compare exact version/body before deciding how to continue. Never repeat the POST to test whether it ran. An unavailable GET cannot establish success, absence or rollback. |
+| Read current version fails | The old base and raw text remain. Keep invalid input for correction; a failed read cannot make Save verified or silently replace the draft. |
+| A new identity conflicts although no saved row is shown | Removed identities retain tombstone versions and are omitted from the saved list. Read the exact type/ID, review current intent and save using its current version. A model and dataset with the same ID are separate resources. |
+| Save succeeds but Sync is refused | Save and job admission have separate outcomes. A concurrent edit can fail the atomic saved-version check. Preserve the saved values and refusal, read the current version and deliberately choose new work; never report that the earlier version executed. |
+| Browser storage is unavailable, corrupt or full | Ordinary SQL Save, guarded Sync and server job reads do not require a local recovery record. Advanced legacy recovery retains its separate storage and unknown-effect rules below; do not erase that history to enable modern work. |
+| Same authenticated reconnect retains a draft but Save is disabled | The raw draft is unverified against current saved state. Choose **Read current version**, review it and explicitly use the current values or retain your draft on that base. Reload or closing the document can lose unsaved text. |
+| Authentication reset, grant revocation or selected authority changes | Private forms and observations are cleared; late responses cannot restore them. Reconnect using the intended authenticated authority. This does not cancel accepted server jobs or settle historical effects. |
+| Admission is held | Changes remain unavailable while the draft is retained. A hold is not permission to bypass drain, restore fences, credentials or a read-only guard. Ask the operator to resolve the named transition. |
+| Checking server state after Sync, cancellation or retry | The response was not verified and the server may have accepted it. Use **Check server state** for the original request, or find the same public job in server history. Do not mint another key or repeat a POST to discover its result. |
+| A fresh browser has no local job record | Open **Jobs** or the known `/ui/jobs/<job-id>` link against the same authorized server. Accepted history and progress are server-owned. A missing or unavailable read does not prove nonexecution. |
+| Progress stops, a total is unknown or an event gap is reported | Retain the actual measurements, units, timestamps and gap. One item/page is not a complete audit; do not invent a percentage or infer completion from silence. Resume explicit observation when appropriate. |
+| Cancellation requested | Work may still be stopping or reconciling publication. Wait for the reconciled final state; requesting cancellation does not undo a committed publication or yet establish cancellation. |
+| Needs attention | The server cannot prove a safe final outcome. Preserve evidence and refresh the same job. Do not start a replacement to force progress. |
+| Retry failed is unavailable or refused | Retry needs a failed eligible Sync job and fresh server proof that prior owners stopped and the next step is safe. A permitted retry is a separate linked job using frozen configuration versions and resolved SHAs, not newly edited intent. Preserve the refusal and original job. |
+
+**Refresh jobs** and opening a job perform reads. Stopping browser observation
+never stops a worker. **Advanced history** (`/ui/operations`) retains original
+legacy key/ID and protected-outcome recovery; selected-authority legacy
+submission forms remain closed. The sections below keep their profile-specific
+requirements, including unknown configuration and host effects.
+
 ## Administrator login
 
 The administrator provider and authenticated asset routes require
@@ -38,6 +72,11 @@ widen permissions, change groups or disable confinement to make startup pass.
 An ordinary file with another readable group remains invalid.
 
 ## Administration observations
+
+Selected database Administration shows protected host status and deployment
+boundaries. The broader archive/readiness/diagnostic panels below describe the
+explicit legacy interface; no unavailable panel is an instruction to run a
+legacy job in the selected SQL profile.
 
 Use **Refresh administration status** for archive, readiness and version reads;
 use **Refresh host status** or **Read schedule and observer** for the separate
@@ -247,6 +286,11 @@ browser limit is a reviewed software change, not an operator workaround.
 
 ## Jobs and reports
 
+For server-owned SQL jobs, use [Save, Settings and durable Jobs](#save-settings-and-durable-jobs)
+above. The following submission/readiness table is the advanced legacy
+Operations reference; it does not add legacy forms or a global browser-storage
+mutation block to selected database Jobs.
+
 Follow [Operations](operations.md#choose-a-job-and-its-effects) for actual scopes
 and permissions. An enabled control is not proof of writable storage or a fresh
 protected grant. Never diagnose an uncertain submission by submitting again.
@@ -272,6 +316,11 @@ clears pending configuration or authorizes a new submission.
 
 ## Original-operation recovery
 
+This is the advanced legacy operation registry and original protected-outcome
+procedure. In a selected database interface, open **Advanced history**. Its
+local recovery records and uncertainty rules remain separate from server-owned
+SQL job history.
+
 Use [Observe and recover original operations](operations.md) for the complete
 procedure and finite browser-session limits. **Import original handle** saves
 validated recovery metadata locally without an API request. **Observe original
@@ -284,7 +333,7 @@ backend work.
 | Lost acknowledgement or operation ID | Keep the original key and use authenticated original-key lookup. Do not create another key or replay the POST. |
 | Prepared/terminal record reappears after reload | On a visible authenticated page, supported releases reconcile it through bounded original GETs. Treat the saved summary as unverified until that observation succeeds. Hidden pages stop these reads; no reconciliation submits or retires a request. |
 | Missing/expired receipt or interrupted operation | Preserve handles. For an own-key original job, follow its explicit reviewed-retirement action when available; missing history alone establishes neither success nor nonexecution. Protected configuration and host outcomes retain their separate confirmation procedures. |
-| Session storage unavailable, corrupt or full | Before transmission, submission is refused. After possible transmission, copy retained in-memory handles and keep the mutation block. Never clear unresolved records as a workaround. |
+| Advanced legacy recovery storage unavailable, corrupt or full | Before transmission, that legacy submission is refused. After possible transmission, copy retained in-memory handles and keep the mutation block. Never clear unresolved records as a workaround. |
 | Observation cycle, byte or time limit reached | Retain the original handle. Explicitly resume bounded reads when appropriate; reaching a limit says nothing about execution completion. |
 | Event sequence gap | Preserve the reported gap and observed sequence. Missing retained progress is not an empty event history or a complete execution trace. |
 | Legacy bearer key cannot be looked up as Basic | Keep it as an unbound legacy reference, or observe a known original operation ID. Current Basic lookup is a different namespace and proves no association. |
@@ -295,6 +344,10 @@ and only after the removal persists. **Not submitted** is a local memory-only
 summary. It is never restored from storage or inferred from a missing receipt.
 
 ## Maintenance preview and effects
+
+The selected database interface hides this legacy workflow from normal
+navigation and shows an informational direct route. The following remains the
+advanced legacy preview/effect reference, not authorization to activate it.
 
 Follow [reviewed archive maintenance](maintenance.md). Preserve the original
 preview and effect handles separately; confirmation never replaces fresh server
@@ -318,6 +371,10 @@ automatic retry. A vanished receipt does not prove nonexecution. Use the
 
 ## Library search and pages
 
+These search and observation symptoms concern **Cached content** at
+`/ui/library/cached` in the database profile, or Library in the explicit legacy
+profile. Saved SQL resources use the independent workflow above.
+
 Follow the [Library guide](library.md) for scopes, tag provenance and same-variant
 filter semantics. Search and pagination never refresh metadata, query the Hub or
 submit a mutation.
@@ -334,7 +391,7 @@ submit a mutation.
 | Stale page / HTTP409 | Relevant catalog state changed, possibly only tags. Discard the old continuation and follow the bounded restart. Repeated drift remains a visible refusal, not an endless background scan. |
 | HFAPI005, HTTP413 or browser capacity refusal | A scan, projection, response or shared retention bound was exceeded. Narrow the scope. Smaller pages alone do not reduce every whole-query budget; do not raise a limit to conceal missing evidence. |
 | Facet value is not shown | The facet may be paged. Check its loaded extent and use explicit Load more when offered; one loaded facet page is not the complete value set. |
-| Saved `/ui/library?...` fails on reload | The authenticated shell rejects query strings. Use a supported filter bookmark after `#`, preserving the installation's public prefix. |
+| Saved `/ui/library/cached?...` (or legacy `/ui/library?...`) fails on reload | The authenticated shell rejects query strings. Use a supported filter bookmark after `#`, preserving the installation's public prefix. |
 | Invalid or oversized filter bookmark | Unknown fields, duplicate scalar values and invalid bounds refuse visibly. Correct the filter input; rejected content must not become an arbitrary request or default empty table. |
 
 An authentication, protocol or transport error follows the [read-result
@@ -343,6 +400,12 @@ Do not initialize an archive, weaken authentication or replay an operation to ma
 a Library read succeed.
 
 ## Configuration and tags
+
+The table below preserves the advanced legacy managed-TOML and protected-helper
+requirements. For ordinary SQL Save and Settings conflicts or lost responses,
+use [Save, Settings and durable Jobs](#save-settings-and-durable-jobs) above.
+Selected database mode retains original outcome reads in Advanced history while
+closing new legacy configuration, preview and Apply submissions.
 
 Follow the [configuration workflow](configuration-and-tags.md). Preserve the
 original preview/application handles before reconnecting or discarding a draft.
@@ -415,6 +478,11 @@ add a Caddy authentication gate or resubmit an uncertain Apply. See
 [configuration recovery](configuration-and-tags.md#observe-an-interrupted-application).
 
 ## Schedule, observer and journal diagnostics
+
+This table is the advanced legacy host-action reference. The selected database
+interface exposes protected host status as a read and keeps original host-outcome
+reads in Advanced history; it does not expose these effect forms. Migrated
+schedules stay disabled pending a separately authorized operator transition.
 
 | Problem | Meaning and safe next step |
 | --- | --- |

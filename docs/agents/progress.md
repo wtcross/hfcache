@@ -151,6 +151,25 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   filesystem/credential/drain evidence. Schedules stay disabled. DBJ008 next;
   stage2 remains active, stages3–5 draft, local delivery only.
 
+- [x] DBJ-008 Replace routine original-job and configuration ceremony
+  (2026-11-12, this local commit — [task](plans/tasks/dbj-008-simple-job-and-config-ui.md)).
+  Selected SQL Library/Settings Save/Save-and-sync and server-owned Jobs support
+  storage-denied fresh sessions, one public identity, actual measured progress,
+  pinned historical retry, truthful cancellation and advanced legacy history.
+  Bootstrap2 and guarded Sync2 retain frozen schema1/native12; session/principal/
+  target/CAS/bounded-response fences remain. Strict gate4 passes13286backend/
+  52opt-in excluded,4624web unit/5010combined,16built Chromium,actual zoom,all five
+  root/prefix API fixtures including six normal UI/reopen/fenced-restore phases,
+  three wheel profiles and16wheel smoke. All1223inputs independently unchanged;
+  actual tested wheel has201matching modules. Earlier failed/interrupted gates,
+  private type-scope error, stale test fixtures/counts and lost attempt4 runtime
+  evidence remain explicit in the task.22human-page dispositions/336old anchors/
+  1024targets/40syntax examples and223document/35helper alignment pass. ADR147/168
+  and INV019/021/025 current, original recovery/licensing/provenance retained.
+  Installed qualification and rollout remain blocked pending separately authorized
+  host/credential/cohort/root-service/drain evidence. Schedules stay disabled.
+  DBJ009 next; stage2 remains active, stages3–5 draft, local delivery only.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts
@@ -3333,6 +3352,24 @@ and a README, so publication and hashing are exercised over both profiles.
 item 1 for the separate production-list question that does need an operator.
 
 ## Operator handoff
+
+2026-11-12 source-only DBJ008 is accepted as this local commit; exact source,
+checks, failures, artifact hashes and operator limitations are in
+[its task record](plans/tasks/dbj-008-simple-job-and-config-ui.md). Strict gate4
+exits0 and all1223source inputs independently verify unchanged. Real production
+UI/SQLite/typed-worker/TLS workflows cover storage-denied Save/Sync, same-job
+reopen, measured unknown-total progress, frozen retry, cancellation holds and real
+fenced restore at root and prefix. Ordinary SQL work does not depend on the legacy
+browser ledger; original unknown/protected outcomes remain advanced history with
+no replay authority. Keep matching bootstrap2 server/frontend builds and all
+existing protected bootstrap/credentials/host boundaries. Source fixtures establish
+no deployed-host qualification. All DBJ007 installed rollout prerequisites and
+newer-graph/attempt/unknown-effect holds remain; schedules stay disabled pending a
+separate operator transition. The same active stage2 plan continues: DBJ009 is
+eligible next, DBJ010 and final stage acceptance still required; stages3–5 draft.
+Mutable resumption record is `.scratch/dbj-008/current-handoff.json`. No production,
+deployment/publication/push, NAS/mount/security or existing-archive initialization
+authority follows from this acceptance.
 
 2026-11-12 source-only DBJ007 is accepted as this local commit, with exact
 patches, failures and focused results in

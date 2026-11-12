@@ -11,6 +11,7 @@ import type { HistoryStore } from "../operations/history-state";
 import type { MaintenanceStore } from "../operations/maintenance-state";
 import type { AdministrationReadStore } from "../administration/administration-read-state";
 import type { HostControlsStore } from "../administration/host-controls-state";
+import type { ModernApplication } from "../state/modern-application";
 
 export function ConnectedApplication({
     controller,
@@ -24,6 +25,7 @@ export function ConnectedApplication({
     maintenance,
     administrationRead,
     hostControls,
+    modern,
 }: {
     controller: SessionController;
     basePath: string;
@@ -36,6 +38,7 @@ export function ConnectedApplication({
     maintenance: MaintenanceStore;
     administrationRead: AdministrationReadStore;
     hostControls: HostControlsStore;
+    modern: ModernApplication;
 }) {
     const session = useSyncExternalStore(
         controller.subscribe,
@@ -47,6 +50,8 @@ export function ConnectedApplication({
     );
     useSyncExternalStore(configuration.subscribe, configuration.snapshot);
     useSyncExternalStore(hostControls.subscribe, hostControls.snapshot);
+    useSyncExternalStore(modern.entry.subscribe, modern.entry.snapshot);
+    useSyncExternalStore(modern.policy.subscribe, modern.policy.snapshot);
     return (
         <App
             basePath={basePath}
@@ -61,6 +66,7 @@ export function ConnectedApplication({
             maintenance={maintenance}
             administrationRead={administrationRead}
             hostControls={hostControls}
+            modern={modern}
             libraryBookmark={libraryFragment(libraryState.filters)}
             onCheckRelease={() => checkRelease(session.bootstrap, fetcher)}
         />

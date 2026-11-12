@@ -143,6 +143,64 @@ test("lost cancellation acknowledgement sends one POST; malformed local identity
     expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+test("lost Cancel acknowledgement binds key lookups to its target without poisoning later recovery", async () => {
+    const requests: RequestInit[] = [];
+    let lookups = 0;
+    const client = new ApiClient({
+        authenticationMethod: "basic",
+        scope,
+        fetcher: (_input, init) => {
+            requests.push(init ?? {});
+            if (init?.method === "POST")
+                return Promise.reject(
+                    new TypeError("Owned lost acknowledgement"),
+                );
+            lookups++;
+            return Promise.resolve(
+                jsonResponse(
+                    cancellation(
+                        "jobs cancellation lookup",
+                        lookups === 1 ? CHILD : JOB,
+                    ),
+                ),
+            );
+        },
+    });
+    expect(await client.cancelJob(JOB, { idempotencyKey: KEY })).toMatchObject({
+        kind: "uncertain",
+        idempotencyKey: KEY,
+    });
+    expect(await client.readCancellationKey(KEY)).toMatchObject({
+        kind: "protocol_failure",
+        reason: "semantic",
+    });
+    expect(await client.readCancellationKey(KEY)).toMatchObject({
+        kind: "success",
+        payload: { job: { job_id: JOB } },
+    });
+    expect(requests.map((item) => item.method)).toEqual(["POST", "GET", "GET"]);
+    for (const request of requests)
+        expect(new Headers(request.headers).get("Idempotency-Key")).toBe(KEY);
+});
+
+test("an uncertain Cancel key cannot be retargeted before dispatch", async () => {
+    const fetcher = vi.fn(() =>
+        Promise.reject(new TypeError("Owned lost acknowledgement")),
+    );
+    const client = new ApiClient({
+        authenticationMethod: "basic",
+        scope,
+        fetcher,
+    });
+    expect(await client.cancelJob(JOB, { idempotencyKey: KEY })).toMatchObject({
+        kind: "uncertain",
+    });
+    expect(
+        await client.cancelJob(CHILD, { idempotencyKey: KEY }),
+    ).toMatchObject({ kind: "refused" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 test("an API presentation refusal retains the original action key for GET recovery", async () => {
     const fetcher = vi.fn(() =>
         Promise.resolve(

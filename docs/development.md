@@ -842,3 +842,35 @@ for these drills. See the [operator runbook](database-authority.md) for protecte
 credentials, eight-role root versus six-role service qualification, installed
 custody prerequisites and the separately authorized transition. These source checks
 do not provision cgroups, credentials, SELinux policy, locks, mounts or timers.
+
+## Validate database Library and Jobs
+
+The strict web/build gate includes the normal production UI against an owned
+selected SQLite authority, real worker processes and loopback Caddy/TLS/Basic.
+Provision the existing pinned web tools, Chromium, Caddy and NSS certutil first.
+Supply their actual absolute paths when running the standalone source fixture:
+
+```bash
+uv run --locked --extra server --extra mcp python scripts/check-web-database-fixture.py \
+  --caddy /absolute/tool/caddy --certutil /absolute/tool/certutil \
+  --browser-cache "$PWD/web/.cache/ms-playwright"
+```
+
+This builds the normal application entry and verifies Save, raw conflict retention,
+version-guarded Save and sync, lost-response GET reconciliation, storage-disabled
+fresh-session job discovery, cancellation and frozen failed-item retry. It checks
+keyboard use, mobile layout, actual200% zoom and accessibility. Separate API
+process reopen and real paused backup/restore phases exercise the same public job
+identity and held admission at both empty and `/management` prefixes. REST, CLI
+and fourteen read-only MCP tools retain their existing boundaries.
+
+All fixtures use generated credentials and synthetic source-owned archives/state.
+A path, browser, API, SQL, worker or closure failure refuses acceptance and retains
+its evidence; a forced cleanup cannot satisfy normal drain. Use a short local
+`--runtime-parent` for Unix sockets and a new owned `--workspace` to retain results.
+Do not aim this helper at an installed database or existing archive. Source tests
+do not qualify production credentials, filesystem/SELinux confinement, host
+cohort fencing or a live schedule transition. Those rollout prerequisites remain
+in the database operator runbook and require separate authorization.
+
+The complete required gate remains `scripts/check.sh --require-web --with-build`.

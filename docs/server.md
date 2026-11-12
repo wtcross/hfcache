@@ -365,14 +365,20 @@ Its separate immutable internal grants are `config-read`, `config-write`,
 `host-read`, `schedule-write`, `observer-stop`; ordinary bearer writer has none.
 These grants alone authorize no host effects or protected configuration install;
 the separate helper/policy boundary remains required. Protected status and fresh
-Basic job checks use the [host helper](host-administration.md); configuration
+legacy Basic job checks use the [host helper](host-administration.md); configuration
 application additionally requires its fixed guarded writer and matching preview.
 The UI advertises implemented configuration-read and configuration-write
 affordances from those respective grants; neither is gated by host-read. Each
 configuration request still enforces its own current capability and protected
-policy. The browser composes existing endpoints only: one editable draft, exact
+policy. In the legacy profile the browser composes existing endpoints: one editable draft, exact
 managed validation/preview/application and explicit original-outcome reads add
 no server endpoint, TOML upload or automatic retry.
+Selected database authority instead exposes resource-level Library/Settings Save
+and durable Jobs. Its explicit bootstrap profile and current grants govern those
+flows independently of the legacy browser recovery registry. Save requires no
+Hub, archive-health or host-status observation. Save and sync checks the saved
+entry version at atomic admission; execution/retry retain frozen intent and pins.
+Protected bootstrap, credentials and host effects remain outside editable resources.
 Basic never authenticates MCP. No new class, permission, subject or attribution
 field joins the stable capabilities response or old strict receipts.
 
@@ -849,18 +855,23 @@ GET/HEAD UI routes alone receive shell fallback. Missing assets, wrong methods,
 API typos and MCP errors never become index HTML. Authenticate before revealing
 route state, including disabled UI. Build relative assets and a safely escaped
 deployment-derived base; never interpolate request headers into executable code.
-Bootstrap schema 1 contains only nonsecret paths, release/UI/server contract
+Bootstrap JSON schema2 contains only nonsecret paths, release/UI/server contract
 identity and effective subject/permission context, separately from the stable
 strict API capabilities object. Its archive UUID comes from installed policy,
-not a sentinel read, health assessment, Hub or host probe. Derive expected wire
+not a sentinel read, health assessment, Hub or host probe. The explicit
+legacy/database authority projection also comes from startup-validated
+state. The latter contains configured archive/controller/generation and open/held
+admission, with no private paths or credential material. HTML/build contract1 and
+asset-manifest schema1 are independent and unchanged. Derive expected wire
 identity from the actual installed Python authorities, not the manifest's claim.
 The browser validates inert DOM slots, bounded bootstrap, platform-crypto build
 coherence and compiled source/contract before mounting. Failed entry/bootstrap
 leaves a script-free reload explanation; no fake successful connection appears.
 
 Every UI path is Basic-only, including assets, errors and direct Unix access.
-Allowed navigation is `/ui/`, `/ui/library`, `/ui/operations`, `/ui/maintenance`
-and `/ui/administration`, plus the explicitly recognized repository path
+Allowed navigation is `/ui/`, `/ui/library`, `/ui/library/cached`, `/ui/settings`,
+`/ui/jobs`, `/ui/operations`, `/ui/maintenance` and `/ui/administration`, plus exact
+`/ui/jobs/{job_id}` with one32-lowercase-hex ID and the recognized repository path
 `/ui/repositories/{model|dataset}/{namespace}/{name}`. Repository components use
 the existing identity grammar, without extra segments, traversal or encoded
 separators. A bounded browser fragment selects an optional paired full lowercase

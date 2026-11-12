@@ -289,6 +289,25 @@ class Exporter:
             return self.node(schema["schema"], path=path)
         if kind == "model":
             config = schema["config"]
+            if schema.get("root_model"):
+                authority = schema["cls"]
+                inner = schema["schema"]
+                expected = {
+                    "hfcache.job_models.JobSubmission",
+                    "hfcache.job_models.GuardedJobSubmission",
+                }
+                if (
+                    authority.__module__ + "." + authority.__qualname__
+                    != "hfcache.job_models.SyncJobSubmission"
+                    or config.get("strict") is not True
+                    or inner["type"] != "union"
+                    or len(inner["choices"]) != len(expected)
+                    or {_tagged_model_identity(choice) for choice in inner["choices"]} != expected
+                ):
+                    message = "Unreviewed root request union"
+                    raise ValueError(message)
+                # Both branches independently enforce strict closed objects.
+                return self.node(inner, path=path)
             if config.get("strict") is not True or config.get("extra_fields_behavior") != "forbid":
                 message = "Wire models require strict validation and forbidden extra fields"
                 raise ValueError(message)
@@ -669,6 +688,12 @@ def _audit_sources(exporter: Exporter) -> None:
         ),
         "job.cancellation": ("hfcache.job_action_models", "hfcache.client_jobs"),
         "schedule.resource": ("hfcache.job_schedule_models", "hfcache.client_jobs"),
+        "library.resource": (
+            "hfcache.library_models",
+            "hfcache.api.library",
+            "hfcache.config",
+            "hfcache.job_contract",
+        ),
         "schedule.decisions": ("hfcache.job_schedule_models", "hfcache.client_jobs"),
         "catalog.response": ("hfcache.client_catalog", "hfcache.catalog_query_models"),
         "catalog.facet": ("hfcache.client_catalog", "hfcache.catalog_query_models"),

@@ -111,7 +111,8 @@ test.each(["asset", "source", "wire"] as const)(
 test.each([
     { ...previous, configured_origin: "https://foreign.invalid" },
     { ...previous, paths: { ...previous.paths, mcp_base: null } },
-    { ...previous, schema_version: 2 },
+    { ...previous, schema_version: 1 },
+    { ...previous, schema_version: 3 },
     { ...previous, authority_epoch: "invalid" },
     { ...previous, password: "private-secret-must-not-be-printed" },
 ])(

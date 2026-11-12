@@ -1,6 +1,6 @@
-/** Generated from source digest 5075220e6540878fbc392ae5abc9615cac7305a93c22fdd83388671ef1ea5ffd. Run generate:wire; do not edit. */
+/** Generated from source digest c4259fca00baa56a84bdfcf5e9624d9660f217e1f4c29a26bb3e745dd6b4a135. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "5075220e6540878fbc392ae5abc9615cac7305a93c22fdd83388671ef1ea5ffd";
+    "c4259fca00baa56a84bdfcf5e9624d9660f217e1f4c29a26bb3e745dd6b4a135";
 import {
     wireObject,
     wireRequestObject,
@@ -1771,10 +1771,21 @@ export type RequestConfigPreviewReference = {
     readonly ["key"]: string;
 };
 export type RequestDiagnosticsSubmission = { readonly ["read_only"]: boolean };
+export type RequestExpectedLibraryEntry = {
+    readonly ["selector"]: string;
+    readonly ["version"]: number;
+};
 export type RequestFullVerification = {
     readonly ["mode"]: "full";
     readonly ["revision"]?: null;
     readonly ["run_id"]?: null;
+};
+export type RequestGuardedJobSubmission = {
+    readonly ["schema_version"]: 2;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["selectors"]: readonly string[];
+    readonly ["expected_entries"]: readonly RequestExpectedLibraryEntry[];
+    readonly ["expected_policy_version"]: number | null;
 };
 export type RequestInitializationSubmission = {
     readonly ["archive_root"]: string;
@@ -1977,6 +1988,8 @@ export type RequestSyncConfig = {
     readonly ["dependency_policy"]?: "warn";
     readonly ["stale_staging_age_hours"]?: number;
 };
+export type RequestSyncJobSubmission =
+    RequestJobSubmission | RequestGuardedJobSubmission;
 export type RequestSyncReplacement = {
     readonly ["max_workers"]?: number | null;
     readonly ["lock_wait_seconds"]?: number | null;
@@ -2222,12 +2235,20 @@ export type UiAssetMember = {
         | "font/woff2"
         | "text/plain";
 };
+export type UiAuthority = {
+    readonly ["profile"]: "legacy" | "database";
+    readonly ["archive_id"]: string | null;
+    readonly ["controller_id"]: string | null;
+    readonly ["generation"]: string | null;
+    readonly ["admission"]: "unavailable" | "open" | "held";
+};
 export type UiBootstrap = {
-    readonly ["schema_version"]: 1;
+    readonly ["schema_version"]: 2;
     readonly ["kind"]: "hfcache_ui_bootstrap";
     readonly ["ui_contract_version"]: 1;
     readonly ["rest_api_schema_version"]: 1;
     readonly ["read_profile"]: ReadProfile | null;
+    readonly ["authority"]: UiAuthority;
     readonly ["wire_source_digest"]: string;
     readonly ["instance_id"]: string;
     readonly ["authority_epoch"]: string;
@@ -10866,6 +10887,24 @@ export function decodeRequestDiagnosticsSubmission(
         });
     })(value);
 }
+export function decodeRequestExpectedLibraryEntry(
+    value: unknown,
+): RequestExpectedLibraryEntry {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["selector", "version"]);
+        return Object.freeze({
+            ["selector"]: checked(
+                wireString(object["selector"], null, null, null),
+                ["hfcache.config_models._whole_selector"],
+            ),
+            ["version"]: wireInteger(
+                object["version"],
+                "1",
+                "9007199254740991",
+            ),
+        });
+    })(value);
+}
 export function decodeRequestFullVerification(
     value: unknown,
 ): RequestFullVerification {
@@ -10887,6 +10926,53 @@ export function decodeRequestFullVerification(
             });
         })(value),
         ["hfcache.api.command_models.VerificationSubmission.scope"],
+    );
+}
+export function decodeRequestGuardedJobSubmission(
+    value: unknown,
+): RequestGuardedJobSubmission {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "namespace",
+                "selectors",
+                "expected_entries",
+                "expected_policy_version",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 2),
+                    ["hfcache.job_models._two"],
+                ),
+                ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+                ["selectors"]: wireArray(
+                    object["selectors"],
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.config_models._whole_selector",
+                        ]),
+                    null,
+                    100,
+                ),
+                ["expected_entries"]: wireArray(
+                    object["expected_entries"],
+                    (member: unknown) =>
+                        decodeRequestExpectedLibraryEntry(member),
+                    null,
+                    100,
+                ),
+                ["expected_policy_version"]: wireUnion<number | null>(
+                    object["expected_policy_version"],
+                    [
+                        (member: unknown) =>
+                            wireInteger(member, "1", "9007199254740991"),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        ["hfcache.job_models.GuardedJobSubmission.preconditions"],
     );
 }
 export function decodeRequestInitializationSubmission(
@@ -12159,6 +12245,17 @@ export function decodeRequestSyncConfig(value: unknown): RequestSyncConfig {
                 : {}),
         });
     })(value);
+}
+export function decodeRequestSyncJobSubmission(
+    value: unknown,
+): RequestSyncJobSubmission {
+    return wireUnion<RequestJobSubmission | RequestGuardedJobSubmission>(
+        value,
+        [
+            (member: unknown) => decodeRequestJobSubmission(member),
+            (member: unknown) => decodeRequestGuardedJobSubmission(member),
+        ],
+    );
 }
 export function decodeRequestSyncReplacement(
     value: unknown,
@@ -13553,6 +13650,61 @@ export function decodeUiAssetMember(value: unknown): UiAssetMember {
         ["hfcache.ui_models.UiAssetMember._member"],
     );
 }
+export function decodeUiAuthority(value: unknown): UiAuthority {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "profile",
+                "archive_id",
+                "controller_id",
+                "generation",
+                "admission",
+            ]);
+            return Object.freeze({
+                ["profile"]: wireUnion<"legacy" | "database">(
+                    object["profile"],
+                    [
+                        (member: unknown) => wireLiteral(member, "legacy"),
+                        (member: unknown) => wireLiteral(member, "database"),
+                    ],
+                ),
+                ["archive_id"]: wireUnion<string | null>(object["archive_id"], [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.models._parse_archive_id",
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["controller_id"]: wireUnion<string | null>(
+                    object["controller_id"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_archive_id",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["generation"]: wireUnion<string | null>(object["generation"], [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.ui_models._instance",
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["admission"]: wireUnion<"unavailable" | "open" | "held">(
+                    object["admission"],
+                    [
+                        (member: unknown) => wireLiteral(member, "unavailable"),
+                        (member: unknown) => wireLiteral(member, "open"),
+                        (member: unknown) => wireLiteral(member, "held"),
+                    ],
+                ),
+            });
+        })(value),
+        ["hfcache.ui_models.UiAuthority._authority"],
+    );
+}
 export function decodeUiBootstrap(value: unknown): UiBootstrap {
     return checked(
         ((input: unknown) => {
@@ -13562,6 +13714,7 @@ export function decodeUiBootstrap(value: unknown): UiBootstrap {
                 "ui_contract_version",
                 "rest_api_schema_version",
                 "read_profile",
+                "authority",
                 "wire_source_digest",
                 "instance_id",
                 "authority_epoch",
@@ -13575,8 +13728,8 @@ export function decodeUiBootstrap(value: unknown): UiBootstrap {
             ]);
             return Object.freeze({
                 ["schema_version"]: checked(
-                    wireLiteral(object["schema_version"], 1),
-                    ["hfcache.ui_models._one"],
+                    wireLiteral(object["schema_version"], 2),
+                    ["hfcache.ui_models._two"],
                 ),
                 ["kind"]: wireLiteral(object["kind"], "hfcache_ui_bootstrap"),
                 ["ui_contract_version"]: checked(
@@ -13594,6 +13747,7 @@ export function decodeUiBootstrap(value: unknown): UiBootstrap {
                         (member: unknown) => wireNull(member),
                     ],
                 ),
+                ["authority"]: decodeUiAuthority(object["authority"]),
                 ["wire_source_digest"]: checked(
                     wireString(object["wire_source_digest"], null, null, null),
                     ["hfcache.models._parse_sha256"],
@@ -14730,8 +14884,12 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestConfigPreviewReference(value);
         case "RequestDiagnosticsSubmission":
             return decodeRequestDiagnosticsSubmission(value);
+        case "RequestExpectedLibraryEntry":
+            return decodeRequestExpectedLibraryEntry(value);
         case "RequestFullVerification":
             return decodeRequestFullVerification(value);
+        case "RequestGuardedJobSubmission":
+            return decodeRequestGuardedJobSubmission(value);
         case "RequestInitializationSubmission":
             return decodeRequestInitializationSubmission(value);
         case "RequestInstalledPlan":
@@ -14822,6 +14980,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestStorageReplacement(value);
         case "RequestSyncConfig":
             return decodeRequestSyncConfig(value);
+        case "RequestSyncJobSubmission":
+            return decodeRequestSyncJobSubmission(value);
         case "RequestSyncReplacement":
             return decodeRequestSyncReplacement(value);
         case "RequestSyncSubmission":
@@ -14874,6 +15034,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeUiAssetManifest(value);
         case "UiAssetMember":
             return decodeUiAssetMember(value);
+        case "UiAuthority":
+            return decodeUiAuthority(value);
         case "UiBootstrap":
             return decodeUiBootstrap(value);
         case "UiBuildIdentity":
@@ -18348,7 +18510,7 @@ export const routeContracts = {
         method: "GET",
         path: "/api/v2/library/entries",
         commands: ["library entries"],
-        bindingIds: [],
+        bindingIds: ["library.resource"],
         responseKind: "read",
         cursor: "none",
         decodePath: (value: unknown): Readonly<Record<string, never>> =>
@@ -18397,7 +18559,7 @@ export const routeContracts = {
         method: "GET",
         path: "/api/v2/library/entry",
         commands: ["library entry"],
-        bindingIds: [],
+        bindingIds: ["library.resource"],
         responseKind: "read",
         cursor: "none",
         decodePath: (value: unknown): Readonly<Record<string, never>> =>
@@ -18447,7 +18609,7 @@ export const routeContracts = {
         method: "POST",
         path: "/api/v2/library/entries/save",
         commands: ["library save"],
-        bindingIds: [],
+        bindingIds: ["library.resource"],
         responseKind: "read",
         cursor: "none",
         decodePath: (value: unknown): Readonly<Record<string, never>> =>
@@ -18470,7 +18632,7 @@ export const routeContracts = {
         method: "POST",
         path: "/api/v2/library/entries/remove",
         commands: ["library remove"],
-        bindingIds: [],
+        bindingIds: ["library.resource"],
         responseKind: "read",
         cursor: "none",
         decodePath: (value: unknown): Readonly<Record<string, never>> =>
@@ -18493,7 +18655,7 @@ export const routeContracts = {
         method: "GET",
         path: "/api/v2/library/policy",
         commands: ["library policy"],
-        bindingIds: [],
+        bindingIds: ["library.resource"],
         responseKind: "read",
         cursor: "none",
         decodePath: (value: unknown): Readonly<Record<string, never>> =>
@@ -18516,7 +18678,7 @@ export const routeContracts = {
         method: "POST",
         path: "/api/v2/library/policy",
         commands: ["library policy save"],
-        bindingIds: [],
+        bindingIds: ["library.resource"],
         responseKind: "read",
         cursor: "none",
         decodePath: (value: unknown): Readonly<Record<string, never>> =>
@@ -18839,7 +19001,7 @@ export const routeContracts = {
             void _value;
             throw new WireError("schema");
         },
-        decodeBody: decodeRequestJobSubmission,
+        decodeBody: decodeRequestSyncJobSubmission,
     },
     jobs_plan_default: {
         method: "POST",
@@ -23492,7 +23654,7 @@ export const routeDefinitions = [
         success: "RepositoryCardRead",
     },
     {
-        binding_ids: [],
+        binding_ids: ["library.resource"],
         commands: ["library entries"],
         cursor: "none",
         failure: ["EmptyPayload"],
@@ -23538,7 +23700,7 @@ export const routeDefinitions = [
         success: "LibraryPage",
     },
     {
-        binding_ids: [],
+        binding_ids: ["library.resource"],
         commands: ["library entry"],
         cursor: "none",
         failure: ["EmptyPayload"],
@@ -23577,7 +23739,7 @@ export const routeDefinitions = [
         success: "LibraryEntryView",
     },
     {
-        binding_ids: [],
+        binding_ids: ["library.resource"],
         commands: ["library save"],
         cursor: "none",
         failure: ["EmptyPayload"],
@@ -23592,7 +23754,7 @@ export const routeDefinitions = [
         success: "LibraryEntryView",
     },
     {
-        binding_ids: [],
+        binding_ids: ["library.resource"],
         commands: ["library remove"],
         cursor: "none",
         failure: ["EmptyPayload"],
@@ -23607,7 +23769,7 @@ export const routeDefinitions = [
         success: "LibraryEntryView",
     },
     {
-        binding_ids: [],
+        binding_ids: ["library.resource"],
         commands: ["library policy"],
         cursor: "none",
         failure: ["EmptyPayload"],
@@ -23622,7 +23784,7 @@ export const routeDefinitions = [
         success: "ProductPolicyView",
     },
     {
-        binding_ids: [],
+        binding_ids: ["library.resource"],
         commands: ["library policy save"],
         cursor: "none",
         failure: ["EmptyPayload"],
@@ -23871,7 +24033,7 @@ export const routeDefinitions = [
         path: "/api/v2/jobs/syncs",
         path_parameters: [],
         query_parameters: [],
-        request_body: "RequestJobSubmission",
+        request_body: "RequestSyncJobSubmission",
         response_kind: "job_acceptance",
         success: "JobAcceptance",
     },

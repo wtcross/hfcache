@@ -54,6 +54,9 @@ WEB_FILES = (
     "test/job-recovery-api/entry.tsx",
     "test/job-recovery-api/index.html",
     "test/job-recovery-api/vite.config.ts",
+    "test/database-api/run.ts",
+    "test/database-api/playwright.config.ts",
+    "test/database-api/database-api.spec.ts",
 )
 WEB_HELPERS = (
     "export-web-contracts.py",
@@ -61,7 +64,9 @@ WEB_HELPERS = (
     "check-web-indexed-fixture.py",
     "check-web-job-observation-fixture.py",
     "check-web-job-recovery-fixture.py",
+    "check-web-database-fixture.py",
 )
+OWNED_FIXTURE_FILES = ("tests/fixtures/database_ui_server.py",)
 
 
 def web_gate_fixture(tmp_path, *, missing=None):
@@ -70,6 +75,11 @@ def web_gate_fixture(tmp_path, *, missing=None):
     scripts.mkdir(parents=True)
     script = scripts / "check.sh"
     shutil.copyfile(ROOT / "scripts/check.sh", script)
+    for name in OWNED_FIXTURE_FILES:
+        if missing != name:
+            target = repository / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("fixture\n")
     for name in WEB_HELPERS:
         if missing != name:
             (scripts / name).write_text("fixture\n")
@@ -147,7 +157,8 @@ def invoke(script, environment, *arguments):
 
 
 @pytest.mark.parametrize(
-    "missing", ["web", *WEB_FILES, *WEB_HELPERS, "node", "pnpm", "caddy", "certutil"]
+    "missing",
+    ["web", *WEB_FILES, *WEB_HELPERS, *OWNED_FIXTURE_FILES, "node", "pnpm", "caddy", "certutil"],
 )
 @pytest.mark.parametrize("extended", [False, True])
 def test_required_web_missing_prerequisite_refuses_before_backend(tmp_path, missing, extended):
@@ -181,20 +192,25 @@ def test_required_web_preserves_backend_and_extended_build_order(tmp_path):
     export = next(i for i, call in enumerate(invocations) if "export-web-contracts.py" in call)
     assert invocations[export].endswith("|python|scripts/export-web-contracts.py|--check")
     assert export < first_web_index
-    assert invocations[-5].endswith("|python|scripts/check-web-read-fixture.py")
+    assert invocations[-6].endswith("|python|scripts/check-web-read-fixture.py")
     tools = Path(environment["PATH"])
-    assert invocations[-4] == (
+    assert invocations[-5] == (
         "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-indexed-fixture.py"
         f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
         f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
     )
-    assert invocations[-3] == (
+    assert invocations[-4] == (
         "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-job-observation-fixture.py"
         f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
         f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
     )
-    assert invocations[-2] == (
+    assert invocations[-3] == (
         "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-job-recovery-fixture.py"
+        f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
+        f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
+    )
+    assert invocations[-2] == (
+        "uv|run|--locked|--extra|server|--extra|mcp|python|scripts/check-web-database-fixture.py"
         f"|--caddy|{tools / 'caddy'}|--certutil|{tools / 'certutil'}"
         f"|--browser-cache|{script.parent.parent / 'web/.cache/ms-playwright'}"
     )

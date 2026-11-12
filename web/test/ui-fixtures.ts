@@ -3,9 +3,16 @@ import type { UiBootstrap } from "../src/wire/generated";
 import { WIRE_SOURCE_DIGEST } from "../src/wire/generated";
 export function uiBootstrapFixture(): UiBootstrap {
     return {
-        schema_version: 1,
+        schema_version: 2,
         kind: "hfcache_ui_bootstrap",
         read_profile: null,
+        authority: {
+            profile: "legacy",
+            archive_id: null,
+            controller_id: null,
+            generation: null,
+            admission: "unavailable",
+        },
         ui_contract_version: 1,
         rest_api_schema_version: 1,
         wire_source_digest: WIRE_SOURCE_DIGEST,

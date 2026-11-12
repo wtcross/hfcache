@@ -17,6 +17,7 @@
     "test/job-observation-api/*.ts",
     "test/job-observation-api/*.tsx",
     "test/job-recovery-api/*.ts",
-    "test/job-recovery-api/*.tsx"
+    "test/job-recovery-api/*.tsx",
+    "test/database-api/*.ts"
   ]
 }

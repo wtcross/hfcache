@@ -55,6 +55,7 @@ export const contextSemanticIds: readonly string[] = [
     "job.attempt_result",
     "job.cancellation",
     "schedule.resource",
+    "library.resource",
     "schedule.decisions",
     "publication.manifest",
     "publication.card",
@@ -133,6 +134,9 @@ export interface RequestBinding {
     readonly scheduleSubject?: string;
     readonly scheduleCredentialClass?: string;
     readonly scheduleAuthenticationMethod?: "basic" | "bearer";
+    readonly resourceExpectedVersion?: number;
+    readonly resourceValue?: unknown;
+    readonly resourceRemoved?: boolean;
     readonly after?: number;
     readonly limit?: number;
     readonly facet?: string;
@@ -155,6 +159,42 @@ export function applyBindings(
     for (const id of ids) {
         const payload = response.envelope.data;
         switch (id) {
+            case "library.resource": {
+                if (response.envelope.exit_code !== 0) break;
+                check(response.next_cursor === null);
+                if (response.envelope.command === "library entries") {
+                    const entries = array(payload.entries).map(record);
+                    check(entries.length <= (context.limit ?? 25));
+                    check(entries.every((entry) => entry.removed === false));
+                    const selectors = entries.map((entry) => {
+                        const repository = record(entry.repository);
+                        return (
+                            text(repository.type) + ":" + text(repository.id)
+                        );
+                    });
+                    check(new Set(selectors).size === selectors.length);
+                    break;
+                }
+                if (context.repositoryType !== undefined) {
+                    const repository = record(payload.repository);
+                    check(
+                        repository.type === context.repositoryType &&
+                            repository.id === context.repositoryId,
+                    );
+                }
+                if (context.resourceExpectedVersion !== undefined)
+                    check(
+                        payload.version === context.resourceExpectedVersion + 1,
+                    );
+                if (context.resourceValue !== undefined)
+                    check(
+                        JSON.stringify(payload.repository ?? payload.policy) ===
+                            JSON.stringify(context.resourceValue),
+                    );
+                if (context.resourceRemoved !== undefined)
+                    check(payload.removed === context.resourceRemoved);
+                break;
+            }
             case "host.observer":
             case "host.outcome":
             case "host.validation":

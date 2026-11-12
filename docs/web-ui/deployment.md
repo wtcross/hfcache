@@ -5,6 +5,24 @@ immutable backend/assets. Choose the native or rootless delivery steps below;
 verify TLS, sign-in, permissions and exact-publication reads before use. A source
 build does not install assets, select a release or enable `[web]`.
 
+The trusted bootstrap JSON is **schema 2** and explicitly identifies the selected
+legacy or database configuration/job authority, including controller/generation identity
+and open/held admission. Match that schema and exact wire digest between backend
+and UI. Its `ui_contract_version` and inert HTML/build UI contract remain **1**,
+`rest_api_schema_version` remains **1**, and the indexed UI asset manifest remains
+**schema 1**. The rootless `web.toml` delivery input below also remains schema 1;
+do not change these independent versions to 2.
+
+With database authority selected, the normal interface uses SQL Library/Settings
+and server-owned Jobs, with Cached content for existing archive reads and
+Advanced history for retained legacy outcomes. It offers guarded Sync admission
+and applicable cooperative Cancel/failed-item Retry, not new legacy maintenance,
+verification, catalog-refresh or host-effect forms. Matching browser assets
+does not select that database authority. Follow the separately authorized
+[database cutover, backup, fenced restore and downgrade runbook](../database-authority.md)
+for its protected service/root phases; preserve one writable owner and keep
+migrated schedules disabled.
+
 The interface uses one whole-archive human administrator. The browser handles
 the HTTP Basic challenge over verified HTTPS. Page scripts receive neither its
 password nor a REST/Hub token. Signing in grants no storage writability, protected
@@ -149,8 +167,11 @@ writes `web/dist/manifest.json` and its indexed files. Node and pnpm belong only
 in the build/test environment. The API needs neither a frontend server nor a
 runtime package manager.
 
-The artifact must match the installed application's version and Python-derived
-wire authority. Keep its source commit, source snapshot, dirty flag, lock,
+The artifact must match the installed application's version, schema 2 JSON
+bootstrap and Python-derived wire authority. A selected database server requires
+its existing matching owned database; missing or incompatible state stops
+startup rather than creating an empty database, rebuilding owned state from
+archive metadata or silently returning to TOML. Keep its source commit, source snapshot, dirty flag, lock,
 toolchain, license inventory and notices with release evidence. A dirty local
 artifact can exercise an owned test fixture; it does not establish a clean
 release. Full web releases use the indexed construction and installation below.
@@ -282,8 +303,13 @@ JSON operation links retain their original raw path identity. Use the supported
 updated client when selecting such a prefix; older clients do not acquire new
 Unicode-prefix support from a server upgrade.
 
-`/ui` redirects to `/ui/` after authentication. The four current workspace paths
-are exact document routes. Assets, unknown addresses and API/MCP errors never
+`/ui` redirects to `/ui/` after authentication. Supported workspace and
+exact-publication paths are finite document routes. Selected database navigation
+includes `/ui/library`, `/ui/library/cached`, `/ui/jobs`, an exact
+`/ui/jobs/<32hex-job-id>`, `/ui/settings`, `/ui/operations` (Advanced history) and
+`/ui/administration`, with the configured prefix when present. A recognized
+legacy Maintenance address does not expose new maintenance forms under SQL
+authority. Assets, unknown addresses and API/MCP errors never
 receive an HTML history fallback. All UI responses carry the restricted CSP,
 nosniff, no-referrer and disabled camera/microphone/geolocation policy. Documents,
 bootstrap and errors are no-store; only validated indexed hashed assets get a
@@ -298,6 +324,12 @@ Shutdown stops admission, joins actual sends and releases the captured root
 before releasing the instance lock.
 
 ## Install the protected host reader
+
+Selected database authority retains protected diagnostics and exact original
+configuration/host-outcome reads. It blocks new legacy whole-TOML installation,
+old-timer changes and observer-stop effects. The reader's historical evidence and
+fixed bootstrap bindings must remain available; selecting SQL does not migrate
+its privileges into a job or authorize the effect provisioning below.
 
 This is a separate, explicitly authorized host installation. Do not infer that
 enabling browser login installs a helper or grants a policy category. Start with
@@ -637,6 +669,13 @@ operator controls.
 
 ## Optional native schedule and observer provisioning
 
+This section preserves the separately authorized **legacy compatibility**
+provisioning procedure. It is not a selected database UI transition. New legacy
+host effects remain closed after SQL selection, and migrated schedules stay
+disabled until a separately authorized operator transition. Do not provision or
+reactivate an old timer/observer to bypass that selection. Existing originals,
+locks, pending handles and protected outcome readers remain preserved.
+
 The fixed host APIs require additional native provisioning before effects.
 Existing read/configuration-only installations may keep the exact version1
 receipt and omit these objects. The current guarded rootless profile continues
@@ -726,14 +765,26 @@ and helper artifacts matched. Serve them through the [existing Caddy/TLS/Unix
 boundary](deployment.md#keep-the-existing-caddy-boundary), at the existing public
 authority and prefix, with no additional frontend server or public listener.
 
-Validate trusted TLS, sign-in, Library and exact-publication reads, explicit
+Validate trusted TLS, sign-in, matching schema 2 bootstrap/backend/UI, explicit
 reload/reconnect, separate REST/MCP access and expected permission denials on
-that endpoint. A Basic sign-in grants neither archive writability nor host
+that endpoint. For selected database authority, independently qualify SQL Save
+and conflict handling, Save and sync, the same Jobs ID across fresh sessions,
+original-key GET reconciliation and applicable Cancel/Retry outcomes, including
+storage-denied browsers. Qualify Cached content and exact-publication reads
+without changing their read profile guarantees. Advanced history must retain
+unknown legacy outcomes while closing new legacy effects. Source fixtures and
+matching assets do not establish these installed behaviors. A Basic sign-in grants neither archive writability nor host
 readiness. [Permissions remain independent](administration.md#read-the-permission-evidence);
 guarded rootless schedule/observer denials must not fall back to user-manager
 units. Basic credentials may remain cached after a tab closes and have no
 reliable application logout: use a trusted dedicated browser profile and close
 that profile/session when finished. Never bypass a certificate warning.
+
+For a database restart or switch, follow the [authority runbook](../database-authority.md)
+and retain its full owned graph, protected selector/owner-lock lineage and
+verified backup. A current Library export cannot replace them. Restore remains
+fenced and held until reconciliation; an older binary or stale TOML cannot be
+selected as an automatic downgrade.
 
 Before a restart or switch, preserve [original operation keys/IDs](operations.md#keep-the-original-handle),
 draft intent, candidates/backups, private outcomes, both operation stores and
@@ -753,9 +804,12 @@ any outstanding restrictions in the operator's deployment records:
 
 - [ ] Authorize the production profile, target identities and migration scope.
 - [ ] Verify a coordinated protected backup and preserve original handles,
-  candidates, outcomes, locks, credentials and rollback artifacts.
+      candidates, outcomes, locks, credentials and rollback artifacts.
 - [ ] Review target-compatible configuration and unresolved-state observation.
 - [ ] Authorize and perform actual drain, guarded selection and binding review.
-- [ ] Validate the production endpoint, confinement and original recovery paths.
+- [ ] Validate the production endpoint, confinement and original recovery paths,
+      matched schema 2 bootstrap/UI, SQL Save/Sync and same-job reconnect when selected.
+- [ ] Keep exactly one writable configuration/job authority and required restore/
+      downgrade barriers; retain migrated schedules disabled.
 - [ ] Approve writer/calendar changes, production/NAS workloads and any remote
-  publication separately; retain current holds until then.
+      publication separately; retain current holds until then.

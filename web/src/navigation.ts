@@ -11,6 +11,26 @@ export const WORKSPACES = [
         description: "Models and datasets, together in your archive.",
     },
     {
+        id: "jobs",
+        label: "Jobs",
+        symbol: "⌁",
+        description:
+            "Follow saved work, progress and outcomes across sessions.",
+    },
+    {
+        id: "settings",
+        label: "Settings",
+        symbol: "☷",
+        description: "Save the policy used by newly admitted work.",
+    },
+    {
+        id: "library/cached",
+        label: "Cached content",
+        symbol: "▤",
+        description:
+            "Browse published models, datasets and exact retained revisions.",
+    },
+    {
         id: "operations",
         label: "Operations",
         symbol: "⌁",
@@ -35,6 +55,7 @@ export type Workspace = (typeof WORKSPACES)[number]["id"];
 export type Route =
     | { kind: "workspace"; workspace: Workspace }
     | { kind: "repository"; target: RepositoryTarget }
+    | { kind: "job"; jobId: string }
     | { kind: "not-found" };
 
 export function isPlainNavigation(event: {
@@ -75,6 +96,8 @@ export function resolveRoute(pathname: string, basePath: string): Route {
     const path = pathname.slice(basePath.length);
     if (path === "") return { kind: "workspace", workspace: "library" };
     if (isWorkspace(path)) return { kind: "workspace", workspace: path };
+    if (/^jobs\/[0-9a-f]{32}$/u.test(path))
+        return { kind: "job", jobId: path.slice(5) };
     const target = parseRepositoryRoute(pathname, basePath);
     return target === null
         ? { kind: "not-found" }
@@ -91,6 +114,12 @@ export function workspaceLabel(workspace: Workspace): string {
             return "Library";
         case "operations":
             return "Operations";
+        case "jobs":
+            return "Jobs";
+        case "settings":
+            return "Settings";
+        case "library/cached":
+            return "Cached content";
         case "maintenance":
             return "Maintenance";
         case "administration":

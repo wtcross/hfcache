@@ -18,6 +18,9 @@ import { createHistoryStore } from "./operations/history-state";
 import { createMaintenanceStore } from "./operations/maintenance-state";
 import { createAdministrationReadStore } from "./administration/administration-read-state";
 import { createHostControlsStore } from "./administration/host-controls-state";
+import { createDurableJobsStore } from "./operations/durable-jobs-state";
+import { createResourceConfigurationStore } from "./configuration/resource-configuration-state";
+import { createSavedLibraryStore } from "./configuration/saved-library-state";
 
 export async function startApplication(
     document: Document,
@@ -77,6 +80,11 @@ export function mountApplication(
         controller.setPageHidden(document.hidden);
     };
     document.addEventListener("visibilitychange", visibilityChanged);
+    const pageHidden = () => {
+        controller.setPageHidden(true);
+    };
+    document.defaultView?.addEventListener("pagehide", pageHidden);
+    document.defaultView?.addEventListener("pageshow", visibilityChanged);
     visibilityChanged();
     const root = createRoot(container);
     const library = createLibraryStore(controller);
@@ -87,6 +95,23 @@ export function mountApplication(
     const maintenance = createMaintenanceStore(controller);
     const administrationRead = createAdministrationReadStore(controller);
     const hostControls = createHostControlsStore(controller);
+    const durableJobs = createDurableJobsStore(controller.modern);
+    const savedLibrary = createSavedLibraryStore(controller.modern, {
+        onSyncSavedEntry: durableJobs.submitSync,
+    });
+    const entry = createResourceConfigurationStore(controller.modern, {
+        onSyncSavedEntry: durableJobs.submitSync,
+        onSaved: () => {
+            void savedLibrary.refresh();
+        },
+    });
+    const policy = createResourceConfigurationStore(controller.modern);
+    const modern = Object.freeze({
+        jobs: durableJobs,
+        savedLibrary,
+        entry,
+        policy,
+    });
     root.render(
         <ConnectedApplication
             basePath={basePath}
@@ -100,10 +125,16 @@ export function mountApplication(
             maintenance={maintenance}
             administrationRead={administrationRead}
             hostControls={hostControls}
+            modern={modern}
         />,
     );
     return () => {
         document.removeEventListener("visibilitychange", visibilityChanged);
+        document.defaultView?.removeEventListener("pagehide", pageHidden);
+        document.defaultView?.removeEventListener(
+            "pageshow",
+            visibilityChanged,
+        );
         root.unmount();
         library.dispose();
         repository.dispose();
@@ -113,6 +144,10 @@ export function mountApplication(
         maintenance.dispose();
         administrationRead.dispose();
         hostControls.dispose();
+        entry.dispose();
+        policy.dispose();
+        savedLibrary.dispose();
+        durableJobs.dispose();
         controller.dispose();
     };
 }

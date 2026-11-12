@@ -89,7 +89,7 @@ test.each(incorrect)(
 );
 test("every generated definition has an independently serialized source original", () => {
     // Exporter's separately audited coverage assertion owns the exact authority set.
-    expect(new Set(corpus.map((item) => item.definition)).size).toBe(278);
+    expect(new Set(corpus.map((item) => item.definition)).size).toBe(282);
 });
 test("observation counter originals and semantic refusals remain independently represented", () => {
     for (const value of ["18446744073709551615", "9007199254740993"]) {

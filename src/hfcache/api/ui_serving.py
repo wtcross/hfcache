@@ -15,6 +15,7 @@ from hfcache.models import dump
 from hfcache.redaction import sanitize
 from hfcache.ui_models import (
     UiAdminPermission,
+    UiAuthority,
     UiBootstrap,
     UiBuildIdentity,
     UiPaths,
@@ -197,6 +198,7 @@ def bootstrap_bytes(  # noqa: PLR0913 - independently sourced configured/build/p
     instance_id: str,
     effective_prefix: str,
     read_profile: ReadProfile | None = None,
+    authority: UiAuthority | None = None,
 ) -> bytes:
     """Configured identity only: no policy reload, archive query, helper or Hub call."""
     if (
@@ -238,11 +240,19 @@ def bootstrap_bytes(  # noqa: PLR0913 - independently sourced configured/build/p
         for capability in sorted(AdminCapability, key=lambda value: value.value)
     )
     result = UiBootstrap(
-        schema_version=1,
+        schema_version=2,
         kind="hfcache_ui_bootstrap",
         ui_contract_version=1,
         rest_api_schema_version=1,
         read_profile=read_profile,
+        authority=authority
+        or UiAuthority(
+            profile="legacy",
+            archive_id=None,
+            controller_id=None,
+            generation=None,
+            admission="unavailable",
+        ),
         wire_source_digest=capture.manifest.build.wire_source_digest,
         instance_id=instance_id,
         authority_epoch=instance_id,

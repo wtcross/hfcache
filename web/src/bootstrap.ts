@@ -254,6 +254,7 @@ export function releaseChanged(
         previous.build.asset_manifest_sha256 !==
             next.build.asset_manifest_sha256 ||
         previous.wire_source_digest !== next.wire_source_digest ||
+        JSON.stringify(previous.authority) !== JSON.stringify(next.authority) ||
         previous.read_profile?.profile !== next.read_profile?.profile ||
         previous.read_profile?.read_schema_version !==
             next.read_profile?.read_schema_version ||

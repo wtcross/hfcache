@@ -203,6 +203,9 @@ UiBuildIdentity and inert HTML fingerprint meta all use that same value.
 
 ## Nonsecret bootstrap schema1
 
+The schema2 amendment below supersedes this historical outer JSON format. The
+independent HTML/build contract and asset manifest remain version1.
+
 Authenticated GET/HEAD `effective-prefix/ui/bootstrap.json` returns plain typed
 JSON, not an Envelope or changed /capabilities payload. No query/body fields.
 Maximum encoded response32768bytes, depth16,2048 JSON tokens,128 aggregate object
@@ -376,7 +379,9 @@ path encoder to MCP slash redirect and UI alias; no Host/query reflection.
 
 GET/HEAD `/ui` is an authenticated307 to the trusted encoded `/ui/` (no query).
 GET/HEAD `/ui/` and the current exact workspace paths library, operations,
-maintenance and administration receive rendered index.html. The detail route also
+maintenance and administration receive rendered index.html. Selected-authority
+workspaces additionally recognize jobs, settings and library/cached, and job detail
+recognizes jobs followed by one exact32-lowercase-hex job ID. The detail route also
 recognizes `/ui/repositories/{model|dataset}/{namespace}/{name}` using the existing
 repository component grammar. No additional segments, traversal or encoded
 separators are accepted. The browser-only bounded fragment chooses a paired full
@@ -388,6 +393,24 @@ traversal never receive HTML fallback. A GET/HEAD with a body or unexpected quer
 retains bounded explicit refusal. HEAD shares GET status/headers with no body.
 No suffix guessing, arbitrary filesystem traversal, directory listing, Range,
 service-worker route or on-demand build/rehash occurs.
+
+## Explicit product authority bootstrap schema2
+
+The current UiBootstrap requires integer schema_version2 and an additional required
+`authority` object. All other outer fields and independent HTML/build contract1,
+REST schema1 and asset-manifest schema1 retain their meaning. The bootstrap JSON
+schema describes its payload; the HTML contract describes inert placement and build
+coherence. The generated wire digest binds a matched current backend/UI pair. Old
+schema1 decoders refuse schema2; no profile is inferred from a failed endpoint.
+
+Authority has exactly `profile` (`legacy` or `database`), `archive_id`,
+`controller_id`, `generation` and `admission`. Legacy requires three null identities
+and admission `unavailable`. Database requires canonical archive/controller UUIDs,
+an exact32-lowercase-hex protected generation, and admission `open` or `held`.
+Its archive equals configured_archive_id. This startup-validated nonsecret
+projection performs no SQL, Hub, archive, helper or host-health I/O during bootstrap.
+Process instance/authority_epoch remain separate lifetime fences. Server checks
+remain authoritative after admission freezes, grants change or effects become held.
 
 ## Exact security and cache policy
 

@@ -87,6 +87,8 @@ export const jobSemanticIds: readonly string[] = [
     "hfcache.job_models.AdmissionEventData.selection",
     "hfcache.job_models.JobEvent.payload_kind",
     "hfcache.job_models.JobSubmission.canonical",
+    "hfcache.job_models._two",
+    "hfcache.job_models.GuardedJobSubmission.preconditions",
     "hfcache.job_models.FrozenLibraryIntent.scope",
     "hfcache.job_models.JobPrincipal.identity",
     "hfcache.job_models.JobTerminalSummary.outcome",
@@ -97,6 +99,10 @@ export const jobSemanticIds: readonly string[] = [
 ];
 
 export function applyJobSemantic(id: string, value: unknown): void {
+    if (id === "hfcache.job_models._two") {
+        check(value === 2);
+        return;
+    }
     if (id === "hfcache.job_measurements.decimal_bytes") {
         const source = text(value);
         check(/^(?:0|[1-9][0-9]{0,19})$/u.exec(source)?.[0] === source);
@@ -246,6 +252,19 @@ export function applyJobSemantic(id: string, value: unknown): void {
         case "hfcache.job_models.JobSubmission.canonical":
             check(canonical(strings(row.selectors ?? [])));
             return;
+        case "hfcache.job_models.GuardedJobSubmission.preconditions": {
+            const selected = strings(row.selectors);
+            const expected = list(row.expected_entries)
+                .map(record)
+                .map((entry) => text(entry.selector));
+            check(canonical(selected) && canonical(expected));
+            check(
+                expected.length > 0
+                    ? JSON.stringify(expected) === JSON.stringify(selected)
+                    : row.expected_policy_version !== null,
+            );
+            return;
+        }
         case "hfcache.job_models.FrozenLibraryIntent.scope": {
             const entries = list(row.entries).map(record);
             const selectors = entries.map((entry) =>

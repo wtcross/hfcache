@@ -631,19 +631,41 @@ def test_durable_job_posts_have_explicit_closed_namespace_and_no_host_fields(con
     schema = create_app(server, instance_lock_path=lock).openapi()
     for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS):
         body = schema["paths"][path]["post"]["requestBody"]
+        request_schema = body["content"]["application/json"]["schema"]
+        if path == "/api/v2/jobs/syncs":
+            assert request_schema["anyOf"] == [
+                {"$ref": "#/components/schemas/JobSubmission"},
+                {"$ref": "#/components/schemas/GuardedJobSubmission"},
+            ]
+            continue
         expected = {
             "/api/v2/jobs/verifications": "JobVerificationSubmission",
             "/api/v2/jobs/cancellations": "JobCancellationSubmission",
             "/api/v2/jobs/retries": "JobRetrySubmission",
         }.get(path, "JobSubmission")
-        assert body["content"]["application/json"]["schema"]["$ref"] == (
-            "#/components/schemas/" + expected
-        )
+        assert request_schema["$ref"] == "#/components/schemas/" + expected
     request = schema["components"]["schemas"]["JobSubmission"]
     assert request["additionalProperties"] is False
     assert set(request["properties"]) == {"schema_version", "namespace", "selectors"}
     assert set(request["required"]) == {"schema_version", "namespace"}
     assert request["properties"]["namespace"]["const"] == "jobs-v1"
+    guarded = schema["components"]["schemas"]["GuardedJobSubmission"]
+    assert guarded["additionalProperties"] is False
+    guarded_fields = {
+        "schema_version",
+        "namespace",
+        "selectors",
+        "expected_entries",
+        "expected_policy_version",
+    }
+    assert set(guarded["properties"]) == guarded_fields
+    assert set(guarded["required"]) == guarded_fields
+    assert guarded["properties"]["schema_version"]["const"] == 2
+    assert guarded["properties"]["namespace"]["const"] == "jobs-v1"
+    expected_entry = schema["components"]["schemas"]["ExpectedLibraryEntry"]
+    assert expected_entry["additionalProperties"] is False
+    assert set(expected_entry["properties"]) == {"selector", "version"}
+    assert set(expected_entry["required"]) == {"selector", "version"}
     assert not archive.exists()
     assert not lock.exists()
 

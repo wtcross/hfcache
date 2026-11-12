@@ -3,6 +3,22 @@
 AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.ui_models.UiAuthority._authority",
+            "ca5e06f16b855dd4c54278667b6f5fc3b5e4ae7928a3d1f6b72e382e0b8e4bb1",
+        ),
+        (
+            "hfcache.ui_models._two",
+            "7aa9ea717bc5eb1b4e36d04f62f2b743ebc99564bf7ee81282793c392c174b92",
+        ),
+        (
+            "hfcache.job_models.GuardedJobSubmission.preconditions",
+            "db6d607b0ef42d2610defde24ca01796f38873a1d9b9249bf2f19b0836892737",
+        ),
+        (
+            "hfcache.job_models._two",
+            "13fac2ef0e5bd198fd5ea0d2f0c17a321a3a1160537198703d898258e34c0f38",
+        ),
+        (
             "hfcache.job_schedule_models.ScheduleDecision.scope",
             "e7aad4eca279ede3780c0627768b859247399a96708f16ced70c069362ec69b4",
         ),
@@ -384,7 +400,7 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
         ),
         (
             "hfcache.ui_models.UiBootstrap._bootstrap",
-            "5d2063f6dcfb9e6f2bbbf191175e09e95c453dde6007316da7f1ad31b7ee005b",
+            "2b22530464dadcb5975872e1659f106d94cd0c5d7f0f4d15f6d656e1bdc3200c",
         ),
         (
             "hfcache.api.command_models.CatalogRefreshSubmission.canonical",
@@ -701,14 +717,14 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
             "586daff8026a4e56a69586a4ed0491755fcbe214ef6b0889c363f416cbc01902",
         ),
         ("hfcache.client_jobs", "4105723b62e46f80619d9a0dad81e63a6b212acc1619864ea67d8d0e430b0625"),
-        ("hfcache.job_models", "9c54469e0ce8cda2db120d91913969460c5e2d984919c2a57bea7a532fcf842c"),
+        ("hfcache.job_models", "79a7a27532e8c632119b1ac43a37d35b1084176166d587af69d3aabf30276a8f"),
         (
             "hfcache.job_identity",
             "ce78ebc6e67c2290a9a45fc522f984a2313af9834a96ff0cdc75d77563313c3b",
         ),
         (
             "hfcache.api.durable_jobs",
-            "1a7b0d4a6b18dba22e1b6d0fbfd730ffa48c213250a7dfbc2ffb87edd4851d18",
+            "b955976c5a2fb473fac42c3fded7bbd47d4efbe0c4263526f68ca6d2cdce657b",
         ),
         ("hfcache.api.library", "44d374e6fc39622f5ed9248d32c59b0fc089ef12820fada16406ba1c723827b4"),
         (
@@ -797,17 +813,17 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.api.ui_serving",
-            "6889e449ece58f83ded201c23af9c66e2eeab8fa71921af6b6af34e40ce2bd78",
+            "a3b3927f7ab95c50d92faab8bc47bc4371e44ccf89c6c27361b551adc88e2b85",
         ),
         (
             "hfcache.api.ui_assets",
             "9f7c03d49e7a576f680144d50f6d406548dc89ef240d2d87c134fb5ef00524dc",
         ),
         ("hfcache.url_paths", "677d89801418c1e1691b890c25cbb3f5e90bfa142773cebd1ff3c33ec3f55fa8"),
-        ("hfcache.ui_models", "56f4aec7ff72687934575c364d590d53a67d7e51a17f5291001ec8d3d8e4307b"),
+        ("hfcache.ui_models", "f2ffbaf14d89e3cb7701490ab337a7f20c812b3f20d5523f52b9b76127ca8d0e"),
         (
             "hfcache.api.app",
-            "cbfaac2fe41fea5fada8c4067faa154811142fd110ab05ebfe67d3a598fec9e9",
+            "db86414b62ad5f4ae544a451e4eafb8c021caad104969b88b43450ade23f6c23",
         ),
         (
             "hfcache.api.catalog",

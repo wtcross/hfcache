@@ -199,7 +199,8 @@ def test_every_fixture_obeys_the_conventions(name):
     assert not text.endswith("\n\n")
     assert not text.startswith("﻿"), "no BOM"
     payload = json.loads(text)
-    assert payload["schema_version"] == SCHEMA_VERSION
+    expected_version = 2 if name == "ui-bootstrap" else SCHEMA_VERSION
+    assert payload["schema_version"] == expected_version
     assert text == json.dumps(payload, indent=INDENT, sort_keys=True, ensure_ascii=False) + "\n"
 
 

@@ -1,6 +1,53 @@
 # Find models and datasets in the Library
 
-The Library reads indexed catalog and inventory observations through the
+Open **Library** at `/ui/library` on an explicitly selected database-authority
+installation. **Saved Library** lists saved SQL configuration, without waiting
+for Hub access, cached metadata, inventory collection or a browser-storage
+record. Use the installation's public prefix when present. Check the
+[interface release and selected profile](README.md) before use.
+
+## Read saved repositories and choose work
+
+Each saved row shows its type/ID, saved version, requested revision, enabled
+state and current saved tags. Models and datasets with the same ID are separate
+identities. An entry can be saved before any revision has been archived; its
+presence proves intent rather than downloaded bytes. A known empty saved tag
+list is distinct from unknown historical labels.
+
+Choose **Add repository**, or the row's **Edit model:namespace/name** or
+**Edit dataset:namespace/name**, to open its complete resource form. **Save**
+records the entry and starts no job. **Save and sync** saves then asks for a job
+using that exact saved version. A row's **Sync model:namespace/name** or
+**Sync dataset:namespace/name** requests its displayed version. The server
+checks the version atomically; another writer's change can refuse admission
+rather than silently execute different intent. Follow
+[Save, conflict and lost-response guidance](configuration-and-tags.md#save-and-sync-with-database-authority).
+
+**Refresh saved Library** reads a bounded page of 25 entries. **Next saved page**
+and **Previous saved page** navigate live keyset pages, with at most 32 page
+positions. Pages are not a frozen archive-wide snapshot. Concurrent edits can
+change membership; refresh deliberately. An unavailable read is not an empty
+Library. Removed identities are omitted from the list but keep their versioned
+tombstone; an explicit identity read can open one for reviewed restoration.
+
+Save or discard dirty input before editing a different entry. Removing or
+disabling saved intent preserves archive publications and existing admitted
+jobs. **Settings** saves product policy independently. Accepted Sync is followed
+in **Jobs** at `/ui/jobs/<job-id>`; server history remains available after
+reconnect or from another authenticated browser. A **Checking server state**
+request retains its original identity; do not submit another request to find
+out what happened.
+
+## Inspect cached content
+
+Open **Cached content** at `/ui/library/cached` to search archived and observed
+metadata. Its current-configuration observations can lag a successful SQL Save.
+Saved intent, cached membership and physical publication evidence answer
+different questions. The remaining search, filter, coverage and bookmark
+sections describe this cached view. In an explicitly selected legacy profile,
+that view remains the **Library** at `/ui/library`.
+
+The cached-content view reads indexed catalog and inventory observations through the
 authenticated HTTPS interface when the server selects the indexed profile.
 Observation status and coverage qualify the displayed rows and counts. Opening
 or refreshing the page performs a bounded metadata read. Check
@@ -8,10 +55,10 @@ or refreshing the page performs a bounded metadata read. Check
 [Repository details](repository-details.md) provide exact-publication evidence
 and bounded README display. [Configuration and tag editing](configuration-and-tags.md)
 is a separate explicit workflow; filtering never stages an edit. Use
-[Operations](operations.md#choose-a-job-and-its-effects) to review and submit a
-job deliberately.
+[Jobs](operations.md) to follow server-owned work. Legacy submission forms remain
+part of the explicitly selected legacy profile.
 
-Search, repository type/scope, known matches and results lead the Library.
+Search, repository type/scope, known matches and results lead Cached content.
 **Filters and page size**, **Scope and coverage** and **Operator tags** use
 labelled disclosures.
 Open a disclosure with Enter or Space on its summary; closing it keeps its form
@@ -44,13 +91,13 @@ explicit compatibility mode.
 
 ## Choose the scope before searching
 
-Open **Library** and select **All repositories**, **Models** or **Datasets**. A model and a
+Open **Cached content** and select **All repositories**, **Models** or **Datasets**. A model and a
 dataset can have the same repository ID; their types remain separate identities.
 Choose the repository and publication scopes that answer your question:
 
 | Scope | Included evidence |
 | --- | --- |
-| All repositories | The union of currently configured identities and authoritative archived identities, without duplicate rows for an identity. This is the Library default. |
+| All repositories | The union of currently configured identities and authoritative archived identities, without duplicate rows for an identity. This is the cached-view default. |
 | Configured | Current configuration entries, including disabled repositories and repositories with no publication yet. Configuration is intent, not proof that bytes exist. |
 | Archived | Repositories retained by authoritative archive metadata, including unmanaged repositories removed from current configuration. A leftover tag snapshot alone cannot create a row. |
 | Current publications | Technical predicates use each repository's authoritative current publication. This is the default publication scope. |
@@ -109,15 +156,17 @@ Current-only filtering excludes historical labels from tag predicates, search
 text and tag facets. It does not turn a historical observation into current
 curation or remove its provenance. Tags grant no access and prove no integrity.
 
-Use **Edit tags** on a configured repository's detail page to open the current
-configuration intent in Administration, not to rewrite the selected publication.
-Read installed configuration explicitly and choose **Edit requested repository**;
-navigation itself does not fetch or prefill configuration from catalog facts. For an unmanaged
-repository, historical tags remain read-only; **Reconfigure repository** opens an
-explicit complete configuration entry. Disabling or removing configuration does
-not remove archived rows. After background reconciliation, a later Library read
-reflects the imported tags and curation identity. Earlier writer-observed
-snapshots retain their original provenance.
+Use **Edit tags** on a configured repository's detail page to open its current
+SQL resource in Library. The form reads that resource; cached tag observations
+are not form values. For an unmanaged repository, historical tags remain
+read-only; **Reconfigure repository** opens the identity for an explicit complete
+entry. Review current saved intent or the versioned tombstone before Save.
+Disabling or removing configuration does not remove archived rows. A later
+cached read reflects imported tags after reconciliation; earlier writer-observed
+snapshots retain their original provenance. In the legacy profile, these actions
+instead open Administration's managed editor: read installed configuration and
+choose **Edit requested repository**. That path retains its exact-base preview
+and protected-application requirements.
 
 ## Combine technical filters
 
@@ -162,7 +211,7 @@ incomplete coverage is not proof of absence; inspect the visible coverage and
 technical coverage. Unavailable, malformed or refused reads never become a
 successful empty table.
 
-The indexed Library returns rows, requested facets and scoped coverage from one
+The indexed cached view returns rows, requested facets and scoped coverage from one
 SQL snapshot. Current and representative publication facts join by repository
 type/ID and exact SHA/publication pair. A retained representative can differ from
 current. Its logical bytes and verification evidence stay attached to its own
@@ -172,7 +221,7 @@ these imported facts without certifying current physical storage.
 File and variant sizes are logical sizes from declared metadata. They are not
 physical disk usage, space savings, transfer requirements, RAM or GPU memory.
 Hardlinks can make sums of logical sizes count shared storage repeatedly. The
-Library does not invent archive-wide disk usage or global active-job totals from
+cached view does not invent archive-wide disk usage or global active-job totals from
 one loaded page or browser recovery registry.
 
 ## Page and bookmark a bounded read
@@ -209,10 +258,11 @@ authenticated shell does not accept query strings. For example, this synthetic
 bookmark selects configured models whose ID or eligible tags contain `owned`:
 
 ```text
-https://archive.example/ui/library#type=model&scope=configured&q=owned
+https://archive.example/ui/library/cached#type=model&scope=configured&q=owned
 ```
 
-Use the deployed public prefix when present. The fragment remains in the browser;
+Use the deployed public prefix when present. A legacy-profile catalog bookmark
+uses `/ui/library#...` instead. The fragment remains in the browser;
 actual catalog API requests retain their normal supported query parameters.
 Fragments and their encoded API queries each fit 8 KiB. Unknown, duplicated
 scalar, malformed or oversized filter fields are visibly refused. Only tag-all

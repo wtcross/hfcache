@@ -53,6 +53,7 @@ import {
     StateCapacityError,
 } from "./retention-budget";
 import { createCrossTabAdvice } from "./cross-tab";
+import { createModernSessionAdapter } from "./modern-session-adapter";
 
 type SubmissionMethods = {
     [K in Action]: `submit${Capitalize<K>}`;
@@ -199,6 +200,7 @@ export function createSessionController(options: SessionControllerOptions) {
     });
     let client = new ApiClient({
         scope: session.scope,
+        authenticationMethod: bootstrap.user.authentication_method,
         ...(options.fetcher === undefined ? {} : { fetcher: options.fetcher }),
     });
     let connection: SessionSnapshot["connection"] = "connected";
@@ -236,6 +238,7 @@ export function createSessionController(options: SessionControllerOptions) {
             pageHidden,
             visibilityEpoch,
             canSubmit:
+                bootstrap.authority.profile !== "database" &&
                 !otherTabChanged &&
                 connection === "connected" &&
                 !pendingSubmission &&
@@ -349,6 +352,7 @@ export function createSessionController(options: SessionControllerOptions) {
         });
     }
     function canReviewOriginal(id: RecordId): boolean {
+        if (bootstrap.authority.profile === "database") return false;
         const record = registry
             .snapshot()
             .records.find((row) => row.recordId === id);
@@ -579,6 +583,53 @@ export function createSessionController(options: SessionControllerOptions) {
         previousRecords = records;
         publish();
     });
+    function createPrivateSlot() {
+        const owner = "private-state:" + String(++privateSerial);
+        const generation = session.authGeneration;
+        return Object.freeze({
+            set(value: unknown): boolean {
+                if (
+                    disposed ||
+                    connection !== "connected" ||
+                    generation !== session.authGeneration
+                )
+                    return false;
+                const bytes = encodedBytes(value);
+                if (
+                    bytes > SESSION_RESPONSE_BYTES ||
+                    !retention.claim(owner, bytes)
+                )
+                    return false;
+                privateOwners.add(owner);
+                return true;
+            },
+            clear() {
+                retention.release(owner);
+                privateOwners.delete(owner);
+            },
+        });
+    }
+    const modern = createModernSessionAdapter({
+        context: () => ({
+            bootstrap,
+            session,
+            client,
+            connection,
+            pageHidden,
+            visibilityEpoch,
+            disposed,
+        }),
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        createPrivateSlot,
+        retention,
+        reads,
+        unauthorized,
+    });
     publish();
     const restoredIds = registry
         .snapshot()
@@ -595,6 +646,7 @@ export function createSessionController(options: SessionControllerOptions) {
             };
         },
         queries,
+        modern: modern.port,
         get apiReads(): ReadApiClient {
             return client;
         },
@@ -654,32 +706,7 @@ export function createSessionController(options: SessionControllerOptions) {
             return hostStatus;
         },
         /** RAM-only draft copies share the query/observer encoded retention budget. */
-        createPrivateSlot() {
-            const owner = "private-state:" + String(++privateSerial);
-            const generation = session.authGeneration;
-            return Object.freeze({
-                set(value: unknown): boolean {
-                    if (
-                        disposed ||
-                        connection !== "connected" ||
-                        generation !== session.authGeneration
-                    )
-                        return false;
-                    const bytes = encodedBytes(value);
-                    if (
-                        bytes > SESSION_RESPONSE_BYTES ||
-                        !retention.claim(owner, bytes)
-                    )
-                        return false;
-                    privateOwners.add(owner);
-                    return true;
-                },
-                clear() {
-                    retention.release(owner);
-                    privateOwners.delete(owner);
-                },
-            });
-        },
+        createPrivateSlot,
         async validateConfiguration(
             request: RequestManagedValidationRequest,
             options: ReadOptions = {},
@@ -1106,6 +1133,7 @@ export function createSessionController(options: SessionControllerOptions) {
             readonly result: SubmissionResult;
         }> {
             if (
+                bootstrap.authority.profile === "database" ||
                 disposed ||
                 connection !== "connected" ||
                 pendingSubmission ||
@@ -1217,6 +1245,8 @@ export function createSessionController(options: SessionControllerOptions) {
                     });
                     client = new ApiClient({
                         scope: session.scope,
+                        authenticationMethod:
+                            bootstrap.user.authentication_method,
                         ...(options.fetcher === undefined
                             ? {}
                             : { fetcher: options.fetcher }),
@@ -1247,6 +1277,7 @@ export function createSessionController(options: SessionControllerOptions) {
         },
         dispose() {
             disposed = true;
+            modern.dispose();
             observer.dispose();
             queries.dispose();
             for (const controller of controlledReads) controller.abort();

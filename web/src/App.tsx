@@ -16,6 +16,10 @@ import {
     SessionHostAdministration,
 } from "./components/HostStatusPanel";
 import { OperationRecovery } from "./components/OperationRecovery";
+import { SavedLibrary } from "./components/SavedLibrary";
+import { ResourceConfigurationEditor } from "./components/ResourceConfigurationEditor";
+import { DurableJobsWorkspace } from "./components/DurableJobsWorkspace";
+import type { ModernApplication } from "./state/modern-application";
 import { Library } from "./components/Library";
 import type { RepositoryNavigation } from "./components/Library";
 import type { LibraryStore } from "./library/library-state";
@@ -103,6 +107,7 @@ function WorkspaceContent({
 }) {
     switch (workspace) {
         case "library":
+        case "library/cached":
             if (repositoryTarget !== undefined) {
                 return repository === undefined ? (
                     <Panel title="Repository details unavailable">
@@ -176,6 +181,15 @@ function WorkspaceContent({
                         </Panel>
                     </div>
                 </div>
+            );
+        case "jobs":
+        case "settings":
+            return (
+                <Panel title="Database authority required">
+                    <p>
+                        This workspace requires a selected database authority.
+                    </p>
+                </Panel>
             );
         case "operations":
             if (
@@ -327,6 +341,7 @@ export function App({
     maintenance,
     administrationRead,
     hostControls,
+    modern,
 }: {
     basePath: string;
     bootstrap?: UiBootstrap;
@@ -342,6 +357,7 @@ export function App({
     maintenance?: MaintenanceStore;
     administrationRead?: AdministrationReadStore;
     hostControls?: HostControlsStore;
+    modern?: ModernApplication;
 }) {
     const base = validateBasePath(basePath);
     const [pathname, setPathname] = useState(window.location.pathname);
@@ -364,12 +380,16 @@ export function App({
         "idle" | "checking" | "unavailable"
     >("idle");
     const route = resolveRoute(pathname, base);
+    const database = bootstrap?.authority.profile === "database";
+    const [resourceNotice, setResourceNotice] = useState<string | null>(null);
     const workspace =
         route.kind === "workspace"
             ? route.workspace
             : route.kind === "repository"
               ? "library"
-              : null;
+              : route.kind === "job"
+                ? "jobs"
+                : null;
     const host =
         bootstrap !== undefined &&
         bootstrap.user.admin_permissions.some(
@@ -385,7 +405,9 @@ export function App({
                 : "Dataset details"
             : workspace === null
               ? "Page unavailable"
-              : workspaceLabel(workspace);
+              : database && workspace === "operations"
+                ? "Advanced history"
+                : workspaceLabel(workspace);
 
     useEffect(() => {
         const suspendDocumentReads = () => {
@@ -403,7 +425,10 @@ export function App({
             const current = resolveRoute(window.location.pathname, base);
             if (current.kind === "repository") repository?.setPageActive(true);
             else if (current.kind === "workspace") {
-                if (current.workspace === "library")
+                if (
+                    current.workspace === "library" ||
+                    current.workspace === "library/cached"
+                )
                     library?.setPageActive(true);
                 else if (current.workspace === "administration")
                     administrationRead?.setPageActive(true);
@@ -413,7 +438,9 @@ export function App({
             const target = window.location.pathname + window.location.hash;
             if (target !== acceptedLocation.current) maintenance?.pause();
             if (
-                (configuration?.snapshot().dirty === true ||
+                (modern?.entry.snapshot().dirty === true ||
+                    modern?.policy.snapshot().dirty === true ||
+                    configuration?.snapshot().dirty === true ||
                     hostControls?.snapshot().dirty === true) &&
                 target !== acceptedLocation.current
             ) {
@@ -436,6 +463,8 @@ export function App({
         window.addEventListener("hashchange", observeLocation);
         const beforeUnload = (event: BeforeUnloadEvent) => {
             if (
+                modern?.entry.snapshot().dirty === true ||
+                modern?.policy.snapshot().dirty === true ||
                 configuration?.snapshot().dirty === true ||
                 hostControls?.snapshot().dirty === true
             ) {
@@ -465,6 +494,7 @@ export function App({
         library,
         repository,
         administrationRead,
+        modern,
     ]);
     useEffect(() => {
         if (pendingNavigation !== null) stayButton.current?.focus();
@@ -508,6 +538,8 @@ export function App({
     ) {
         maintenance?.pause();
         if (
+            modern?.entry.snapshot().dirty === true ||
+            modern?.policy.snapshot().dirty === true ||
             configuration?.snapshot().dirty === true ||
             hostControls?.snapshot().dirty === true
         ) {
@@ -523,7 +555,7 @@ export function App({
         event.preventDefault();
         const path =
             workspacePath(target, base) +
-            (target === "library" ? (libraryBookmark ?? "") : "");
+            (target === "library" && !database ? (libraryBookmark ?? "") : "");
         requestNavigation(path);
     }
     const navigateRepository: RepositoryNavigation = (event, target, view) => {
@@ -543,6 +575,20 @@ export function App({
             ),
         );
     function editConfiguration(intent: ConfigurationIntent) {
+        if (database && modern !== undefined) {
+            if (modern.entry.snapshot().dirty) {
+                setResourceNotice(
+                    "Save or discard the current draft before editing another entry.",
+                );
+                return;
+            }
+            void modern.entry.openEntry(
+                intent.repositoryType,
+                intent.repositoryId,
+            );
+            requestNavigation(workspacePath("library", base));
+            return;
+        }
         requestNavigation(workspacePath("administration", base), intent);
     }
     function administrationNavigate(
@@ -633,6 +679,8 @@ export function App({
                             onClick={() => {
                                 const next = pendingNavigation;
                                 configuration?.discard();
+                                modern?.entry.discard();
+                                modern?.policy.discard();
                                 hostControls?.discard();
                                 setPendingNavigation(null);
                                 performNavigation(next.path, next.intent);
@@ -679,12 +727,18 @@ export function App({
                 </div>
                 <p className="nav-label">Workspace</p>
                 <nav aria-label="Main navigation" id="workspace-navigation">
-                    {WORKSPACES.map((item) => (
+                    {WORKSPACES.filter((item) =>
+                        database
+                            ? item.id !== "maintenance"
+                            : !["jobs", "settings", "library/cached"].includes(
+                                  item.id,
+                              ),
+                    ).map((item) => (
                         <a
                             key={item.id}
                             href={
                                 workspacePath(item.id, base) +
-                                (item.id === "library"
+                                (item.id === "library" && !database
                                     ? (libraryBookmark ?? "")
                                     : "")
                             }
@@ -698,7 +752,9 @@ export function App({
                             <span className="nav-symbol" aria-hidden="true">
                                 {item.symbol}
                             </span>
-                            {item.label}
+                            {database && item.id === "operations"
+                                ? "Advanced history"
+                                : item.label}
                         </a>
                     ))}
                 </nav>
@@ -830,6 +886,7 @@ export function App({
                     }
                 >
                     {session?.connection === "connected" &&
+                        !database &&
                         !session.canSubmit && (
                             <Notice>
                                 New submissions are blocked. Preserve original
@@ -838,7 +895,8 @@ export function App({
                             </Notice>
                         )}
                     {session?.notice !== null &&
-                        session?.notice !== undefined && (
+                        session?.notice !== undefined &&
+                        !(database && session.connection === "connected") && (
                             <Notice>{session.notice}</Notice>
                         )}
                     {session?.connection === "update_required" && (
@@ -927,7 +985,102 @@ export function App({
                                 </ul>
                             </Panel>
                         )}
-                    {workspace === null ? (
+                    {resourceNotice !== null && (
+                        <Notice>
+                            {resourceNotice}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setResourceNotice(null);
+                                }}
+                            >
+                                Dismiss
+                            </button>
+                        </Notice>
+                    )}
+                    {database &&
+                    modern !== undefined &&
+                    workspace === "library" &&
+                    route.kind !== "repository" ? (
+                        <>
+                            <SavedLibrary
+                                store={modern.savedLibrary}
+                                onAdd={() => {
+                                    if (!modern.entry.openNew())
+                                        setResourceNotice(
+                                            "Save or discard the current draft before adding another entry.",
+                                        );
+                                }}
+                                onEdit={(type, id) => {
+                                    void modern.entry
+                                        .openEntry(type, id)
+                                        .then((opened) => {
+                                            if (!opened)
+                                                setResourceNotice(
+                                                    "Save or discard the current draft before editing another entry.",
+                                                );
+                                        });
+                                }}
+                                onOpenJob={(id) => {
+                                    requestNavigation(base + "jobs/" + id);
+                                }}
+                            />
+                            <ResourceConfigurationEditor
+                                store={modern.entry}
+                                onOpenJob={(id) => {
+                                    requestNavigation(base + "jobs/" + id);
+                                }}
+                            />
+                        </>
+                    ) : database &&
+                      modern !== undefined &&
+                      workspace === "settings" ? (
+                        <ResourceConfigurationEditor
+                            store={modern.policy}
+                            mode="policy"
+                        />
+                    ) : database &&
+                      modern !== undefined &&
+                      workspace === "jobs" ? (
+                        <DurableJobsWorkspace
+                            store={modern.jobs}
+                            selectedJobId={
+                                route.kind === "job" ? route.jobId : null
+                            }
+                            onNavigateJob={(id) => {
+                                requestNavigation(
+                                    base +
+                                        "jobs" +
+                                        (id === null ? "" : "/" + id),
+                                );
+                            }}
+                            onNavigateLegacy={() => {
+                                requestNavigation(base + "operations");
+                            }}
+                        />
+                    ) : database && workspace === "administration" ? (
+                        <Panel title="Deployment and historical effects">
+                            <p>
+                                Protected deployment settings remain operator
+                                managed. Open Advanced history to inspect
+                                original configuration and host outcomes.
+                            </p>
+                            {controller !== undefined && host !== null && (
+                                <SessionHostAdministration
+                                    controller={controller}
+                                />
+                            )}
+                        </Panel>
+                    ) : database && workspace === "maintenance" ? (
+                        <Panel title="Maintenance">
+                            <p>
+                                This deployment accepts typed database jobs.
+                                Review existing outcomes in Jobs or Advanced
+                                history; maintenance transitions require an
+                                operator.
+                            </p>
+                        </Panel>
+                    ) : workspace === null ? (
                         <Panel title="Choose a workspace">
                             <p>
                                 Use the main navigation to return to a known

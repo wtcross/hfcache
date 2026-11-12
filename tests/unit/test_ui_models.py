@@ -11,6 +11,7 @@ from hfcache.ui_models import (
     UiAdminPermission,
     UiAssetManifest,
     UiAssetMember,
+    UiAuthority,
     UiBootstrap,
     UiBuildIdentity,
     UiBuildMetadata,
@@ -32,6 +33,7 @@ def model_examples():
         manifest.meta_identity,
         manifest.members[0],
         bootstrap,
+        bootstrap.authority,
         bootstrap.paths,
         bootstrap.user,
         bootstrap.user.admin_permissions[0],
@@ -45,6 +47,7 @@ def test_every_ui_wire_field_is_required_and_unknown_fields_refuse():
         UiAdminPermission,
         UiAssetManifest,
         UiAssetMember,
+        UiAuthority,
         UiBootstrap,
         UiBuildIdentity,
         UiBuildMetadata,
@@ -66,7 +69,7 @@ def test_every_ui_wire_field_is_required_and_unknown_fields_refuse():
             example.unreviewed = True
 
 
-@pytest.mark.parametrize("value", [True, False, 1.0, "1", 0, 2, None])
+@pytest.mark.parametrize("value", [True, False, 1.0, "1", 0, 3, None])
 @pytest.mark.parametrize(
     "field", ["schema_version", "ui_contract_version", "rest_api_schema_version"]
 )

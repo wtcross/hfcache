@@ -7,7 +7,10 @@ external images, fetches a live README or executes upstream code.
 
 A matching enabled backend/interface is required. Missing capture, absent README
 and rejected content have different explanations below. Reopening the view does
-not capture data; a new capture requires an explicit authorized writer job.
+not capture data; a new capture requires independently authorized writer work.
+These exact-publication reads, provenance and rendering guarantees are unchanged
+by database authority. Normal SQL Jobs exposes Sync admission and applicable
+Cancel/Retry controls, not an offline metadata-refresh or verification form.
 
 ## Read a card in repository details
 
@@ -50,10 +53,12 @@ repository tabs. Rendering performs reads only and never starts refresh work.
 `absent` means capture found no manifest-listed root README; `not_captured` means
 no adjunct exists for an otherwise retained publication. Unsafe, unsupported,
 oversize and failed captures remain distinct and provide no body. A vanished
-selected publication is unavailable, with no latest fallback. For a deliberate
-new capture, use the existing [writer refresh procedure](#refresh-existing-publications)
-with appropriate authority and preserve its original operation handle; repeatedly
-opening Overview cannot create a missing capture.
+selected publication is unavailable, with no latest fallback. For a deliberate new capture in an authorized legacy compatibility deployment,
+use the retained [writer refresh procedure](#refresh-existing-publications) and
+preserve its original operation handle. That form and legacy admission route
+are closed after database selection. In selected SQL authority, retain the
+non-present state and ask the operator which supported writer transition is
+authorized; repeatedly opening Overview cannot create a missing capture.
 
 ## Publication provenance
 
@@ -126,13 +131,26 @@ below when a deliberately new capture is wanted.
 
 ## Refresh existing publications
 
-Sync and repair capture cards during their existing joined writer work. To
-recapture retained publications without downloading or publishing them again,
-use the existing authenticated metadata refresh. The normal archive write grant,
-initialized identity, storage preflight and unfinished-journal checks still apply.
-This guide does not authorize changes to a live archive.
+New publication work can capture cards during its existing joined writer work.
+A normal Sync does not promise to recapture an old retained publication or
+replace an existing card. Selecting a job, reading its success or reopening
+Overview cannot turn `not_captured` into a completed refresh.
 
-With an already configured authenticated API-backed CLI:
+The explicit offline refresh workflow and examples below are **legacy
+compatibility only**. Selected database authority closes new legacy catalog
+refresh, verification and host-effect admission; its normal interface offers no
+replacement refresh form. Existing card reads and original refresh-outcome reads
+remain available under their existing authority. Preserve prior outcomes in
+**Advanced history** instead of replaying the old request.
+
+In a separately authorized legacy deployment, the existing authenticated
+metadata refresh can recapture retained publications without downloading or
+publishing them again. The archive write grant, initialized identity, storage
+preflight and unfinished-journal checks still apply. This guide authorizes no
+live archive change, authority switch or initialization.
+
+Only with an already configured authenticated API-backed CLI against that
+authorized legacy authority:
 
 ```bash
 hfcache --idempotency-key "readme-refresh-unique-request" catalog refresh model:namespace/name --technical-only --revision-scope retained
@@ -144,7 +162,8 @@ same workflow. `--revision-scope current` selects the explicit current reference
 `retained` covers authorized retained publications. Technical refresh captures
 both structured observations and cards; there is no separate cards flag.
 
-The equivalent existing REST request is `POST /api/v1/catalog/refreshes` with an
+The equivalent legacy REST request, unavailable for new admission after database
+selection, is `POST /api/v1/catalog/refreshes` with an
 original idempotency key and this strict body:
 
 ```json
@@ -172,14 +191,14 @@ written card alone cannot claim an observation write or complete card coverage.
 
 ## Capture states
 
-| Durable state | Meaning |
-| --- | --- |
-| `present` | Sanitized presentation and its matching digest are retained; valid empty text is allowed. |
-| `absent` | The authoritative manifest lists no root `README.md`; this is normal and emits no card warning. |
-| `unsupported` | The source uses syntax outside the supported inert subset. |
-| `oversize` | A source or presentation byte bound prevents retention. |
-| `unsafe` | Unsafe content or a registered/recognized secret prevents retention. |
-| `failed` | Source access, identity/digest checks or bounded capture work failed. |
+| Durable state | Meaning                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| `present`     | Sanitized presentation and its matching digest are retained; valid empty text is allowed.       |
+| `absent`      | The authoritative manifest lists no root `README.md`; this is normal and emits no card warning. |
+| `unsupported` | The source uses syntax outside the supported inert subset.                                      |
+| `oversize`    | A source or presentation byte bound prevents retention.                                         |
+| `unsafe`      | Unsafe content or a registered/recognized secret prevents retention.                            |
+| `failed`      | Source access, identity/digest checks or bounded capture work failed.                           |
 
 Every non-present state withholds both Markdown and its presentation digest.
 Only `absent` has null source path and expected source digest. A manifest-listed
@@ -236,16 +255,16 @@ prove browser rendering conformance.
 [Decision155](../adr/decision-155.md) adds a smaller formatted-rendering admission
 budget without increasing any source, record or API ceiling:
 
-| Work | Ceiling |
-| --- | --- |
-| Input to formatted parsing | 64 KiB UTF-8 |
-| Lines / characters per line | 2048 / 4096 |
-| Pre-parse nesting / structural delimiters | 8 / 4096 |
-| Headings and fences before parsing | 128 |
-| One code block | 16 KiB |
-| Table cells | 256 |
-| Post-parse AST nodes / depth | 4096 / 24 |
-| Post-parse headings / table cells | 128 / 256 |
+| Work                                      | Ceiling      |
+| ----------------------------------------- | ------------ |
+| Input to formatted parsing                | 64 KiB UTF-8 |
+| Lines / characters per line               | 2048 / 4096  |
+| Pre-parse nesting / structural delimiters | 8 / 4096     |
+| Headings and fences before parsing        | 128          |
+| One code block                            | 16 KiB       |
+| Table cells                               | 256          |
+| Post-parse AST nodes / depth              | 4096 / 24    |
+| Post-parse headings / table cells         | 128 / 256    |
 
 Admission runs before synchronous parsing, followed by a finite AST walk and
 closed sanitizer/components. **Sanitized source** retains the existing 1 MiB
@@ -255,17 +274,17 @@ installed DOM/network/CSP tests are required separately before acceptance.
 
 ## Bounds, failures and preservation
 
-| Bound | Ceiling |
-| --- | --- |
-| Original README bytes | 1 MiB |
-| Sanitized UTF-8 bytes | 1 MiB |
-| JSON-encoded presentation string, including quotes and escaping | 1 MiB |
-| Whole canonical card record | 2 MiB |
-| Complete encoded card HTTP response | Smaller of configured response limit and2 MiB |
-| Shared actual metadata reads per writer invocation | 64 MiB |
-| Shared extraction/suppression work | 8 million steps |
-| Shared record attempts | 4096 |
-| Shared serialized record writes | 128 MiB |
+| Bound                                                           | Ceiling                                       |
+| --------------------------------------------------------------- | --------------------------------------------- |
+| Original README bytes                                           | 1 MiB                                         |
+| Sanitized UTF-8 bytes                                           | 1 MiB                                         |
+| JSON-encoded presentation string, including quotes and escaping | 1 MiB                                         |
+| Whole canonical card record                                     | 2 MiB                                         |
+| Complete encoded card HTTP response                             | Smaller of configured response limit and2 MiB |
+| Shared actual metadata reads per writer invocation              | 64 MiB                                        |
+| Shared extraction/suppression work                              | 8 million steps                               |
+| Shared record attempts                                          | 4096                                          |
+| Shared serialized record writes                                 | 128 MiB                                       |
 
 The JSON-string bound uses UTF-8 with `ensure_ascii=False`; it is independent
 of the raw text limit. Failed reads and failed capture/write attempts consume

@@ -1,5 +1,29 @@
 # Administration
 
+On an explicitly selected database-authority installation, **Administration** at
+`/ui/administration` reads protected host status and explains deployment
+boundaries. It does not edit bootstrap authority, credentials, mounts or host
+security. Use **Library** for saved repository intent, **Settings** for product
+policy and **Jobs** for durable work. Configuration Save and server job reads
+remain separate from optional host-status permission or browser recovery storage.
+
+Open **Advanced history** at `/ui/operations` to inspect original configuration
+and host outcomes or import a legacy handle. A terminal receipt cannot confirm a
+protected effect, erase an unknown result or authorize replay. Preserve original
+keys, IDs and private pending evidence until their own outcome procedure settles
+them. The selected database interface closes new legacy configuration, job and
+host-effect forms; a direct Maintenance route is informational. Migrated schedules
+remain disabled until a separately authorized operator transition.
+
+## Advanced legacy host administration reference
+
+The following controls, v1 API examples and provisioning requirements remain the
+reference for explicitly supported legacy installations and original historical
+effects. They do not describe extra controls enabled in selected database
+Administration. Keep all helper bindings, protected outcomes and security limits
+when retaining or reconciling that history. Provisioning or activating them needs
+its own operator authorization; no browser read performs that transition.
+
 Open **Administration** to inspect the archive, API readiness, software identities
 and protected host permissions; edit configuration; run explicit diagnostics; and
 use the fixed schedule, observer and journal controls supported by the installed
@@ -11,7 +35,7 @@ The human administrator signs in with the configured browser Basic account.
 That account is separate from service bearer credentials and host policy. Login
 lets you view the interface; it cannot grant archive, Hub or host authority.
 
-## Read the permission evidence
+### Read the permission evidence
 
 **Host administration** displays the selected deployment, independent host-policy
 proof and six effective categories: archive jobs, Hub sizing/diagnostics,
@@ -34,7 +58,7 @@ independently verified policy category, not proof that a write would succeed.
 Domain locks, storage guards, configured scope and fresh execution checks remain
 final. The verification timer is display-only.
 
-## Read archive and readiness observations
+### Read archive and readiness observations
 
 **Refresh administration status** reads the current **Archive health**,
 **API readiness**, **Verification health** and **Software identities** panels.
@@ -76,7 +100,7 @@ An unfamiliar warning keeps its code and generic guidance. A workflow link only
 navigates; any preview, job or effect still requires its own explicit action and
 fresh authority.
 
-## Configuration and diagnostics
+### Configuration and diagnostics
 
 **Configuration and tags** uses its independent configuration-read/write grants;
 host-read is not an additional gate. Follow the
@@ -106,12 +130,12 @@ and protected credential delivery. Do not paste a Hub token or REST bearer into
 this page. A failed identity check can appear alongside successful DNS/TLS checks
 and useful storage checks; retain each check's actual outcome.
 
-## Schedule, observer and diagnostic APIs
+### Schedule, observer and diagnostic APIs
 
 These rendered controls use the existing fixed host API and its protected policy.
 The browser never talks directly to a host manager, file or shell.
 
-### Change the sync schedule
+#### Change the sync schedule
 
 The controls operate only on the fixed system sync timer. First choose **Read
 schedule and observer** to obtain current protected permissions, the installed
@@ -156,7 +180,7 @@ when any part remains pending or unconfirmed.
 On a narrow screen, leaving an edited schedule requires **Stay** or explicit
 discard. Discard retires its local review and preserves original operations.
 
-### Stop only the original scheduled observer
+#### Stop only the original scheduled observer
 
 After a fresh read, **Review original observer** identifies the exact original
 boot, service invocation and process. Review that evidence, select **Confirm
@@ -179,7 +203,7 @@ timer may be reported as `linked` when installed by an immutable unit symlink.
 That state is not calendar enablement; retain the actual unit state and check its
 enablement links independently.
 
-### Recover an original host action
+#### Recover an original host action
 
 Original-operation recovery remains available in Administration. After a lost
 reply, preserve the original key and any accepted operation ID. **Observe
@@ -197,7 +221,7 @@ marker or use reset as rollback. Preserve private outcomes, backups and pending
 handles for the host operator. Reconnect requires fresh authenticated observation;
 saved browser metadata alone is not proof of an outcome.
 
-### Read bounded diagnostic journals
+#### Read bounded diagnostic journals
 
 Choose **Sync observer** or **Verification observer**, then **Read diagnostic
 journal**. **Previous journal page** and **Next journal page** navigate explicit
@@ -219,7 +243,7 @@ exact run report for completion. No journal text is a command or raw exception/
 credential source. See [native provisioning](deployment.md#optional-native-schedule-and-observer-provisioning)
 and [troubleshooting](troubleshooting.md#schedule-observer-and-journal-diagnostics).
 
-## Provision policy independently
+### Provision policy independently
 
 A host administrator installs the selected immutable application/helper and
 verifies their exact index before provisioning the independent policy. Keep the
@@ -263,7 +287,7 @@ status read. Unsupported or stale policy/labels refuse. See the
 Owned nonsecret alias-denial and full installed API/helper proof remain required;
 earlier source/INFO checks alone do not close this requirement.
 
-## Recover when status is unavailable
+### Recover when status is unavailable
 
 Refresh the bounded status read after the host administrator restores the exact
 selected helper, policy and protected address binding. A normal helper restart
@@ -278,7 +302,7 @@ work. Retain its original handle and reconcile read-only; do not submit another
 operation to test whether the first one ran. See
 [troubleshooting](troubleshooting.md) and [API recovery](../api.md#reconnect-after-lost-acknowledgement).
 
-## Job readiness remains separate from host administration
+### Job readiness remains separate from host administration
 
 The accepted [job recovery contract](../job-recovery.md) provides independently
 authorized action-readiness and Basic-own-key retirement without requiring

@@ -1561,7 +1561,7 @@ confirmation survives later legitimate edits. See the
 
 ### 18.3 Web release manifest and UI bootstrap
 
-The artifact and bootstrap each have independent required schema 1, validated by
+The artifact requires schema1 and the bootstrap requires independent schema2, validated by
 strict frozen `Ui*` models. Every declared field is required, including explicit
 `null`; unknown fields, boolean/string version coercion and unsupported versions
 refuse. They use §1's canonical JSON serialization. Their
@@ -1646,9 +1646,10 @@ REST `Envelope` and strict `/capabilities` contract:
 
 | Field | Contract |
 | --- | --- |
-| `schema_version` / `kind` | Integer `1` / `hfcache_ui_bootstrap` |
+| `schema_version` / `kind` | Integer `2` / `hfcache_ui_bootstrap` |
 | `ui_contract_version` / `rest_api_schema_version` | Integer `1`, agreeing with `build.metadata` |
 | `read_profile` | Required null for legacy, or the exact seven-field indexed descriptor from `/api/v2/read-profile`; its archive UUID equals `configured_archive_id` |
+| `authority` | Required exact profile/archive_id/controller_id/generation/admission projection specified below |
 | `wire_source_digest` | Installed backend authority, agreeing with `build.metadata` |
 | `instance_id` / `authority_epoch` | Same current 32-lowercase-hex process-lifespan identity |
 | `configured_archive_id` | Canonical UUID from installed configuration, with no sentinel/health probe |
@@ -1666,10 +1667,19 @@ the public prefix, or is empty for a native Unix request. `ui_base`, `bootstrap`
 transport is unavailable. Never accept a foreign origin or infer paths from a
 request header. The browser enforces 32768 bytes, depth 16, 2048 tokens and 128 keys.
 
+Authority profile `legacy` requires null archive/controller/generation and
+`admission="unavailable"`. Profile `database` requires canonical archive/controller
+UUIDs, exact32-lowercase-hex generation and admission `open` or `held`; its archive
+equals configured_archive_id. These are configured startup identities, not observed
+health or permission to bypass current server checks. No private path, lock identity,
+credential or restore artifact appears. The outer JSON schema2 is independent of
+unchanged HTML/build contract1 and asset-manifest schema1. Matching wire digest
+requires a compatible artifact; older strict schema1 readers refuse the new payload.
+
 The indexed descriptor declares schema2 read support before projection readiness.
-Its controller/archive/target identity is startup-pinned. Command and observer
-paths retain `/api/v1`; indexed metadata uses the same effective prefix with
-`/api/v2`. A visibility change that would alter strict bootstrap identity
+Its controller/archive/target identity is startup-pinned. Legacy command and
+observer paths retain `/api/v1`; selected Library/Jobs and indexed metadata use
+the same effective prefix with `/api/v2`. A visibility change that would alter strict bootstrap identity
 refuses the response. [Indexed read profile](api.md#indexed-read-profile).
 
 `user` has exactly `subject`, `display_name` (equal to stable subject),

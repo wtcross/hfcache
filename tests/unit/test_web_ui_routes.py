@@ -37,6 +37,39 @@ def basic(profile):
     return "Basic " + base64.b64encode(b"human:" + profile.password).decode()
 
 
+@pytest.mark.parametrize("prefix", ["", "/management"])
+def test_database_workspace_navigation_is_fixed_and_canonical(prefix):
+    profile = make_profile(prefix=prefix)
+    app = create_app(profile.server, instance_lock_path=profile.lock)
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="https://testserver",
+                headers={"Authorization": basic(profile)},
+            ) as client,
+        ):
+            for member in ("library/cached", "jobs", "settings", "jobs/" + "a" * 32):
+                response = await client.get(prefix + "/ui/" + member)
+                assert response.status_code == 200, (member, response.text)
+                assert response.headers["content-type"].startswith("text/html")
+            for member in (
+                "library%2fcached",
+                "%6aobs",
+                "jobs%2f" + "a" * 32,
+                "jobs/" + "a" * 31,
+                "jobs/" + "A" * 32,
+                "jobs/" + "a" * 32 + "/extra",
+                "settings/extra",
+            ):
+                response = await client.get(prefix + "/ui/" + member)
+                assert response.status_code == 404, (member, response.text)
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize(
     "grants",
     [

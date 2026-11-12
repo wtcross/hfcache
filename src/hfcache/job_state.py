@@ -31,6 +31,7 @@ from hfcache.job_models import (
     FrozenJobIntent,
     FrozenLibraryIntent,
     FrozenVerificationIntent,
+    GuardedJobSubmission,
     JobDetail,
     JobEvent,
     JobHeader,
@@ -302,7 +303,7 @@ class JobState:
     def admit(
         self,
         command: JobCommand,
-        request: JobSubmission | JobVerificationSubmission,
+        request: JobSubmission | GuardedJobSubmission | JobVerificationSubmission,
         principal: Principal,
         key: str,
     ) -> Admission:
@@ -315,6 +316,8 @@ class JobState:
             request = (
                 JobVerificationSubmission.model_validate_json(request.model_dump_json())
                 if command is JobCommand.VERIFY
+                else GuardedJobSubmission.model_validate_json(request.model_dump_json())
+                if command is JobCommand.SYNC and isinstance(request, GuardedJobSubmission)
                 else JobSubmission.model_validate_json(request.model_dump_json())
             )
         except ValidationError, ValueError, TypeError, AttributeError:
@@ -456,7 +459,9 @@ class JobState:
             raise
 
     def _capture_intent(
-        self, command: JobCommand, request: JobSubmission | JobVerificationSubmission
+        self,
+        command: JobCommand,
+        request: JobSubmission | GuardedJobSubmission | JobVerificationSubmission,
     ) -> FrozenJobIntent:
         try:
             if isinstance(request, JobVerificationSubmission):
@@ -473,6 +478,19 @@ class JobState:
                     policy=policy.policy,
                 )
             capture = self.library.capture(request.selectors, maximum=MAX_JOB_ITEMS)
+            if isinstance(request, GuardedJobSubmission):
+                versions = {entry.repository.selector: entry.version for entry in capture.entries}
+                if (
+                    request.expected_policy_version is not None
+                    and request.expected_policy_version != capture.policy.version
+                ) or any(
+                    versions.get(entry.selector) != entry.version
+                    for entry in request.expected_entries
+                ):
+                    raise _snapshot_conflict()
+                request = JobSubmission(
+                    schema_version=1, namespace="jobs-v1", selectors=request.selectors
+                )
             intent = FrozenLibraryIntent(
                 schema_version=1,
                 namespace="jobs-v1",
@@ -494,7 +512,7 @@ class JobState:
         self,
         *,
         command: JobCommand,
-        request: JobSubmission | JobVerificationSubmission,
+        request: JobSubmission | GuardedJobSubmission | JobVerificationSubmission,
         intent: FrozenJobIntent,
         specification: str,
         principal: Principal,

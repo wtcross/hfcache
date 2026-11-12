@@ -70,7 +70,10 @@ require_web() {
     scripts/check-web-job-recovery-fixture.py web/test/job-recovery-api/run.ts \
     web/test/job-recovery-api/job-recovery.spec.ts \
     web/test/job-recovery-api/playwright.config.ts web/test/job-recovery-api/entry.tsx \
-    web/test/job-recovery-api/index.html web/test/job-recovery-api/vite.config.ts; do
+    web/test/job-recovery-api/index.html web/test/job-recovery-api/vite.config.ts \
+    scripts/check-web-database-fixture.py tests/fixtures/database_ui_server.py \
+    web/test/database-api/run.ts web/test/database-api/playwright.config.ts \
+    web/test/database-api/database-api.spec.ts; do
     if [[ ! -f $required ]]; then
       printf 'Web gate required: missing %s; see docs/development.md\n' "$required" >&2
       exit 69
@@ -160,6 +163,10 @@ if [[ $REQUIRE_WEB -eq 1 ]]; then
     --browser-cache "$INDEXED_BROWSER_CACHE"
   step 'durable retry, cancellation and restart through owned Caddy, Basic and SQLite'
   uv run --locked --extra server --extra mcp python scripts/check-web-job-recovery-fixture.py \
+    --caddy "$INDEXED_CADDY_BIN" --certutil "$INDEXED_CERTUTIL_BIN" \
+    --browser-cache "$INDEXED_BROWSER_CACHE"
+  step 'production database Library and Jobs without browser storage'
+  uv run --locked --extra server --extra mcp python scripts/check-web-database-fixture.py \
     --caddy "$INDEXED_CADDY_BIN" --certutil "$INDEXED_CERTUTIL_BIN" \
     --browser-cache "$INDEXED_BROWSER_CACHE"
 elif [[ -d web ]]; then

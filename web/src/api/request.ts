@@ -194,6 +194,29 @@ export function buildRequestInput(route: string, value: unknown): unknown {
         const normalized = [
             ...new Set(selectors.map((entry) => selected(entry, strip))),
         ].sort(compareCodePoints);
+        if (
+            route === "/api/v2/jobs/syncs" &&
+            raw.schema_version !== undefined &&
+            Array.isArray(raw.expected_entries)
+        ) {
+            const entries: readonly unknown[] = raw.expected_entries;
+            const expected = entries
+                .map((entry) => {
+                    if (!isRecord(entry)) throw new WireError("schema");
+                    return {
+                        ...entry,
+                        selector: selected(entry.selector, false),
+                    };
+                })
+                .sort((left, right) =>
+                    compareCodePoints(left.selector, right.selector),
+                );
+            return {
+                ...raw,
+                selectors: normalized,
+                expected_entries: expected,
+            };
+        }
         return { ...raw, selectors: normalized };
     }
     if (

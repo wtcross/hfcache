@@ -1,6 +1,16 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "library.resource":
+            "7a17cf16e1f4ebf742640fa3a10272a371262a9687c6efdda1733dc5bd09249c",
+        "hfcache.ui_models._two":
+            "7aa9ea717bc5eb1b4e36d04f62f2b743ebc99564bf7ee81282793c392c174b92",
+        "hfcache.ui_models.UiAuthority._authority":
+            "ca5e06f16b855dd4c54278667b6f5fc3b5e4ae7928a3d1f6b72e382e0b8e4bb1",
+        "hfcache.job_models._two":
+            "13fac2ef0e5bd198fd5ea0d2f0c17a321a3a1160537198703d898258e34c0f38",
+        "hfcache.job_models.GuardedJobSubmission.preconditions":
+            "db6d607b0ef42d2610defde24ca01796f38873a1d9b9249bf2f19b0836892737",
         "schedule.decisions":
             "b01935571931b8318357164088959594a1e6415868b91b7954329cc359eb17f0",
         "schedule.resource":
@@ -8,9 +18,9 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "job.cancellation":
             "f37f3db8fb6c4f999727a2526a10e5525e4070b4ba5c81f4f0904a8375bc6740",
         "job.attempt_result":
-            "9e55a7590120141cf2e3c2f5406e105275fdd7d2d3516cc9eb60c8d80f990f84",
+            "b54fddc6af6c8dcce65db6b503e6bc56603f89c7760ef27d2bd61d1cc84424e6",
         "job.outcome":
-            "9e55a7590120141cf2e3c2f5406e105275fdd7d2d3516cc9eb60c8d80f990f84",
+            "b54fddc6af6c8dcce65db6b503e6bc56603f89c7760ef27d2bd61d1cc84424e6",
         "hfcache.job_schedule_models.ScheduleDecision.scope":
             "e7aad4eca279ede3780c0627768b859247399a96708f16ced70c069362ec69b4",
         "hfcache.job_schedule_models.JobSchedule.scope":
@@ -28,7 +38,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.job_recovery_models.FrozenAttemptWork.selection":
             "c8b9e645f37821b9e6305c2bf87cd0324c6a924ad29e7c9ebb4de2e8aee45404",
         "job.result":
-            "7cdfae9a062053b945700388fdc1119589b32b8dbe9a718ca27d722fd5063f12",
+            "e1e3e26fd0d8e5e631684ef0d9d97f329b7d1309bd1f3f0b92d80897c9aa58a7",
         "hfcache.job_observation_models.JobEventPage.sequence_scope":
             "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec",
         "hfcache.job_observation_models.JobProgressSnapshot.scope":
@@ -192,13 +202,13 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "host.status":
             "1948d56757a403c06863478fa0dd356ea753a37d647f3fa81c47576eb75d01e3",
         "ui.html":
-            "200a4288c5fe4fa2e8da08648205f6b6ba5b9591bb7a2e75f23476a6b6ba338d",
+            "befbd761d7f3d2b5dab739f9953e2923efb208a269ba3064d5a6b9140280cfef",
         // Decision150 exposes host status reads to granted administrators. Bootstrap
         // advertises that fixed read without consulting the helper or archive.
         // WEB013 registers strict repository presentation routes in the reviewed
         // server context; bootstrap JSON, permissions and decoder rules are unchanged.
         "ui.bootstrap":
-            "13ae4dbde297b3498a0e186c13499801ddcf624bc67830542f00d92aae0bc8f2",
+            "944422a2487850ff2aba70add842d92d56611bc099170e8ff9908a8e8c86ed56",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":
@@ -218,7 +228,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.ui_models.UiPaths._paths":
             "85750ccdedf6fee63abd3a8e287e4276b8f54da93163d1f432877adfcb971990",
         "hfcache.ui_models.UiBootstrap._bootstrap":
-            "5d2063f6dcfb9e6f2bbbf191175e09e95c453dde6007316da7f1ad31b7ee005b",
+            "2b22530464dadcb5975872e1659f106d94cd0c5d7f0f4d15f6d656e1bdc3200c",
         "hfcache.ui_models.UiAssetMember._member":
             "4b932c1228c4b47235ee23773c7364e0157eba07521332262e38d137d45ae950",
         "hfcache.ui_models.UiAssetManifest._members":

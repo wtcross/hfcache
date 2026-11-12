@@ -440,7 +440,12 @@ REQUEST_MODELS = (
     | {"ConfigApplicationSubmission": "hfcache.config_models:ConfigApplicationSubmission"}
     | {
         name: "hfcache.job_models:" + name
-        for name in ("JobSubmission", "JobVerificationSubmission")
+        for name in (
+            "JobSubmission",
+            "GuardedJobSubmission",
+            "SyncJobSubmission",
+            "JobVerificationSubmission",
+        )
     }
     | {
         name: "hfcache.job_action_models:" + name
@@ -797,6 +802,7 @@ LIBRARY_RESOURCE_ROUTES = (
         "read",
         ("library entries",),
         "LibraryPage",
+        binding_ids=("library.resource",),
         query_group="library_entries",
     ),
     Route(
@@ -807,6 +813,7 @@ LIBRARY_RESOURCE_ROUTES = (
         "read",
         ("library entry",),
         "LibraryEntryView",
+        binding_ids=("library.resource",),
         query_group="library_entry",
     ),
     Route(
@@ -817,6 +824,7 @@ LIBRARY_RESOURCE_ROUTES = (
         "read",
         ("library save",),
         "LibraryEntryView",
+        binding_ids=("library.resource",),
         request_body="SaveLibraryEntry",
     ),
     Route(
@@ -827,6 +835,7 @@ LIBRARY_RESOURCE_ROUTES = (
         "read",
         ("library remove",),
         "LibraryEntryView",
+        binding_ids=("library.resource",),
         request_body="RemoveLibraryEntry",
     ),
     Route(
@@ -837,6 +846,7 @@ LIBRARY_RESOURCE_ROUTES = (
         "read",
         ("library policy",),
         "ProductPolicyView",
+        binding_ids=("library.resource",),
     ),
     Route(
         "library_policy_save",
@@ -846,6 +856,7 @@ LIBRARY_RESOURCE_ROUTES = (
         "read",
         ("library policy save",),
         "ProductPolicyView",
+        binding_ids=("library.resource",),
         request_body="SaveProductPolicy",
     ),
     Route(
@@ -949,7 +960,7 @@ DURABLE_JOB_ROUTES = (
         ("sync",),
         "JobAcceptance",
         (),
-        request_body="JobSubmission",
+        request_body="SyncJobSubmission",
     ),
     Route(
         "jobs_plan",

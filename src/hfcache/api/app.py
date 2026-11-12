@@ -11,6 +11,7 @@ import ipaddress
 import json
 import logging
 import math
+import re
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,6 +91,7 @@ from hfcache.server_config import InstalledPolicy, PolicySnapshot, ServerConfig
 from hfcache.services.catalog_queries import CatalogQueries
 from hfcache.services.context import ExecutionContext, ServiceResult
 from hfcache.services.queries import LocalQueries, PublicationQuery, RepositoryQuery, query_version
+from hfcache.ui_models import UiAuthority
 from hfcache.url_paths import uri_path
 from hfcache.verification_protocol import VerificationClient
 
@@ -866,6 +868,13 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             application.state.job_state = None
             application.state.authority_runtime = None
             application.state.authority_profile = server.authority.profile
+            application.state.ui_authority = UiAuthority(
+                profile="legacy",
+                archive_id=None,
+                controller_id=None,
+                generation=None,
+                admission="unavailable",
+            )
             try:
                 application.state.credentials = credentials or load_credentials(server)
                 basic = load_basic_provider(server.basic)
@@ -899,6 +908,17 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                     )
                     application.state.policy = selected_runtime.policy
                     application.state.authority_runtime = selected_runtime
+                    identity = selected_runtime.marker.selection
+                    if identity is None:
+                        message = "Selected authority has no identity"
+                        raise ConfigurationError.single(message, code="HFCFG005")
+                    application.state.ui_authority = UiAuthority(
+                        profile="database",
+                        archive_id=identity.archive_id,
+                        controller_id=identity.controller_id,
+                        generation=identity.generation,
+                        admission="open" if selected_runtime.marker.phase == "selected" else "held",
+                    )
                 if effective_library is not None:
                     bootstrap = effective_library.bootstrap
                     if (
@@ -1231,11 +1251,32 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                 instance_id=app.state.instance_id,
                 effective_prefix=prefix,
                 read_profile=app.state.read_profile,
+                authority=app.state.ui_authority,
             )
             return UiResponse(body, mime="application/json", policy="ui_bootstrap", streams=streams)
-        if member in {"", "library", "operations", "maintenance", "administration"} or (
-            is_repository_navigation(
-                member, raw_path=request.scope.get("raw_path"), effective_prefix=prefix
+        job_path = member.removeprefix("jobs/")
+        job_navigation = (
+            member.startswith("jobs/")
+            and re.fullmatch(r"[0-9a-f]{32}", job_path) is not None
+            and request.scope.get("raw_path") == uri_path(prefix + "/ui/" + member).encode("ascii")
+        )
+        fixed_navigation = member in {
+            "",
+            "library",
+            "library/cached",
+            "jobs",
+            "settings",
+            "operations",
+            "maintenance",
+            "administration",
+        } and request.scope.get("raw_path") == uri_path(prefix + "/ui/" + member).encode("ascii")
+        if (
+            fixed_navigation
+            or job_navigation
+            or (
+                is_repository_navigation(
+                    member, raw_path=request.scope.get("raw_path"), effective_prefix=prefix
+                )
             )
         ):
             return UiResponse(

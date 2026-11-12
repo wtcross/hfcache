@@ -67,6 +67,7 @@ HELP_MODES = {
     "check-web-indexed-fixture.py": "python",
     "check-web-job-observation-fixture.py": "python",
     "check-web-job-recovery-fixture.py": "python",
+    "check-web-database-fixture.py": "python",
     "check-indexed-isolation.py": "python",
     "benchmark-indexed-reads.py": "python",
     "check-web-auth-fixture.py": "python",

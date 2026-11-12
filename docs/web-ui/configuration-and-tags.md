@@ -1,5 +1,132 @@
 # Configuration and tags
 
+For an explicitly selected database-authority installation, use **Library** to
+save repository intent and **Settings** to save product policy. Both work
+without Hub connectivity, archive observation or browser storage. The selected
+server remains the writable authority. An enabled web build does not select or
+deploy that authority; follow the separately authorized
+[migration procedure](migration-and-rollback.md).
+
+## Save and Sync with database authority
+
+Open `/ui/library`, or the same path under the installation's public prefix.
+**Saved Library** lists actual saved SQL resources, including disabled entries.
+It is independent of [Cached content](library.md#inspect-cached-content), whose
+rows describe archive observations. Configuration-read and configuration-write
+grants are independent; protected host-status permission is not an extra Save
+prerequisite.
+
+### Save a repository without starting work
+
+1. Choose **Add repository**, or **Edit model:namespace/name** or
+   **Edit dataset:namespace/name** beside a saved entry.
+2. Set **Repository type**, **Repository ID**, **Requested revision**,
+   **Enabled**, **Tags (one per line)** and **Declared dependencies (one per
+   line)**. A saved identity's type and ID stay fixed. Tags normalize to their
+   canonical lowercase, sorted, deduplicated values; dependencies do not add
+   repositories to Sync scope.
+3. Choose **Save**. **Saved. No job was started.** confirms the returned resource
+   version. Save does no sizing, download, publication, deletion or hidden Sync.
+   Hub or archive unavailability can prevent execution later without preventing
+   valid intent from being saved now.
+4. To execute that saved intent, choose **Save and sync**, or the saved row's
+   **Sync model:namespace/name** or **Sync dataset:namespace/name**. The server
+   checks the saved entry version atomically at admission and freezes execution
+   intent. A concurrent edit can refuse Sync after Save succeeded; keep those
+   outcomes separate and review the newly current version before a new request.
+
+Model and dataset entries with the same ID are separate resources. Clearing
+**Enabled** changes future intent. **Remove from Library** records a versioned
+removal after the current saved values have been reviewed. Neither action
+cancels existing work, deletes archive files or immediately prunes revisions.
+Opening a removed identity retains its last version; **Save** restores reviewed
+intent using that tombstone version. A stale create cannot silently recreate it.
+Save or discard an existing dirty form before opening another entry.
+
+### Save product settings independently
+
+Open `/ui/settings` and edit **Library policy**, then choose **Save policy**.
+Policy has its own version; an unrelated entry edit does not conflict with it.
+The form exposes publication mode, maximum revisions, minimum free space in GiB
+and percent, Sync workers and lock wait, continuation after repository errors,
+stale staging age, verification lock wait and retired-instance grace. Dependency
+policy remains `warn`; new content is always hashed with SHA-256. Reduced
+retention is future intent, not an immediate removal.
+
+The page accepts no archive root, bootstrap, listener, credential, host policy or
+mount setting. Those remain protected operator procedures. Settings Save starts
+no job and changes neither a previously admitted job's frozen policy nor its
+retry intent.
+
+### Resolve a version conflict or unknown Save
+
+A stale-version refusal keeps the original base and complete raw draft,
+including invalid text. **Read current version** reads the resource for
+comparison without replacing the draft. Review the result, then choose **Use
+current version** to discard the old draft or **Keep draft on current version**
+to use the reviewed version as the base for an explicit replacement Save. The
+interface never merges concurrent changes automatically. Failed reads preserve
+the draft and cannot establish a current version.
+
+If a Save response is lost, malformed or unavailable after possible commit,
+the page reports an unknown outcome and submits no Sync. Do not repeat the POST
+to test it. Use **Read current version**. A matching version and body establish
+the currently saved values; different or missing values need review. The
+comparison alone does not prove the history of a later concurrent writer.
+Choose how to continue explicitly; no GET retries a mutation.
+
+Raw drafts stay in bounded private memory. Navigation asks before discarding
+unsaved edits; document reload or closing a tab can lose them. An explicit
+reconnect to the same authenticated principal and selected authority can retain
+a draft as unverified, requiring a fresh current-version read before Save.
+Authentication reset, revoked grants or changed principal/authority clears
+private values and fences late responses. An admission hold blocks changes
+while preserving the draft. Browser-storage failures do not block ordinary SQL
+Save, Sync or server job reads.
+
+### Follow the same job
+
+Accepted Sync opens **Jobs** at `/ui/jobs/<job-id>`. Keep that public ID or link;
+`/ui/jobs` reads server-owned history after reconnect or from another authenticated
+browser. A pending **Checking server state** request must be reconciled using
+its original request or server history, never a fresh key just to discover what
+happened. Admission is not completion. Read the actual job state, item outcomes,
+frozen configuration versions and resolved SHAs. See the
+[job guide](operations.md) and [durable job contract](../jobs.md#save-and-sync).
+
+The SQL entry API accepts a complete resource with an expected version. This
+synthetic create example uses expected version zero; copying it does not execute
+a request:
+
+```json
+{
+  "expected_version": 0,
+  "repository": {
+    "type": "model",
+    "id": "owned/example",
+    "revision": "main",
+    "enabled": true,
+    "tags": ["team:research"],
+    "declared_dependencies": []
+  }
+}
+```
+
+Send it only through the selected authenticated `/api/v2/library/entries/save`
+contract. A complete Save response returns that committed version, not a promise
+that a later resource read remains unchanged. See
+[SQL Library resources](../configuration.md#sql-library-resources).
+
+## Advanced legacy managed configuration reference
+
+The following workflow and v1 examples apply to an explicitly supported legacy
+managed-TOML installation. The selected database interface closes new legacy
+configuration/preview/application submissions; it retains original-key outcome
+reads in **Advanced history**. Preserve all unknown or protected outcomes during
+migration. Whole-file installation, helper bindings, sizing and browser recovery
+storage remain requirements for the legacy path, separate from ordinary SQL
+resource Save above.
+
 The interface composes the existing configuration API into structured
 repository and global-settings forms. It reads installed editable settings,
 validates managed edits, prepares a sizing preview and applies the exact assessed
@@ -14,7 +141,7 @@ Host-status read permission is not an extra prerequisite for configuration.
 A REST writer bearer alone does not grant access to this protected workflow. See
 [administrator deployment](deployment.md) and [host permissions](administration.md).
 
-## Read and keep one editable draft
+### Read and keep one editable draft
 
 Open **Administration**, find **Configuration and tags**, and choose **Read
 installed configuration**. The editor keeps one in-memory draft bound to that
@@ -44,7 +171,7 @@ limits. The managed request still permits at most256 edits and the server's
 private reconstructed candidate remains limited to1MiB. Repository and diff
 lists show at most25 entries per page; use their explicit next/previous controls.
 
-## Add, edit, disable or remove a repository
+### Add, edit, disable or remove a repository
 
 1. Choose **Add repository**, then **Model** or **Dataset** under **Repository
    type**. Enter **Repository ID** as `namespace/name` and the **Requested
@@ -74,7 +201,7 @@ review its intended enabled state, revision, tags and dependencies rather than
 treating a historical snapshot as current operator intent. An empty configured
 tag list is authoritative, distinct from unknown historical labels.
 
-## Edit settings or the supported JSON view
+### Edit settings or the supported JSON view
 
 Choose **Edit global settings**, change the supported fields, then **Update draft
 settings**. The eleven settings below are the complete list. Reducing maximum
@@ -88,7 +215,7 @@ including disabled entries and their tags; duplicate identities or reordering
 existing entries also refuse. Do not paste credentials or a full
 configuration document into this view.
 
-## Review, validate, preview and apply
+### Review, validate, preview and apply
 
 1. Review the local intent diff against the captured installed projection. It
    shows repository additions/removals and supported field/tag changes. It is not
@@ -115,7 +242,7 @@ after preview requires validation and a fresh explicit preview; the interface
 does not quietly re-run either operation. Apply does not contact Hub or repeat
 sizing. Estimates are not space reservations. No step starts synchronization.
 
-## Compare concurrent changes without losing intent
+### Compare concurrent changes without losing intent
 
 The full-byte base changes for tags, comments and formatting even when the
 operational policy fingerprint stays the same. Another tab or guarded writer can
@@ -140,7 +267,7 @@ receipt. A refusal before admission may have no receipt. Compare the installed
 configuration and separately observe any accepted application's host effects;
 a generic receipt cannot establish rollback.
 
-## Recover the original application
+### Recover the original application
 
 After a lost acknowledgement, reload or API interruption, retain the original
 application key and any known ID. In [Operations](operations.md), import the
@@ -166,7 +293,7 @@ Do not clear browser records, remove a marker, delete a backup, replay Apply or
 clean history to make the editor available. The API procedures below describe
 the same existing boundary independently of the forms.
 
-## API: read the installed editable settings
+### API: read the installed editable settings
 
 1. Send `GET /api/v1/config` on the existing HTTPS endpoint. Include the public
    prefix before `/api/v1` when one is configured. The route accepts no path
@@ -209,7 +336,7 @@ schema is also fixed; server listeners, authentication, credentials and deployme
 selectors belong to separate configuration domains. Never turn a hidden value or
 a redaction placeholder into a replacement value.
 
-## Prepare a managed edit
+### Prepare a managed edit
 
 Both validation and preview accept the same exclusive body:
 
@@ -233,7 +360,7 @@ one touch per `(type, id)` repository identity and one `settings-replace`.
 An empty edit list is an explicit assessment of unchanged intent; it still
 does not install anything.
 
-### Add or replace a repository
+#### Add or replace a repository
 
 An upsert replaces the **complete entry**, rather than merging the supplied
 fields with the old entry. For example, this edit describes the complete desired
@@ -260,7 +387,7 @@ the current entry from the editable projection and change its tags while
 retaining the other fields. Do the same when disabling an entry or changing its
 revision. Model and dataset entries with the same ID are distinct identities.
 
-### Remove a repository from configuration
+#### Remove a repository from configuration
 
 ```json
 {
@@ -274,7 +401,7 @@ Removal requires an existing configured entry. It removes operator intent only:
 archived publications remain and become unmanaged. Do not combine a removal and
 an upsert for the same identity in one request.
 
-### Replace selected settings
+#### Replace selected settings
 
 ```json
 {
@@ -291,7 +418,7 @@ and every supplied nested table must be nonempty. Omitted settings retain their
 installed values. The eleven-field table above is the complete editable list;
 root, UUID, Hub or credential fields cannot be smuggled into it.
 
-## Normalize tags before reviewing a change
+### Normalize tags before reviewing a change
 
 Tags are operator curation, not access controls, download filters or retention
 rules. The backend trims outer ASCII spaces, lowercases ASCII letters,
@@ -316,7 +443,7 @@ Suggestions are plain text to review, not live Hub results, automatic tag copyin
 or an editable historical annotations store.
 Keep secrets out of labels. See [tags and local discovery](../discovery.md).
 
-## Validate, then preview sizing
+### Validate, then preview sizing
 
 1. Send the managed body to `POST /api/v1/config/validate` with
    `Content-Type: application/json`. Basic requests also require the exact
@@ -354,7 +481,7 @@ planning forms remain separate and keep their existing responses and authority
 rules. Do not mix them with `managed`. See the
 [managed API form](../api.md#managed-configuration-form) for the wire contract.
 
-## Handle stale bases and interrupted previews
+### Handle stale bases and interrupted previews
 
 Any change to installed bytes invalidates the old `base_revision`, including a
 tag-only edit or a change to comments, whitespace or table order. On a stale-base
@@ -384,7 +511,7 @@ identity. Never submit a replacement preview to discover whether the first ran;
 a missing result or expired receipt does not prove nonexecution. See
 [reconnect after lost acknowledgement](../api.md#reconnect-after-lost-acknowledgement).
 
-## Apply the assessed candidate
+### Apply the assessed candidate
 
 1. Retain the exact managed body and original successful complete preview's
    operation ID and key. This is required even when sizing scope is empty.
@@ -423,7 +550,7 @@ files are root0600; retained original predecessor/backup inodes keep their exact
 0640 metadata inside that private directory. No archive content or credential is
 written by application.
 
-## Observe an interrupted application
+### Observe an interrupted application
 
 Use `GET /api/v1/config/applications/<original application operation ID>` with
 configuration-read capability and the **original application key** in
@@ -453,7 +580,7 @@ reconciliation uses the same persistent guard; there is no browser cleanup or
 rollback endpoint. See [recovery](../recovery.md) and the
 [application contract](../api.md#guarded-configuration-application-and-original-outcomes).
 
-## Protected changes
+### Protected changes
 
 Changing archive root/UUID or Hub/credential authority requires a privileged
 operator's configuration and deployment procedure. Full literal candidates can
@@ -466,21 +593,3 @@ and authentication are also restart-only. Do not bypass this with an editable
 placeholder, alternate path, relaxed permission or automatic replay. See
 [candidate authority](../configuration.md#12-candidate-authority-validation-and-planning)
 and [deployment profiles](../deployment-centos-stream-10.md).
-
-## Save and Sync with database authority
-
-Database authority is not yet selectable, and the current browser editor still
-uses the managed-preview workflow above. The [SQL resource contract](../configuration.md#sql-library-resources)
-provides the replacement Save behavior: retain valid intent even when the Hub or
-storage is unavailable, then request Sync separately. Save commits one entry
-version, with no hidden transfer, publication or deletion. Settings and unrelated
-entries do not share a whole-file conflict token.
-
-For a stale-version conflict, keep the draft, reload the current resource and
-compare changes before saving a reconciled replacement. Disabling/removing intent
-preserves archived content; removed identities retain a version to prevent stale
-recreation. Whole-TOML installation and original helper-outcome procedures remain
-necessary for supported legacy deployments until their explicitly selected
-replacement is available. The [job reference](../jobs.md#save-and-sync) explains
-accepted intent and reconnect semantics; it does not assert a current browser Save
-button or production cutover.

@@ -1,4 +1,4 @@
-"""Independent strict UI artifact/bootstrap schema1 (decision147).
+"""Independent strict UI artifact schema1/bootstrap schema2 (decision147).
 
 These pure authorities carry configured identity, never observed archive health.
 HTML placement and protected filesystem capture remain separate context checks.
@@ -22,6 +22,7 @@ MAX_COMPONENT_BYTES = 255
 MAX_TOTAL_BYTES = 67108864
 ASCII_SPACE = 32
 ASCII_TILDE = 126
+_BOOTSTRAP_SCHEMA = 2
 
 
 def _ascii(value: object) -> str:
@@ -38,6 +39,13 @@ def _ascii(value: object) -> str:
 def _one(value: object) -> int:
     if type(value) is not int or value != 1:
         message = "UI contract version must be integer1"
+        raise ValueError(message)
+    return value
+
+
+def _two(value: object) -> int:
+    if type(value) is not int or value != _BOOTSTRAP_SCHEMA:
+        message = "UI bootstrap schema must be integer2"
         raise ValueError(message)
     return value
 
@@ -129,6 +137,7 @@ def _asset_path(value: object) -> str:
 
 
 SchemaOne = Annotated[Literal[1], BeforeValidator(_one)]
+SchemaTwo = Annotated[Literal[2], BeforeValidator(_two)]
 Ascii128 = Annotated[str, BeforeValidator(_ascii), Field(max_length=128)]
 Ascii64 = Annotated[str, BeforeValidator(_ascii), Field(max_length=64)]
 Prefix = Annotated[str, BeforeValidator(_prefix)]
@@ -315,12 +324,37 @@ class UiBuildIdentity(UiModel):
     metadata: UiBuildMetadata
 
 
+class UiAuthority(UiModel):
+    """Configured startup selection; never an archive-health or live grant claim."""
+
+    profile: Literal["legacy", "database"]
+    archive_id: ArchiveIdField | None
+    controller_id: ArchiveIdField | None
+    generation: Annotated[str, BeforeValidator(_instance)] | None
+    admission: Literal["unavailable", "open", "held"]
+
+    @model_validator(mode="after")
+    def _authority(self) -> Self:
+        identities = (self.archive_id, self.controller_id, self.generation)
+        if (
+            self.profile == "legacy"
+            and (any(value is not None for value in identities) or self.admission != "unavailable")
+        ) or (
+            self.profile == "database"
+            and (any(value is None for value in identities) or self.admission == "unavailable")
+        ):
+            message = "UI authority must preserve the exact selected profile"
+            raise ValueError(message)
+        return self
+
+
 class UiBootstrap(UiModel):
-    schema_version: SchemaOne
+    schema_version: SchemaTwo
     kind: Literal["hfcache_ui_bootstrap"]
     ui_contract_version: SchemaOne
     rest_api_schema_version: SchemaOne
     read_profile: ReadProfile | None
+    authority: UiAuthority
     wire_source_digest: Sha256
     instance_id: Annotated[str, BeforeValidator(_instance)]
     authority_epoch: Annotated[str, BeforeValidator(_instance)]
@@ -339,6 +373,10 @@ class UiBootstrap(UiModel):
             or self.wire_source_digest != self.build.metadata.wire_source_digest
             or self.ui_contract_version != self.build.metadata.ui_contract_version
             or self.rest_api_schema_version != self.build.metadata.rest_api_schema_version
+            or (
+                self.authority.profile == "database"
+                and self.authority.archive_id != self.configured_archive_id
+            )
             or (
                 self.read_profile is not None
                 and self.read_profile.archive_id != self.configured_archive_id

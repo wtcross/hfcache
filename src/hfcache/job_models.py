@@ -3,7 +3,8 @@
 import re
 from typing import Annotated, Literal, Self
 
-from pydantic import BeforeValidator, Field, model_validator
+import pydantic
+from pydantic import BeforeValidator, ConfigDict, Field, model_validator
 
 from hfcache.config_models import SchemaOne, WholeSelector  # noqa: TC001 - Pydantic fields
 from hfcache.errors import ConfigurationError
@@ -35,7 +36,50 @@ MAX_JOB_ITEMS = 100
 MAX_MANAGED_REPOSITORIES = 10000
 MAX_JOB_EVENTS_PAGE = 100
 _SAFE_INTEGER = 9007199254740991
+_GUARDED_SCHEMA = 2
 _TERMINAL = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED})
+
+
+def _two(value: object) -> int:
+    if type(value) is not int or value != _GUARDED_SCHEMA:
+        message = "guarded job schema must be integer2"
+        raise ValueError(message)
+    return value
+
+
+class ExpectedLibraryEntry(JobModel):
+    selector: WholeSelector
+    version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+
+
+class GuardedJobSubmission(JobModel):
+    """Admission preconditions; execution retains the existing frozen schema1."""
+
+    schema_version: Annotated[Literal[2], BeforeValidator(_two)]
+    namespace: Literal["jobs-v1"]
+    selectors: Annotated[
+        tuple[WholeSelector, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+    ]
+    expected_entries: Annotated[
+        tuple[ExpectedLibraryEntry, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+    ]
+    expected_policy_version: Annotated[int, Field(strict=True, ge=1, le=_SAFE_INTEGER)] | None
+
+    @model_validator(mode="after")
+    def preconditions(self) -> Self:
+        selectors = tuple(sorted(set(self.selectors)))
+        entries = tuple(sorted(self.expected_entries, key=lambda entry: entry.selector))
+        expected = tuple(entry.selector for entry in entries)
+        if (
+            len(set(expected)) != len(expected)
+            or (entries and expected != selectors)
+            or (not entries and self.expected_policy_version is None)
+        ):
+            message = "guarded Sync requires exact unique entry scope or a policy precondition"
+            raise ValueError(message)
+        object.__setattr__(self, "selectors", selectors)
+        object.__setattr__(self, "expected_entries", entries)
+        return self
 
 
 class JobSubmission(JobModel):
@@ -49,6 +93,12 @@ class JobSubmission(JobModel):
     def canonical(self) -> Self:
         object.__setattr__(self, "selectors", tuple(sorted(set(self.selectors))))
         return self
+
+
+class SyncJobSubmission(pydantic.RootModel[JobSubmission | GuardedJobSubmission]):
+    """Named strict intake union for browser export; serializes its branch directly."""
+
+    model_config = ConfigDict(strict=True, frozen=True, hide_input_in_errors=True)
 
 
 class FrozenLibraryIntent(JobVersionedModel):

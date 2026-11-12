@@ -1,5 +1,12 @@
 {
   "archive_identity_source": "installed_policy",
+  "authority": {
+    "admission": "unavailable",
+    "archive_id": null,
+    "controller_id": null,
+    "generation": null,
+    "profile": "legacy"
+  },
   "authority_epoch": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
   "build": {
     "asset_manifest_sha256": "a0ceb90b2a0c67410b9d2ffadf4ee1cad423171d2dcea208cbf0d6d6b7a75e70",
@@ -38,7 +45,7 @@
   },
   "read_profile": null,
   "rest_api_schema_version": 1,
-  "schema_version": 1,
+  "schema_version": 2,
   "ui_contract_version": 1,
   "user": {
     "admin_permissions": [

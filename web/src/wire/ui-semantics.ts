@@ -70,6 +70,7 @@ export function canonicalToolchain(value: unknown): string {
 export const uiSemanticIds: readonly string[] = [
     "hfcache.ui_models._ascii",
     "hfcache.ui_models._one",
+    "hfcache.ui_models._two",
     "hfcache.ui_models._prefix",
     "hfcache.ui_models._origin",
     "hfcache.ui_models._subject",
@@ -81,6 +82,7 @@ export const uiSemanticIds: readonly string[] = [
     "hfcache.ui_models.UiAdminPermission._permission",
     "hfcache.ui_models.UiUser._user",
     "hfcache.ui_models.UiBootstrap._bootstrap",
+    "hfcache.ui_models.UiAuthority._authority",
 ];
 /** Separate context owners: async bootstrap WebCrypto/bindings and server/build
  * complete HTML byte checks. Browser readInertMetadata checks only visible slots.
@@ -96,6 +98,9 @@ export function applyUiSemantic(id: string, value: unknown): void {
             return;
         case "hfcache.ui_models._one":
             check(value === 1);
+            return;
+        case "hfcache.ui_models._two":
+            check(value === 2);
             return;
         case "hfcache.ui_models._prefix":
             canonicalUiPrefix(value);
@@ -241,6 +246,22 @@ export function applyUiSemantic(id: string, value: unknown): void {
             );
             return;
         }
+        case "hfcache.ui_models.UiAuthority._authority": {
+            const data = record(value);
+            const identities = [
+                data.archive_id,
+                data.controller_id,
+                data.generation,
+            ];
+            check(
+                data.profile === "legacy"
+                    ? identities.every((item) => item === null) &&
+                          data.admission === "unavailable"
+                    : identities.every((item) => item !== null) &&
+                          data.admission !== "unavailable",
+            );
+            return;
+        }
         case "hfcache.ui_models.UiBootstrap._bootstrap": {
             const data = record(value),
                 metadata = record(record(data.build).metadata);
@@ -254,6 +275,11 @@ export function applyUiSemantic(id: string, value: unknown): void {
             if (data.read_profile !== null)
                 check(
                     record(data.read_profile).archive_id ===
+                        data.configured_archive_id,
+                );
+            if (record(data.authority).profile === "database")
+                check(
+                    record(data.authority).archive_id ===
                         data.configured_archive_id,
                 );
             return;

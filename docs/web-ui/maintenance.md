@@ -1,8 +1,19 @@
 # Review and apply archive maintenance
 
-Open **Maintenance** on the existing authenticated HTTPS interface. These controls
-require an enabled interface with matching backend/assets. See [interface availability](README.md) and
-[deployment](deployment.md). Opening the workspace starts no maintenance job.
+With database authority selected, the normal interface provides **Library**,
+**Jobs**, **Settings**, **Cached content** and **Advanced history**. It offers
+Sync admission and cooperative Cancel/failed-item Retry in Jobs; it does not
+expose a Maintenance workspace or new legacy maintenance forms. Existing
+verification and maintenance reports remain readable historical evidence. Use
+[Jobs](operations.md) for new Sync work and the separately authorized
+[operator recovery runbook](../recovery.md) for archive intervention. Selecting
+database authority does not authorize an older maintenance runner.
+
+The procedures below are the retained **legacy compatibility** workflow for an
+installed release that still permits those commands. Open **Maintenance** only
+in that mode on the existing authenticated HTTPS interface. The controls require
+matching backend/assets; see [interface availability](README.md) and
+[deployment](deployment.md). Opening a workspace starts no maintenance job.
 
 Maintenance can remove archive content, resolve transactions or replace a damaged
 publication. A preview is a real keyed job that creates operation history while
@@ -15,6 +26,12 @@ effects are therefore not a promise to repeat only the displayed preview rows;
 quarantine cleanup deliberately performs no unrelated reconciliation.
 
 ## Permissions and effects
+
+These permissions describe legacy compatibility admission. Selected database
+authority closes new legacy maintenance, verification and host effects even if
+a historical permission display contains a grant. Preserve original outcomes
+and use **Advanced history** for authorized original reads. Do not change
+authority, deployment permissions or confinement to make an old form available.
 
 Administrator sign-in alone grants no maintenance authority. A browser preview
 needs REST read capability and the protected helper's **control** permission.
@@ -31,6 +48,10 @@ initializes an archive, edits protected policy, changes confinement or cancels
 accepted work.
 
 ## Preview, review and confirm
+
+This is a legacy compatibility procedure, not a selected database Jobs action.
+Its review and destructive confirmations remain mandatory wherever the original
+workflow is still independently authorized.
 
 1. Choose a **Maintenance action** and enter its bounded scope as described below.
 2. Choose **Preview maintenance**. Keep its original operation key and ID. HTTP
@@ -117,6 +138,11 @@ procedure.
 
 ## Repair from an integrity finding
 
+The browser repair workflow below is legacy compatibility only. In selected
+database authority, retain the exact finding and ask the operator to follow
+the authorized recovery runbook; a readable report does not expose a new repair
+form or grant an execution transition.
+
 Open an actual verification report and choose **Review repair from this finding**.
 The report supplies archive and run attribution; the finding supplies repository,
 full SHA, publication ID and its original expected/observed evidence. Missing
@@ -158,7 +184,14 @@ donate confidence to a different publication. See
 
 ## Interrupted or refused work
 
-Keep the original key and operation ID for every preview and effect. The existing
+For retained legacy work, keep the original key and operation ID for every
+preview and effect. **Advanced history** preserves these receipts and original
+outcome reads after database cutover; it does not re-enable their write routes.
+Unknown or protected external effects remain unknown until the required original
+evidence proves otherwise. For a durable database job, use its public Jobs ID
+and server-owned history instead of importing a legacy key.
+
+Keep the original key and operation ID for every legacy preview and effect. The existing
 [original-operation recovery](operations.md#import-and-observe) controls
 perform authenticated reads; they do not replay Apply or repair. **Stop observing
 in this browser** stops only local reads. A missing receipt or interrupted API

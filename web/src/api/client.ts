@@ -33,6 +33,14 @@ import {
     validateIndexedRead,
 } from "../wire/indexed-semantics";
 import type { IndexedBinding } from "../wire/indexed-semantics";
+import {
+    completePolicyIntent,
+    completeRepositoryIntent,
+} from "./resource-intent";
+import type {
+    GuardedJobSubmission,
+    ResourceMutationResult,
+} from "../state/modern-session";
 
 type Decoder<T> = (value: unknown) => T;
 interface Contract<S, F> {
@@ -105,7 +113,10 @@ export interface ApiClientOptions {
     readonly fetcher?: typeof globalThis.fetch;
     readonly timeoutMs?: number;
 }
-export interface SubmissionOptions extends Pick<ReadOptions, "signal"> {
+export interface SubmissionOptions extends Pick<
+    ReadOptions,
+    "signal" | "responseByteLimit"
+> {
     readonly idempotencyKey: string;
 }
 export type JobMutationResult<T> =
@@ -706,7 +717,8 @@ export class ApiClient {
                 ].includes(contract.path);
             const durableJob =
                 contract.path.startsWith("/api/v2/jobs") ||
-                contract.path.startsWith("/api/v2/schedules");
+                contract.path.startsWith("/api/v2/schedules") ||
+                contract.path.startsWith("/api/v2/library");
             const historical =
                 durableJob ||
                 contract.path.startsWith("/api/v1/operations/") ||
@@ -1318,8 +1330,10 @@ export class ApiClient {
         options: SubmissionOptions,
         expectedStatus: 200 | 202,
         decode: (raw: unknown, response: Response) => T,
+        bindIntent?: (retained: string) => void,
     ): Promise<JobMutationResult<T>> {
         let retained: string, body: B, url: URL;
+        let limits = NORMAL_JSON_LIMITS;
         try {
             if (
                 this.authenticationMethod === null ||
@@ -1334,6 +1348,18 @@ export class ApiClient {
             )
                 throw new WireError("schema");
             retained = key(options.idempotencyKey);
+            const requestedLimit = options.responseByteLimit;
+            if (requestedLimit !== undefined) {
+                if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1)
+                    throw new WireError("bounds");
+                limits = {
+                    ...NORMAL_JSON_LIMITS,
+                    maxBytes: Math.min(
+                        NORMAL_JSON_LIMITS.maxBytes,
+                        requestedLimit,
+                    ),
+                };
+            }
             body = contract.decodeBody(
                 buildRequestInput(contract.path, request),
             );
@@ -1343,6 +1369,13 @@ export class ApiClient {
         }
         if (wasAborted(options.signal))
             return { kind: "refused", reason: "schema" };
+        try {
+            // Retain the immutable target even when the POST reply never arrives.
+            // A later keyed GET must bind before updating remembered outcomes.
+            bindIntent?.(retained);
+        } catch {
+            return { kind: "refused", reason: "schema" };
+        }
         const controller = new AbortController(),
             deadline = { expired: false };
         const abort = () => {
@@ -1372,6 +1405,7 @@ export class ApiClient {
             });
             const raw = await readBoundedJson(response, {
                 signal: controller.signal,
+                limits,
             });
             if (response.status >= 400 && response.status <= 599) {
                 const problem = wire.decodeClientProblem(raw);
@@ -1415,7 +1449,7 @@ export class ApiClient {
         }
     }
     submitDurableSync(
-        request: wire.RequestJobSubmission,
+        request: wire.RequestSyncJobSubmission,
         options: SubmissionOptions,
     ): Promise<JobMutationResult<wire.JobAcceptance>> {
         const contract = wire.routeContracts.jobs_sync_default;
@@ -1460,6 +1494,148 @@ export class ApiClient {
             },
         );
     }
+    submitGuardedDurableSync(
+        request: GuardedJobSubmission,
+        idempotencyKey: string,
+        options: ReadOptions = {},
+    ): Promise<JobMutationResult<wire.JobAcceptance>> {
+        return this.submitDurableSync(request, { ...options, idempotencyKey });
+    }
+    readLibraryEntries(
+        query: Query<"library_entries_default"> = {},
+        options: ReadOptions = {},
+    ) {
+        return this.read(
+            wire.routeContracts.library_entries_default,
+            {},
+            query,
+            options,
+            { limit: query.limit ?? 100 },
+        );
+    }
+    readLibraryEntry(
+        repositoryType: "model" | "dataset",
+        repositoryId: string,
+        options: ReadOptions = {},
+    ) {
+        return this.read(
+            wire.routeContracts.library_entry_default,
+            {},
+            { type: repositoryType, id: repositoryId },
+            options,
+            { repositoryType, repositoryId },
+        );
+    }
+    readProductPolicy(options: ReadOptions = {}) {
+        return this.read(
+            wire.routeContracts.library_policy_default,
+            {},
+            {},
+            options,
+        );
+    }
+    private async resourceWrite<B, T extends JsonObject>(
+        contract: Contract<T, wire.EmptyPayload> & {
+            readonly decodeBody: Decoder<B>;
+        },
+        request: B,
+        options: ReadOptions,
+        binding: (body: B) => RequestBinding,
+    ): Promise<ResourceMutationResult<T>> {
+        if (
+            this.authenticationMethod === null ||
+            this.scope.credentialClass !== "rest-writer"
+        )
+            return { kind: "refused", reason: "authority" };
+        let body: B, context: RequestBinding;
+        try {
+            const requestedLimit = options.responseByteLimit;
+            if (
+                requestedLimit !== undefined &&
+                (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1)
+            )
+                throw new WireError("bounds");
+            body = contract.decodeBody(
+                buildRequestInput(contract.path, request),
+            );
+            context = binding(body);
+        } catch {
+            return { kind: "refused", reason: "schema" };
+        }
+        if (wasAborted(options.signal))
+            return { kind: "refused", reason: "authority" };
+        const result = await this.read(
+            contract,
+            {},
+            {},
+            options,
+            context,
+            false,
+            body,
+        );
+        switch (result.kind) {
+            case "api_problem":
+                return result.status >= 500
+                    ? { kind: "uncertain", reason: "server" }
+                    : result;
+            case "protocol_failure":
+                return { kind: "uncertain", reason: "protocol" };
+            case "transport_failure":
+                return { kind: "uncertain", reason: result.reason };
+            case "aborted":
+                return { kind: "uncertain", reason: "aborted" };
+            case "success":
+            case "domain_failure":
+                return result;
+        }
+    }
+    saveLibraryEntry(
+        request: wire.RequestSaveLibraryEntry,
+        options: ReadOptions = {},
+    ) {
+        return this.resourceWrite(
+            wire.routeContracts.library_save_default,
+            request,
+            options,
+            (body) => ({
+                repositoryType: body.repository.type,
+                repositoryId: body.repository.id,
+                resourceExpectedVersion: body.expected_version,
+                resourceValue: completeRepositoryIntent(body.repository),
+                resourceRemoved: false,
+            }),
+        );
+    }
+    removeLibraryEntry(
+        request: wire.RequestRemoveLibraryEntry,
+        options: ReadOptions = {},
+    ) {
+        return this.resourceWrite(
+            wire.routeContracts.library_remove_default,
+            request,
+            options,
+            (body) => ({
+                repositoryType: body.repository_type,
+                repositoryId: body.repository_id,
+                resourceExpectedVersion: body.expected_version,
+                resourceRemoved: true,
+            }),
+        );
+    }
+    saveProductPolicy(
+        request: wire.RequestSaveProductPolicy,
+        options: ReadOptions = {},
+    ) {
+        return this.resourceWrite(
+            wire.routeContracts.library_policy_save_default,
+            request,
+            options,
+            (body) => ({
+                resourceExpectedVersion: body.expected_version,
+                resourceValue: completePolicyIntent(body.policy),
+            }),
+        );
+    }
     cancelJob(
         jobId: string,
         options: SubmissionOptions,
@@ -1492,6 +1668,9 @@ export class ApiClient {
                     actionId: payload.action_id,
                 });
                 return complete;
+            },
+            (retained) => {
+                this.rememberJobAction("cancel", retained, { target: jobId });
             },
         );
     }

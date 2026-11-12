@@ -300,3 +300,38 @@ insufficient. Missing or unmerged current bindings, versions, audit or job/sched
 history retain a global admission/execution hold; an old missing key cannot become
 new work after restore. Source recovery may remain conservatively held when the
 newer authority cannot be established, even if archive artifacts look complete.
+
+## Routine resource and job presentation
+
+The authenticated bootstrap explicitly distinguishes legacy and selected database
+authority. Its database projection contains configured archive/controller/generation
+identity and open/held admission, never a private path, credential or health claim.
+Modern resource edits and job reads/submissions use this authority and current grants;
+the legacy browser recovery registry cannot gate them. Existing legacy history keeps
+its original uncertainty and protected-effect requirements in advanced views.
+
+Library Save is a resource-version compare-and-swap. Preserve raw unsaved fields on
+conflict or lost acknowledgement; reconcile through a fresh resource read rather
+than automatically repeating a write. Browser acknowledgement binding expands
+omitted product fields using the audited Python defaults, including nested policy
+defaults, then compares the complete returned resource and expected next version.
+Bound POST responses to the same reserved browser read limit; a local pre-fetch
+refusal is distinct from a dispatched write with an unconfirmed acknowledgement.
+Save and sync uses an explicit schema2 Sync
+intake with saved-entry and optional policy version preconditions. The complete
+preconditioned request has its own principal-scoped digest. Matching old keys are
+observed first. Admission compares the expected versions and the complete captured
+read set atomically, including a new binding to coalesced queued work. Normalize the
+executable request to existing schema1 after checking preconditions: immutable frozen
+versions/values already retain execution truth. Existing durable specification,
+namespace, migration checksums and schema1 request hashes remain unchanged.
+Equivalent schema1/schema2 calls under different keys may coalesce only after the
+current guard succeeds; changing the request format under one existing key conflicts.
+
+Present one public job ID from admission through reconnect, progress, cancellation,
+outcome and linked retry. Lost acknowledgement retains the original RAM key and
+uses authenticated key lookup; fresh browser sessions discover server history.
+No browser storage or original-handle import is a normal prerequisite. Missing
+responses, requested cancellation and uncertain external effects cannot become
+terminal success. Production-built UI acceptance uses actual selected SQL/worker
+processes as well as bounded, session-fenced store tests.

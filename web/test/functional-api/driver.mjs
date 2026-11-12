@@ -5027,7 +5027,14 @@ async function checkEngine(name, type, bindings, credentials, phase) {
                 }, ui + "bootstrap.json");
                 assert.equal(result.status, 200);
                 assert.equal(result.body.kind, "hfcache_ui_bootstrap");
-                assert.equal(result.body.schema_version, 1);
+                assert.equal(result.body.schema_version, 2);
+                assert.deepEqual(result.body.authority, {
+                    profile: "legacy",
+                    archive_id: null,
+                    controller_id: null,
+                    generation: null,
+                    admission: "unavailable",
+                });
                 assert.equal(result.body.configured_origin, bindings.origin);
                 assertBootstrapPaths(result.body.paths, bindings.prefix);
                 evidence.bootstrap_paths = result.body.paths;

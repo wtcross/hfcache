@@ -67,6 +67,7 @@ from hfcache.job_models import (
     AdmissionEventData,
     FrozenLibraryIntent,
     FrozenVerificationIntent,
+    GuardedJobSubmission,
     JobAcceptance,
     JobDetail,
     JobEvent,
@@ -80,6 +81,7 @@ from hfcache.job_models import (
     JobSubmission,
     JobTerminalSummary,
     JobVerificationSubmission,
+    SyncJobSubmission,
 )
 from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
 from hfcache.job_schedule_models import SaveSchedule
@@ -209,6 +211,14 @@ def request_samples() -> dict[str, dict[str, Any]]:
             "repositories": [{"type": "model", "id": examples.REPOSITORY_ID}],
         },
         "JobSubmission": {"schema_version": 1, "namespace": "jobs-v1", "selectors": [selector]},
+        "GuardedJobSubmission": {
+            "schema_version": 2,
+            "namespace": "jobs-v1",
+            "selectors": [selector],
+            "expected_entries": [{"selector": selector, "version": 1}],
+            "expected_policy_version": None,
+        },
+        "SyncJobSubmission": {"schema_version": 1, "namespace": "jobs-v1", "selectors": [selector]},
         "JobVerificationSubmission": {
             "schema_version": 1,
             "namespace": "jobs-v1",
@@ -229,6 +239,8 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 SaveProductPolicy,
                 LibraryInterchange,
                 JobSubmission,
+                GuardedJobSubmission,
+                SyncJobSubmission,
                 JobVerificationSubmission,
                 JobCancellationSubmission,
                 JobRetrySubmission,
@@ -1157,7 +1169,12 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
 
     def request_model(value):
         if isinstance(value, BaseModel):
-            add("Request" + type(value).__name__, value.model_dump(mode="json", exclude_none=True))
+            add(
+                "Request" + type(value).__name__,
+                value.model_dump(
+                    mode="json", exclude_none=not isinstance(value, GuardedJobSubmission)
+                ),
+            )
             for field in type(value).model_fields:
                 request_model(getattr(value, field))
         elif isinstance(value, (list, tuple)):
@@ -1174,6 +1191,7 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
         SaveProductPolicy,
         LibraryInterchange,
         SaveSchedule,
+        GuardedJobSubmission,
     ):
         request_model(authority.model_validate(library_requests["Request" + authority.__name__]))
     add("PlanResultPayload", examples.managed_assessment().model_dump(mode="json"))

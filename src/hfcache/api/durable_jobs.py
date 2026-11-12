@@ -27,6 +27,7 @@ from hfcache.job_action_models import (
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import (
     MAX_JOB_ITEMS,
+    GuardedJobSubmission,
     JobAcceptance,
     JobLinks,
     JobLookup,
@@ -162,7 +163,7 @@ def install_job_routes(app: FastAPI, render: Render, server: ServerConfig) -> No
             return _PreparedJob(render(request, result), redaction)
 
     @app.post(SYNC, response_model=JobAcceptance, status_code=202)
-    async def sync(request: Request, body: JobSubmission) -> Response:
+    async def sync(request: Request, body: JobSubmission | GuardedJobSubmission) -> Response:
         _no_query(request)
         state, key = _state(request, write=True), _key(request)
 

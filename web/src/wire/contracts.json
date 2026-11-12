@@ -17902,6 +17902,36 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "RequestExpectedLibraryEntry": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "selector",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.config_models._whole_selector"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "version",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "RequestFullVerification": {
       "extra": "forbid",
       "fields": [
@@ -17934,6 +17964,89 @@
       "kind": "object",
       "semantic_ids": [
         "hfcache.api.command_models.VerificationSubmission.scope"
+      ]
+    },
+    "RequestGuardedJobSubmission": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.job_models._two"
+            ],
+            "value": 2
+          },
+          "required": true
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "jobs-v1"
+          },
+          "required": true
+        },
+        {
+          "name": "selectors",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": [
+                "hfcache.config_models._whole_selector"
+              ]
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "expected_entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "RequestExpectedLibraryEntry",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "expected_policy_version",
+          "node": {
+            "choices": [
+              {
+                "kind": "integer",
+                "maximum": "9007199254740991",
+                "minimum": "1",
+                "semantic_ids": []
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.job_models.GuardedJobSubmission.preconditions"
       ]
     },
     "RequestInitializationSubmission": {
@@ -19804,6 +19917,22 @@
         }
       ],
       "kind": "object",
+      "semantic_ids": []
+    },
+    "RequestSyncJobSubmission": {
+      "choices": [
+        {
+          "kind": "ref",
+          "name": "RequestJobSubmission",
+          "semantic_ids": []
+        },
+        {
+          "kind": "ref",
+          "name": "RequestGuardedJobSubmission",
+          "semantic_ids": []
+        }
+      ],
+      "kind": "union",
       "semantic_ids": []
     },
     "RequestSyncReplacement": {
@@ -22518,6 +22647,129 @@
         "hfcache.ui_models.UiAssetMember._member"
       ]
     },
+    "UiAuthority": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "profile",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "legacy"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "database"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.models._parse_archive_id"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "controller_id",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.models._parse_archive_id"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "generation",
+          "node": {
+            "choices": [
+              {
+                "kind": "string",
+                "max_codepoints": null,
+                "min_codepoints": null,
+                "pattern": null,
+                "semantic_ids": [
+                  "hfcache.ui_models._instance"
+                ]
+              },
+              {
+                "kind": "null",
+                "semantic_ids": []
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "admission",
+          "node": {
+            "choices": [
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "unavailable"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "open"
+              },
+              {
+                "kind": "literal",
+                "semantic_ids": [],
+                "value": "held"
+              }
+            ],
+            "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.ui_models.UiAuthority._authority"
+      ]
+    },
     "UiBootstrap": {
       "extra": "forbid",
       "fields": [
@@ -22526,9 +22778,9 @@
           "node": {
             "kind": "literal",
             "semantic_ids": [
-              "hfcache.ui_models._one"
+              "hfcache.ui_models._two"
             ],
-            "value": 1
+            "value": 2
           },
           "required": true
         },
@@ -22578,6 +22830,15 @@
               }
             ],
             "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "authority",
+          "node": {
+            "kind": "ref",
+            "name": "UiAuthority",
             "semantic_ids": []
           },
           "required": true
@@ -28117,7 +28378,9 @@
       "success": "RepositoryCardRead"
     },
     {
-      "binding_ids": [],
+      "binding_ids": [
+        "library.resource"
+      ],
       "commands": [
         "library entries"
       ],
@@ -28171,7 +28434,9 @@
       "success": "LibraryPage"
     },
     {
-      "binding_ids": [],
+      "binding_ids": [
+        "library.resource"
+      ],
       "commands": [
         "library entry"
       ],
@@ -28224,7 +28489,9 @@
       "success": "LibraryEntryView"
     },
     {
-      "binding_ids": [],
+      "binding_ids": [
+        "library.resource"
+      ],
       "commands": [
         "library save"
       ],
@@ -28243,7 +28510,9 @@
       "success": "LibraryEntryView"
     },
     {
-      "binding_ids": [],
+      "binding_ids": [
+        "library.resource"
+      ],
       "commands": [
         "library remove"
       ],
@@ -28262,7 +28531,9 @@
       "success": "LibraryEntryView"
     },
     {
-      "binding_ids": [],
+      "binding_ids": [
+        "library.resource"
+      ],
       "commands": [
         "library policy"
       ],
@@ -28281,7 +28552,9 @@
       "success": "ProductPolicyView"
     },
     {
-      "binding_ids": [],
+      "binding_ids": [
+        "library.resource"
+      ],
       "commands": [
         "library policy save"
       ],
@@ -28603,7 +28876,7 @@
       "path": "/api/v2/jobs/syncs",
       "path_parameters": [],
       "query_parameters": [],
-      "request_body": "RequestJobSubmission",
+      "request_body": "RequestSyncJobSubmission",
       "response_kind": "job_acceptance",
       "success": "JobAcceptance"
     },
@@ -30124,6 +30397,10 @@
       "phase": "model",
       "source_hash": "ae49ae05cf9ef2f4b8b7ed77343ca5fa17794763ae0300427b38f6ffb406f861"
     },
+    "hfcache.job_models.GuardedJobSubmission.preconditions": {
+      "phase": "model",
+      "source_hash": "db6d607b0ef42d2610defde24ca01796f38873a1d9b9249bf2f19b0836892737"
+    },
     "hfcache.job_models.JobAcceptance.creation": {
       "phase": "model",
       "source_hash": "ef089f9dd991f864ed83cdab138abdb654e19b1f37dc60f62cb46a71a7a753f8"
@@ -30155,6 +30432,10 @@
     "hfcache.job_models.JobTerminalSummary.outcome": {
       "phase": "model",
       "source_hash": "10fc3cfd27628cb7a09a425a83836a10313dbd327cc68568db3e9f48af675c3f"
+    },
+    "hfcache.job_models._two": {
+      "phase": "field",
+      "source_hash": "13fac2ef0e5bd198fd5ea0d2f0c17a321a3a1160537198703d898258e34c0f38"
     },
     "hfcache.job_models._verification_revision": {
       "phase": "field",
@@ -30320,9 +30601,13 @@
       "phase": "model",
       "source_hash": "4b932c1228c4b47235ee23773c7364e0157eba07521332262e38d137d45ae950"
     },
+    "hfcache.ui_models.UiAuthority._authority": {
+      "phase": "model",
+      "source_hash": "ca5e06f16b855dd4c54278667b6f5fc3b5e4ae7928a3d1f6b72e382e0b8e4bb1"
+    },
     "hfcache.ui_models.UiBootstrap._bootstrap": {
       "phase": "model",
-      "source_hash": "5d2063f6dcfb9e6f2bbbf191175e09e95c453dde6007316da7f1ad31b7ee005b"
+      "source_hash": "2b22530464dadcb5975872e1659f106d94cd0c5d7f0f4d15f6d656e1bdc3200c"
     },
     "hfcache.ui_models.UiPaths._paths": {
       "phase": "model",
@@ -30360,6 +30645,10 @@
       "phase": "field",
       "source_hash": "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44"
     },
+    "hfcache.ui_models._two": {
+      "phase": "field",
+      "source_hash": "7aa9ea717bc5eb1b4e36d04f62f2b743ebc99564bf7ee81282793c392c174b92"
+    },
     "host.journal": {
       "phase": "context",
       "source_hash": "19ec2b479b6eb2606cb8dacb5c216ad920a90209314ad381bc0c031f0844b56a"
@@ -30390,7 +30679,7 @@
     },
     "job.attempt_result": {
       "phase": "context",
-      "source_hash": "9e55a7590120141cf2e3c2f5406e105275fdd7d2d3516cc9eb60c8d80f990f84"
+      "source_hash": "b54fddc6af6c8dcce65db6b503e6bc56603f89c7760ef27d2bd61d1cc84424e6"
     },
     "job.cancellation": {
       "phase": "context",
@@ -30398,11 +30687,15 @@
     },
     "job.outcome": {
       "phase": "context",
-      "source_hash": "9e55a7590120141cf2e3c2f5406e105275fdd7d2d3516cc9eb60c8d80f990f84"
+      "source_hash": "b54fddc6af6c8dcce65db6b503e6bc56603f89c7760ef27d2bd61d1cc84424e6"
     },
     "job.result": {
       "phase": "context",
-      "source_hash": "7cdfae9a062053b945700388fdc1119589b32b8dbe9a718ca27d722fd5063f12"
+      "source_hash": "e1e3e26fd0d8e5e631684ef0d9d97f329b7d1309bd1f3f0b92d80897c9aa58a7"
+    },
+    "library.resource": {
+      "phase": "context",
+      "source_hash": "7a17cf16e1f4ebf742640fa3a10272a371262a9687c6efdda1733dc5bd09249c"
     },
     "operation.events": {
       "phase": "context",
@@ -30450,12 +30743,12 @@
     },
     "ui.bootstrap": {
       "phase": "context",
-      "source_hash": "13ae4dbde297b3498a0e186c13499801ddcf624bc67830542f00d92aae0bc8f2"
+      "source_hash": "944422a2487850ff2aba70add842d92d56611bc099170e8ff9908a8e8c86ed56"
     },
     "ui.html": {
       "phase": "context",
-      "source_hash": "200a4288c5fe4fa2e8da08648205f6b6ba5b9591bb7a2e75f23476a6b6ba338d"
+      "source_hash": "befbd761d7f3d2b5dab739f9953e2923efb208a269ba3064d5a6b9140280cfef"
     }
   },
-  "source_digest": "5075220e6540878fbc392ae5abc9615cac7305a93c22fdd83388671ef1ea5ffd"
+  "source_digest": "c4259fca00baa56a84bdfcf5e9624d9660f217e1f4c29a26bb3e745dd6b4a135"
 }

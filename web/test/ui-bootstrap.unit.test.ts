@@ -400,7 +400,7 @@ test("release checks retain exact original identities and request user-controlle
     ).toBe(true);
 });
 test("unknown UI semantic authorities refuse rather than accept generic data", () => {
-    expect(uiSemanticIds.length).toBe(13);
+    expect(uiSemanticIds.length).toBe(15);
     expect(() => {
         applyUiSemantic("unreviewed", {});
     }).toThrow();

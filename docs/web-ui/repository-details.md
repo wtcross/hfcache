@@ -4,13 +4,16 @@ Repository details read last-observed indexed metadata through the
 authenticated HTTPS interface when the server selects the indexed profile. Check [interface availability](README.md) before
 using an installed release. These reads do not contact the Hub, refresh metadata,
 transfer payload files or submit a job. The bounded [README view](readme-cards.md)
-is available for captured cards. Use [Configuration and tags](configuration-and-tags.md)
-for deliberate managed edits and [Operations](operations.md#choose-a-job-and-its-effects)
-for job forms; opening repository details submits neither.
+is available for captured cards. With database authority selected, **Cached
+content** opens these archive reads, **Library** edits current SQL configuration,
+and [Jobs](operations.md#choose-a-job-and-its-effects) follows durable work. The
+legacy managed-configuration and job forms remain compatibility workflows only.
+Opening repository details saves no configuration and submits no job.
 
 ## Open a repository and pin its publication
 
-Follow a repository detail link from the [Library](library.md). Model and dataset
+Follow a repository detail link from [Cached content](library.md) with database
+authority selected, or from the archive Library in a legacy deployment. Model and dataset
 identities remain distinct even when their repository IDs match. The stable route
 is `/ui/repositories/model/namespace/name` or its `dataset` equivalent, with the
 installation's public prefix when present.
@@ -54,15 +57,15 @@ investigating; do not replace them with latest merely to make the page load.
 
 ## Read each tab as a different evidence class
 
-| Tab | Evidence and limits |
-| --- | --- |
-| Overview | Repository/configuration facts, current or last-observed operator tags, attributed technical declarations, selected publication identity and available card/manifest provenance. The [README view](readme-cards.md#read-a-card-in-repository-details) distinguishes Rendered README, Sanitized source and non-present capture states. |
-| Variants, for models | Exposed format/encoding, role, method/scheme/bits/group size, member paths and logical bytes, completeness, evidence and diagnostics. A detail listing is broader than the Library's positive primary-variant match. |
-| Dataset details, for datasets | Static observed configs, splits, features and formats. These are declarations, without dataset loading, inferred row counts or model/GPU fields. |
-| Files & manifest | Bounded file metadata, declared size/SHA256/provenance, exact manifest identity and labelled consumer locators. It is not an HTTP payload browser. |
-| Revisions | Bounded authoritative retained-publication inventory. Current and selected publications are separate; loaded rows need not exhaust retained history. |
-| Integrity | Existing verification evidence for the exact selected publication, separate from ingestion checks, technical observations and API readiness. |
-| Activity | Explicitly loaded archive history and selected reports, with their extent and identity. It is not a complete repository audit or proof that unlisted work never happened. |
+| Tab                           | Evidence and limits                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview                      | Repository/configuration facts, current or last-observed operator tags, attributed technical declarations, selected publication identity and available card/manifest provenance. The [README view](readme-cards.md#read-a-card-in-repository-details) distinguishes Rendered README, Sanitized source and non-present capture states. |
+| Variants, for models          | Exposed format/encoding, role, method/scheme/bits/group size, member paths and logical bytes, completeness, evidence and diagnostics. A detail listing is broader than the Library's positive primary-variant match.                                                                                                                  |
+| Dataset details, for datasets | Static observed configs, splits, features and formats. These are declarations, without dataset loading, inferred row counts or model/GPU fields.                                                                                                                                                                                      |
+| Files & manifest              | Bounded file metadata, declared size/SHA256/provenance, exact manifest identity and labelled consumer locators. It is not an HTTP payload browser.                                                                                                                                                                                    |
+| Revisions                     | Bounded authoritative retained-publication inventory. Current and selected publications are separate; loaded rows need not exhaust retained history.                                                                                                                                                                                  |
+| Integrity                     | Existing verification evidence for the exact selected publication, separate from ingestion checks, technical observations and API readiness.                                                                                                                                                                                          |
+| Activity                      | Explicitly loaded archive history and selected reports, with their extent and identity. It is not a complete repository audit or proof that unlisted work never happened.                                                                                                                                                             |
 
 Changing tabs or publication invalidates superseded requests. A response for the
 previous selection cannot supply a new selection's variants, card metadata,
@@ -183,17 +186,24 @@ Copying a browser locator neither transfers files nor replaces that verification
 
 ## Interpret integrity and history conservatively
 
-Current configured tags can be changed with **Edit tags**, which opens the shared
-[Configuration and tags](configuration-and-tags.md) draft in Administration.
-Read installed configuration explicitly if needed, then choose **Edit requested
-repository** for that intent. Following the link does not automatically fetch or
-prefill configuration from a catalog row.
-This edits current operator intent even when an older publication is selected;
-it changes no immutable manifest or selected tree. Unmanaged **Last observed**
-tags are read-only. **Reconfigure repository** explicitly proposes a complete
-entry, with its intended revision, enabled state, tags and dependencies. Neither
-action directly mutates disk; both use the reviewed validation/preview/application
-pipeline. Removing or disabling that entry preserves archived publications.
+With database authority selected, **Edit tags** opens the current SQL Library
+resource for that repository. Review its fresh saved version, make the intended
+change and choose **Save** or **Save and sync** as separate deliberate actions.
+The selected publication or catalog row is not a replacement configuration
+snapshot; a version conflict preserves the draft for comparison. This edits
+current operator intent even when an older publication is selected, without
+changing an immutable manifest or selected tree. **Reconfigure repository** uses
+the same Library editor for revision, enabled state, tags and dependencies.
+Unmanaged **Last observed** tags remain read-only. Removing or disabling an entry
+preserves archived publications. See [configuration and tags](configuration-and-tags.md).
+
+In a legacy compatibility deployment, **Edit tags** instead opens the managed
+configuration draft in Administration. Read installed configuration explicitly
+if needed, then choose **Edit requested repository**. The catalog row does not
+automatically prefill that draft. The legacy validation/preview/application
+pipeline and its protected outcome rules remain required; this older workflow
+is closed after database selection. Neither mode treats a detail link as Save,
+Apply, Sync or permission to initialize an archive.
 
 Ingestion verification in an immutable manifest describes its publication-time
 checks. Offline verification state comes from existing exact-publication
@@ -210,8 +220,11 @@ repository/reference evidence rather than a finding about the selected tree.
 Activity loads bounded archive history and reports explicitly. Report absence,
 unreadable history or a partially loaded page is not proof of nonexecution.
 Observing history submits no job and cannot cancel accepted work. Use
-[original-operation recovery](operations.md) for an existing key or operation ID,
-or [Jobs](operations.md#choose-a-job-and-its-effects) for a deliberately new operation.
+[Advanced history](operations.md#keep-the-original-handle) for a retained legacy
+key or operation ID. Follow a database job by its public ID in
+[Jobs](operations.md); normal UI admission is guarded Sync from Library, with
+cooperative Cancel and failed-item Retry on applicable jobs. A readable old
+verification or refresh report does not enable a new legacy effect.
 Within a selected report, qualified repository entries match the selected type,
 ID, SHA, publication ID and generation. Indexed report pages retain the original
 source name/digest, report header, collection and total. **Load more report entries**
@@ -224,7 +237,9 @@ changed session, see [detail troubleshooting](troubleshooting.md#repository-deta
 
 ## Legacy read profile reference
 
-The explicitly selected legacy profile combines independent v1 metadata reads
+The read profile is separate from configuration/job authority: selecting legacy
+reads does not return a selected SQL owner to TOML or reopen old write routes.
+The explicitly selected legacy read profile combines independent v1 metadata reads
 and retains their source-read limits. Its manifest response is a complete bounded
 artifact. File table `limit` or `cursor` parameters do not reduce that source
 read. Up to100 files use local25-row pages; larger manifests use the existing

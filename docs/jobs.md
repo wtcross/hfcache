@@ -79,7 +79,13 @@ the controller-owned Library/job services; deployment selection and execution ar
 separate requirements. Other commands in the closed vocabulary above must refuse
 until their typed adapters are implemented. No job is executed merely by admission.
 
-New requests explicitly identify schema1 and `namespace="jobs-v1"`. Canonical
+Base requests explicitly identify schema1 and `namespace="jobs-v1"`. Guarded Sync
+also accepts the exact schema2 version-precondition shape in the
+[API contract](api.md). Its complete input participates in key hashing;
+after checking saved versions, execution retains the existing normalized schema1
+request and immutable captured values. A new coalesced binding must pass the same
+current read-set guard. Existing schema1 keys/specifications remain unchanged.
+Canonical
 request hashing includes the fixed command and normalized request, separately from
 the frozen execution specification. Object ordering and selector ordering do not
 change the normalized request. Matching bindings are observed before looking up
@@ -102,11 +108,16 @@ bootstrap/default-target bindings. Only matching values can create the job,
 specification, items, binding and first event together. A mismatch commits nothing
 and returns a resource conflict. It must not retarget the already validated intent.
 
-Coalescing is limited to identical principal, canonical request and complete frozen
+Coalescing is limited to identical principal, normalized executable request and complete frozen
 intent while the original job remains queued, uncancelled and unclaimed. Every new
 key gets its own durable binding. Once execution begins, a fresh Sync is distinct
 and can resolve a newer upstream head. Same-key observation remains independent of
 coalescing and works when fresh capacity is exhausted.
+
+Schema1 and guarded schema2 callers can join the same queued work when the current
+guards hold and their complete frozen schema1 execution intent agrees. Their
+complete caller requests still have distinct binding digests: changing an existing
+key from schema1 to schema2 conflicts even when the resulting work would agree.
 
 Finite limits cover pending jobs, retained specifications, binding count and bytes.
 Never evict bindings or unresolved jobs to admit more work. Compact terminal

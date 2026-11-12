@@ -8,6 +8,57 @@
     --line: #dfe5ee;
     --accent: #315fe9;
 }
+.saved-library,
+.resource-configuration-editor,
+.durable-jobs-workspace,
+.resource-policy-field {
+    min-width: 0;
+    max-width: 100%;
+}
+.saved-library-entries {
+    display: grid;
+    gap: 1rem;
+    padding: 0;
+    list-style: none;
+}
+.saved-library-entries > li {
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 1rem;
+    background: white;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.configuration-actions,
+.durable-jobs-workspace .actions,
+.workspace-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+}
+.configuration-json {
+    max-width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.durable-jobs-workspace .identifier,
+.durable-jobs-workspace .job-items {
+    overflow-wrap: anywhere;
+}
+.durable-jobs-workspace .table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+}
+.durable-jobs-workspace table {
+    border-collapse: collapse;
+    width: 100%;
+}
+.durable-jobs-workspace :is(td, th) {
+    padding: 0.5rem;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+}
 .virtual-manifest-scroll {
     height: 24rem;
     max-height: 65vh;

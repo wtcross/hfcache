@@ -663,11 +663,15 @@ configured public prefix before `/api/v1` or `/ui/`:
 
 Do not add duplicate models/datasets/dashboard/tag CRUD, generic payload/URL,
 schedule GET, arbitrary unit/terminal, cancellation, SSE or WebSocket routes.
+This prohibition describes the legacy `/api/v1` surface above; the separately
+versioned selected Library/Jobs contract below owns its explicit resources,
+cancellation and finite event observation.
 `host/status` includes the sync schedule and display-only verification timer facts.
 Rootless schedule/observer changes remain denied while fixed system-manager
 bindings are unproved; supported native positive paths still require acceptance.
 
-[Decision147](adr/decision-147.md) fixes the exact strict asset/bootstrap schema1,
+[Decision147](adr/decision-147.md) fixes strict asset/HTML/build contract1 and
+independent bootstrap JSON schema2,
 configured-policy archive identity, compiled build/source binding, route/HEAD/
 cache/header behavior and finite protected capture/send budgets. UI bootstrap is
 plain typed JSON, separate from the existing Envelope and `/capabilities` schemas;
@@ -1000,8 +1004,9 @@ capabilities refuse in strict clients.
 The authenticated UI bootstrap includes `read_profile`, containing that exact
 descriptor in indexed mode and null in legacy mode. It binds the configured
 archive identity before any metadata read. `paths.api_base` and
-`rest_api_schema_version=1` continue identifying command and observer routes.
-Indexed metadata uses the same trusted effective prefix followed by `/api/v2`.
+`rest_api_schema_version=1` continue identifying legacy command and observer routes.
+Selected Library/Jobs and indexed metadata use the same trusted effective prefix
+followed by `/api/v2`.
 
 `type`, `sha` and `publication` retain their existing domain grammars. Existing
 strict filter, page-size, query/body/path, auth and response-byte limits apply.
@@ -1140,8 +1145,8 @@ and key digests remain unchanged and cannot be silently promoted into this lane.
 
 | Method/path | Authorization | Request/result |
 | --- | --- | --- |
-| POST `/api/v2/jobs/syncs` | write | Explicit schema1/jobs-v1, optional whole-repository selectors; durable job acceptance |
-| POST `/api/v2/jobs/plans` | read | Same selection shape; saved intent only, no candidate TOML or managed installation |
+| POST `/api/v2/jobs/syncs` | write | Explicit schema1/jobs-v1 or guarded schema2/jobs-v1; durable job acceptance |
+| POST `/api/v2/jobs/plans` | read | Explicit schema1/jobs-v1 selection; saved intent only, no candidate TOML or managed installation |
 | POST `/api/v2/jobs/verifications` | write | Explicit schema1/jobs-v1, mode revision and canonical TYPE:ID@SHA; private offline verification |
 | GET `/api/v2/jobs` | read | Bounded current jobs, optional limit/after job ID |
 | GET `/api/v2/jobs/lookup` | read | Original key in Idempotency-Key header; principal-scoped job observation |
@@ -1159,6 +1164,19 @@ The request key grammar is unchanged, but jobs-v1 hashing is separately scoped t
 authentication method, credential class and stable subject. Raw keys/tokens are
 never persisted. Same-key conflicting command/body returns409/HFAPI012. A stale
 configuration snapshot returns409/HFAPI007 without a binding or partial job.
+
+Guarded Sync schema2 has exactly `schema_version`, `namespace`, `selectors`,
+`expected_entries` and `expected_policy_version`. Each expected entry has exactly
+`selector` and positive safe-integer `version`; its unique selector set must equal
+the explicit selected scope when entries are supplied. Empty expected entries
+require a positive safe-integer policy version; otherwise policy version may be
+null. At least one constraint is required. Selectors/expected entries are canonical
+sorted; duplicate expected entries refuse. Save and sync sends the accepted entry
+version. A concurrent edit refuses409/HFAPI007 without admitting changed work.
+The complete schema2 request is hashed for its key, while execution freezes the
+existing normalized schema1 request and actual immutable entry/policy values.
+Existing schema1 hashes/specifications remain valid, including old-key observation
+after later configuration edits. Retries continue frozen historical intent.
 
 Verification freezes current product policy and the exact revision selector. It
 does not require a configured Library entry or inspect the archive at admission.

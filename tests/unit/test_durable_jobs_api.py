@@ -46,6 +46,48 @@ if TYPE_CHECKING:
 
 ROOT = "/api/v2/jobs"
 BODY = {"schema_version": 1, "namespace": "jobs-v1", "selectors": []}
+
+
+@pytest.mark.parametrize("prefix", ["", "/management"])
+def test_guarded_sync_actual_tcp_conflict_and_same_key_observation(authority, prefix):
+    _, library, jobs, _, token = authority
+    settings, app = _application(authority, prefix=prefix)
+    current = library.get(*MODEL)
+    body = {
+        "schema_version": 2,
+        "namespace": "jobs-v1",
+        "selectors": [current.repository.selector],
+        "expected_entries": [{"selector": current.repository.selector, "version": current.version}],
+        "expected_policy_version": None,
+    }
+
+    async def journey(address):
+        path = prefix + ROOT
+        async with httpx.AsyncClient(
+            base_url=address, trust_env=False, headers=_headers(token)
+        ) as client:
+            accepted = await client.post(
+                path + "/syncs", json=body, headers={"Idempotency-Key": "guarded-tcp"}
+            )
+            assert accepted.status_code == 202, accepted.text
+            job_id = accepted.json()["job"]["job_id"]
+            library.save(_edit(library, revision="later-configuration"), ADMIN)
+            observed = await client.post(
+                path + "/syncs", json=body, headers={"Idempotency-Key": "guarded-tcp"}
+            )
+            assert observed.status_code == 202, observed.text
+            assert observed.json()["job"]["job_id"] == job_id
+            conflict = await client.post(
+                path + "/syncs", json=body, headers={"Idempotency-Key": "guarded-tcp-new"}
+            )
+            assert conflict.status_code == 409, conflict.text
+            assert conflict.json()["code"] == "HFAPI007"
+            assert len(jobs.list().jobs) == 1
+            assert jobs.get(job_id).intent.request.schema_version == 1
+
+    asyncio.run(_tcp(settings, app, journey))
+
+
 SUBMISSION = JobSubmission.model_validate(BODY)
 READER_TOKEN = "owned-jobs-reader-" + "R" * 40
 MCP_TOKEN = "owned-jobs-other-interface-" + "M" * 40

@@ -9,7 +9,10 @@ reach the interface. See [sign-in and startup](README.md).
 
 The interface uses local system fonts and respects **Reduce motion** in the
 operating system or browser. External fonts and README media are not loaded.
-Normal browser zoom and text selection remain available. On narrow screens,
+Normal browser zoom and text selection remain available. Database Library
+configuration and Jobs do not require local storage, IndexedDB or an imported
+original handle. A fresh browser reads saved entries and jobs from the server;
+unsaved drafts and pending request context remain private to the document. On narrow screens,
 **Open navigation** opens the workspace menu; **Close navigation** returns to the
 page. Wide tables have a labelled scroll area so their controls remain reachable.
 Repository captions and small evidence text use the same readable foreground as
@@ -38,16 +41,34 @@ the active option, Escape closes the list, and Tab leaves it. Repository evidenc
 tabs use Left/Right arrows and Home/End. Headings, table headers, field labels,
 status updates and errors describe the current loaded scope.
 
-Related explanations and controls are grouped under **Selected job effects**
+In the saved **Library**, move between repository fields and tags with Tab.
+**Save** stores configuration; **Save and sync** saves first and requests a job
+for that saved version. **Sync** on a saved row uses its current displayed
+version. These buttons are separate deliberate actions. **Read current version**
+shows a comparison without replacing your draft. Choose **Use current version**
+or **Keep draft on current version** only after reviewing it. A conflict or
+unverified response keeps the draft visible; it does not silently resubmit.
+
+In **Jobs**, each public job ID is a link to the same server job. Use **Refresh
+jobs** and the labelled previous/next page controls for bounded history. **Cancel**
+requests cooperative cancellation; **Cancellation requested** is not final
+confirmation. **Retry failed** requests a new child using the source job's frozen
+versions and revisions. **Check server state** performs the original request's
+GET after an uncertain response, without replaying its POST. State changes use
+status announcements; failures use alerts. Keyboard activation changes no
+authorization or outcome guarantees.
+
+The legacy compatibility view groups explanations under **Selected job effects**
 and **Host controls**. The keyboard-focusable **Sanitized README source** group
 contains the exact escaped presentation text for the selected publication.
 
-Leaving a dirty configuration or Administration form opens a confirmation dialog.
+Leaving a dirty Library entry, Settings policy, legacy configuration or
+Administration form opens a confirmation dialog.
 Tab and Shift+Tab stay within the dialog. Escape or the keep-editing action
 returns to the form; the discard action leaves it. Read the review before the
 separate Apply/submit confirmation. Validation errors do not submit an effect.
 
-The configuration editor's **Reload installed configuration** opens a separate
+In the legacy configuration editor, **Reload installed configuration** opens a separate
 decision when prepared or raw form edits are unsaved. **Keep editing** receives
 initial focus; Escape cancels without a request. Tab stays within the dialog,
 and cancellation returns focus to Reload. **Reload and replace draft** retains
@@ -71,8 +92,11 @@ Scrolling and inspecting metadata fetch no payload file.
 
 ## Work within bounded reads
 
-The [Library](library.md#page-and-bookmark-a-bounded-read) loads explicit pages,
-not the entire archive. Filters describe server scope; loaded rows and metadata
+Saved **Library** entries and **Jobs** history load explicit server pages.
+**Cached content** retains the indexed [archive Library](library.md#page-and-bookmark-a-bounded-read)
+and its bounded filters and publication evidence; it does not become the editable
+configuration authority. No loaded page establishes a complete archive or job
+history audit. The cached Library loads explicit pages, not the entire archive. Filters describe server scope; loaded rows and metadata
 coverage remain separate. Select fewer rows or narrow the scope when a read is
 too large. A smaller file-table window does not shrink the complete manifest
 response or its validation cost. An oversized, unsafe or exhausted response is a
@@ -91,13 +115,24 @@ repository detail releases its owned evidence; a later visit revalidates the
 selected publication. Browser memory also includes fonts, accessibility data,
 rendering and runtime allocations.
 
-When the tab becomes hidden, original-operation observation pauses. Returning
-does not restart polling: choose **Observe original operation** or the matching
-original-outcome action deliberately. Backend jobs continue independently. Keep
-original handles through interruption, and preserve them before an interface
-reload. See [observation and recovery](operations.md#finite-observation).
+When the tab becomes hidden, Jobs reads stop and late responses cannot establish
+fresh evidence. Returning to the visible authenticated page can read the selected
+job again using GETs. **Pause progress** affects this browser only; after a finite
+observation limit, use **Resume progress** to read current state. A backend job
+continues independently. Closing or reloading the browser does not cancel it;
+find its public ID in server history after reconnecting. Exact measured byte
+values stay exact, and an unknown total never becomes an invented percentage.
+See [observation and recovery](operations.md#finite-observation).
 
-Saving an imported original handle gives local feedback without moving focus:
+In **Advanced history**, hidden pages also stop original-operation and protected
+outcome reads. Original configuration/host confirmations remain deliberate
+actions under their original keys. Preserve those legacy handles and unknown
+external effects through interruption and interface reload; their absence does
+not authorize replacement work or block unrelated modern jobs. Browser storage
+may be required to retain legacy recovery metadata, without becoming a normal
+Library or Jobs prerequisite.
+
+Saving an imported legacy original handle gives local feedback without moving focus:
 a rejected handle is an error alert, while a successful save uses a polite
 status announcement. Neither result submits an operation or starts observation;
 choose **Observe original operation** explicitly.

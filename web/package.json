@@ -25,6 +25,7 @@
     "test:library-zoom": "node scripts/check-library-zoom.ts",
     "test:job-observation-api": "node test/job-observation-api/run.ts",
     "test:job-recovery-api": "node test/job-recovery-api/run.ts",
+    "test:database-api": "node test/database-api/run.ts",
     "licenses": "node scripts/licenses.ts"
   },
   "dependencies": {

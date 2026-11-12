@@ -114,41 +114,54 @@ export function OperationsWorkspace({
     };
     return (
         <div className="operations-workspace">
-            <Panel title="Job permissions">
-                <p>
-                    REST capability and protected host permissions are separate.
-                    Read current host evidence to inspect archive and Hub
-                    grants, denied reasons and guard state. A prior observation
-                    cannot authorize a job; the server checks again at admission
-                    and execution.
-                </p>
-                <button
-                    type="button"
-                    disabled={
-                        session.connection !== "connected" ||
-                        !session.bootstrap.user.admin_permissions.some(
-                            (permission) =>
-                                permission.capability === "host-read" &&
-                                permission.effective,
-                        )
-                    }
-                    onClick={() => {
-                        setPermissionEvidence(true);
-                        void controller.hostStatus.refresh();
-                    }}
-                >
-                    Read job permission evidence
-                </button>
-                {permissionEvidence && (
-                    <SessionHostAdministration controller={controller} />
-                )}
-            </Panel>
-            <JobForms
-                store={jobs}
-                {...(onOpenConfiguration === undefined
-                    ? {}
-                    : { onOpenConfiguration })}
-            />
+            {session.bootstrap.authority.profile === "database" && (
+                <Notice>
+                    Historical legacy outcomes retain their original identities
+                    and uncertainty. New work is available in Jobs; no
+                    historical record authorizes replay.
+                </Notice>
+            )}
+            {session.bootstrap.authority.profile !== "database" && (
+                <>
+                    <Panel title="Job permissions">
+                        <p>
+                            REST capability and protected host permissions are
+                            separate. Read current host evidence to inspect
+                            archive and Hub grants, denied reasons and guard
+                            state. A prior observation cannot authorize a job;
+                            the server checks again at admission and execution.
+                        </p>
+                        <button
+                            type="button"
+                            disabled={
+                                session.connection !== "connected" ||
+                                !session.bootstrap.user.admin_permissions.some(
+                                    (permission) =>
+                                        permission.capability === "host-read" &&
+                                        permission.effective,
+                                )
+                            }
+                            onClick={() => {
+                                setPermissionEvidence(true);
+                                void controller.hostStatus.refresh();
+                            }}
+                        >
+                            Read job permission evidence
+                        </button>
+                        {permissionEvidence && (
+                            <SessionHostAdministration
+                                controller={controller}
+                            />
+                        )}
+                    </Panel>
+                    <JobForms
+                        store={jobs}
+                        {...(onOpenConfiguration === undefined
+                            ? {}
+                            : { onOpenConfiguration })}
+                    />
+                </>
+            )}
             <OperationRecovery
                 controller={controller}
                 session={session}

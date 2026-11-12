@@ -78,9 +78,16 @@ def ui_bootstrap() -> UiBootstrap:
     manifest = ui_asset_manifest()
     return UiBootstrap.model_validate(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "kind": "hfcache_ui_bootstrap",
             "read_profile": None,
+            "authority": {
+                "profile": "legacy",
+                "archive_id": None,
+                "controller_id": None,
+                "generation": None,
+                "admission": "unavailable",
+            },
             "ui_contract_version": 1,
             "rest_api_schema_version": 1,
             "wire_source_digest": "c" * 64,
