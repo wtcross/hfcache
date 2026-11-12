@@ -105,7 +105,7 @@ class JobActions:
                 (job_id,),
             )
         if not rows:
-            raise _missing()
+            raise _missing(self.index)
         if len(rows) != 1:
             raise _unsafe()
         return _header(rows[0])
@@ -118,7 +118,7 @@ class JobActions:
             raise RequestError(code="HFAPI006", status_code=422)
         found = self._binding(action, principal, key_digest(principal, key))
         if found is None:
-            raise _missing()
+            raise _missing(self.index)
         if action == "cancel":
             if found.result_job_id is not None:
                 raise _unsafe()
@@ -324,7 +324,7 @@ class JobActions:
                 (job_id,),
             )
         if not rows:
-            raise _missing()
+            raise _missing(self.index)
         if len(rows) != 1:
             raise _unsafe()
         header = _header(rows[0][:_HEADER_WIDTH])

@@ -638,6 +638,7 @@ async def run(  # noqa: PLR0912, PLR0915 - closed actual API/browser/drain lifec
                     "schema_version": 1,
                     "archive_config": str(policy),
                     "state_directory": str(profile / "state"),
+                    "authority": {"selection_file": str(profile / "authority.json")},
                     "credentials": {"writer": {"file": str(token)}},
                     "basic": {"origin": origin, "administrator": {"file": str(administrator)}},
                     "listener": {
@@ -652,7 +653,8 @@ async def run(  # noqa: PLR0912, PLR0915 - closed actual API/browser/drain lifec
                             "private_key": manifest["tls"][private_key],
                         },
                     },
-                }
+                },
+                authority_selection_file=profile / "authority.json",
             )
             from hfcache import locking
             from hfcache.api.operations import OperationStore

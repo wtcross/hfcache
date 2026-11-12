@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Self, final
 
 from hfcache.errors import Problem, SafetyError, SynchronizationError
 from hfcache.hub import endpoint_host, endpoint_port, identity_problems, resolve_host, verify_tls
-from hfcache.locking import exclusive_lock, lock_path
+from hfcache.locking import BorrowedExclusiveLock, exclusive_lock, lock_path
 from hfcache.logging import emit
 from hfcache.services.requests import READ_ONLY, UNPROVABLE_READ_ONLY
 from hfcache.storage import (
@@ -425,6 +425,7 @@ def guarded(  # noqa: PLR0913 - each argument is one thing docs/cli.md sync cont
     lock_wait_seconds: int,
     needed_bytes: int = 0,
     table: Sequence[MountEntry] | None = None,
+    borrowed_lock: BorrowedExclusiveLock | None = None,
 ) -> Iterator[tuple[Check, ...]]:
     """Hold the exclusive lock and prove every the preflight contract requirement, for one command.
 
@@ -434,7 +435,12 @@ def guarded(  # noqa: PLR0913 - each argument is one thing docs/cli.md sync cont
     meaningful — proving the archive is sound and *then* discovering another
     command has been mutating it throughout would prove nothing.
     """
-    with exclusive_lock(lock_path(), command=command, wait_seconds=lock_wait_seconds):
+    held = (
+        borrowed_lock.hold(lock_path())
+        if borrowed_lock is not None
+        else exclusive_lock(lock_path(), command=command, wait_seconds=lock_wait_seconds)
+    )
+    with held:
         try:
             checks = require_storage_safety(
                 layout, storage=storage, needed_bytes=needed_bytes, table=table

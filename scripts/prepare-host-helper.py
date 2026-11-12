@@ -2,7 +2,7 @@
 """Propose a fixed host-helper deployment index from actual protected files.
 
 Read-only administrator preparation, not activation or conformance. Install the
-reviewed protected entry and all six standard-library module copies first.
+reviewed protected entry and all seven standard-library module copies first.
 Explicit source provenance must come from the genuine build receipt; this tool
 never invents a clean source commit.
 No policy, key, configuration, archive or service is read or changed.
@@ -102,6 +102,7 @@ def load_policy():
     captured = {}
     for name, path in (
         ("labels", LIBRARY.with_name("host_selinux.py")),
+        ("authority", LIBRARY.with_name("authority_guard.py")),
         ("policy", LIBRARY),
     ):
         body = read_bootstrap(path)
@@ -112,6 +113,7 @@ def load_policy():
         module.__dict__["_bootstrap_sha256"] = hashlib.sha256(body).hexdigest()
         captured[name] = module
     captured["policy"].__dict__["_host_labels"] = captured["labels"]
+    captured["policy"].__dict__["_authority_guard"] = captured["authority"]
     return captured["policy"]
 
 

@@ -22,7 +22,7 @@ from hfcache.api.intents import (
     unavailable,
 )
 from hfcache.api.models import OperationView
-from hfcache.errors import AuthorizationError, HfcacheError
+from hfcache.errors import AuthorizationError, HfcacheError, RequestError
 from hfcache.host_models import HostStatus
 from hfcache.host_protocol import HostProtocolError
 from hfcache.locking import lock_path
@@ -286,11 +286,12 @@ def install_intent_routes(app: FastAPI) -> None:
                             value[action] = getattr(status.permissions, action)
             except HostProtocolError, HfcacheError, OSError, ValueError, TypeError, AttributeError:
                 value["archive_writable"] = None
-        try:
-            await offload_command(request, state.verifier.check_available)
-            value["verification_available"] = True
-        except HfcacheError, OSError, ValueError:
-            pass
+        if state.verifier is not None:
+            try:
+                await offload_command(request, state.verifier.check_available)
+                value["verification_available"] = True
+            except HfcacheError, OSError, ValueError:
+                pass
         return _response(value)
 
     @app.get(PREFIX + "/operations/intent")
@@ -312,4 +313,12 @@ def install_intent_routes(app: FastAPI) -> None:
         _no_query(request)
         if request.state.principal.authentication_method is not AuthenticationMethod.BASIC:
             raise AuthorizationError
+        if getattr(request.app.state, "library_state", None) is not None:
+            raise RequestError(
+                code="HFAPI007",
+                status_code=409,
+                message=(
+                    "Database authority closes legacy admission; preserve and read original history"
+                ),
+            )
         return await offload_command(request, lambda: _retire(request, _key(request)))

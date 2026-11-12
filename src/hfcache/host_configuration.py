@@ -652,6 +652,7 @@ def apply_configuration(policy: Any, snapshot: Any, body: object) -> dict[str, A
                 raise policy.InspectionError(_CONFLICT)
             return _observe(store, request)
         _need(not os.path.lexists(CANDIDATE))
+        policy._authority_guard.refuse_legacy()  # noqa: SLF001 - captured fixed guard
         history, used = _history(store)
         # Decision154: the original flock and mutation-boundary rechecks bracket
         # this pure reconstruction; do not nest the read-only opcode's checks.

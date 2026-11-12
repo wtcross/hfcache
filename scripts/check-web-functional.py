@@ -429,6 +429,7 @@ HELPER_BOOTSTRAP = {
             ("host_configuration", "helper_configuration_module"),
             ("host_actions", "helper_actions_module"),
             ("host_selinux", "helper_selinux_module"),
+            ("authority_guard", "helper_authority_module"),
             ("host_peer", "helper_peer_module"),
         )
     },

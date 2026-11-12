@@ -290,6 +290,10 @@ def binding_paths(profile: str, *, observer_context: bool = False) -> dict[str, 
                 Path("/usr/local/lib/hfcache-host-helper/host_peer.py"),
                 ordinary + "host_peer.py",
             ),
+            "helper_authority_module": (
+                Path("/usr/local/lib/hfcache-host-helper/authority_guard.py"),
+                ordinary + "authority_guard.py",
+            ),
             "helper_selinux_policy": (
                 Path("/usr/local/lib/hfcache-host-helper/hfcache-host-helper.cil"),
                 "host-helper/hfcache-host-helper.cil"
@@ -1325,6 +1329,7 @@ class _Inspection:
             "helper_configuration_module",
             "helper_actions_module",
             "helper_selinux_module",
+            "helper_authority_module",
             "helper_selinux_policy",
         ):
             self.capture.label(paths[role][0], SELINUX_LABELS["helper_code"])

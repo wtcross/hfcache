@@ -53,6 +53,7 @@ HELPER = {
             "host_configuration",
             "host_actions",
             "host_selinux",
+            "authority_guard",
         )
     },
 }

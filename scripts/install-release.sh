@@ -228,6 +228,7 @@ if [[ ${MODE} == list ]]; then
 fi
 
 if [[ ${MODE} == prepare-intent-state ]]; then
+  require_legacy_authority
   [[ ${PREFIX} == /opt/hfcache ]] || die 'offline activation requires the fixed installation prefix'
   [[ ${INTENT_ARCHIVE_ID} =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || die 'exact configured UUID required'
   native_profiles
@@ -310,6 +311,7 @@ fi
 [[ -z ${INTENT_ARCHIVE_ID} ]] || die '--archive-id applies only to offline activation'
 
 if [[ ${MODE} == switch ]]; then
+  require_legacy_authority
   native_profiles --target "${SWITCH_TARGET}"
   [[ ${EUID} -eq 0 ]] || die "must run as root to write ${PREFIX}"
   require_quiescent
@@ -317,6 +319,7 @@ if [[ ${MODE} == switch ]]; then
   exit 0
 fi
 
+require_legacy_authority
 VERSION=$(native_profiles --source "${SOURCE}" --print-source-version)
 if [[ -n ${WEB_RELEASE} ]]; then
   web_release verify-native

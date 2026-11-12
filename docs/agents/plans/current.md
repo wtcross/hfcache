@@ -4,10 +4,10 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) |
-| Current task | None — DBJ-006 accepted; DBJ-007 eligible next |
+| Current task | None — DBJ-007 accepted; DBJ-008 eligible next |
 | Blocker | None |
 | Last completed plan | [Stage 1: Database-backed reads](2026-11-10-plan-database-backed-reads.md) (completed 2026-11-11) |
-| Last completed task | [DBJ-006](tasks/dbj-006-recovery-and-scheduler.md) |
+| Last completed task | [DBJ-007](tasks/dbj-007-cutover-and-backups.md) |
 | Branch | main |
 | Updated | 2026-11-12 |
 

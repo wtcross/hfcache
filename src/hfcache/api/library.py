@@ -64,6 +64,9 @@ def _state(request: Request, *, write: bool = False) -> LibraryState:
         raise OperationError(
             code="HFAPI009", status_code=503, message="Database Library authority is not selected"
         )
+    runtime = getattr(request.app.state, "authority_runtime", None)
+    if write and runtime is not None:
+        runtime.require_writable()
     return cast("LibraryState", state)
 
 
@@ -74,6 +77,14 @@ def refuse_legacy_configuration(request: Request) -> None:
             status_code=409,
             message="Use database Library resources; TOML installation is frozen",
         )
+
+
+def _complete_authority(state: LibraryState) -> None:
+    from hfcache.database_restore import (  # noqa: PLC0415 - selected read-only completeness guard
+        assert_complete_restored_authority,
+    )
+
+    assert_complete_restored_authority(state.index)
 
 
 def install_library_routes(  # noqa: PLR0915 - closed resource route registration
@@ -140,6 +151,7 @@ def install_library_routes(  # noqa: PLR0915 - closed resource route registratio
                 raise RequestError from None
 
         def work() -> _PreparedResource:
+            _complete_authority(state)
             entries = state.list_entries(limit=limit + 1, after=after)
             next_cursor = entries[limit - 1].repository.selector if len(entries) > limit else None
             page = LibraryPage(entries=entries[:limit], next_cursor=next_cursor)
@@ -165,6 +177,7 @@ def install_library_routes(  # noqa: PLR0915 - closed resource route registratio
             raise RequestError from None
 
         def work() -> _PreparedResource:
+            _complete_authority(state)
             entry = state.get(identity.type, identity.id)
             return render_resource(
                 request, ServiceResult("library entry", entry.model_dump(mode="json"))
@@ -178,6 +191,7 @@ def install_library_routes(  # noqa: PLR0915 - closed resource route registratio
         state = _state(request)
 
         def work() -> _PreparedResource:
+            _complete_authority(state)
             return render_resource(
                 request, ServiceResult("library policy", state.policy().model_dump(mode="json"))
             )
@@ -203,6 +217,7 @@ def install_library_routes(  # noqa: PLR0915 - closed resource route registratio
         state = _state(request)
 
         def work() -> _PreparedResource:
+            _complete_authority(state)
             data = state.export().model_dump(mode="json")
             return render_resource(request, ServiceResult("library export", data))
 

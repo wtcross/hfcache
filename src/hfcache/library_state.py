@@ -7,6 +7,7 @@ Save never reloads TOML, resolves credentials, constructs a Hub or opens artifac
 # SQL fragments are module constants; all request/identity values use bound parameters.
 # ruff: noqa: S608
 
+import hashlib
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -54,6 +55,7 @@ _ENTRY = """SELECT h.current_version,r.repository_type,r.repository_id,
 MAX_INTERCHANGE_BYTES = 8 * 1024 * 1024
 MAX_SECRET_SCAN_WORK = 128 * 1024 * 1024
 MAX_CAPTURE_ENTRIES = 100
+_DIGEST_LENGTH = 64
 _GUARD = "EXISTS(SELECT 1 FROM configuration_audit WHERE edit_id=?)"
 
 
@@ -65,6 +67,33 @@ class LibraryCapture:
     policy: ProductPolicyView
     managed_repositories: tuple[str, ...]
     archive_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class InitialLibraryUnits:
+    edit_id: str
+    initialized_at: str
+    interchange_digest: str
+    interchange: LibraryInterchange
+    statements: tuple[Statement, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class InitialImportAttribution:
+    """A truthful maintenance label, not an assertion of a Basic password login."""
+
+    root_proposal_digest: str
+
+    def __post_init__(self) -> None:
+        if len(self.root_proposal_digest) != _DIGEST_LENGTH or any(
+            value not in "0123456789abcdef" for value in self.root_proposal_digest
+        ):
+            message = "maintenance import requires its exact root proposal digest"
+            raise ValueError(message)
+
+    @property
+    def actor(self) -> str:
+        return "maintenance-delegation:" + self.root_proposal_digest
 
 
 @contextmanager
@@ -194,6 +223,22 @@ class LibraryState:
         with self.index.snapshot() as snapshot:
             if self._identity(snapshot, required=False):
                 raise _conflict()
+        initial = self.initial_units(principal, interchange)
+        if not self._write(initial.statements):
+            raise _conflict()
+
+    def initial_units(
+        self,
+        principal: Principal,
+        interchange: LibraryInterchange | None = None,
+        *,
+        attribution: InitialImportAttribution | None = None,
+    ) -> InitialLibraryUnits:
+        """Build fixed trusted initialization SQL for an enclosing atomic import.
+
+        This performs no write and supplies no caller SQL or transaction callback.
+        The ordinary initialize method and maintenance import share identical units.
+        """
         if interchange is None:
             if len(self.bootstrap.repositories) > MAX_LIBRARY_ENTRIES:
                 raise RequestError(code="HFAPI006", status_code=413)
@@ -227,7 +272,8 @@ class LibraryState:
                 }
             )
         data = serialize(imported)
-        edit_id, now, actor = uuid4().hex, format_timestamp(datetime.now(UTC)), _actor(principal)
+        edit_id, now = uuid4().hex, format_timestamp(datetime.now(UTC))
+        actor = _actor(principal) if attribution is None else attribution.actor
         units = [
             Statement(
                 "INSERT INTO configuration_audit SELECT ?,?,?,'import',NULL,0,1 "
@@ -282,8 +328,13 @@ class LibraryState:
                 (actor, now, data, edit_id),
             ),
         ]
-        if not self._write(tuple(units)):
-            raise _conflict()
+        return InitialLibraryUnits(
+            edit_id=edit_id,
+            initialized_at=now,
+            interchange_digest=hashlib.sha256(raw.encode()).hexdigest(),
+            interchange=interchange,
+            statements=tuple(units),
+        )
 
     def get(self, repository_type: str, repository_id: str) -> LibraryEntryView:
         with self.index.snapshot() as snapshot:

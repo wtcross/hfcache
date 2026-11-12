@@ -91,7 +91,7 @@ def test_rootless_web_proposal_keeps_complete_empty_and_nonempty_asset_authority
     assert "ui/assets/app-12345678.js" in proposed["authority_files"]
 
 
-def test_native_web_proposal_keeps_index_complete_ui_and_nine_helper_artifacts(
+def test_native_web_proposal_keeps_index_complete_ui_and_ten_helper_artifacts(
     native_web, monkeypatch
 ):
     configure(native_web, monkeypatch)
@@ -101,7 +101,7 @@ def test_native_web_proposal_keeps_index_complete_ui_and_nine_helper_artifacts(
     assert "web-release.json" in proposed["authority_files"]
     assert proposed["authority_files"]["ui/assets/app-12345678.js"]["bytes"] == 0
     assert (
-        len([name for name in proposed["authority_files"] if name.startswith("host-helper/")]) == 9
+        len([name for name in proposed["authority_files"] if name.startswith("host-helper/")]) == 10
     )
 
 
@@ -319,6 +319,9 @@ def test_actual_fixed_bootstrap_capture_is_protected_bounded_and_has_no_package_
     labels = path.with_name("host_selinux.py")
     labels.write_bytes((SCRIPT.parents[1] / "src/hfcache/host_selinux.py").read_bytes())
     labels.chmod(0o644)
+    guard = path.with_name("authority_guard.py")
+    guard.write_bytes((SCRIPT.parents[1] / "src/hfcache/authority_guard.py").read_bytes())
+    guard.chmod(0o644)
     monkeypatch.setattr(tool, "OWNER", os.geteuid())
     monkeypatch.setattr(tool, "LIBRARY", path)
     if kind == "symlink":
@@ -336,6 +339,7 @@ def test_actual_fixed_bootstrap_capture_is_protected_bounded_and_has_no_package_
         os.mkfifo(path)
     if kind == "regular":
         module = tool.load_policy()
+        module._authority_guard.DEFAULT_SELECTION_FILE = tmp_path / "authority.json"
         assert module._bootstrap_sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
         assert (
             module._host_labels._bootstrap_sha256 == hashlib.sha256(labels.read_bytes()).hexdigest()

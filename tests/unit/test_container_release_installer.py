@@ -48,6 +48,7 @@ def quiet():
 
 @pytest.fixture
 def deployment(tmp_path, monkeypatch):
+    monkeypatch.setattr(installer, "AUTHORITY_SELECTION_FILE", tmp_path / "authority.json")
     source = tmp_path / "source"
     source.mkdir()
     for name in sorted(installer.REQUIRED):
@@ -151,6 +152,26 @@ def deployment(tmp_path, monkeypatch):
 
 def staged(deployment):
     return installer.stage(deployment.source, deployment.release, deployment.default)
+
+
+def test_database_barrier_blocks_stage_and_switch_without_manager_or_selector_effect(deployment):
+    marker = installer.AUTHORITY_SELECTION_FILE
+    marker.write_bytes(b"interrupted or selected authority evidence")
+    marker.chmod(0o600)
+    before = (deployment.prefix / "current").readlink(), marker.read_bytes(), marker.stat().st_ino
+    for operation in (
+        lambda: staged(deployment),
+        lambda: installer.switch("0.1.10"),
+    ):
+        with pytest.raises(ValueError, match="database authority"):
+            operation()
+    assert deployment.calls == []
+    assert not (deployment.prefix / "releases/0.1.10").exists()
+    assert (
+        (deployment.prefix / "current").readlink(),
+        marker.read_bytes(),
+        marker.stat().st_ino,
+    ) == before
 
 
 def enabled_web(deployment):

@@ -12,16 +12,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-import hfcache.read_database as database
 from hfcache.errors import HfcacheError
 from hfcache.identity import new_run_id
-from hfcache.job_attempt_schema import JOB_ATTEMPT_SCHEMA, MAX_MESSAGE_BYTES
+from hfcache.job_attempt_schema import MAX_MESSAGE_BYTES
 from hfcache.job_controller import ControllerLimits, JobController
 from hfcache.job_execution import ExecutionCheckpoint
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import JobVerificationSubmission
 from hfcache.job_process import PeerProcess, observed_identity
-from hfcache.job_progress_schema import JOB_PROGRESS_SCHEMA
 from hfcache.job_protocol import (
     MAX_RESULT_BYTES,
     CheckpointPayload,
@@ -40,10 +38,8 @@ from hfcache.job_protocol import (
     canonical_bytes,
     payload_digest,
 )
-from hfcache.job_recovery_schema import JOB_RECOVERY_SCHEMA
-from hfcache.job_schedule_schema import JOB_SCHEDULE_SCHEMA
 from hfcache.models import format_timestamp
-from hfcache.read_database import Migration, Statement
+from hfcache.read_database import Statement
 from hfcache.redaction import register_secret
 from hfcache.reporting import Envelope, EnvelopeProblem, RepositoryRunResult, VerificationScope
 from tests.fixtures import examples
@@ -89,18 +85,7 @@ def _worker(companion):
 
 
 @pytest.fixture
-def context(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        database,
-        "MIGRATIONS",
-        (
-            *database.MIGRATIONS[:6],
-            Migration(JOB_ATTEMPT_SCHEMA),
-            Migration(JOB_PROGRESS_SCHEMA),
-            Migration(JOB_RECOVERY_SCHEMA),
-            Migration(JOB_SCHEDULE_SCHEMA),
-        ),
-    )
+def context(tmp_path):
     companion = tmp_path / "companion"
     companion.touch(mode=0o600)
     with _open(tmp_path) as (index, library, jobs):

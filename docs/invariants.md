@@ -1668,8 +1668,30 @@ The selected profile has this authority requirement.
   terminal outcomes cannot regress and progress cannot invent success. Retain
   global archive exclusion, filesystem publication journals, consumer evidence
   and the fourteen read-only MCP tools. Restore pauses execution under a new
-  epoch until old owners/effects reconcile. Downgrade cannot revive old writers.
+  execution identity until old owners/effects reconcile, preserving claim high-water.
+  Downgrade cannot revive old writers.
   Imported schedules remain disabled pending separate operator transition.
+
+The protected selection barrier lives outside restored SQL state and binds the
+selected generation/identity. Selected opens require an existing database; no
+empty replacement or legacy fallback is permitted. Native admission freeze covers
+product edits, new jobs/actions and schedules while admitted reports may drain.
+The actual API lifetime instance lock fences startup during transitions. Protected
+root host effects additionally require exclusion through both original protected
+configuration and host-action lock inodes; a separate root maintenance qualification
+covers those lanes without granting service workers root access. Missing originals
+or uncertain helper presence hold the transition, never create replacement proof.
+Legacy stores remain read-only historical sources after selection: no legacy runner or
+new host effect may rewrite them; exact original observations remain available.
+Restore rotates execution identity without resetting the claim high-water mark,
+and holds every restored nonterminal job, even queued work with no recorded
+attempt, until fresh external cohort fencing and artifact reconciliation resolve
+its scope. Initial restoration retains the original local owner-lock device and
+inode in an immutable native lineage row and verified backup identity. An equal
+inode number on another filesystem is not the same lineage. Missing lineage in
+an already migrated image refuses; existing owned state requires fresh maintenance
+qualification to establish the row during its forward migration. Derived-only
+stage1 upgrade remains under the normal exclusive local owner.
 
 Attempt replacement additionally freezes the approved unfinished-item selection;
 prior checkpoints cannot authorize a different attempt. A partial original domain
@@ -1680,7 +1702,8 @@ and a separate protected default-closed deployment gate. Editable schedule state
 controller resume and imported calendars cannot supply that qualification.
 
 Contract: [durable jobs](jobs.md), [decision 168](adr/decision-168.md).
-The profile is specified but not yet selectable. Pure contract enforcement:
+The explicit selected source profile and [maintenance procedure](database-authority.md)
+require separately qualified installed bindings. Pure contract enforcement:
 [lifecycle and immutable sync intent](../src/hfcache/job_contract.py),
 [contract tests](../tests/unit/test_job_contract.py). Existing INV-001/014/023/024
 remain effective for legacy configuration/admission/recovery and indexed reads;
@@ -1692,8 +1715,8 @@ Product resource enforcement: [appended normalized schema](../src/hfcache/librar
 [protected REST resources](../src/hfcache/api/library.py),
 [real SQLite resource tests](../tests/unit/test_library_state.py),
 [actual authenticated TCP/outage checks](../tests/unit/test_library_api.py).
-The deployment selection/recovery portions of INV-025 remain required before
-this profile can be selected. The derived-index preservation recipe must never
+The deployment selection/recovery portions of INV-025 remain required for an
+installed transition. The derived-index preservation recipe must never
 replace saved authoritative configuration or its version/audit history.
 
 Known credentials and recognized secret shapes are rejected before product SQL

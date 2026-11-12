@@ -719,6 +719,7 @@ def _refresh_times(
     observed = stage.observed_at
     refreshed = _execute(
         index,
+        *((catalog.product_witness.statement(),) if catalog.product_witness else ()),
         Statement(
             "UPDATE catalog_generations SET reconciled_at=?1,inventory_at=?1,policy_at=?1,"
             "metadata_at=CASE WHEN ?2=1 THEN ?1 ELSE metadata_at END,"
@@ -734,7 +735,8 @@ def _refresh_times(
         ),
         deadline=deadline,
     )
-    if refreshed != ((stage.generation,),):
+    expected = (((1,),) if catalog.product_witness else ()) + ((stage.generation,),)
+    if refreshed != expected:
         raise _invalid()
 
 
@@ -749,6 +751,7 @@ def _promote(
     observed = stage.observed_at
     _execute(
         index,
+        *((catalog.product_witness.statement(),) if catalog.product_witness else ()),
         Statement(
             "UPDATE catalog_generations SET state='ready',reconciled_at=?1,inventory_at=?1,"
             "metadata_at=CASE WHEN ?2=1 THEN ?1 ELSE (SELECT metadata_at FROM catalog_generations "

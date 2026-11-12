@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +24,7 @@ from hfcache.host_actions_models import (
     ScheduleChangeOutcome,
 )
 from tests.unit.test_host_authorization import status
+from tests.unit.test_host_daemon import daemon
 
 ARCHIVE = "6ce912b6-141f-4bd2-a871-c19625c86aa9"
 
@@ -130,7 +132,10 @@ def writer(tmp_path, monkeypatch):  # noqa: PLR0915 - one explicit owned protect
         assert state.active == expected
         assert captured._inspection.key == state.key
 
+    from hfcache import authority_guard  # noqa: PLC0415 - actual source guard, test-owned default
+
     policy = SimpleNamespace(
+        _authority_guard=authority_guard,
         _json=host_policy._json,
         InspectionError=host_policy.InspectionError,
         revalidate=lambda _captured: None,
@@ -177,6 +182,146 @@ def writer(tmp_path, monkeypatch):  # noqa: PLR0915 - one explicit owned protect
             policy, snapshot(), {k: body[k] for k in ("operation_id", "request_digest")}
         ),
     )
+
+
+def test_authority_barrier_refuses_timer_change_but_preserves_original_outcome(writer):
+    guard = writer.policy._authority_guard
+    body = writer.request()
+    outcome = writer.apply(body)
+    marker = guard.DEFAULT_SELECTION_FILE
+    marker.write_bytes(b"selected database authority")
+    marker.chmod(0o600)
+    before = list(writer.state.calls), actions.SCHEDULE.read_bytes(), actions.SCHEDULE.stat().st_ino
+    assert writer.apply(body) == outcome
+    assert writer.observe(body) == outcome
+    with pytest.raises(guard.AuthorityGuardError):
+        writer.apply(writer.request("pause", operation_id="b" * 32))
+    assert (
+        writer.state.calls,
+        actions.SCHEDULE.read_bytes(),
+        actions.SCHEDULE.stat().st_ino,
+    ) == before
+
+
+def test_actual_captured_observer_stop_closes_new_effects_and_retains_original(
+    writer, tmp_path, monkeypatch
+):
+    library = tmp_path / "captured-helper"
+    library.mkdir(mode=0o700)
+    for name in (
+        "host_protocol",
+        "host_selinux",
+        "host_policy",
+        "host_peer",
+        "host_configuration",
+        "host_actions",
+        "authority_guard",
+    ):
+        path = library / (name + ".py")
+        path.write_bytes((Path(__file__).parents[2] / "src/hfcache" / path.name).read_bytes())
+        path.chmod(0o644)
+    monkeypatch.setattr(daemon, "LIBRARY", library)
+    actual_stat, actual_fstat = os.stat, os.fstat
+
+    def root_capture_facts(info):
+        fields = {
+            name: getattr(info, name)
+            for name in (
+                "st_dev",
+                "st_ino",
+                "st_mode",
+                "st_uid",
+                "st_gid",
+                "st_nlink",
+                "st_size",
+                "st_mtime_ns",
+                "st_ctime_ns",
+            )
+        }
+        fields["st_uid"] = 0
+        if stat.S_ISDIR(info.st_mode):
+            fields["st_mode"] &= ~0o022
+        return SimpleNamespace(**fields)
+
+    # Emulate root metadata only while the actual fixed loader captures code;
+    # all subsequent file writes retain the real fixture UID and original SIDs.
+    with monkeypatch.context() as capture:
+        capture.setattr(os, "fstat", lambda fd: root_capture_facts(actual_fstat(fd)))
+        capture.setattr(
+            os, "stat", lambda *args, **kwargs: root_capture_facts(actual_stat(*args, **kwargs))
+        )
+        modules, hashes, _work = daemon.load_modules()
+    captured, guard = modules["host_actions"], modules["authority_guard"]
+    assert (
+        hashes["host_actions"]
+        == hashlib.sha256((library / "host_actions.py").read_bytes()).hexdigest()
+    )
+    guard.DEFAULT_SELECTION_FILE = tmp_path / "authority.json"
+    monkeypatch.setattr(writer.policy, "_authority_guard", guard)
+    # Only fixture root metadata/SID and fixed unit adapters are emulated.
+    for name in (
+        "ROOT",
+        "LOCK",
+        "PENDING",
+        "SCHEDULE_DIRECTORY",
+        "SCHEDULE",
+        "BACKUPS",
+        "OWNER",
+        "OWNER_GID",
+    ):
+        setattr(captured, name, getattr(actions, name))
+    captured._context = writer.context
+    captured._capture_observer = lambda *_args: pytest.fail(
+        "closed observer request reached process capture or a manager"
+    )
+    writer.state.permissions["observer"] = False
+    body = {
+        "operation_id": "8" * 32,
+        "request_digest": "8" * 64,
+        "request": {
+            "expected": {
+                "boot_id": actions._boot(),
+                "invocation_id": "9" * 32,
+                "main_pid": os.getpid(),
+                "start_ticks": actions._proc_start(os.getpid()),
+            }
+        },
+    }
+    body = (
+        modules["host_protocol"]
+        .HostRequest.parse(
+            {
+                "schema_version": 1,
+                "request_id": "7" * 32,
+                "operation": "observer-stop",
+                "body": body,
+            }
+        )
+        .body
+    )
+    original = captured.stop_sync_observer(writer.policy, writer.snapshot(), body)
+    assert original["state"] == "unchanged"
+    guard.DEFAULT_SELECTION_FILE.write_bytes(b"selected database authority")
+    guard.DEFAULT_SELECTION_FILE.chmod(0o600)
+    before = _tree(writer.root)
+    assert captured.stop_sync_observer(writer.policy, writer.snapshot(), body) == original
+    assert (
+        captured.read_observer_outcome(
+            writer.policy,
+            writer.snapshot(),
+            {name: body[name] for name in ("operation_id", "request_digest")},
+        )
+        == original
+    )
+    writer.state.permissions["observer"] = True
+    with pytest.raises(guard.AuthorityGuardError):
+        captured.stop_sync_observer(
+            writer.policy,
+            writer.snapshot(),
+            body | {"operation_id": "a" * 32, "request_digest": "a" * 64},
+        )
+    assert _tree(writer.root) == before
+    assert writer.state.calls == []
 
 
 def test_actual_replace_reset_and_active_only_restart_keep_predecessor_inode(writer):

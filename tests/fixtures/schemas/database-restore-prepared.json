@@ -1,0 +1,22 @@
+{
+  "backup_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "claim_highwater": 42,
+  "execution_id": "99999999999999999999999999999999",
+  "generation": "88888888888888888888888888888888",
+  "image_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "originals": [
+    {
+      "device": 1,
+      "inode": 12345,
+      "name": "read-index.sqlite",
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "size": 4096
+    }
+  ],
+  "owner_device": "1",
+  "pending_jobs": 1,
+  "restore_id": "77777777777777777777777777777777",
+  "schema_version": 1,
+  "selection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "transition_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

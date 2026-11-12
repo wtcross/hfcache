@@ -1,7 +1,13 @@
-# Operate the local read index
+# Operate the local database
 
-The read index stores last-observed metadata on local disk. Archive manifests,
-references, configuration files and existing operation stores remain authoritative.
+The read index stores last-observed metadata on local disk. In the legacy profile,
+archive manifests, references, configuration files and operation stores remain
+authoritative. A selected database authority additionally owns Library intent,
+jobs and their retained history; that state is not rebuildable from the archive.
+Use [Select and recover database authority](database-authority.md) for its drained
+migration, protected backup, paused restore and downgrade procedure. The derived
+index procedures below cannot replace an owned database.
+
 An index result does not certify that storage is reachable now. Start with
 [indexed freshness](discovery.md#indexed-observations) and the
 [read-profile contract](api.md#indexed-read-profile).
@@ -168,8 +174,8 @@ A database containing `configuration_owner` data holds saved intent and audit,
 even before deployment cutover. It is no longer disposable derived state. Do not
 replace it with an empty read index, rebuild from archive metadata, downgrade to a
 four-migration reader or export TOML as a substitute for its recovery history.
-The resource API does not select the deployment profile; that transition and its
-fenced restore commands are not yet available. Existing derived-index recipes
+The resource API does not select the deployment profile. Follow the separate
+[migration and fenced restore runbook](database-authority.md). Existing derived-index recipes
 above apply only to stores without owned configuration/jobs.
 
 Use database-aware consistent backups and retain the original owner-lock lineage,
@@ -178,7 +184,8 @@ separate protected sources. An export of current Library intent is administrativ
 interchange only: it omits tombstones, audits, historical versions and jobs. Save
 and export do not prove artifact or scheduler drain. Any restore of owned state
 must remain execution-paused until stopped-owner/fencing and artifact reconciliation
-are established under a new deployment epoch. Do not use the derived-index
+are established under a new execution identity with preserved claim high-water
+and protected bootstrap. Do not use the derived-index
 same-lineage reopen drill as proof of authoritative restore safety.
 
 ## Preserve admitted jobs and bindings
@@ -209,7 +216,9 @@ compact outcome intact. See [job observation](cli.md#jobs) for exact commands an
 [progress meaning](jobs.md#read-progress-and-reconnect) before interpreting bytes
 or a worker heartbeat.
 
-The current source has no deployment selector or authoritative restore/resume
-command yet. Keep such state preserved and execution paused pending the explicit
-drain/import/backup/verify/cutover and restore-fencing procedures. Existing
-derived-index rebuild recipes must not touch an owned Library/job database.
+The protected selector and private maintenance commands enforce explicit
+drain/import/backup/verify/cutover and paused restore. Keep the complete newer
+authority and actual stopped-owner/artifact evidence; a restored empty queue
+cannot authorize resume. The [authority runbook](database-authority.md) describes
+the supported release limits. Derived-index rebuild recipes must not touch an
+owned Library/job database.

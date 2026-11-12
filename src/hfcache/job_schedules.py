@@ -232,8 +232,15 @@ class JobSchedules:
             raise _unsafe() from None
 
     def _get(self, schedule_id: str, version: int | None = None) -> JobSchedule:
+        from hfcache.database_restore import (  # noqa: PLC0415 - existing snapshot, no nested lease
+            assert_complete_restored_authority_view,
+            assert_no_restore_holds_view,
+        )
+
         schedule_id = _identifier(schedule_id)
         with self.index.snapshot() as view:
+            if version is None:
+                assert_complete_restored_authority_view(view)
             rows = view.query(
                 "SELECT " + _ROW + " FROM job_schedule_heads h JOIN job_schedule_versions v "
                 "ON v.schedule_id=h.schedule_id AND v.version="
@@ -242,6 +249,8 @@ class JobSchedules:
                 "WHERE h.schedule_id=?",
                 (schedule_id,) if version is None else (version, schedule_id),
             )
+            if not rows:
+                assert_no_restore_holds_view(view)
         if not rows:
             raise RequestError(code="HFAPI013", status_code=404, message="Schedule not found")
         if len(rows) != 1:
@@ -252,9 +261,14 @@ class JobSchedules:
         return self._get(schedule_id)
 
     def list(self, *, include_deleted: bool = False) -> JobSchedulePage:
+        from hfcache.database_restore import (  # noqa: PLC0415 - existing snapshot, no nested lease
+            assert_complete_restored_authority_view,
+        )
+
         if type(include_deleted) is not bool:
             raise RequestError(code="HFAPI006", status_code=422)
         with self.index.snapshot() as view:
+            assert_complete_restored_authority_view(view)
             rows = view.query(
                 "SELECT " + _ROW + " FROM job_schedule_heads h JOIN job_schedule_versions v "
                 "ON v.schedule_id=h.schedule_id AND v.version=h.current_version "

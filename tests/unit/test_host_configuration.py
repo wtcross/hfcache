@@ -13,8 +13,8 @@ from typing import cast
 
 import pytest
 
+from hfcache import authority_guard, host_policy
 from hfcache import host_configuration as configuration
-from hfcache import host_policy
 from hfcache.config import validate_config_mapping
 
 ARCHIVE_ID = "6ce912b6-141f-4bd2-a871-c19625c86aa9"
@@ -129,6 +129,7 @@ def _file_writer(tmp_path, monkeypatch):  # noqa: PLR0915 - shared actual-filesy
 
     monkeypatch.setattr(host_policy, "revalidate", revalidate)
     policy = SimpleNamespace(
+        _authority_guard=authority_guard,
         InspectionError=host_policy.InspectionError,
         _json=host_policy._json,
         prepare_configuration=host_policy.prepare_configuration,
@@ -194,6 +195,24 @@ def test_fingerprint_matches_application_defaults_order_and_hidden_exclusions():
     assert configuration.configuration_fingerprint(document) == application.fingerprint()
     document["repositories"].reverse()
     assert configuration.configuration_fingerprint(document) != application.fingerprint()
+
+
+def test_authority_barrier_refuses_new_install_but_preserves_original_observation(writer):
+    body = writer.request()
+    outcome = writer.apply(body)
+    marker = authority_guard.DEFAULT_SELECTION_FILE
+    marker.write_bytes(b"held database transition")
+    marker.chmod(0o600)
+    before = configuration.CONFIGURATION.read_bytes(), configuration.CONFIGURATION.stat().st_ino
+    assert writer.apply(body) == outcome
+    assert writer.outcome(body) == outcome
+    with pytest.raises(authority_guard.AuthorityGuardError):
+        writer.apply(writer.request(operation_id="b" * 32))
+    assert not (configuration.APPLICATIONS / ("b" * 32)).exists()
+    assert (
+        configuration.CONFIGURATION.read_bytes(),
+        configuration.CONFIGURATION.stat().st_ino,
+    ) == before
 
 
 def test_apply_preserves_original_inode_and_lock_and_observes_without_replay(writer):

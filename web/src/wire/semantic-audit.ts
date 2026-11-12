@@ -133,13 +133,13 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.host_actions_models._schedule_text":
             "869291d9ab2e4422c0ac9f544760fa5ffff31bdb274cddadec8c120edbd1f51c",
         "host.journal":
-            "46c7289bb90e5a07af9fb94fc418a3adcc4333d1ec973baa3e79df84bf63bc16",
+            "19ec2b479b6eb2606cb8dacb5c216ad920a90209314ad381bc0c031f0844b56a",
         "host.observer":
-            "a23bbbb6fc75b3b1fa0646009a003fe2ee34bd442905b81fcadc8b270a58b1be",
+            "d68b03fd08b5086e39d860093a10c9d6e12d600967f193fbc1f6316f5ef2956b",
         "host.outcome":
-            "a23bbbb6fc75b3b1fa0646009a003fe2ee34bd442905b81fcadc8b270a58b1be",
+            "d68b03fd08b5086e39d860093a10c9d6e12d600967f193fbc1f6316f5ef2956b",
         "host.validation":
-            "a23bbbb6fc75b3b1fa0646009a003fe2ee34bd442905b81fcadc8b270a58b1be",
+            "d68b03fd08b5086e39d860093a10c9d6e12d600967f193fbc1f6316f5ef2956b",
 
         "hfcache.card_models.RepositoryCardRead.strict_version":
             "b2083bfe255ff6b73c72bb70e0478b6241b4c7c828ef3b77b520b0b063132d84",
@@ -198,7 +198,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         // WEB013 registers strict repository presentation routes in the reviewed
         // server context; bootstrap JSON, permissions and decoder rules are unchanged.
         "ui.bootstrap":
-            "a2641cfd568ff330d9b04c7d607b4c2fe9aa62e12c228d0f95508c7078571c84",
+            "13ae4dbde297b3498a0e186c13499801ddcf624bc67830542f00d92aae0bc8f2",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":

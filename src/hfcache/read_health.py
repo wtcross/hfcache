@@ -10,6 +10,7 @@ from hfcache.read_database import ReadIndexError, Statement
 from hfcache.read_models import ObservationTimes, ReadObservation
 
 if TYPE_CHECKING:
+    from hfcache.database_policy import ProductWitness
     from hfcache.read_database import ReadIndex, ReadSnapshot
     from hfcache.read_health_source import StorageObservation
     from hfcache.server_config import ReadIndexConfig
@@ -98,13 +99,14 @@ def record_collector_progress(
     ).result()
 
 
-def record_storage_observation(
+def record_storage_observation(  # noqa: PLR0913 - optional SQL product witness shares the commit
     index: ReadIndex,
     kind: StorageKind,
     catalog_generation: int,
     *,
     observation: StorageObservation | None = None,
     reason: str | None = None,
+    product_witness: ProductWitness | None = None,
 ) -> None:
     """Store an attempt while retaining a distinct last successful observation."""
     payload = None
@@ -117,6 +119,7 @@ def record_storage_observation(
         state, reason = "available", None
     index.submit(
         (
+            *((product_witness.statement(),) if product_witness else ()),
             Statement(
                 "INSERT INTO storage_observations VALUES('default',?,?,?,?,?,?,?) "
                 "ON CONFLICT(target_id,kind) DO UPDATE SET attempt_at=excluded.attempt_at,"

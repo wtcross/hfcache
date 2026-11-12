@@ -22,10 +22,12 @@ records actual UID/network/mount/state/secret boundaries.
 
 ### Database worker profile qualification
 
-The database-owned Library/job components are source-only and not yet selectable
-as a deployment profile. Existing units, timers and private verification protocols
-retain their current contracts. Do not start a second admission owner or infer a
-schedule transition from the presence of SQLite tables or worker modules.
+The source implements explicit database-owned Library/job selection. An installed
+profile still requires the qualifications below and separate rollout authority;
+source fixtures do not supply either. Existing units, timers and private
+verification protocols retain their contracts until the qualified transition.
+Do not start a second admission owner or infer a schedule transition from SQLite
+tables or worker modules.
 
 Selection requires a tested drain/import/backup/verify/cutover and fenced-restore
 barrier. The controller alone may open its protected local database. Qualify
@@ -478,6 +480,8 @@ readers before switching. Preserve all independent compatibility domains:
 | RepositoryCard schema1 | The isolated 0.2.2 released-source drill preserves cards and keeps status/inventory readable, but its catalog read refuses the new namespace with `HFVER007`/exit40. Preserve adjuncts and a compatible catalog reader before rollback; never delete cards to make the old reader accept the archive. |
 | Optional MCP | Disable deliberately before server-only/pre-MCP startup; no automatic fallback or schema migration |
 | Unreleased database job schema10 | The retained, actually tested schema8 wheel from accepted source `acb9857` refuses an owned schema10 database with HFAPI023/exit20. All75 tables/schema/identity values remain logically unchanged after refusal and current-owner reopen. Its strict original JobEvent reader also refuses the extended nullable reconciliation field while accepting its predecessor fixture. Keep a compatible controller and paired observer; never select that older wheel against newer authoritative state or delete evidence to make it open. This is a local source-format drill, not a published-release, installed cutover or restore qualification. |
+| Database authority helper closure | The actual accepted predecessor native parser refuses the added tenth helper artifact; the current parser refuses a closure missing its guard. The rootless schema2 parser can read the added source entry as manifest data. Neither data acceptance nor matching schema numbers authorizes an old installer or binary to run after selection. Keep the external barrier and qualified startup/write paths closed until the complete downgrade export, reconciliation and reviewed target handoff are authorized. |
+| Database authority schema12 | The retained actually tested schema10 wheel from accepted source `1f4357a` refuses native12 with HFAPI023/exit20 and rejects the selected server authority field with HFCFG003. All91 tables/schema/identities remain logically unchanged through refusal and current-owner reopen. The immutable lock device/inode lineage is required. This is owned source-format evidence; it grants no installed upgrade, restore or downgrade permission. |
 | Protected host reader | For a predecessor with host-reader support, preserve current bootstrap inodes before restoring matching copies/labels and the reviewed release/index/policy binding; retain the original key and six explicit permission values. For a pre-helper target, restore a preserved target-compatible server configuration and keep the helper stopped while retaining its files, policy, receipt, key and evidence. Review SELinux policy compatibility separately; a selector rollback alone is insufficient. |
 | Web administration configuration | The exact released0.2.2 / source `1c68501` strict server model rejects newer `host_helper`, `basic` and `web` fields. Preserve the installed original and validate a separate target-compatible server configuration; never discard newer metadata, receipts or private helper outcomes to force old startup. |
 | Explicit verifier socket owner | An older strict server rejects the new configuration key. Validate the intended target with a preserved compatible server configuration before selection; do not change socket ownership or discard operation state to force rollback. |

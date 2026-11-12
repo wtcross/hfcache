@@ -1,0 +1,33 @@
+{
+  "archive_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+  "configuration_json": "{\"policy\":{\"maximum_revisions\":3,\"minimum_free_space_gib\":100,\"minimum_free_space_percent\":10,\"publication_mode\":\"hardlink\",\"repair\":{\"retired_instance_grace_hours\":168},\"sync\":{\"continue_on_repository_error\":true,\"dependency_policy\":\"warn\",\"lock_wait_seconds\":3600,\"max_workers\":4,\"stale_staging_age_hours\":24},\"verification\":{\"algorithm\":\"sha256\",\"hash_new_content\":true,\"lock_wait_seconds\":86400}},\"repositories\":[{\"declared_dependencies\":[],\"enabled\":true,\"id\":\"organization/model-name\",\"revision\":\"main\",\"tags\":[\"coding\"],\"type\":\"model\"}],\"schema_version\":1}",
+  "file_manifest_json": "{}",
+  "ready": true,
+  "records": [
+    {
+      "backup_reference": null,
+      "byte_count": 888,
+      "family": "api_operation",
+      "key_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "metadata_json": "{}",
+      "original_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "original_state": "queued",
+      "outcome": "unknown",
+      "principal_class": "rest-writer",
+      "raw_text": "{\n  \"archive_id\": \"3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90\",\n  \"completed_at\": null,\n  \"config_fingerprint\": \"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\n  \"created_at\": \"2026-10-17T12:00:00.000000Z\",\n  \"domain_run_id\": null,\n  \"events\": [\n    {\n      \"at\": \"2026-10-17T12:00:00.000000Z\",\n      \"kind\": \"operation.admitted\",\n      \"message\": \"Admission recorded\",\n      \"schema_version\": 1,\n      \"sequence\": 1\n    }\n  ],\n  \"key_digest\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\n  \"next_event_sequence\": 2,\n  \"operation_id\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"principal\": \"rest-writer\",\n  \"request_digest\": \"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\n  \"result\": null,\n  \"route\": \"/api/v1/sync\",\n  \"schema_version\": 1,\n  \"state\": \"queued\",\n  \"transaction_ids\": [],\n  \"updated_at\": \"2026-10-17T12:00:00.000000Z\"\n}\n",
+      "ready": true,
+      "request_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "result_digest": null,
+      "result_text": null,
+      "route": "/api/v1/sync",
+      "schema_version": 1,
+      "source_digest": "8a371fa60abdcebd8166ca07f20a80336904e903edb481a7fb2f16e74dfa4611",
+      "source_id": "/owned/operations",
+      "source_version": 1
+    }
+  ],
+  "schema_version": 1,
+  "source_plan_json": "{\"api_operations\":\"/owned/operations\",\"configuration\":\"/owned/archive.toml\",\"host_exports\":[],\"imported_schedules\":[],\"intent_format\":\"required\",\"scheduled_observations\":[],\"schema_version\":1,\"verifier_operations\":null}",
+  "sources_digest": "42a6e7939b62f6cfd017d89bd95f149093845d27c26b65bf0fac2a12025ab81c",
+  "total_bytes": 888
+}

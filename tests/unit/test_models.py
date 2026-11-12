@@ -18,6 +18,9 @@ from pydantic import ValidationError
 from hfcache.api.basic import ProtectedAdministratorRecord
 from hfcache.api.intents import IntentState
 from hfcache.api.operations import OperationEvent, OperationReceipt, ResultReference
+from hfcache.authority_models import AuthorityModel, ImportDelegation, ImportInventory, LegacyRecord
+from hfcache.authority_selection import AuthorityMarker
+from hfcache.authority_sources import HostAttestation, SourcePlan
 from hfcache.catalog_models import (
     CatalogRecord,
     PublicationObservation,
@@ -25,6 +28,9 @@ from hfcache.catalog_models import (
     RepositoryTagSnapshot,
 )
 from hfcache.catalog_storage import parse_record
+from hfcache.database_admin import RootProposal, ServiceProposal, SourceBackupManifest
+from hfcache.database_backup_models import BackupManifest
+from hfcache.database_restore_models import RestorePrepared
 from hfcache.errors import ExitCode, HfcacheError, IntegrityError, SafetyError
 from hfcache.host_models import HostStatus
 from hfcache.job_contract import JobModel, SyncIntent
@@ -67,6 +73,17 @@ from tests.fixtures.examples import EXAMPLES, at
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
+    "database-source-backup-manifest": SourceBackupManifest,
+    "database-root-proposal": RootProposal,
+    "database-service-proposal": ServiceProposal,
+    "database-backup-manifest": BackupManifest,
+    "database-restore-prepared": RestorePrepared,
+    "authority-source-plan": SourcePlan,
+    "authority-delegation": ImportDelegation,
+    "authority-legacy-record": LegacyRecord,
+    "authority-import-inventory": ImportInventory,
+    "authority-marker": AuthorityMarker,
+    "authority-host-attestation": HostAttestation,
     "frozen-attempt-work": FrozenAttemptWork,
     "job-aggregate-outcome": JobAggregateOutcome,
     "job-schedules": JobSchedulePage,
@@ -158,6 +175,7 @@ def test_every_fixture_round_trips(name):
             JobEventPage,
             JobStreamEnd,
             JobModel,
+            AuthorityModel,
         ),
     ):
         # Service-private/UI/SQL JSON formats carry their own required schema 1,

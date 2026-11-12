@@ -1,7 +1,7 @@
 # Select one database authority for product intent and durable jobs
 
 - Decision identity: 168.
-- Status: Accepted; SQL resources, admission, typed workers, bounded recovery and desired schedules implemented; authority selection pending.
+- Status: Accepted; SQL resources, admission, typed workers, recovery, desired schedules, explicit selection and same-lineage restore implemented in source; installed qualification remains separate.
 - Date: 2026-11-11.
 
 ## Context and decision
@@ -238,3 +238,65 @@ write owner checks this data-only postcondition before COMMIT and rolls back the
 entire unit on failure. Scheduled admission uses it to require the exact due/job
 link and consumed cursor, so a conditional missing link cannot leave an admitted
 orphan. No callback, archive I/O or public SQL input enters that check.
+
+## Selection and restoration boundaries
+
+Root maintenance also excludes helpers already past their selector check by holding
+the original root-only configuration and host-action locks. A fixed separate root
+qualification descriptor covers these and the service runtime cohort; service
+workers receive no root-lock access. Missing originals cannot be recreated as
+fencing evidence. Helper absence requires current complete qualification, not a
+disabled setting or saved flag.
+
+Keep the protected application-authority selector outside the database and its
+backup. It binds an explicit database generation, archive/controller/bootstrap
+identity and verified import. A legacy startup seeing that barrier refuses;
+a database startup requires an already existing matching database. Neither startup
+may initialize/import or fall back when selected state is missing or refused.
+Cross-file transition interruptions remain closed until the private maintenance
+procedure verifies and finishes the exact prepared transition.
+
+Migration preserves validated legacy bytes, identities and opaque submission
+namespaces as inert history. Legacy receipts lack enough principal/intent facts
+to construct durable jobs. A known original may still be observed; a new legacy
+submission must use the explicit durable namespace. Product configuration comes
+from SQL after selection, including the read collector's configured observations.
+The protected bootstrap, credentials and host bindings remain independent.
+
+The protected host-control lane retains diagnostics and exact original host outcome
+observation under its existing administrative and helper authority. All new legacy
+host effects, including fixed observer-stop, close after selection. Starting the
+legacy host runner would rewrite interrupted receipts, contradicting the read-only
+historical-source boundary. Drain its original observer cohort before cutover; new
+jobs use durable cancellation. Retain original acknowledgement and uncertainty
+evidence without starting a second effect authority.
+
+Native admission freeze blocks new product edits, jobs, actions and schedules,
+while already-admitted worker reports can drain. No stored assertion substitutes
+for actual owner drain and continuously held protected startup/write barriers.
+Database-aware backups preserve all owned tables and metadata. Initial restore
+support retains the original local owner-lock device and inode in an immutable
+native lineage row and backup identity; an equal inode on another filesystem
+cannot authorize a copy. Pin the already-held fd within the forward migration
+transaction. Existing owned configuration/job/import state requires fresh
+maintenance qualification; a derived-only stage1 database preserves its ordinary
+exclusive-owner upgrade. Missing/mismatched lineage in an already migrated image
+refuses. A new host/lock lineage
+requires a separately designed transition rather than rewriting its identity.
+
+Restore first closes the external selector, then installs a verified image and
+rotates logical execution identity without resetting the globally unique claim
+epoch. Every restored nonterminal job starts held, including queued jobs whose
+backup predates an unrecorded attempt. Fresh external deployment/cohort fencing
+and exact artifact reconciliation must precede release. Old attempt identities
+and original outcomes stay immutable; reconciliation never fabricates an original
+Envelope. Imported schedules remain disabled and no restore reopens their gate.
+Controlled downgrade freezes and exports owned state and reconciles effects; it
+does not automatically revive an old binary, stale TOML or an old scheduler.
+
+Restore release must preserve the complete authoritative graph, including state
+created after the backup and absent from its queue. An empty restored backlog is
+insufficient. Missing or unmerged current bindings, versions, audit or job/schedule
+history retain a global admission/execution hold; an old missing key cannot become
+new work after restore. Source recovery may remain conservatively held when the
+newer authority cannot be established, even if archive artifacts look complete.

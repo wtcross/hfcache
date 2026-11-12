@@ -94,7 +94,7 @@ def _failure(error: Exception) -> NoReturn:
 
 
 def _archive(request: Request, identifier: str) -> None:
-    if identifier != request.app.state.policy.archive_id:
+    if identifier != request.app.state.protected_policy.archive_id:
         raise HostAdministrationUnavailableError
 
 
@@ -149,7 +149,8 @@ async def _authorize(request: Request, action: str) -> HostActionAuthorization:
     except Exception as error:  # noqa: BLE001 - untrusted helper boundary; fixed refusal only
         _failure(error)
     binding = _binding(status, action)
-    _check_archive(binding, request.app.state.policy.archive_id, str(request.app.state.policy.root))
+    policy = request.app.state.protected_policy
+    _check_archive(binding, policy.archive_id, str(policy.root))
     return HostActionAuthorization(action, binding, _helper(request), status.expected)
 
 
@@ -257,6 +258,29 @@ async def _apply(
         request.state.principal,
         AdminCapability.SCHEDULE_WRITE if schedule else AdminCapability.OBSERVER_STOP,
     )
+    selected = getattr(request.app.state, "authority_profile", "legacy") == "database"
+    if selected or (schedule and getattr(request.app.state, "library_state", None) is not None):
+        key = _key(request)
+        digest = request_digest(route, body.canonical_body())
+
+        def observe_or_refuse() -> Response:
+            try:
+                previous = request.app.state.operations.lookup(request.state.principal, key)
+            except OperationError as error:
+                if error.status_code != HTTPStatus.NOT_FOUND:
+                    raise
+                raise RequestError(
+                    code="HFAPI007",
+                    status_code=409,
+                    message=(
+                        "Database authority closes legacy host effects; preserve original handles"
+                    ),
+                ) from None
+            if previous.route != route or previous.request_digest != digest:
+                raise RequestError(code="HFAPI012", status_code=409)
+            return _accepted(request, Admission(previous, created=False), server)
+
+        return await offload_command(request, observe_or_refuse)
     authorization = await _authorize(request, "schedule" if schedule else "observer")
     if isinstance(body, ObserverStopRequest) and authorization.expected != body.expected:
         raise RequestError(
@@ -281,6 +305,15 @@ async def _apply(
                     message="Idempotency key conflicts with its admitted request",
                 )
             return _accepted(request, Admission(previous, created=False), server)
+        if schedule and getattr(request.app.state, "library_state", None) is not None:
+            raise RequestError(
+                code="HFAPI007",
+                status_code=409,
+                message=(
+                    "Database authority freezes native timer edits; "
+                    "imported schedules remain disabled"
+                ),
+            )
         _unresolved(request)
 
         def budget(snapshot: PolicySnapshot) -> float:
@@ -319,7 +352,9 @@ async def _observe(request: Request, route: str, identifier: str, render: Render
             )
         outcome = _outcome(request, route, identifier, receipt.request_digest)
         command = "host schedule outcome" if route == SCHEDULE_CHANGES else "host observer outcome"
-        return render(request, ServiceResult(command, outcome.model_dump(mode="json")))
+        return render(
+            request, ServiceResult(command, outcome.model_dump(mode="json")), receipt=receipt
+        )
 
     return await offload_command(request, work)
 
@@ -342,7 +377,7 @@ def install_host_action_routes(app: FastAPI, render: Render, server: ServerConfi
             status = HostObserverStatus.model_validate(
                 {
                     "schema_version": 1,
-                    "archive_id": request.app.state.policy.archive_id,
+                    "archive_id": request.app.state.protected_policy.archive_id,
                     "profile": None,
                     "host_binding": None,
                     "permissions": {"schedule": False, "observer": False},

@@ -2412,3 +2412,64 @@ Golden shapes: [attempt work](../tests/fixtures/schemas/frozen-attempt-work.json
 [recovery event](../tests/fixtures/schemas/job-recovery-event.json),
 [desired schedules](../tests/fixtures/schemas/job-schedules.json) and
 [due decisions](../tests/fixtures/schemas/job-schedule-decisions.json).
+
+
+### Authority transition formats
+
+The private authority artifacts have independent strict schema1, with unknown
+fields and coerced versions refused. They are protected maintenance inputs and
+evidence, not browser DTOs, credentials or permission to execute. A stored
+readiness flag, attestation or selection identity never replaces fresh process
+fencing and protected deployment qualification. See the
+[transition runbook](database-authority.md).
+
+| Artifact | Contents and boundary |
+| --- | --- |
+| [Source plan](../tests/fixtures/schemas/authority-source-plan.json) | Explicit legacy configuration/store/observation/export paths and declared intent-format support. No implicit source discovery or execution command. |
+| [Import delegation](../tests/fixtures/schemas/authority-delegation.json) | Root proposal/guard digests, current configured stable Basic subject, protected source reference and the exact `config-write/import` public grant projection. No password, username or token-derived identity. |
+| [Legacy record](../tests/fixtures/schemas/authority-legacy-record.json) | Exact original identity, schema, UTF-8 bytes/digest/count, nullable original result, coarse original principal/key namespace and explicit known/unknown outcome. Scheduled handles omit raw secret-bearing bytes and retain protected backup references. |
+| [Inventory](../tests/fixtures/schemas/authority-import-inventory.json) | Ordered unique source records, configuration projection, exact source plan/file facts and their combined digest/count. Optional private export; it grants no import authority. |
+| [Host attestation](../tests/fixtures/schemas/authority-host-attestation.json) | Independently protected profile, source, export and original backup identities/references. Verification authenticates original bytes; a pending or uncertain operation cannot become success. |
+| [External marker](../tests/fixtures/schemas/authority-marker.json) | Frozen/selected/restore/downgrade phase, immutable transition ID, required nullable selection and restore/execution IDs. The nested selection binds archive/controller/original owner inode/bootstrap/generation/native schema/import-verification digest. |
+| [Backup manifest](../tests/fixtures/schemas/database-backup-manifest.json) | Exact native archive/controller/original owner inode/bootstrap/checksum chain, required nullable selection/generation/execution/fence identities, whole-image digest/size and ordered table row counts/digests. The pre-import native identity can precede authority selection. Verification requires the actual complete image and bootstrap, not a matching UUID alone. |
+| [Prepared restore](../tests/fixtures/schemas/database-restore-prepared.json) | Exact paused generation/restore/execution/transition IDs, preserved claim high-water, image/backup/selection digests and ordered original main/sidecar device/inode/size/digest identities. This sealed filesystem handoff is resumable evidence, never permission to release a hold. |
+| [Original-store backup manifest](../tests/fixtures/schemas/database-source-backup-manifest.json) | Exact source inventory digest, bounded original-file identities, sizes/digests and private backup members. Raw credentials and protected original host records remain in the root-only backup directory. |
+| [Root proposal](../tests/fixtures/schemas/database-root-proposal.json) | Fixed transition kind/identity, protected bootstrap and server configuration digests, original/native source witnesses, backup destinations, nonsecret import delegation and root qualification provenance. Root persists this intent before closing the external barrier. It supplies no reusable stopped-owner proof. |
+| [Service proposal](../tests/fixtures/schemas/database-service-proposal.json) | Exact root proposal digest, native transition/selection and database identity, verified whole-image backup/logical digest, and nullable restore/execution identities. Root independently verifies the closed service result before publication. |
+
+The protected marker and maintenance proposals use compact sorted ASCII JSON plus
+one final newline for their exact-byte witnesses. This private control representation
+is independent of the pretty archive JSON convention in §1. The golden files use
+the shared pretty serializer to exercise the same strict model grammar; they do not
+grant authority or substitute for exact runtime artifact bytes.
+
+Native migration11 appends the immutable import ledger, source evidence,
+permanent original namespaces, configuration/schedule import seals, verification
+and one selected authority state. The first ten accepted migration identities
+remain unchanged. Configuration initialization and its provenance are one native
+commit. Unknown legacy outcomes stay inert; no original route/digest becomes a
+runnable job. Imported schedules remain disabled.
+
+Native migration12 binds the original local owner-lock device and inode in one
+immutable lineage row and appends restore scopes, qualifications, decisions and
+completion seals. Already migrated opens require that exact lineage. Its private
+backup identity explicitly carries a nullable owner device: required for native12,
+null for supported earlier images. The outer marker schema and nested selection
+grammar remain unchanged. Restoring cannot rewrite lineage or reset claim epochs.
+
+Each original source/result is at most8MiB, cumulative original bytes at most
+512MiB. Accounted UTF-8 record/raw/result storage plus row overhead has a separate
+native1GiB ceiling. Import evidence is separate from the operational job256MiB
+budget. Other imported families and transitions have finite native row bounds.
+Larger custom legacy stores require a reviewed nondestructive reconciliation;
+these limits never authorize deleting history to fit.
+
+The marker's schema is independent of the nested SQLite schema version. Its first
+publication creates the final path exclusively and fsyncs the parent before the
+body; an empty or partial marker therefore remains a closed barrier. Later
+publications replace atomically under the live transition guard. Repair preserves
+original partial bytes/inode and requires the exact prepared transition and fresh
+source/native verification. Unknown complete/future marker JSON is never repaired
+as a known interruption. Restore and downgrade cannot clear this barrier to revive
+old writers. The golden examples are inert grammar fixtures, not qualified
+transition evidence.

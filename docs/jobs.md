@@ -1,8 +1,9 @@
 # Durable jobs and editable Library authority
 
-This reference specifies the database authority profile. The current release
-still uses legacy TOML and receipt admission; database authority is not yet
-selectable. Existing workflows remain in the [Library guide](web-ui/library.md),
+This reference specifies the database authority profile, selected only through
+the qualified [authority transition](database-authority.md). The default legacy
+profile retains TOML and receipt admission until that transition. Existing legacy
+workflows remain in the [Library guide](web-ui/library.md),
 [configuration guide](web-ui/configuration-and-tags.md) and [original-job recovery
 reference](job-recovery.md). No migration or schedule activation is implicit.
 
@@ -482,10 +483,12 @@ jobs. Advanced legacy history retains receipt/run/helper identities and the
 [original recovery requirements](job-recovery.md).
 
 Database-aware backups include intent, bindings, history and recovery metadata.
-Restore starts execution-paused under a new deployment epoch. Prove previous
+Restore starts execution-paused under a new execution identity, preserving claim
+high-water and protected bootstrap. Prove previous
 publishers stopped/fenced and reconcile artifact evidence before resuming. Test
 both DB older than artifacts and artifacts older than DB; mismatches cannot become
 automatic replay. Downgrade requires frozen admissions, preserved stores, compatible
 export and reviewed outstanding-effect reconciliation. Merely starting an old
-binary or restoring old TOML is prohibited. The [database runbook](database-operations.md)
-retains current read-index procedures until authoritative commands are implemented.
+binary or restoring old TOML is prohibited. Follow the
+[authority runbook](database-authority.md); the separate
+[derived-index procedures](database-operations.md) cannot recover owned intent.

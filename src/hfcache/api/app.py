@@ -64,6 +64,7 @@ from hfcache.api.ui_serving import (
     bootstrap_bytes,
     is_repository_navigation,
 )
+from hfcache.authority_selection import startup_selection
 from hfcache.card_models import RepositoryCardRead
 from hfcache.catalog_models import MAXIMUM_CARD_RECORD_BYTES
 from hfcache.errors import (
@@ -99,6 +100,8 @@ if TYPE_CHECKING:
 
     from hfcache.api.auth import Principal
     from hfcache.api.basic import BasicProvider
+    from hfcache.api.lifecycle import HeldInstanceLock
+    from hfcache.authority_fencing import AuthorityMaintenanceGuard
     from hfcache.config import ApplicationConfig
     from hfcache.job_state import JobState
     from hfcache.library_state import LibraryState
@@ -812,6 +815,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     library_state: LibraryState | None = None,
     job_state: JobState | None = None,
     job_stream_limits: JobStreamLimits | None = None,
+    authority_maintenance: Callable[[HeldInstanceLock], AuthorityMaintenanceGuard] | None = None,
 ) -> FastAPI:
     """Create routes only; lifespan owns all filesystem/startup effects."""
 
@@ -838,7 +842,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
 
     @asynccontextmanager
     async def rest_lifespan(application: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0912, PLR0915 - explicit partial-startup and owned-worker cleanup boundary
-        with instance_lock(instance_lock_path or Path("/run/hfcache/api.lock")):
+        with instance_lock(instance_lock_path or Path("/run/hfcache/api.lock")) as startup_lock:
+            selection = startup_selection(server)
             configure_daemon(level=getattr(logging, server.log_level.upper()))
             basic = None
             capture = None
@@ -855,27 +860,59 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             application.state.read_profile = None
             read_index = None
             owns_read_index = False
+            selected_runtime = None
+            effective_library, effective_jobs = library_state, job_state
             application.state.library_state = None
             application.state.job_state = None
+            application.state.authority_runtime = None
+            application.state.authority_profile = server.authority.profile
             try:
                 application.state.credentials = credentials or load_credentials(server)
                 basic = load_basic_provider(server.basic)
                 application.state.basic_provider = basic
-                application.state.policy = policy or InstalledPolicy.open(server)
-                if library_state is not None:
-                    bootstrap = library_state.bootstrap
+                application.state.protected_policy = policy or InstalledPolicy.open(server)
+                application.state.policy = application.state.protected_policy
+                if selection is not None:
+                    from hfcache.authority_runtime import (  # noqa: PLC0415 - selected only
+                        AuthorityRuntime,
+                    )
+
+                    if library_state is not None or job_state is not None:
+                        message = (
+                            "Selected authority owns its services; injected owners are forbidden"
+                        )
+                        raise ConfigurationError.single(message, code="HFCFG005")
+                    selected_runtime = AuthorityRuntime(
+                        server,
+                        application.state.policy,
+                        selection,
+                        basic=basic,
+                        credentials=application.state.credentials,
+                        startup_lock=startup_lock,
+                        hub_token_file=hub_token_file,
+                        maintenance=authority_maintenance,
+                    )
+                    await _finish_owned(asyncio.to_thread(selected_runtime.open))
+                    effective_library, effective_jobs = (
+                        selected_runtime.library,
+                        selected_runtime.jobs,
+                    )
+                    application.state.policy = selected_runtime.policy
+                    application.state.authority_runtime = selected_runtime
+                if effective_library is not None:
+                    bootstrap = effective_library.bootstrap
                     if (
                         bootstrap.storage.archive_root != application.state.policy.root
                         or bootstrap.storage.archive_id != application.state.policy.archive_id
                     ):
                         message = "Library bootstrap differs from the pinned archive"
                         raise ConfigurationError.single(message, code="HFCFG005")
-                    application.state.library_state = library_state
-                if job_state is not None:
-                    if library_state is None or job_state.library is not library_state:
+                    application.state.library_state = effective_library
+                if effective_jobs is not None:
+                    if effective_library is None or effective_jobs.library is not effective_library:
                         message = "Jobs and Library must borrow the same controller authority"
                         raise ConfigurationError.single(message, code="HFCFG005")
-                    application.state.job_state = job_state
+                    application.state.job_state = effective_jobs
                 application.state.hub_token_file = hub_token_file
                 owned_helper = host_helper or open_host_helper(server)
                 application.state.host_helper = owned_helper
@@ -904,13 +941,13 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                             IndexedQueries,
                         )
 
-                        if library_state is not None:
-                            if library_state.index.config != server.read_index:
+                        if effective_library is not None:
+                            if effective_library.index.config != server.read_index:
                                 message = (
                                     "Library and read projection must share one controller profile"
                                 )
                                 raise ConfigurationError.single(message, code="HFCFG005")
-                            read_index = library_state.index
+                            read_index = effective_library.index
                         else:
                             read_index = await asyncio.to_thread(
                                 ReadIndex,
@@ -958,6 +995,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                 limits = server.limits
                 with operation_store or OperationStore(
                     server.state_directory,
+                    existing=selected_runtime is not None,
                     limits=OperationLimits(
                         max_records=limits.retained_terminal_operations,
                         max_receipt_bytes=limits.operation_max_receipt_bytes,
@@ -986,48 +1024,61 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                                     receipt.operation_id, receipt.domain_run_id
                                 )
 
-                        application.state.verifier = verification_executor or VerificationClient(
-                            settings.unix_socket,
-                            expected_uid=settings.expected_peer_uid,
-                            expected_socket_owner_uid=settings.expected_socket_owner_uid,
-                            timeout_seconds=settings.timeout_seconds,
-                            poll_seconds=settings.poll_seconds,
-                            max_frame_bytes=settings.max_frame_bytes,
-                            progress=worker_progress,
-                            expected_archive_id=application.state.policy.archive_id,
-                        )
-                        runner = OperationRunner(
-                            store,
-                            application.state.policy,
-                            max_pending=limits.max_queued_operations,
-                            check_verification_available=application.state.verifier.check_available,
-                            on_complete=(
-                                notify_read_index
-                                if server.read_index.profile == "indexed"
-                                else None
-                            ),
-                        )
+                        application.state.verifier = None
+                        if selected_runtime is None:
+                            application.state.verifier = (
+                                verification_executor
+                                or VerificationClient(
+                                    settings.unix_socket,
+                                    expected_uid=settings.expected_peer_uid,
+                                    expected_socket_owner_uid=settings.expected_socket_owner_uid,
+                                    timeout_seconds=settings.timeout_seconds,
+                                    poll_seconds=settings.poll_seconds,
+                                    max_frame_bytes=settings.max_frame_bytes,
+                                    progress=worker_progress,
+                                    expected_archive_id=application.state.policy.archive_id,
+                                )
+                            )
+                            runner = OperationRunner(
+                                store,
+                                application.state.policy,
+                                max_pending=limits.max_queued_operations,
+                                check_verification_available=application.state.verifier.check_available,
+                                on_complete=(
+                                    notify_read_index
+                                    if server.read_index.profile == "indexed"
+                                    else None
+                                ),
+                            )
                         application.state.runner = runner
-                        host_runner = OperationRunner(
-                            store, application.state.policy, max_pending=1, host_actions=True
-                        )
+                        if selected_runtime is None:
+                            host_runner = OperationRunner(
+                                store,
+                                application.state.protected_policy,
+                                max_pending=1,
+                                host_actions=True,
+                            )
                         application.state.host_runner = host_runner
                         application.state.instance_id = ExecutionContext.create().run_id
                         application.state.version = query_version()
-                        try:
-                            await asyncio.to_thread(
-                                runner.start, reconcile=application.state.verifier.reconcile
-                            )
-                        except OperationError:
-                            # Unsafe history disables admission, while healthy exact
-                            # observations and metadata remain available for diagnosis.
-                            runner.stop_admission()
-                        try:
-                            await asyncio.to_thread(host_runner.start)
-                        except OperationError:
-                            host_runner.stop_admission()
+                        if runner is not None:
+                            try:
+                                await asyncio.to_thread(
+                                    runner.start, reconcile=application.state.verifier.reconcile
+                                )
+                            except OperationError:
+                                # Unsafe history disables admission, while healthy exact
+                                # observations and metadata remain available for diagnosis.
+                                runner.stop_admission()
+                        if host_runner is not None:
+                            try:
+                                await asyncio.to_thread(host_runner.start)
+                            except OperationError:
+                                host_runner.stop_admission()
                         yield
                     finally:
+                        if selected_runtime is not None:
+                            selected_runtime.stop_admission()
                         if job_streams is not None:
                             job_streams.stop_admission()
                         if ui_streams is not None:
@@ -1047,6 +1098,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                                         for lane in (runner, host_runner)
                                         if lane is not None
                                     ),
+                                    *(
+                                        [asyncio.to_thread(selected_runtime.drain)]
+                                        if selected_runtime is not None
+                                        else []
+                                    ),
                                     return_exceptions=True,
                                 )
                                 for outcome in results:
@@ -1063,10 +1119,13 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         await _finish_owned(drain())
             finally:
                 try:
+                    if selected_runtime is not None:
+                        await _finish_owned(asyncio.to_thread(selected_runtime.close))
                     if read_index is not None and owns_read_index:
                         await _finish_owned(asyncio.to_thread(read_index.close))
                     application.state.library_state = None
                     application.state.job_state = None
+                    application.state.authority_runtime = None
                     application.state.job_streams = None
                     application.state.read_index = None
                     application.state.indexed_queries = None

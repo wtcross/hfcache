@@ -725,13 +725,13 @@ def test_real_api_lifecycle_drains_before_raw_sockets_close(  # noqa: PLR0915 - 
     actual_validate = server_config.validate_server_config_mapping
     calls = 0
 
-    def partial_validate(value):
+    def partial_validate(value, *, authority_selection_file: Path | None = None):
         nonlocal calls
         calls += 1
         if mode == "partial-setup" and calls == 2:
             message = "injected partial setup refusal"
             raise ValueError(message)
-        return actual_validate(value)
+        return actual_validate(value, authority_selection_file=authority_selection_file)
 
     monkeypatch.setattr(server_config, "validate_server_config_mapping", partial_validate)
     actual_build = server_module.build_server

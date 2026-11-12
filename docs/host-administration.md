@@ -1098,6 +1098,16 @@ or infer nonexecution from a disconnected client or failed policy observation.
 
 ## Guarded configuration application
 
+These whole-TOML application procedures belong to the legacy authority profile.
+After [database authority selection](database-authority.md), saved Library intent
+comes from SQL. The helper's separately captured `authority_guard.py`, bound as
+`helper_authority_module`, refuses every new legacy host effect, including
+configuration installs, old-timer changes and observer-stop, while preserving
+diagnostics and exact original outcome observation. A stale
+or missing guard capture cannot be replaced with a mutable application import.
+Do not reinstall old TOML, clear the selection barrier or remove private history
+to recover a refused database profile.
+
 [Decision154](adr/decision-154.md) adds fixed `config-apply` and read-only
 `config-outcome` to the same peer-authenticated helper. The fifth protected
 bootstrap input is `host_configuration.py`, indexed as

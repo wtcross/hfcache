@@ -447,6 +447,7 @@ async def exercise(  # noqa: PLR0912, PLR0913, PLR0915 - explicit owned fixture 
             "schema_version": 1,
             "archive_config": str(policy.path),
             "state_directory": str(profile / "operations"),
+            "authority": {"selection_file": str(profile / "authority.json")},
             "credentials": {"writer": {"file": str(bearer)}},
             "basic": {"origin": origin, "administrator": {"file": str(administrator)}},
             "read_index": {
@@ -474,7 +475,8 @@ async def exercise(  # noqa: PLR0912, PLR0913, PLR0915 - explicit owned fixture 
                 "trusted_proxies": ["127.0.0.1/32"],
             },
             "verification": {"unix_socket": str(profile / "verification.sock")},
-        }
+        },
+        authority_selection_file=profile / "authority.json",
     )
     locking.LOCK_DIRECTORY = profile / "locks"
     locking.LOCK_DIRECTORY.mkdir(mode=0o700)

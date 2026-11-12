@@ -283,6 +283,7 @@ def load_modules():
         "host_peer",
         "host_configuration",
         "host_actions",
+        "authority_guard",
     ):
         path = LIBRARY / (name + ".py")
         body = trusted_read(path)
@@ -294,6 +295,7 @@ def load_modules():
         exec(compile(body, str(path), "exec"), module.__dict__)  # noqa: S102 - captured protected fixed code
         modules[name] = module
         hashes[name] = hashlib.sha256(body).hexdigest()
+    modules["host_policy"].__dict__["_authority_guard"] = modules["authority_guard"]
     body = trusted_read(Path(__file__))
     work["files"] += 1
     work["bytes"] += len(body)
@@ -311,6 +313,7 @@ def verify_bootstrap(snapshot, hashes):
         "host_configuration": "helper_configuration_module",
         "host_actions": "helper_actions_module",
         "host_selinux": "helper_selinux_module",
+        "authority_guard": "helper_authority_module",
     }
     refuse(all(hashes[name] == bindings[role] for name, role in expected.items()))
 
@@ -719,6 +722,7 @@ def failure_metadata(error, operation):
                 "host_configuration",
                 "host_actions",
                 "host_selinux",
+                "authority_guard",
             )
         }
     )

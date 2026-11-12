@@ -808,3 +808,37 @@ all workers, API/control/database owners and the exact browser process to join;
 fallback killing or an incomplete close report fails the fixture. Retained failed
 journeys remain diagnostic evidence, without establishing installed or live
 authority. No production schedule activation follows from this source check.
+
+### Validate authority cutover and recovery
+
+```bash
+uv run --locked --extra server --extra mcp pytest tests/unit/test_authority_models.py tests/unit/test_authority_schema.py tests/unit/test_authority_sources.py tests/unit/test_authority_import.py tests/unit/test_database_authority_fencing.py tests/unit/test_database_backup.py tests/unit/test_database_restore_schema.py tests/unit/test_database_restore.py tests/unit/test_database_restore_boundaries.py tests/unit/test_database_policy.py tests/unit/test_authority_selection.py tests/unit/test_database_admin.py tests/unit/test_authority_runtime.py tests/unit/test_authority_compatibility_api.py tests/unit/test_authority_runtime_functional.py
+scripts/check.sh --require-web --with-build
+```
+
+The owned cutover fixture runs the actual private parser through root/service/root
+phases, exact original stores, native SQLite import and backup, external publication
+and interrupted-marker repair. Process tests hold original kernel locks and join
+the actual prior owner; no saved `drained` flag qualifies a transition. Restore
+tests preserve local device/inode lineage, simulate interruption before and after
+replacement, rotate execution identity, retain claim high-water and distinguish
+queued/no-attempt release from missing/newer authoritative graphs and uncertain
+publication outcomes. Downgrade retains a closed barrier and complete export.
+
+The selected runtime fixture uses real trusted TLS at root and management prefixes,
+SQL Save, one Sync, persisted positive transfer measurements, typed worker IPC,
+fresh CLI original-result lookup, a separate offline verifier, fourteen read-only
+MCP tools and a new server process following the same job without another POST.
+Its explicit local collector uses the production `require_nfs=False` source seam;
+this establishes no installed NFS health or confinement. Private artifact goldens
+test strict grammar only, never fencing authority.
+
+For a private durable-format change, retain an actual predecessor wheel/script
+parser and compare logical state and identities before refusal and current reopen.
+A refusal probe against a newly created current database is distinct from a real
+forward migration; test both when relevant. Preserve partial artifacts, failed
+attempts and exact source/checksum/artifact identities. Never use production stores
+for these drills. See the [operator runbook](database-authority.md) for protected
+credentials, eight-role root versus six-role service qualification, installed
+custody prerequisites and the separately authorized transition. These source checks
+do not provision cgroups, credentials, SELinux policy, locks, mounts or timers.

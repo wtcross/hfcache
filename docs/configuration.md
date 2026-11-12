@@ -724,13 +724,14 @@ The database authority profile separates editable repository intent and supporte
 product policy from protected bootstrap. Resource versions govern Save; accepted
 jobs freeze nonsecret policy and versions. Root/UUID, endpoint trust, credential
 sources, listener and database location remain deployment authority. The profile
-is specified in [durable jobs](jobs.md) and is not yet selectable. Existing TOML
-validation and managed installation remain effective until explicit tested cutover.
+is specified in [durable jobs](jobs.md). The explicit
+[authority transition](database-authority.md) selects SQL after qualified drain,
+backup, import and verification. TOML validation/managed installation remains the
+legacy procedure; selected product edits use Library resources instead.
 
 ## SQL Library resources
 
-The database authority profile is not yet selectable by deployment configuration.
-Its implemented resource contract replaces whole-file installation only after an
+The protected server authority profile replaces whole-file installation only after an
 explicit authority transition; existing TOML/helper procedures above remain valid
 for the legacy profile. See [job authority](jobs.md) for that boundary.
 

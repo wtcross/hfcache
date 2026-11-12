@@ -44,6 +44,9 @@ def _state(request: Request, *, write: bool = False) -> JobSchedules:
         raise OperationError(
             code="HFAPI009", status_code=503, message="Job schedule authority is not selected"
         )
+    runtime = getattr(request.app.state, "authority_runtime", None)
+    if write and runtime is not None:
+        runtime.require_writable()
     from hfcache.job_schedules import JobSchedules  # noqa: PLC0415, I001 - borrow selected owner only
 
     return JobSchedules(jobs)

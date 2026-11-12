@@ -17,6 +17,16 @@ from hfcache.api.auth import CredentialClass
 from hfcache.api.basic import ProtectedAdministratorRecord
 from hfcache.api.intents import IntentDisposition, IntentState
 from hfcache.api.operations import OperationEvent, OperationReceipt, ResultReference
+from hfcache.authority_models import (
+    ImportDelegation,
+    ImportInventory,
+    LegacyRecord,
+    SelectionIdentity,
+    canonical,
+    value_digest,
+)
+from hfcache.authority_selection import AuthorityMarker
+from hfcache.authority_sources import HostAttestation, SourcePlan
 from hfcache.card_models import RepositoryCardRead
 from hfcache.catalog_models import (
     ModelVariant,
@@ -36,6 +46,8 @@ from hfcache.config_models import (
     ManagedAssessment,
     ManagedValidation,
 )
+from hfcache.database_backup_models import BackupManifest, BackupTable, DatabaseIdentity
+from hfcache.database_restore_models import RestoreOriginal, RestorePrepared
 from hfcache.job_contract import ItemState, JobState, LibraryVersion, ProductPolicy, SyncIntent
 from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot
 from hfcache.job_identity import JobCommand
@@ -108,6 +120,11 @@ from hfcache.reporting import (
     VerificationScope,
 )
 from hfcache.scheduled_client import ScheduledObservation
+from tests.fixtures.database_admin_examples import (
+    database_root_proposal,
+    database_service_proposal,
+    database_source_backup_manifest,
+)
 from tests.fixtures.host_examples import host_status
 from tests.fixtures.job_recovery_examples import job_recovery_examples
 from tests.fixtures.ui_examples import ui_asset_manifest, ui_bootstrap
@@ -1091,7 +1108,177 @@ def job_recovery_event():
     return job_recovery_examples(job_progress_snapshot().job)[6]
 
 
+def authority_source_plan() -> SourcePlan:
+    """Private inert source paths; reading a descriptor never authorizes cutover."""
+    return SourcePlan(
+        schema_version=1,
+        configuration="/owned/archive.toml",
+        api_operations="/owned/operations",
+    )
+
+
+def authority_delegation() -> ImportDelegation:
+    projection = {
+        "authentication_method": "basic",
+        "credential_class": "rest-writer",
+        "subject": "archive-admin",
+        "source_reference": "/owned/administrator.json",
+        "grant": "config-write/import",
+    }
+    return ImportDelegation(
+        schema_version=1,
+        root_proposal_digest="a" * 64,
+        root_guard_digest="b" * 64,
+        subject="archive-admin",
+        source_reference=projection["source_reference"],
+        grant="config-write/import",
+        identity_projection_digest=value_digest(projection),
+    )
+
+
+def authority_legacy_record() -> LegacyRecord:
+    original = operation_receipt()
+    raw = dump(original)
+    return LegacyRecord(
+        schema_version=1,
+        family="api_operation",
+        source_id="/owned/operations",
+        original_id=original.operation_id,
+        source_version=1,
+        source_digest=sha256(raw).hexdigest(),
+        byte_count=len(raw),
+        raw_text=raw.decode(),
+        original_state=original.state,
+        outcome="unknown",
+        principal_class="rest-writer",
+        key_digest=original.key_digest,
+        request_digest=original.request_digest,
+        route=original.route,
+        metadata_json="{}",
+    )
+
+
+def authority_import_inventory() -> ImportInventory:
+    """Canonical evidence shape; its stored readiness is never live permission."""
+    record = authority_legacy_record()
+    plan = authority_source_plan().model_dump(mode="json")
+    return ImportInventory(
+        schema_version=1,
+        archive_id=ARCHIVE_ID,
+        records=(record,),
+        configuration_json=canonical(library_interchange().model_dump(mode="json")),
+        source_plan_json=canonical(plan),
+        file_manifest_json="{}",
+        sources_digest=value_digest(
+            {"records": [record.evidence_digest()], "files": {}, "plan": plan}
+        ),
+        total_bytes=record.byte_count,
+        ready=True,
+    )
+
+
+def authority_marker() -> AuthorityMarker:
+    """Independent marker schema1 binds the current native schema explicitly."""
+    return AuthorityMarker(
+        schema_version=1,
+        phase="selected",
+        transition_id="a" * 32,
+        selection=SelectionIdentity(
+            archive_id=ARCHIVE_ID,
+            controller_id="ea85f73b-8abc-408d-9bb6-243453214001",
+            lock_inode="42",
+            bootstrap_digest="b" * 64,
+            generation="c" * 32,
+            schema_version=12,
+            verification_digest="d" * 64,
+        ),
+        restore_id=None,
+        execution_id=None,
+    )
+
+
+def authority_host_attestation() -> HostAttestation:
+    """An inert protected-export shape, without a credential or host capability."""
+    return HostAttestation(
+        schema_version=1,
+        profile_digest="a" * 64,
+        source_digest="b" * 64,
+        export_digest="c" * 64,
+        backup_digest="d" * 64,
+        source_file="/owned/original/host-operation.json",
+        backup_file="/owned/backup/host-operation.json",
+        backup_reference="owned-host-backup/operation",
+        attestation_digest="e" * 64,
+    )
+
+
+def database_backup_manifest() -> BackupManifest:
+    """Inert pre-import read-schema4 metadata; verification still needs its image."""
+    return BackupManifest(
+        schema_version=1,
+        backup_id="1" * 32,
+        created_at=at("2026-11-12T00:00:00.000000Z"),
+        identity=DatabaseIdentity(
+            archive_id=ARCHIVE_ID,
+            controller_id="11111111-2222-3333-4444-555555555555",
+            lock_inode="12345",
+            owner_device=None,
+            bootstrap_digest="2" * 64,
+            schema_version=4,
+            migration_checksums=(
+                "24f545774f71744375c7a6aacf6389209bc602a7d2994a7af711c0e7d4d00847",
+                "e8e00ffca45ad8cef9de658ec76c2608e163630aa68f186bc64b7c28a1e5b9b9",
+                "5abd4194b5d228fae1b3a96f0d2e440b77296c10a741f19c48c9dc78843e3730",
+                "a2824ffd5ea495c622eab0dbc2ebb060cad6eada0661e215eeb8bf9c64d45afa",
+            ),
+        ),
+        selection=None,
+        generation=None,
+        maintenance_digest=None,
+        execution_id=None,
+        claim_epoch=0,
+        image_name="database.sqlite",
+        image_sha256="3" * 64,
+        image_size_bytes=4096,
+        schema_digest="4" * 64,
+        logical_digest="5" * 64,
+        tables=(BackupTable(name="controller", row_count=1, sha256="6" * 64),),
+    )
+
+
+def database_restore_prepared() -> RestorePrepared:
+    return RestorePrepared(
+        schema_version=1,
+        restore_id="7" * 32,
+        generation="8" * 32,
+        execution_id="9" * 32,
+        claim_highwater=42,
+        pending_jobs=1,
+        selection_digest="a" * 64,
+        transition_id="b" * 32,
+        backup_digest="c" * 64,
+        owner_device="1",
+        image_sha256="d" * 64,
+        originals=(
+            RestoreOriginal(
+                name="read-index.sqlite", device=1, inode=12345, size=4096, sha256="e" * 64
+            ),
+        ),
+    )
+
+
 EXAMPLES = {
+    "database-source-backup-manifest": database_source_backup_manifest,
+    "database-root-proposal": database_root_proposal,
+    "database-service-proposal": database_service_proposal,
+    "database-backup-manifest": database_backup_manifest,
+    "database-restore-prepared": database_restore_prepared,
+    "authority-source-plan": authority_source_plan,
+    "authority-delegation": authority_delegation,
+    "authority-legacy-record": authority_legacy_record,
+    "authority-import-inventory": authority_import_inventory,
+    "authority-marker": authority_marker,
+    "authority-host-attestation": authority_host_attestation,
     "frozen-attempt-work": frozen_attempt_work,
     "job-aggregate-outcome": job_aggregate_outcome,
     "job-schedules": job_schedules,
@@ -1164,6 +1351,7 @@ def rootless_release_manifest() -> dict[str, object]:
         "wheel_sha256": "d" * 64,
         "files": dict.fromkeys(
             (
+                "src/hfcache/authority_guard.py",
                 "scripts/install-container-release.py",
                 "scripts/container-service.py",
                 "scripts/hfcache-client",

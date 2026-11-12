@@ -492,6 +492,7 @@ async def exercise(  # noqa: PLR0915, PLR0912 - one actual fixture lifecycle ret
             "schema_version": 1,
             "archive_config": str(config),
             "state_directory": str(profile / "api-state"),
+            "authority": {"selection_file": str(profile / "authority.json")},
             "credentials": {name: {"file": str(path)} for name, (_, path) in tokens.items()},
             "listener": {
                 "unix_enabled": False,
@@ -500,7 +501,8 @@ async def exercise(  # noqa: PLR0915, PLR0912 - one actual fixture lifecycle ret
                 "tcp_port": port,
                 "root_path": prefix,
             },
-        }
+        },
+        authority_selection_file=profile / "authority.json",
     )
     from hfcache import locking
     from hfcache.api.operations import OperationStore

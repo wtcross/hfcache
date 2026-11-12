@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from hfcache.database_policy import FrozenDatabasePolicy
     from hfcache.metadata import MetadataEntry, QueryBounds
     from hfcache.paths import ArchiveLayout
     from hfcache.read_collection import CollectedCatalog
@@ -49,7 +50,7 @@ class _HealthWitness(_Witness):
 
 
 def collect_storage_health(
-    policy: InstalledPolicy,
+    policy: InstalledPolicy | FrozenDatabasePolicy,
     catalog: CollectedCatalog,
     bounds: QueryBounds,
     *,
@@ -113,7 +114,7 @@ def _retained_targets(
 
 
 def collect_verification_estimate(
-    policy: InstalledPolicy,
+    policy: InstalledPolicy | FrozenDatabasePolicy,
     catalog: CollectedCatalog,
     bounds: QueryBounds,
     *,

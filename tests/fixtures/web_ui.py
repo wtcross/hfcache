@@ -149,6 +149,7 @@ def make_profile(*, prefix: str = "", shell: bytes = SHELL) -> UiProfile:
             "schema_version": 1,
             "archive_config": str(config),
             "state_directory": str(root / "state"),
+            "authority": {"selection_file": str(root / "authority.json")},
             "credentials": {"writer": {"file": str(root / "credentials/writer")}},
             "basic": {
                 "origin": "https://testserver",
@@ -164,6 +165,7 @@ def make_profile(*, prefix: str = "", shell: bytes = SHELL) -> UiProfile:
                 "asset_root": str(root / "artifact"),
                 "manifest_sha256": hashlib.sha256(encoded).hexdigest(),
             },
-        }
+        },
+        authority_selection_file=root / "authority.json",
     )
     return UiProfile(root, server, InstalledPolicy.open(server), bodies, password)

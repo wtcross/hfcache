@@ -8,7 +8,7 @@ import stat
 import time
 import tomllib
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,6 +20,7 @@ from hfcache.catalog_models import (
 )
 from hfcache.catalog_storage import _json_structure, parse_record
 from hfcache.config import validate_config_mapping
+from hfcache.database_policy import FrozenDatabasePolicy, ProductWitness
 from hfcache.errors import ConfigurationError, IntegrityError, SafetyError
 from hfcache.identity import CommitSha, PublicationId, RepositoryIdentity, TransactionId
 from hfcache.metadata import MetadataReader, QueryBounds, QueryLimitError
@@ -86,6 +87,7 @@ class CollectedCatalog:
     metadata_complete: bool
     reports_complete: bool
     verification_complete: bool
+    product_witness: ProductWitness | None = None
 
 
 class CollectionUnavailableError(SafetyError):
@@ -641,7 +643,7 @@ def _verification(raw: bytes) -> tuple[VerificationCatalog, str]:
 
 @contextmanager
 def _observe_source(
-    installed: InstalledPolicy,
+    installed: InstalledPolicy | FrozenDatabasePolicy,
     bounds: QueryBounds,
     *,
     deadline: float,
@@ -657,11 +659,16 @@ def _observe_source(
         message = "archive collection requires finite filesystem bounds"
         raise ValueError(message)
     source = reader_class(installed.root, bounds, deadline)
-    config_source = _Witness(
-        installed.path.parent, QueryBounds(16, _CONFIG_BYTES, 2 * _CONFIG_BYTES), deadline
-    )
+    config_source = None
+    initial_config = None
     try:
-        initial_config, policy = _config(config_source, installed)
+        if isinstance(installed, FrozenDatabasePolicy):
+            policy = installed.policy
+        else:
+            config_source = _Witness(
+                installed.path.parent, QueryBounds(16, _CONFIG_BYTES, 2 * _CONFIG_BYTES), deadline
+            )
+            initial_config, policy = _config(config_source, installed)
         layout = ArchiveLayout(installed.root)
         mount_identity = source.mount_identity()
         source.device = mount_identity[0]
@@ -678,10 +685,15 @@ def _observe_source(
         if (
             source.mount_identity() != mount_identity
             or (require_nfs and _mount(layout.root, source, mount_identity[2]) != mount)
-            or config_source.required_raw(installed.path, _CONFIG_BYTES) != initial_config
+            or (
+                config_source is not None
+                and isinstance(installed, InstalledPolicy)
+                and config_source.required_raw(installed.path, _CONFIG_BYTES) != initial_config
+            )
         ):
             raise _incomplete()
-        config_source.verify()
+        if config_source is not None:
+            config_source.verify()
         source.check_time()
     except OSError:
         raise _unavailable() from None
@@ -727,7 +739,7 @@ def _collect(source: _Witness, layout: ArchiveLayout, policy: PolicySnapshot) ->
 
 
 def collect_archive(
-    policy: InstalledPolicy,
+    policy: InstalledPolicy | FrozenDatabasePolicy,
     bounds: QueryBounds,
     *,
     deadline: float,
@@ -739,4 +751,9 @@ def collect_archive(
         layout,
         snapshot,
     ):
-        return _collect(source, layout, snapshot)
+        catalog = _collect(source, layout, snapshot)
+        return (
+            replace(catalog, product_witness=policy.product_witness)
+            if isinstance(policy, FrozenDatabasePolicy)
+            else catalog
+        )

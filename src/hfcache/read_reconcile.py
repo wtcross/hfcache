@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Literal
 
+from hfcache.database_policy import DatabasePolicy, FrozenDatabasePolicy
 from hfcache.errors import IntegrityError
 from hfcache.metadata import QueryBounds, QueryLimitError
 from hfcache.read_collection import collect_archive
@@ -86,7 +87,7 @@ def _retry_interval(period: int, failures: int) -> int:
 class ReadReconciler:
     """Own one local import supervisor and at most one archive source slot."""
 
-    def __init__(self, index: ReadIndex, policy: InstalledPolicy) -> None:
+    def __init__(self, index: ReadIndex, policy: InstalledPolicy | DatabasePolicy) -> None:
         self._index = index
         self._policy = policy
         self._config = index.config
@@ -280,8 +281,15 @@ class ReadReconciler:
 
     def _reconcile(self) -> tuple[CollectedCatalog, int] | None:
         deadline = time.monotonic() + self._config.collection_timeout_seconds
+        try:
+            source_policy = (
+                self._policy.capture() if isinstance(self._policy, DatabasePolicy) else self._policy
+            )
+        except Exception:  # noqa: BLE001 - changed/refused SQL product state is not an empty archive
+            self._source_failed("source_unavailable")
+            return None
         catalog = self._observe(
-            partial(collect_archive, self._policy, self._bounds, deadline=deadline),
+            partial(collect_archive, source_policy, self._bounds, deadline=deadline),
             "collecting",
             deadline,
             self._source_failed,
@@ -339,6 +347,19 @@ class ReadReconciler:
             _LOGGER.warning("read_index_storage_observation_write_failed")
 
     def _observe_storage(self, catalog: CollectedCatalog, generation: int) -> None:
+        if isinstance(self._policy, DatabasePolicy):
+            if catalog.product_witness is None:
+                self._storage_failed("health", generation, "source_incomplete")
+                self._storage_failed("estimate", generation, "source_incomplete")
+                return
+            source_policy = FrozenDatabasePolicy(
+                self._policy.root,
+                self._policy.archive_id,
+                catalog.policy,
+                catalog.product_witness,
+            )
+        else:
+            source_policy = self._policy
         for kind, seconds, collect in (
             ("health", _HEALTH_SECONDS, collect_storage_health),
             ("estimate", _ESTIMATE_SECONDS, collect_verification_estimate),
@@ -350,7 +371,7 @@ class ReadReconciler:
                 continue
             deadline = time.monotonic() + seconds
             observation = self._observe(
-                partial(collect, self._policy, catalog, self._bounds, deadline=deadline),
+                partial(collect, source_policy, catalog, self._bounds, deadline=deadline),
                 kind,
                 deadline,
                 partial(self._storage_failed, kind, generation),
@@ -358,7 +379,11 @@ class ReadReconciler:
             if observation is not None and not self._stop.is_set():
                 try:
                     record_storage_observation(
-                        self._index, kind, generation, observation=observation
+                        self._index,
+                        kind,
+                        generation,
+                        observation=observation,
+                        product_witness=catalog.product_witness,
                     )
                 except Exception:  # noqa: BLE001 - preserve previous evidence
                     self._storage_failed(kind, generation, "source_incomplete")

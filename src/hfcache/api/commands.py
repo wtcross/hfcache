@@ -2,6 +2,7 @@
 
 import json
 from contextlib import suppress
+from http import HTTPStatus
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
@@ -165,10 +166,26 @@ def admit_command(  # noqa: PLR0913 - explicit trusted route execution policy
         return _accepted(request, Admission(original, created=False), server)
 
     if getattr(request.app.state, "library_state", None) is not None:
+        from hfcache.api.operations import (  # noqa: PLC0415 - historical observation only
+            Admission,
+            request_digest,
+        )
+
+        try:
+            previous = request.app.state.operations.lookup(request.state.principal, key)
+        except OperationError as error:
+            if error.status_code != HTTPStatus.NOT_FOUND:
+                raise
+        else:
+            if previous.route != route or previous.request_digest != request_digest(
+                route, body.canonical_body()
+            ):
+                raise RequestError(code="HFAPI012", status_code=409)
+            return _accepted(request, Admission(previous, created=False), server)
         raise OperationError(
             code="HFAPI009",
             status_code=503,
-            message="Database job admission is not available yet; no work admitted",
+            message="Database authority is selected; submit a new explicit jobs-v1 intention",
         )
 
     def budget(snapshot: PolicySnapshot) -> float:

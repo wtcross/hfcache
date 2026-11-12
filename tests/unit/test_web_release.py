@@ -365,7 +365,16 @@ def test_native_release_index_matches_stable_synthetic_golden(verifier, release)
 
 
 @pytest.mark.parametrize(
-    "damage", ["helper", "helper-source", "wheel", "root-source", "wire-source"]
+    "damage",
+    [
+        "helper",
+        "helper-source",
+        "authority-guard",
+        "authority-source",
+        "wheel",
+        "root-source",
+        "wire-source",
+    ],
 )
 def test_missing_required_closure_cannot_be_redefined_by_rehashing_index(verifier, release, damage):
     _, _, index, _ = release
@@ -373,6 +382,10 @@ def test_missing_required_closure_cannot_be_redefined_by_rehashing_index(verifie
         del index["files"]["host-helper/host_actions.py"]
     elif damage == "helper-source":
         del index["source_files"]["src/hfcache/host_actions.py"]
+    elif damage == "authority-guard":
+        del index["files"]["host-helper/authority_guard.py"]
+    elif damage == "authority-source":
+        del index["source_files"]["src/hfcache/authority_guard.py"]
     elif damage == "wheel":
         del index["files"]["wheels/hfcache-0.2.2-py3-none-any.whl"]
     elif damage == "root-source":

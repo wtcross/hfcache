@@ -331,6 +331,7 @@ class ObservationFixture:
                 "schema_version": 1,
                 "archive_config": str(self.config_path),
                 "state_directory": str(self.runtime / "legacy-operations"),
+                "authority": {"selection_file": str(self.runtime / "authority.json")},
                 "credentials": {
                     role: {"file": str(self.tokens[role])} for role in ("writer", "reader")
                 },
@@ -351,7 +352,8 @@ class ObservationFixture:
                     "origin": options.public_origin,
                     "administrator": {"file": str(administrator_path)},
                 },
-            }
+            },
+            authority_selection_file=self.runtime / "authority.json",
         )
         self.app = create_app(
             settings,

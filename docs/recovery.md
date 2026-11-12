@@ -47,7 +47,9 @@ POST acknowledgement; `HFAPI019` stops connectivity/observation; `HFAPI018`
 rejects protocol/identity. None grants cancellation, replay or recovery authority.
 Quiet output still retains handles, warnings/errors and explicit event gaps.
 
-## Preserve four kinds of authority
+<a id="preserve-four-kinds-of-authority"></a>
+
+## Preserve archive and control authority
 
 | Evidence | Authority and preservation |
 | --- | --- |
@@ -55,18 +57,21 @@ Quiet output still retains handles, warnings/errors and explicit event gaps.
 | API receipt/event/result store | Durable key/route/body-digest/class binding before 202, admitted policy and exact terminal result; service-private, not exported |
 | Private verifier receipt/result store | Exact surviving worker execution/outcome and result digest; distinct from the API store |
 | Scheduled pending handles | Durable original key before the sole POST; existing handle permits lookup/observation only |
+| Selected owned database | Saved Library versions/tombstones/audits, immutable jobs, permanent principal-scoped bindings, attempts/events/results, disabled imported calendars, import provenance and restore/recovery decisions; preserve the complete database-aware image and original owner-lock lineage |
+| Protected external selection and transition proposals | Root-owned authority identity/barrier and exact root/service handoffs, separate from restored SQL; retain original bytes and verify fresh qualification before finishing a transition |
 
-Preserve all four across restart, credential rotation, backup and rollback. API
+Preserve every applicable family across restart, credential rotation, backup and rollback. API
 state defaults to `/var/lib/hfcache/api`; selected profile paths are explicit in
 [server](server.md) and [containers](containers.md). API/verifier stores contain no raw key or credential; scheduled handles
 intentionally retain the original nonsecret key. None is replaceable by an
 archive snapshot. Never merge stores,
 hand-edit states, clear uncertain history or unlink any instance/store/archive lock.
 Only validated terminal succeeded/failed API history may expire under configured
-retention (30 days by default). Count/space exhaustion refuses new admission,
+retention (30 days by default). Durable job bindings and retained summaries follow
+their separate permanent-history contract. Count/space exhaustion refuses new admission,
 rather than shortening the window or deleting uncertain evidence.
 
-On API restart, ordinary queued/running work is not requeued. Exact matching live
+On legacy API restart, ordinary queued/running work is not requeued. Exact matching live
 verifier state is reattached; exact matching terminal evidence closes the parent
 receipt without rerunning. Unavailable, unsafe or mismatched status preserves the
 active receipt and closes execution admission across restarts. Trusted missing/
@@ -263,20 +268,28 @@ hardlink/cache inodes, refs, journals and audit together.
 
 Do not restore `.store/` selectively: journals, staging and cache must remain
 consistent with publication state. An archive rollback does not roll back local
-API/verifier stores or pending handles. Preserve/reconcile those independently;
+API/verifier stores, pending handles or the selected owned database and external
+barrier. Preserve/reconcile those independently using the
+[authority restore procedure](database-authority.md#restore-safely);
 missing history remains uncertainty. After an accepted restore, full verification
 must reach clean/0 and recovery preview must show actionable 0/blocked 0. A failed
 verification means the source snapshot or restore scope is wrong; expectations
 never change to make it pass.
+Clean archive verification alone cannot release an owned database restore hold or
+prove that missing newer keys, jobs or Library history never existed.
 
 ## Lost host and damaged derived metadata
 
 Losing the writer can lose authoritative local control history even when NAS data
-survives. Recover protected settings, API/verifier stores, scheduled handles and
+survives. Recover protected settings, API/verifier stores, scheduled handles,
+owned SQL state, original owner-lock lineage, external selection/proposals and
 credential delivery through an authorized replacement-host procedure; do not treat
 all `/var/lib/hfcache` data as rebuildable. Preserve the existing archive UUID and
 export identity, never initialize it again. Mount/sentinel/credential/read-only
 acceptance must precede any workload.
+The initial owned restore supports the same original device/inode lineage only.
+A lost host/lock needs a separately designed authority-transfer procedure; creating
+a replacement lock or copying the marker cannot authorize a new controller.
 
 Catalogs are derived convenience data; metadata readers use authoritative
 manifests/references and report unknown confidence for unsafe/missing verification

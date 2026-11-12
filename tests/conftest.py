@@ -42,6 +42,14 @@ def _isolate_registered_secrets():
     clear_registered_secrets()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_authority_selection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Offline startup and fixed-guard defaults must never inspect the writer's marker."""
+    from hfcache import authority_guard  # noqa: PLC0415 - test-owned default only
+
+    monkeypatch.setattr(authority_guard, "DEFAULT_SELECTION_FILE", tmp_path / "authority.json")
+
+
 @pytest.fixture(scope="session")
 def isolated_hub_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A throwaway HF_HOME shared by the session, never the user's."""

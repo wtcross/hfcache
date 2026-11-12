@@ -325,12 +325,13 @@ changes the six permission booleans or the existing key.
 1. Install the selected release's `scripts/host-helper.py` as the ordinary
    root-owned0755 `/usr/local/libexec/hfcache-host-helper`. Install its
    `host_protocol.py`, `host_policy.py`, `host_peer.py`, `host_configuration.py`,
-   `host_actions.py`, `host_selinux.py` and selected
+   `host_actions.py`, `host_selinux.py`, `authority_guard.py` and selected
    `packaging/selinux/hfcache-host-helper.cil` as root-owned0644 ordinary files
    under root-owned0755 `/usr/local/lib/hfcache-host-helper`. The modules are
    protected host Python3.12 standard-library copies, distinct from API code;
    the CIL is independently bound policy authority. Rootless staging captures
-   all nine helper files in its manifest before indexing, including the CIL.
+   all ten helper files in its manifest before indexing, including the CIL and
+   the protected database-authority guard.
    Install the exact selected `hfcache-host-helper.service` as an ordinary
    root-owned0644 system unit. Rootless staged copies live under `host-helper/`;
    native copies come from `src/hfcache/`, `scripts/` and `packaging/systemd/`.

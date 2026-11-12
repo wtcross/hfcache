@@ -4,6 +4,17 @@
 
 release_die() { printf 'install-release: %s\n' "$*" >&2; return 1; }
 
+require_legacy_authority() {
+  local library_directory
+  library_directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  PYTHONDONTWRITEBYTECODE=1 python3 -I \
+    "${library_directory}/../src/hfcache/authority_guard.py" \
+    --selection-file /etc/hfcache/authority.json || {
+    release_die 'database authority is preserved; this installer only switches legacy writers'
+    return 1
+  }
+}
+
 canonical_absolute_path() {
   [[ $1 == /* && $1 != / && $1 != */ && $1 != *//* && $1 != *\\* &&
     /$1/ != */../* && /$1/ != */./* && ! $1 =~ [[:cntrl:]] ]]
@@ -21,6 +32,7 @@ native_profiles() {
 }
 
 require_quiescent() {
+  require_legacy_authority || return 1
   local unit properties key value load active main control tasks cgroup
   local manager=${HFCACHE_SYSTEMCTL:-systemctl}
   local runtime=${HFCACHE_RUNTIME_DIRECTORY:-/run/hfcache}
@@ -90,6 +102,7 @@ require_quiescent() {
 }
 
 switch_to() {
+  require_legacy_authority || return 1
   valid_release_version "$1" || return 1
   native_profiles --target "$1" || return 1
   local version=$1 target=${PREFIX}/releases/$1

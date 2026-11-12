@@ -20,6 +20,8 @@ waiting for instead of just that it waited.
 import fcntl
 import json
 import os
+import re
+import stat
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -32,13 +34,16 @@ from hfcache.errors import OperationError, Problem, SafetyError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from contextlib import AbstractContextManager
 
 __all__ = [
     "LOCK_DIRECTORY",
     "LOCK_DIRECTORY_MODE",
     "LOCK_MODE",
     "LOCK_NAME",
+    "BorrowedExclusiveLock",
     "CommandLockControl",
+    "borrow_exclusive_lock",
     "exclusive_lock",
     "lock_path",
     "read_holder",
@@ -106,6 +111,109 @@ def require_archive_lock(*, expected: object | None = None) -> object:
 
 _command_control: ContextVar[CommandLockControl | None] = ContextVar("command_lock", default=None)
 _controlled_owner: ContextVar[bool] = ContextVar("command_lock_owned", default=False)
+
+_BORROW_KEY = object()
+_KERNEL_FLOCK = re.compile(
+    r"lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+([1-9][0-9]*)\s+"
+    r"([0-9a-fA-F]+):([0-9a-fA-F]+):([1-9][0-9]*)\s+0\s+EOF"
+)
+_FDINFO_BYTES = 16384
+
+
+def _borrow_refusal() -> SafetyError:
+    return SafetyError.single("The original held archive lock is unavailable", code="HFMNT010")
+
+
+class BorrowedExclusiveLock:
+    """Reuse a live maintenance owner's exact flock without releasing its fd."""
+
+    def __init__(
+        self,
+        path: Path,
+        descriptor: int,
+        validity: Callable[[], AbstractContextManager[None]],
+        *,
+        _key: object,
+    ) -> None:
+        if _key is not _BORROW_KEY:
+            raise _borrow_refusal()
+        self._path, self._descriptor, self._validity = path, descriptor, validity
+        with self._validity():
+            self._validate(path)
+
+    def _validate(self, expected: Path) -> None:
+        if (
+            type(self._descriptor) is not int
+            or self._descriptor < 0
+            or self._path != expected
+            or not expected.is_absolute()
+            or ".." in expected.parts
+        ):
+            raise _borrow_refusal()
+        try:
+            held = os.fstat(self._descriptor)
+            linked = self._path.stat(follow_symlinks=False)
+            if (
+                not stat.S_ISREG(held.st_mode)
+                or held.st_uid != os.geteuid()
+                or stat.S_IMODE(held.st_mode) != LOCK_MODE
+                or held.st_nlink != 1
+                or (held.st_dev, held.st_ino) != (linked.st_dev, linked.st_ino)
+            ):
+                raise _borrow_refusal()
+            with Path(f"/proc/self/fdinfo/{self._descriptor}").open("rb") as stream:
+                raw = stream.read(_FDINFO_BYTES + 1)
+            if len(raw) > _FDINFO_BYTES:
+                raise _borrow_refusal()
+            matches = [
+                match.groups()
+                for line in raw.decode("ascii").splitlines()
+                if (match := _KERNEL_FLOCK.fullmatch(line))
+            ]
+            expected_lock = (os.getpid(), os.major(held.st_dev), os.minor(held.st_dev), held.st_ino)
+            if not any(
+                (int(pid), int(major, 16), int(minor, 16), int(inode)) == expected_lock
+                for pid, major, minor, inode in matches
+            ):
+                raise _borrow_refusal()
+        except OSError, UnicodeError, ValueError:
+            raise _borrow_refusal() from None
+
+    @contextmanager
+    def hold(self, expected: Path) -> Iterator[Path]:
+        # The validity context retains the transition token/mutex throughout
+        # preflight, filesystem reconciliation and the final native SQL commit.
+        with self._validity():
+            self._validate(expected)
+            if _lock_ownership.get() is not None:
+                raise _borrow_refusal()
+            control = _command_control.get()
+            if control is not None and (not control.allow_lock or _controlled_owner.get()):
+                raise _borrow_refusal()
+            ownership = _LockOwnership()
+            token = _lock_ownership.set(ownership)
+            controlled = _controlled_owner.set(control is not None)
+            try:
+                if control is not None:
+                    control.waiting()
+                    control.revalidate()
+                    control.acquired()
+                yield expected
+                self._validate(expected)
+            finally:
+                ownership.active = False
+                _lock_ownership.reset(token)
+                _controlled_owner.reset(controlled)
+
+
+def borrow_exclusive_lock(
+    path: Path,
+    descriptor: int,
+    *,
+    validity: Callable[[], AbstractContextManager[None]],
+) -> BorrowedExclusiveLock:
+    """Trusted transition adapter; a pathname or serialized proof cannot grant it."""
+    return BorrowedExclusiveLock(path, descriptor, validity, _key=_BORROW_KEY)
 
 
 @contextmanager

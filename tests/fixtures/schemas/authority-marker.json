@@ -1,0 +1,16 @@
+{
+  "execution_id": null,
+  "phase": "selected",
+  "restore_id": null,
+  "schema_version": 1,
+  "selection": {
+    "archive_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+    "bootstrap_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "controller_id": "ea85f73b-8abc-408d-9bb6-243453214001",
+    "generation": "cccccccccccccccccccccccccccccccc",
+    "lock_inode": "42",
+    "schema_version": 12,
+    "verification_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "transition_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

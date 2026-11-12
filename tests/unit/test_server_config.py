@@ -35,8 +35,26 @@ def test_defaults_are_private_immutable_and_separate_from_archive_policy():
     assert config.maintenance_enabled is False
     assert config.interactive_docs is False
     assert config.mcp_enabled is False
+    assert config.authority.profile == "legacy"
+    assert config.authority.execution_mode == "paused"
+    assert config.authority.jobs is None
     with pytest.raises(ValidationError, match="frozen"):
         config.listener.tcp_host = "0.0.0.0"  # pyrefly: ignore[read-only]
+
+
+@pytest.mark.parametrize(
+    "authority",
+    [
+        {"profile": "database"},
+        {"profile": "database", "execution_mode": "running"},
+        {"profile": "legacy", "execution_mode": "running"},
+        {"profile": "future"},
+        {"selection_file": "/var/lib/hfcache/api/authority.json"},
+    ],
+)
+def test_authority_cannot_be_implied_or_alias_mutable_operation_state(authority):
+    with pytest.raises(ConfigurationError):
+        validate_server_config_mapping(mapping() | {"authority": authority})
 
 
 @pytest.mark.parametrize("version", [None, True, False, "1", 1.0, 0, 2])
@@ -201,6 +219,25 @@ def test_shipped_example_matches_schema():
         load_server_config(Path("packaging/server.toml")).credentials.writer.systemd_name
         == "hfcache.api"
     )
+
+
+def test_production_selection_path_cannot_diverge_from_independent_guards(tmp_path, monkeypatch):
+    from hfcache import authority_guard  # noqa: PLC0415 - pure fixed-default syntax check
+
+    monkeypatch.setattr(
+        authority_guard, "DEFAULT_SELECTION_FILE", authority_guard.PRODUCTION_SELECTION_FILE
+    )
+    assert validate_server_config_mapping(mapping()).authority.selection_file == Path(
+        "/etc/hfcache/authority.json"
+    )
+    custom = tmp_path / "source-fixture-authority.json"
+    supplied = mapping() | {"authority": {"selection_file": str(custom)}}
+    with pytest.raises(ConfigurationError):
+        validate_server_config_mapping(supplied)
+    assert not custom.exists()
+    fixture = validate_server_config_mapping(supplied, authority_selection_file=custom)
+    assert fixture.authority.selection_file == custom
+    assert not custom.exists()
 
 
 def write_archive(path, *, root="/srv/hfcache", archive_id=ARCHIVE_ID, workers=4):

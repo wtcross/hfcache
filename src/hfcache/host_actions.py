@@ -959,6 +959,7 @@ def change_schedule(policy: Any, snapshot: Any, body: object) -> dict[str, Any]:
             ):
                 return _observe(files, request, "schedule")
             _need(False)  # noqa: FBT003 - explicit protected refusal
+        policy._authority_guard.refuse_legacy()
         authority = _authority(policy, snapshot)
         policy.require_host_actions(snapshot)
         original = snapshot._inspection.schedule()
@@ -1294,6 +1295,7 @@ def stop_sync_observer(policy: Any, snapshot: Any, body: object) -> dict[str, An
             ):
                 return _observe(files, request, "observer")
             _need(False)  # noqa: FBT003 - explicit protected refusal
+        policy._authority_guard.refuse_legacy()
         authority = _authority(policy, snapshot)
         policy.require_host_actions(snapshot)
         if not authority["permissions"]["observer"]:

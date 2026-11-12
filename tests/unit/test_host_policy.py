@@ -68,6 +68,7 @@ def common_sources(selected, profile):
         "helper_configuration_module",
         "helper_actions_module",
         "helper_selinux_module",
+        "helper_authority_module",
         "helper_selinux_policy",
     ):
         relative = policy.binding_paths(profile)[name][1]
@@ -353,7 +354,7 @@ def native_web(native):
             for name in helper_sources
         }
     )
-    assert len(helper_sources) == 9
+    assert len(helper_sources) == 10
     for name, body in files.items():
         write(selected / name, body)
     source_names = helper_sources | {"pyproject.toml", "uv.lock", ".python-version"}
@@ -388,7 +389,7 @@ def test_native_full_web_closure_uses_binary_capture_and_bounded_walk(native_web
     assert native_web.selected / "ui/assets/app-12345678.js" in captured
     assert (
         len([name for name in captured if name.is_relative_to(native_web.selected / "host-helper")])
-        == 9
+        == 10
     )
     assert (native_web.selected / "ui/assets/app-12345678.js").read_bytes() == b""
     policy.revalidate(snapshot)
@@ -1198,6 +1199,7 @@ def test_all_nine_original_rootless_bindings_are_still_required(rootless, name):
         "helper_configuration_module",
         "helper_actions_module",
         "helper_selinux_module",
+        "helper_authority_module",
     ],
 )
 def test_each_trusted_bootstrap_copy_is_bound(fixture, name, request):

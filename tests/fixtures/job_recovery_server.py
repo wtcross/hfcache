@@ -158,8 +158,8 @@ class RecoveryFixture(ObservationFixture):
             (self.runtime / "setup-failure.json").write_text(json.dumps(record, indent=2) + "\n")
 
     def _initialize(self, options):
-        if len(MIGRATIONS) != 10:
-            message = "fixture requires actual recovery migration9 and schedule migration10"
+        if len(MIGRATIONS) != 12:
+            message = "fixture requires the actual authority and restore migration chain through12"
             raise RuntimeError(message)
         self.workers = []
         self.worker_exit_codes = []
@@ -189,6 +189,7 @@ class RecoveryFixture(ObservationFixture):
                 "schema_version": 1,
                 "archive_config": str(self.config_path),
                 "state_directory": str(self.runtime / "legacy-operations"),
+                "authority": {"selection_file": str(self.runtime / "authority.json")},
                 "credentials": {
                     role: {"file": str(self.tokens[role])} for role in ("writer", "reader")
                 },
@@ -209,7 +210,8 @@ class RecoveryFixture(ObservationFixture):
                     "origin": options.public_origin,
                     "administrator": {"file": str(self.private / "administrator.json")},
                 },
-            }
+            },
+            authority_selection_file=self.runtime / "authority.json",
         )
         self.requested_ready = self.ready_path
         self.ready_path = self.directory / "base-ready.json"

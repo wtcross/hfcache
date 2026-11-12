@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from hfcache.job_process import PeerProcess
     from hfcache.job_protocol import ProcessIdentity, WorkerIdentity, WorkerRole
     from hfcache.job_state import JobState
+    from hfcache.locking import BorrowedExclusiveLock
     from hfcache.read_database import SQLRow
 
 _ACTIVE = "('claimed','running','stopping','uncertain')"
@@ -320,8 +321,11 @@ class JobController:
         return HelloReply(schema_version=1, binding=self.binding)
 
     def resume(self) -> None:
+        from hfcache.database_restore import assert_no_restore_holds  # noqa: PLC0415 - SQL only
+
         if self._closed:
             raise JobProtocolError
+        assert_no_restore_holds(self.index)
         self._write(
             (
                 Statement(
@@ -473,6 +477,13 @@ class JobController:
         )
 
     def claim(self, request: WorkerClaim, peer: PeerProcess) -> ClaimReply:  # noqa: PLR0911, PLR0912 - explicit finite admission/replay guards
+        from hfcache.database_restore import (  # noqa: PLC0415 - before replay
+            assert_no_restore_holds,
+        )
+
+        if self._closed:
+            raise JobProtocolError
+        assert_no_restore_holds(self.index)
         request = decode_message(WorkerClaim, request)
         self._peer(request.worker, peer, request.role)
         if request.binding != self.binding:
@@ -1833,7 +1844,9 @@ class JobController:
             **dict(zip(_PHYSICAL, rows[0], strict=True)),
         )
 
-    def recover_stopped(self) -> str:  # noqa: PLR0911, PLR0912, PLR0915 - closed stopped-owner recovery matrix
+    def recover_stopped(  # noqa: PLR0911, PLR0912, PLR0915 - closed stopped-owner recovery matrix
+        self, *, archive_lock: BorrowedExclusiveLock | None = None
+    ) -> str:
         """Recover only with fresh protected fencing and the original global slot.
 
         The caller cannot release a claim to run this adapter. Kernel stop,
@@ -1889,6 +1902,7 @@ class JobController:
             storage=config.storage,
             command="job recovery",
             lock_wait_seconds=0,
+            borrowed_lock=archive_lock,
         ):
             requested = bool(
                 self._query(

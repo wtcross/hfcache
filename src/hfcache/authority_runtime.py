@@ -1,0 +1,547 @@
+"""One selected SQL owner and typed private worker lifecycle (INV-025)."""
+
+import hashlib
+import hmac
+import os
+import socket
+import stat
+from contextlib import suppress
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from hfcache import locking
+from hfcache.api.auth import (
+    MAXIMUM_TOKEN_BYTES,
+    MINIMUM_TOKEN_BYTES,
+    AuthenticationMethod,
+    CredentialClass,
+    load_credentials,
+    read_protected_token,
+)
+from hfcache.api.basic import MAXIMUM_RECORD_BYTES, ProtectedAdministratorRecord
+from hfcache.api.credential_sources import read_protected_bytes, source_path
+from hfcache.api.lifecycle import open_directory
+from hfcache.authority_guard import AuthorityBarrier, AuthorityGuardError
+from hfcache.authority_selection import (
+    AuthorityMarker,
+    identity_digest,
+    unavailable,
+    validate_bootstrap_paths,
+)
+from hfcache.credentials import resolve_token
+from hfcache.database_policy import DatabasePolicy
+from hfcache.errors import HfcacheError
+from hfcache.job_controller import JobController
+from hfcache.job_ipc import JobServer
+from hfcache.job_state import JobState
+from hfcache.library_state import LibraryState
+from hfcache.read_database import MIGRATIONS, ReadIndex
+from hfcache.redaction import _SECRET_VALUE, _SIGNED_URL
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from hfcache.api.auth import CredentialRegistry
+    from hfcache.api.basic import BasicProvider
+    from hfcache.api.lifecycle import HeldInstanceLock
+    from hfcache.authority_fencing import (
+        AuthorityMaintenanceGuard,
+        TransitionGuard,
+        TransitionInterlock,
+    )
+    from hfcache.job_identity import JobCommand
+    from hfcache.job_models import JobPrincipal
+    from hfcache.job_protocol import WorkerIdentity, WorkerRole
+    from hfcache.job_recovery import DescendantFence
+    from hfcache.server_config import InstalledPolicy, ServerConfig
+
+_SOCKET_MODE = 0o600
+
+
+def _require(condition: object) -> None:
+    if not condition:
+        raise unavailable()
+
+
+def validate_worker_secret(raw: bytes, credentials: CredentialRegistry) -> None:
+    """Distinct sources must also contain distinct current credentials."""
+    if type(raw) is not bytes or not MINIMUM_TOKEN_BYTES <= len(raw) <= MAXIMUM_TOKEN_BYTES:
+        raise unavailable()
+
+    variants = {raw, raw.removesuffix(b"\n"), raw.removesuffix(b"\r\n"), raw.strip(b" \t\r\n")}
+    collision = False
+    for variant in variants:
+        digest = hashlib.sha256(variant).digest()
+        for _kind, expected in credentials._digests:  # noqa: SLF001 - immutable loaded auth classes
+            collision |= hmac.compare_digest(digest, expected)
+    if collision:
+        raise unavailable()
+    views = {raw.decode("latin-1")}
+    with suppress(UnicodeDecodeError):
+        views.add(raw.decode("utf-8"))
+    if any(_SECRET_VALUE.search(value) or _SIGNED_URL.search(value) for value in views):
+        raise unavailable()
+
+
+def _credential_variants(raw: bytes) -> set[bytes]:
+    return {raw, raw.removesuffix(b"\n"), raw.removesuffix(b"\r\n"), raw.strip(b" \t\r\n")}
+
+
+def validate_hub_separation(worker: bytes, hub: bytes) -> None:
+    """Compare current role bytes locally; no value or digest becomes identity."""
+    if any(
+        hmac.compare_digest(left, right)
+        for left in _credential_variants(worker)
+        for right in _credential_variants(hub)
+    ):
+        raise unavailable()
+
+
+def _source_stamp(path: Path) -> tuple[int, ...]:
+    parent = open_directory(path.parent)
+    try:
+        info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            raise unavailable()
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_mode,
+            info.st_uid,
+            info.st_gid,
+            info.st_nlink,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+    finally:
+        os.close(parent)
+
+
+def runtime_interlocks(
+    server: ServerConfig,
+    *,
+    api_instance_lock_path: Path | None = None,
+    service_uid: int | None = None,
+) -> tuple[TransitionInterlock, ...]:
+    from hfcache.authority_fencing import TransitionInterlock  # noqa: PLC0415 - selected only
+
+    settings = server.authority.jobs
+    if settings is None:
+        raise unavailable()
+    uid = settings.writer_uid if service_uid is None else service_uid
+    startup_path = api_instance_lock_path or Path("/run/hfcache/api.lock")
+    return (
+        TransitionInterlock("legacy", server.state_directory / ".lock", uid),
+        TransitionInterlock("startup", startup_path, uid),
+        TransitionInterlock("archive", locking.LOCK_DIRECTORY / "hfcache.lock", uid),
+        TransitionInterlock("worker", settings.companion_lock, uid),
+        TransitionInterlock("worker", settings.instance_lock_directory / "writer.lock", uid),
+        TransitionInterlock("worker", settings.instance_lock_directory / "verifier.lock", uid),
+    )
+
+
+class AuthorityRuntime:
+    """Own selected services; failure never substitutes a legacy write lane."""
+
+    def __init__(  # noqa: PLR0913 - protected immutable bootstrap and constructor-only guard
+        self,
+        server: ServerConfig,
+        installed: InstalledPolicy,
+        selection: tuple[AuthorityBarrier, AuthorityMarker],
+        *,
+        basic: BasicProvider | None,
+        credentials: CredentialRegistry,
+        startup_lock: HeldInstanceLock,
+        hub_token_file: Path | None = None,
+        maintenance: Callable[[HeldInstanceLock], AuthorityMaintenanceGuard] | None = None,
+    ) -> None:
+        self.server, self.installed = server, installed
+        self.barrier, self.marker = selection
+        self.basic = basic
+        self.credentials = credentials
+        self.startup_lock = startup_lock
+        self.hub_token_file = hub_token_file
+        self._hub_reference_qualified = False
+        self._maintenance = maintenance
+        self._recovery_live: TransitionGuard | None = None
+        self._roles: list[JobServer] = []
+        self._listeners: list[tuple[socket.socket, Path, int, tuple[int, int]]] = []
+        self._closed = False
+        self._opened = False
+        self.index: ReadIndex | None = None
+        self.controller: JobController | None = None
+
+    def open(self) -> None:
+        from hfcache.authority_import import AuthorityImport  # noqa: PLC0415 - selected owner only
+
+        if self._opened or self._closed:
+            raise unavailable()
+        self.barrier.validate()
+        self.startup_lock.validate()
+        bootstrap = self.installed.snapshot().config
+        validate_bootstrap_paths(self.server, bootstrap)
+        identity = self.marker.selection
+        settings = self.server.authority.jobs
+        if identity is None or settings is None:
+            raise unavailable()
+        key_path = source_path(settings.worker_secret, os.environ)
+        for credential in (key_path, settings.qualification_file, self.hub_token_file):
+            if credential is not None and (
+                credential.is_relative_to(bootstrap.storage.archive_root)
+                or bootstrap.storage.archive_root.is_relative_to(credential)
+            ):
+                raise unavailable()
+        if identity.schema_version != len(MIGRATIONS):
+            raise unavailable()
+        if (
+            os.geteuid() == 0
+            or settings.writer_uid != os.geteuid()
+            or settings.verifier_uid != os.geteuid()
+        ):
+            raise unavailable()
+        try:
+            self.index = ReadIndex(
+                self.server.read_index,
+                archive_root=bootstrap.storage.archive_root,
+                archive_id=bootstrap.storage.archive_id,
+                require_existing=True,
+                expected_schema_version=identity.schema_version,
+            )
+            self.library = LibraryState(self.index, bootstrap)
+            self.jobs = JobState(self.library)
+            AuthorityImport(self.index, bootstrap).validate_selection(
+                identity, require_paused=False
+            )
+            self._validate_execution(identity.generation)
+            self.policy = DatabasePolicy(self.library, self.installed)
+            self._worker_key_stamp = _source_stamp(key_path)
+            secret = read_protected_bytes(key_path, MAXIMUM_TOKEN_BYTES)
+            _require(_source_stamp(key_path) == self._worker_key_stamp)
+            validate_worker_secret(secret, self.credentials)
+            self._worker_secret = secret
+            self._prepare_basic_separation(secret)
+            self._hub_reference_qualified = self._qualify_hub_reference(
+                key_path, bootstrap.hub.credential_name
+            )
+            self.controller = JobController(
+                self.jobs,
+                worker_secret=secret,
+                intent_lock_path=settings.companion_lock,
+                authorize=self.authorize,
+                fencing=self._fence,
+            )
+            self.barrier.validate()
+            for role, path, uid in (
+                ("writer", settings.writer_socket, settings.writer_uid),
+                ("verifier", settings.verifier_socket, settings.verifier_uid),
+            ):
+                self._open_role(role, path, uid)
+            if self.server.authority.execution_mode == "running":
+                self._resume()
+            self._opened = True
+        except BaseException:
+            self.close()
+            raise
+
+    def _validate_execution(self, generation_id: str) -> None:
+        index = self.index
+        execution_id, restore_id = self.marker.execution_id, self.marker.restore_id
+        if index is None:
+            raise unavailable()
+        if execution_id is not None:
+            with index.snapshot() as snapshot:
+                control = snapshot.query(
+                    "SELECT execution_id FROM execution_control WHERE singleton=1"
+                )
+            _require(control == ((execution_id,),))
+        if self.marker.phase == "restore_hold":
+            from hfcache.database_restore import validate_restore_marker  # noqa: PLC0415
+
+            if restore_id is None or execution_id is None:
+                raise unavailable()
+            validate_restore_marker(
+                index,
+                restore_id=restore_id,
+                execution_id=execution_id,
+                generation_id=generation_id,
+            )
+
+    def authorize(  # noqa: PLR0911 - explicit current-principal denial paths
+        self, principal: JobPrincipal, command: JobCommand
+    ) -> bool:
+        """Reread protected authorization; a durable principal is not a current grant."""
+        try:
+            self.require_writable()
+            current_credentials = load_credentials(self.server)
+            validate_worker_secret(self._worker_secret, current_credentials)
+            if not self._basic_source_current():
+                return False
+            settings = self.server.authority.jobs
+            if settings is None or not self._qualify_hub_reference(
+                source_path(settings.worker_secret, os.environ),
+                self.library.bootstrap.hub.credential_name,
+            ):
+                return False
+            if command.value not in {"sync", "plan", "verify"}:
+                return False
+            required = "rest-reader" if command.value == "plan" else "rest-writer"
+            if principal.authentication_method == "bearer":
+                source = (
+                    self.server.credentials.writer
+                    if principal.credential_class == "rest-writer"
+                    else self.server.credentials.reader
+                )
+                if source is None:
+                    return False
+                token = read_protected_token(source_path(source, os.environ))
+                current = current_credentials.authenticate("Bearer " + token)
+                return (
+                    current.authentication_method is AuthenticationMethod.BEARER
+                    and current.subject == principal.subject
+                    and current.credential_class.value == principal.credential_class
+                    and (
+                        current.credential_class is CredentialClass.REST_WRITER
+                        or required == "rest-reader"
+                    )
+                )
+            settings = self.server.basic
+            if settings is None or self.basic is None:
+                return False
+            record = ProtectedAdministratorRecord.model_validate_json(
+                read_protected_bytes(
+                    source_path(settings.administrator, os.environ), MAXIMUM_RECORD_BYTES
+                )
+            )
+            allowed = (
+                principal.authentication_method == "basic"
+                and principal.credential_class == "rest-writer"
+                and self.basic.stats.accepting
+                and self.basic.subject == record.subject == principal.subject
+            )
+        except Exception:  # noqa: BLE001 - failed fresh authority withholds dispatch
+            return False
+        else:
+            return allowed
+
+    def _prepare_basic_separation(self, secret: bytes) -> None:
+        settings, basic = self.server.basic, self.basic
+        self._basic_record_path: Path | None = None
+        self._basic_record_stamp: tuple[int, ...] | None = None
+        if settings is None:
+            _require(basic is None)
+            return
+        if basic is None:
+            raise unavailable()
+        path = source_path(settings.administrator, os.environ)
+        before = _source_stamp(path)
+        record = ProtectedAdministratorRecord.model_validate_json(
+            read_protected_bytes(path, MAXIMUM_RECORD_BYTES)
+        )
+        _require(record == basic._record)  # noqa: SLF001 - already loaded protected fixed-cost hash
+        # Startup is not admitting HTTP yet. At most four bounded candidates
+        # use the existing fixed Argon2id verifier, without auth-pool retries.
+        for candidate in _credential_variants(secret):
+            try:
+                candidate.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if basic._verify_password(candidate):  # noqa: SLF001 - same bounded fixed verifier
+                raise unavailable()
+        _require(_source_stamp(path) == before)
+        self._basic_record_path, self._basic_record_stamp = path, before
+
+    def _basic_source_current(self) -> bool:
+        if self._basic_record_path is None:
+            return self.server.basic is None
+        return _source_stamp(self._basic_record_path) == self._basic_record_stamp
+
+    def _qualify_hub_reference(  # noqa: PLR0911, PLR0912 - explicit credential-mode/source refusals
+        self, key_path: Path, credential_name: str
+    ) -> bool:
+        settings = self.server.authority.jobs
+        if settings is None:
+            return False
+        if settings.worker_secret.systemd_name == credential_name:
+            raise unavailable()
+        if _source_stamp(key_path) != self._worker_key_stamp:
+            raise unavailable()
+        if self.library.bootstrap.hub.token_mode == "disabled":  # noqa: S105 - mode
+            if self.hub_token_file is not None:
+                raise unavailable()
+            return True
+        reference = self.hub_token_file
+        if reference is None:
+            directory = os.environ.get("CREDENTIALS_DIRECTORY")
+            if directory is None:
+                # No systemd Hub source is delivered to this process. Work may
+                # use the established optional-anonymous domain behavior.
+                return self.library.bootstrap.hub.token_mode != "required"  # noqa: S105 - mode
+            reference = Path(directory) / credential_name
+        if reference == key_path:
+            raise unavailable()
+        parents: list[int] = []
+        try:
+            for path in (key_path, reference):
+                # Keep each successful descriptor recorded if the next open fails.
+                parents.append(open_directory(path.parent))  # noqa: PERF401
+            key = os.stat(key_path.name, dir_fd=parents[0], follow_symlinks=False)
+            other = os.stat(reference.name, dir_fd=parents[1], follow_symlinks=False)
+            if (key.st_dev, key.st_ino) == (other.st_dev, other.st_ino):
+                raise unavailable()
+            distinct = (
+                stat.S_ISREG(key.st_mode)
+                and stat.S_ISREG(other.st_mode)
+                and (key.st_dev, key.st_ino) != (other.st_dev, other.st_ino)
+            )
+        except FileNotFoundError:
+            return (
+                self.hub_token_file is None and self.library.bootstrap.hub.token_mode != "required"  # noqa: S105 - mode
+            )
+        except OSError:
+            return False
+        finally:
+            for parent in parents:
+                os.close(parent)
+        if not distinct:
+            return False
+        try:
+            before = _source_stamp(reference)
+            raw = read_protected_bytes(reference, MAXIMUM_TOKEN_BYTES)
+        except OSError, HfcacheError:
+            return False
+        validate_hub_separation(self._worker_secret, raw)
+        try:
+            # Use the established resolver for the configured source only;
+            # disabled mode above never opens any Hub credential.
+            token = resolve_token(self.library.bootstrap.hub, token_file=self.hub_token_file)
+            return token.secret is not None and _source_stamp(reference) == before
+        except OSError, HfcacheError:
+            return False
+
+    def _resume(self) -> None:
+        from hfcache.authority_fencing import (  # noqa: PLC0415 - explicit running only
+            load_cgroup_guard,
+        )
+        from hfcache.database_restore import assert_no_restore_holds  # noqa: PLC0415
+
+        index, controller = self.index, self.controller
+        identity, settings = self.marker.selection, self.server.authority.jobs
+        if index is None or controller is None or identity is None or settings is None:
+            raise unavailable()
+        if self.marker.phase != "selected":
+            raise unavailable()
+        if not self._hub_reference_qualified:
+            raise unavailable()
+        guard = None if self._maintenance is None else self._maintenance(self.startup_lock)
+        if guard is None:
+            if settings.qualification_file is None:
+                raise unavailable()
+            guard = load_cgroup_guard(
+                settings.qualification_file,
+                identity_digest=identity_digest(identity),
+                expected_interlocks=runtime_interlocks(
+                    self.server, api_instance_lock_path=self.startup_lock.path
+                ),
+                borrowed_startup=self.startup_lock,
+            )
+        with guard.hold("runtime_start", identity_digest(identity)) as live:
+            live.validate()
+            self.barrier.validate()
+            assert_no_restore_holds(index, generation_id=identity.generation)
+            self._recovery_live = live
+            try:
+                controller.observe_stopped()
+                controller.recover_stopped(archive_lock=live.borrow_archive_lock())
+                controller.resume()
+            finally:
+                self._recovery_live = None
+
+    def _fence(self, worker: WorkerIdentity) -> DescendantFence | None:
+        live = self._recovery_live
+        return None if live is None else live.worker_fence(worker)
+
+    def _open_role(self, role: WorkerRole, path: Path, uid: int) -> None:
+        controller = self.controller
+        if controller is None:
+            raise unavailable()
+        parent = open_directory(path.parent)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        identity = None
+        try:
+            info = os.fstat(parent)
+            _require(info.st_uid in {0, os.geteuid()} and not info.st_mode & 0o022)
+            # Never unlink stale or unexplained sockets at startup.
+            listener.bind(str(path))
+            info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            identity = info.st_dev, info.st_ino
+            _require(stat.S_ISSOCK(info.st_mode) and info.st_uid == os.geteuid())
+            os.chmod(path.name, _SOCKET_MODE, dir_fd=parent, follow_symlinks=False)
+            protected = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            _require(
+                (protected.st_dev, protected.st_ino) == identity
+                and stat.S_IMODE(protected.st_mode) == _SOCKET_MODE
+            )
+            listener.listen(8)
+            self._listeners.append((listener, path, parent, identity))
+            parent = -1
+            channel = JobServer(
+                listener,
+                path=path,
+                role=role,
+                expected_uid=uid,
+                binding=controller.binding,
+                authority_digest=controller.authority_digest,
+                handler=controller,
+            )
+            channel.start()
+            self._roles.append(channel)
+        except BaseException:
+            listener.close()
+            if identity is not None and parent >= 0:
+                info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                if (info.st_dev, info.st_ino) == identity and stat.S_ISSOCK(info.st_mode):
+                    os.unlink(path.name, dir_fd=parent)
+            raise
+        finally:
+            if parent >= 0:
+                os.close(parent)
+
+    def require_writable(self) -> None:
+        try:
+            self.barrier.validate()
+        except AuthorityGuardError:
+            raise unavailable() from None
+        if self.marker.phase != "selected":
+            raise unavailable()
+
+    def stop_admission(self) -> None:
+        for channel in self._roles:
+            channel.stop_admission()
+        if self.controller is not None:
+            self.controller.stop_accepting()
+
+    def drain(self) -> None:
+        self.stop_admission()
+        # A failed drain deliberately retains SQL ownership and report delivery.
+        for channel in self._roles:
+            channel.drain()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self.drain()
+        if self.controller is not None:
+            self.controller.close()
+        for listener, path, parent, identity in reversed(self._listeners):
+            listener.close()
+            info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            if (info.st_dev, info.st_ino) != identity or not stat.S_ISSOCK(info.st_mode):
+                raise unavailable()
+            os.unlink(path.name, dir_fd=parent)
+            os.close(parent)
+        self._listeners.clear()
+        self._roles.clear()
+        if self.index is not None:
+            self.index.close()
+        self._closed = True

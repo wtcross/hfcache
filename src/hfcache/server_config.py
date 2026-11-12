@@ -18,7 +18,9 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationError,
+    ValidationInfo,
     model_validator,
 )
 
@@ -322,6 +324,70 @@ class ReadIndexConfig(_Strict):
         return self
 
 
+class JobRuntimeConfig(_Strict):
+    """Restart-only private worker bindings; never editable Library intent."""
+
+    worker_secret: CredentialSource
+    writer_socket: AbsolutePath
+    verifier_socket: AbsolutePath
+    companion_lock: AbsolutePath
+    instance_lock_directory: AbsolutePath
+    writer_uid: int = Field(ge=0)
+    verifier_uid: int = Field(ge=0)
+    qualification_file: AbsolutePath | None = None
+
+    @model_validator(mode="after")
+    def separate_roles(self) -> Self:
+        paths = (self.writer_socket, self.verifier_socket, self.companion_lock)
+        if len(set(paths)) != len(paths):
+            _invalid("private worker endpoints and companion lock must be distinct")
+        return self
+
+
+def _selection_file() -> Path:
+    from hfcache.authority_guard import DEFAULT_SELECTION_FILE  # noqa: PLC0415 - pure default
+
+    return DEFAULT_SELECTION_FILE
+
+
+class AuthorityConfig(_Strict):
+    """Explicit protected authority selection; absence never selects a database."""
+
+    profile: Literal["legacy", "database"] = "legacy"
+    selection_file: AbsolutePath = Field(default_factory=_selection_file)
+    execution_mode: Literal["paused", "running"] = "paused"
+    jobs: JobRuntimeConfig | None = None
+    _source_selection_file: Path | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def explicit_runtime(self, info: ValidationInfo) -> Self:
+        expected = _selection_file()
+        if isinstance(info.context, dict) and "authority_selection_file" in info.context:
+            expected = info.context["authority_selection_file"]
+            from hfcache.authority_guard import (  # noqa: PLC0415 - private constructor context
+                PRODUCTION_SELECTION_FILE,
+            )
+
+            if expected == PRODUCTION_SELECTION_FILE:
+                _invalid("source fixture selection must remain outside the production control path")
+            private = self.__pydantic_private__
+            if private is None:
+                _invalid("source fixture validation context is unavailable")
+            private["_source_selection_file"] = expected
+        if self.selection_file != expected:
+            _invalid("all authority guards require the same fixed protected selection path")
+        if self.profile == "legacy":
+            if self.jobs is not None or self.execution_mode != "paused":
+                _invalid("legacy authority cannot configure a database worker runtime")
+        elif self.jobs is None or (
+            self.execution_mode == "running" and self.jobs.qualification_file is None
+        ):
+            _invalid(
+                "database authority requires explicit private worker bindings and qualification"
+            )
+        return self
+
+
 class ServerConfig(_Strict):
     schema_version: Annotated[Literal[1], BeforeValidator(_schema)]
     archive_config: AbsolutePath = Path("/etc/hfcache/config.toml")
@@ -331,6 +397,7 @@ class ServerConfig(_Strict):
     web: WebConfig = Field(default_factory=WebConfig)
     host_helper: HostHelperConfig = Field(default_factory=HostHelperConfig)
     read_index: ReadIndexConfig = Field(default_factory=ReadIndexConfig)
+    authority: AuthorityConfig = Field(default_factory=AuthorityConfig)
     listener: ListenerConfig = Field(default_factory=ListenerConfig)
     limits: ServerLimits = Field(default_factory=ServerLimits)
     verification: VerificationExecutorConfig = Field(default_factory=VerificationExecutorConfig)
@@ -338,6 +405,40 @@ class ServerConfig(_Strict):
     interactive_docs: bool = False
     mcp_enabled: bool = False
     log_level: Literal["debug", "info", "warning", "error"] = "info"
+
+    @model_validator(mode="after")
+    def separate_authority(self) -> Self:
+        authority = self.authority
+        if authority.profile == "database" and self.read_index.profile != "indexed":
+            _invalid("database authority requires the explicit indexed controller profile")
+        roots = [self.state_directory]
+        if self.read_index.directory is not None:
+            roots.append(self.read_index.directory)
+        if any(authority.selection_file.is_relative_to(root) for root in roots):
+            _invalid("authority selection must be outside database and operation state")
+        jobs = authority.jobs
+        if jobs is not None:
+            if any(
+                path.is_relative_to(root)
+                for path in (
+                    jobs.writer_socket,
+                    jobs.verifier_socket,
+                    jobs.companion_lock,
+                    jobs.instance_lock_directory,
+                )
+                for root in roots
+            ):
+                _invalid("private worker bindings must be outside database and operation state")
+            sources = (
+                self.credentials.writer,
+                self.credentials.reader,
+                self.credentials.mcp_reader,
+            )
+            if jobs.worker_secret in sources or (
+                self.basic is not None and jobs.worker_secret == self.basic.administrator
+            ):
+                _invalid("worker secret source must be distinct from HTTP credentials")
+        return self
 
     @model_validator(mode="after")
     def fixed_host_configuration(self) -> Self:
@@ -374,10 +475,17 @@ class ServerConfig(_Strict):
         return self
 
 
-def validate_server_config_mapping(mapping: dict[str, Any]) -> ServerConfig:
+def validate_server_config_mapping(
+    mapping: dict[str, Any], *, authority_selection_file: Path | None = None
+) -> ServerConfig:
     """Validate without copying secret-like input values into diagnostic output."""
     try:
-        return ServerConfig.model_validate(mapping)
+        context = (
+            {"authority_selection_file": authority_selection_file}
+            if authority_selection_file is not None
+            else None
+        )
+        return ServerConfig.model_validate(mapping, context=context)
     except ValidationError as exc:
         problems = []
         for error in exc.errors(include_input=False, include_context=False):
@@ -393,7 +501,7 @@ def validate_server_config_mapping(mapping: dict[str, Any]) -> ServerConfig:
         raise ConfigurationError(problems) from None
 
 
-def load_server_config(path: Path) -> ServerConfig:
+def load_server_config(path: Path, *, authority_selection_file: Path | None = None) -> ServerConfig:
     """Load an operator-owned TOML file; syntax errors never echo source text."""
     try:
         raw = path.read_bytes()
@@ -405,7 +513,9 @@ def load_server_config(path: Path) -> ServerConfig:
     except UnicodeDecodeError, tomllib.TOMLDecodeError:
         message = "server configuration is not valid UTF-8 TOML"
         raise ConfigurationError.single(message, code="HFCFG002") from None
-    return validate_server_config_mapping(mapping)
+    return validate_server_config_mapping(
+        mapping, authority_selection_file=authority_selection_file
+    )
 
 
 @dataclass(frozen=True, slots=True)

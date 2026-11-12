@@ -382,7 +382,7 @@ def context(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(state_fixtures, "_bootstrap", owned_bootstrap)
-    yield from controller_fixtures.context._get_wrapped_function()(tmp_path, monkeypatch)
+    yield from controller_fixtures.context._get_wrapped_function()(tmp_path)
 
 
 def _storage(context, monkeypatch):

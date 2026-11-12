@@ -172,6 +172,7 @@ def inspector():
             "host_configuration",
             "host_actions",
             "host_selinux",
+            "authority_guard",
         )
     }
     bindings = {
@@ -184,6 +185,7 @@ def inspector():
             ("host_configuration", "helper_configuration_module"),
             ("host_actions", "helper_actions_module"),
             ("host_selinux", "helper_selinux_module"),
+            ("authority_guard", "helper_authority_module"),
         )
     }
     budget = SimpleNamespace(
@@ -260,6 +262,7 @@ def inspector():
             ),
             "host_actions": actions,
             "host_selinux": labels,
+            "authority_guard": SimpleNamespace(),
         },
         hashes,
     )
@@ -434,6 +437,7 @@ def test_journal_subquota_leaves_other_helper_exchanges_available(inspector):
         "helper_configuration_module",
         "helper_actions_module",
         "helper_selinux_module",
+        "helper_authority_module",
     ],
 )
 def test_every_protected_bootstrap_hash_is_checked_before_peer_or_dispatch(inspector, role):
@@ -443,7 +447,7 @@ def test_every_protected_bootstrap_hash_is_checked_before_peer_or_dispatch(inspe
     assert calls == ["inspect"]
 
 
-def test_fixed_loader_captures_exact_six_modules_and_daemon_without_discovering_code(
+def test_fixed_loader_captures_exact_seven_modules_and_daemon_without_discovering_code(
     tmp_path, protected_metadata, monkeypatch
 ):
     names = (
@@ -453,6 +457,7 @@ def test_fixed_loader_captures_exact_six_modules_and_daemon_without_discovering_
         "host_peer",
         "host_configuration",
         "host_actions",
+        "authority_guard",
     )
     expected = {}
     for name in names:
@@ -470,7 +475,7 @@ def test_fixed_loader_captures_exact_six_modules_and_daemon_without_discovering_
         name: name for name in names
     }
     assert hashes == expected | {"helper_daemon": hashlib.sha256(SCRIPT.read_bytes()).hexdigest()}
-    assert work["files"] == 7
+    assert work["files"] == 8
     assert (
         work["bytes"]
         == sum((tmp_path / (name + ".py")).stat().st_size for name in names) + SCRIPT.stat().st_size

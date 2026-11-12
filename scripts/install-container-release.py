@@ -17,6 +17,7 @@ import pwd
 import re
 import stat
 import subprocess
+import sys
 import tomllib
 from pathlib import Path, PurePosixPath
 
@@ -24,6 +25,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 PREFIX = Path("/opt/hfcache")
 LOCK_PATH = Path("/run/hfcache/hfcache.lock")
 ACTIVATION_BACKUPS = Path("/var/lib/hfcache/intent-activation-backups")
+AUTHORITY_SELECTION_FILE = Path("/etc/hfcache/authority.json")
 BINDINGS = {
     Path("/usr/local/libexec/hfcache-container-service"): "scripts/container-service.py",
     Path("/usr/local/libexec/hfcache-client"): "scripts/hfcache-client",
@@ -51,6 +53,7 @@ MODE_SCHEMA = 2
 ARCHIVE_MODES = {"guarded-readonly", "manual-writer"}
 HOSTNAME = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?\Z")
 REQUIRED = {
+    "src/hfcache/authority_guard.py",
     "scripts/install-container-release.py",
     "scripts/container-service.py",
     "scripts/hfcache-client",
@@ -83,6 +86,7 @@ _HOST_HELPER_COPIES = frozenset(
         "host-helper/host_protocol.py",
         "host-helper/host_peer.py",
         "host-helper/host_configuration.py",
+        "host-helper/authority_guard.py",
         "host-helper/host_actions.py",
         "host-helper/host_selinux.py",
         "host-helper/hfcache-host-helper.cil",
@@ -115,6 +119,21 @@ _DERIVED = {
 
 def refuse(message):
     raise ValueError(message)
+
+
+def require_legacy_authority():
+    """Use the trusted installer's sibling guard, never code from a switch target."""
+    path = REPOSITORY / "src/hfcache/authority_guard.py"
+    spec = importlib.util.spec_from_file_location("_hfcache_installer_authority_guard", path)
+    if spec is None or spec.loader is None:
+        refuse("authority guard is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    try:
+        module.refuse_legacy(AUTHORITY_SELECTION_FILE)
+    except module.AuthorityGuardError:
+        refuse("database authority is preserved; installer only switches legacy writers")
 
 
 def mount_rows():
@@ -603,6 +622,7 @@ def _verify_stage(destination):
 
 
 def stage(source, release, default_seccomp):
+    require_legacy_authority()
     source = local(source)
     manifest(release)
     _host_helper_enabled(source, release)
@@ -828,6 +848,7 @@ def _verify_bindings():
 
 
 def switch(version):
+    require_legacy_authority()
     if not RELEASE_ID.fullmatch(version):
         refuse("invalid release version")
     destination = local(PREFIX / "releases" / version)
@@ -858,6 +879,7 @@ def switch(version):
         _verify_bindings()
         prefix = _parent(PREFIX / "current", protected=True)
         _previous_selector(prefix)
+        require_legacy_authority()
         temporary = ".current-container-next"
         os.symlink("releases/" + version, temporary, dir_fd=prefix)
         os.replace(temporary, "current", src_dir_fd=prefix, dst_dir_fd=prefix)
@@ -967,6 +989,7 @@ def _activation_command(release, account, activation_runtime, archive_id, destin
 
 
 def prepare_intents(archive_id):
+    require_legacy_authority()
     """Fixed selected-image offline activation; no archive, network or credentials."""
     if not isinstance(archive_id, str) or not re.fullmatch(
         r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", archive_id

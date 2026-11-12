@@ -31,7 +31,9 @@ from hfcache.api.operations import OperationStore
 from hfcache.server_config import validate_server_config_mapping
 
 root=Path(sys.argv[1]);mode=sys.argv[2]
-policy=validate_server_config_mapping(json.loads((root/'policy.json').read_text()))
+policy=validate_server_config_mapping(
+    json.loads((root/'policy.json').read_text()), authority_selection_file=root/'authority.json'
+)
 custom_calls=[]
 def custom(signum,frame):
     custom_calls.append(signum)

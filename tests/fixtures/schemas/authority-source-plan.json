@@ -1,0 +1,10 @@
+{
+  "api_operations": "/owned/operations",
+  "configuration": "/owned/archive.toml",
+  "host_exports": [],
+  "imported_schedules": [],
+  "intent_format": "required",
+  "scheduled_observations": [],
+  "schema_version": 1,
+  "verifier_operations": null
+}

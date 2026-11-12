@@ -132,6 +132,25 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   acceptance remain required. Stage2 continues; stages3–5 stay draft. Local delivery
   only; no production/publication/deployment or live schedule activation follows.
 
+- [x] DBJ-007 Implement migration, backup and authority cutover
+  (2026-11-12, this local commit — [task](plans/tasks/dbj-007-cutover-and-backups.md)).
+  Native11/12 preserve exact inert legacy evidence, permanent namespaces and original
+  device/inode lineage. Root/service/root CLI freezes outside SQL, imports/verifies/
+  selects one owner, backs up consistently and restores under closed whole-graph
+  reconciliation holds; exact interrupted completion and downgrade barriers pass.
+  Selected runtime uses existing SQL ownership, typed workers and current Library
+  policy; guarded helpers/installers preserve original observations and refuse new
+  legacy effects.32actual CLI and56selected TLS/CLI/MCP cases pass. Strict gate2
+  passes13221backend/52opt-in excluded,4536web unit/4907combined,16built Chromium,
+  zoom,real API and owned Caddy/indexed/reconnect/recovery,three wheel profiles and
+  16wheel smoke. All1187inputs unchanged; actual schema12wheel has201matching
+  modules. First failed gate,229correction cases, all drills and exact hashes stay
+  in the task.21human-page dispositions/974links/15parser forms and222document/
+  34helper alignment pass; ADR168/INV025 remain current. Installed qualification
+  and rollout are blocked pending separately authorized host/principal/cgroup/
+  filesystem/credential/drain evidence. Schedules stay disabled. DBJ008 next;
+  stage2 remains active, stages3–5 draft, local delivery only.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts
@@ -3314,6 +3333,25 @@ and a README, so publication and hashing are exercised over both profiles.
 item 1 for the separate production-list question that does need an operator.
 
 ## Operator handoff
+
+2026-11-12 source-only DBJ007 is accepted as this local commit, with exact
+patches, failures and focused results in
+[its task record](plans/tasks/dbj-007-cutover-and-backups.md). Installed qualification
+remains blocked/unperformed. Root publishes the external
+frozen barrier before service-owned SQL migration; service import and backups are
+followed by root read-only verification and final publication. Actual API lifetime
+locking fences startup. Selected legacy stores remain read-only: all new legacy
+host effects close, while exact original observations remain available. A restore
+that omits newer authoritative state retains global admission/execution holds.
+Final32owned process/CLI cases and56selected TLS/public cases pass, with exact
+original root helper interlocks and interrupted-image/proposal completion. Human
+and semantic-wire reviews pass. Strict gate2 exits0, all1187inputs rehash unchanged,
+and the actual tested schema12wheel retains201matching modules. Gate1 and every
+failed attempt remain preserved. Keep newer-graph/attempt/unknown-outcome holds;
+source validation grants no installed authority or selected release-switch escape.
+Mutable interruption handoff is `.scratch/dbj-007/current-handoff.json`. No new
+task is activated yet; DBJ008 is eligible next under the same stage2 plan. All
+previously stated production/publication/schedule limits remain; stages3–5 stay draft.
 
 2026-11-12 source-only DBJ006 recovery/retry/cancellation/schedules is accepted as
 this local commit; [its task record](plans/tasks/dbj-006-recovery-and-scheduler.md)

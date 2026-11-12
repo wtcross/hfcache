@@ -131,9 +131,10 @@ remote execution are described above; apply always retains writer-side guards.
 
 ### `jobs`
 
-These commands use the initial SQL job adapters. The deployment authority profile
-is not yet selectable; a server without the controller-owned service returns503.
-The existing commands above retain their legacy behavior until explicit cutover.
+These commands use the controller-owned SQL job service. A server without that
+service returns503. Select the database authority only through its
+[qualified transition](database-authority.md). After cutover, new submissions use
+the explicit jobs-v1 namespace; original legacy handles remain observations.
 
 ```text
 hfcache [CLIENT OPTIONS] jobs submit sync [SELECTOR...]

@@ -1,5 +1,6 @@
 {
   "files": {
+    "host-helper/authority_guard.py": "0e4975ee0b48e0b7637a180d88d22178c9b0f1512ea5e01c09fd51cdcaee541e",
     "host-helper/hfcache-host-helper.cil": "de77af851bb2ee8a40e6d537359710d60e74e43dda5f577bcab4b874d82a6763",
     "host-helper/hfcache-host-helper.service": "5cb889a7cd7afe9e760397bd1a0882af10cb3159fa448b45503822e09218730c",
     "host-helper/host-helper.py": "1b2db98d6211daa76afd1aa908a582f92c1c8aeb81d04da29226a20269b1a6c8",
@@ -29,6 +30,7 @@
     "packaging/systemd/hfcache-host-helper.service": "5cb889a7cd7afe9e760397bd1a0882af10cb3159fa448b45503822e09218730c",
     "pyproject.toml": "d2ccc4e9fc8fd9a53050bac4666fee675dce6f67d3bcf7a1bd81de4e9096a9af",
     "scripts/host-helper.py": "1b2db98d6211daa76afd1aa908a582f92c1c8aeb81d04da29226a20269b1a6c8",
+    "src/hfcache/authority_guard.py": "0e4975ee0b48e0b7637a180d88d22178c9b0f1512ea5e01c09fd51cdcaee541e",
     "src/hfcache/host_actions.py": "9429f2e6c66271347ab1ed8fcb3e754c3a1a8406432c743a1430c9758459d79f",
     "src/hfcache/host_configuration.py": "1fc3846fb998add7e90debbac1848aedd428c0efcfea89b0d9eb859f90e9d9eb",
     "src/hfcache/host_peer.py": "196930d87e98b0f1b59f402156e5ed85c8124c2bd1307cd22b7ea588483b797d",

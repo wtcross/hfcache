@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Literal, overload
 from pydantic import TypeAdapter, ValidationError
 
 from hfcache.api.auth import Capability, require_capability
+from hfcache.database_restore_schema import RESTORE_USAGE
 from hfcache.errors import HfcacheError, OperationError, RequestError
 from hfcache.identity import new_run_id, parse_run_id
 from hfcache.job_contract import ItemState
@@ -59,7 +60,7 @@ if TYPE_CHECKING:
     from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot
     from hfcache.job_recovery_models import JobAggregateOutcome
     from hfcache.library_state import LibraryState
-    from hfcache.read_database import ReadSnapshot, SQLRow
+    from hfcache.read_database import ReadIndex, ReadSnapshot, SQLRow
 
 _MIB = 1024 * 1024
 _BINDING_BYTES = 1024
@@ -108,6 +109,7 @@ _USAGE = f"""(
     +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_schedule_progress)
     +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_schedule_decisions)
     +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_scheduler_qualification)
+    +{RESTORE_USAGE}
 )"""
 _POLICY_CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner o WHERE o.singleton=1
         AND o.bootstrap_digest=? AND o.policy_version=?)
@@ -180,7 +182,16 @@ def _snapshot_conflict() -> RequestError:
     )
 
 
-def _missing() -> RequestError:
+def _missing(index: ReadIndex | None = None, *, view: ReadSnapshot | None = None) -> RequestError:
+    from hfcache.database_restore import (  # noqa: PLC0415 - pure read backstop; avoid DAO cycle
+        assert_no_restore_holds,
+        assert_no_restore_holds_view,
+    )
+
+    if view is not None:
+        assert_no_restore_holds_view(view)
+    elif index is not None:
+        assert_no_restore_holds(index)
     return RequestError(code="HFAPI013", status_code=404, message="Job history was not found")
 
 
@@ -285,7 +296,7 @@ class JobState:
         require_capability(principal, Capability.READ)
         found = self._binding(principal, key_digest(principal, key))
         if found is None:
-            raise _missing()
+            raise _missing(self.index)
         return found[1]
 
     def admit(
@@ -765,7 +776,7 @@ class JobState:
             (_identifier(job_id),),
         )
         if not rows:
-            raise _missing()
+            raise _missing(view=snapshot)
         return rows[0]
 
     def get(self, job_id: str) -> JobDetail:
@@ -813,9 +824,14 @@ class JobState:
             raise _unsafe() from None
 
     def list(self, *, limit: int = 100, after: str | None = None) -> JobPage:
+        from hfcache.database_restore import (  # noqa: PLC0415 - existing snapshot, no nested lease
+            assert_complete_restored_authority_view,
+        )
+
         if type(limit) is not int or not 1 <= limit <= MAX_JOB_ITEMS:
             raise RequestError(code="HFAPI006", status_code=422)
         with self.index.snapshot() as snapshot:
+            assert_complete_restored_authority_view(snapshot)
             number = None
             if after is not None:
                 anchors = snapshot.query(

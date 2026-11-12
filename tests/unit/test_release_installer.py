@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 LIBRARY = ROOT / "scripts/release-functions.sh"
+INSTALLER = ROOT / "scripts/install-release.sh"
 UNITS = (
     "hfcache-sync.timer",
     "hfcache-verify.timer",
@@ -25,6 +27,32 @@ UNITS = (
     "hfcache-verification.socket",
     "hfcache-verification.service",
 )
+
+
+@pytest.fixture(autouse=True)
+def _owned_installer_source(tmp_path, monkeypatch):
+    tools = tmp_path / "installer-tools"
+    scripts = tools / "scripts"
+    scripts.mkdir(parents=True)
+    for name in (
+        "install-release.sh",
+        "release-functions.sh",
+        "release-profile.py",
+        "web-release.py",
+    ):
+        source = (ROOT / "scripts" / name).read_text()
+        if name == "release-functions.sh":
+            source = source.replace("/etc/hfcache/authority.json", str(tmp_path / "authority.json"))
+        (scripts / name).write_text(source)
+    guard = tools / "src/hfcache/authority_guard.py"
+    guard.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "src/hfcache/authority_guard.py", guard)
+    monkeypatch.setattr(
+        "tests.unit.test_release_installer.LIBRARY", scripts / "release-functions.sh"
+    )
+    monkeypatch.setattr(
+        "tests.unit.test_release_installer.INSTALLER", scripts / "install-release.sh"
+    )
 
 
 @pytest.fixture
@@ -97,6 +125,22 @@ def run_library(fixture, command="require_quiescent; switch_to 0.1.10"):
         text=True,
         env=environment,
     )
+
+
+def test_database_barrier_blocks_even_compatible_switch_before_manager_or_target(release_fixture):
+    prefix, runtime, states, _environment = release_fixture
+    marker = runtime.parent / "authority.json"
+    marker.write_bytes(b'{"schema_version":99,"phase":"unknown"}')
+    marker.chmod(0o600)
+    states.write_text(json.dumps({"unavailable": "hfcache-sync.timer"}))
+    target = prefix / "releases/0.1.10/.venv/bin/hfcache"
+    target.write_text("#!/bin/sh\nexit 87\n")
+    before = (prefix / "current").readlink(), marker.read_bytes(), marker.stat().st_ino
+    result = run_library(release_fixture)
+    assert result.returncode == 1
+    assert "database authority" in result.stderr
+    assert "cannot establish" not in result.stderr
+    assert ((prefix / "current").readlink(), marker.read_bytes(), marker.stat().st_ino) == before
 
 
 def test_upgrade_then_rollback_uses_same_guard_and_atomic_switch(release_fixture):
@@ -301,7 +345,7 @@ def test_installer_dry_run_needs_no_root_and_executes_no_tool_or_mutation(tmp_pa
         "HFCACHE_SYSTEMCTL": str(tmp_path / "must-not-run"),
     }
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/install-release.sh"), "--dry-run", "--switch", "0.1.10"],
+        ["bash", str(INSTALLER), "--dry-run", "--switch", "0.1.10"],
         check=False,
         capture_output=True,
         text=True,
@@ -318,7 +362,7 @@ def test_installer_dry_run_needs_no_root_and_executes_no_tool_or_mutation(tmp_pa
 def test_native_inspection_does_not_require_source_or_runtime(tmp_path, mode):
     prefix = tmp_path / "absent"
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/install-release.sh"), *mode],
+        ["bash", str(INSTALLER), *mode],
         env=dict(os.environ)
         | {
             "HFCACHE_SOURCE": str(tmp_path / "absent-source"),
@@ -359,7 +403,7 @@ def test_native_installer_refuses_cross_profile_before_any_tool(
     }
     before = (runtime / "hfcache.lock").stat().st_ino
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/install-release.sh"), "--no-switch"],
+        ["bash", str(INSTALLER), "--no-switch"],
         env=environment,
         capture_output=True,
         text=True,
@@ -475,7 +519,7 @@ def test_fresh_prefix_with_symlinked_ancestor_refuses_before_tools(tmp_path):
     tool.write_text(f"#!/bin/sh\ntouch '{invoked}'\nexit 99\n")
     tool.chmod(0o755)
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/install-release.sh"), "--no-switch"],
+        ["bash", str(INSTALLER), "--no-switch"],
         env=dict(os.environ)
         | {
             "HFCACHE_SOURCE": str(source),
@@ -517,7 +561,7 @@ def test_optional_mcp_profile_is_read_only_until_install(tmp_path, stage):
         "HFCACHE_UV": str(tmp_path / "must-not-run"),
         "HFCACHE_SYSTEMCTL": str(tmp_path / "must-not-run"),
     }
-    arguments = ["bash", str(ROOT / "scripts/install-release.sh"), "--dry-run", "--with-mcp"]
+    arguments = ["bash", str(INSTALLER), "--dry-run", "--with-mcp"]
     if stage:
         arguments.append("--no-switch")
     result = subprocess.run(arguments, check=False, capture_output=True, text=True, env=environment)
@@ -531,7 +575,7 @@ def test_optional_mcp_profile_is_read_only_until_install(tmp_path, stage):
 def test_optional_mcp_profile_cannot_change_an_existing_release(tmp_path, mode):
     prefix = tmp_path / "unused"
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/install-release.sh"), "--dry-run", "--with-mcp", *mode],
+        ["bash", str(INSTALLER), "--dry-run", "--with-mcp", *mode],
         check=False,
         capture_output=True,
         text=True,
@@ -548,7 +592,7 @@ def test_explicit_web_release_dry_run_does_not_open_assets_or_run_build_tools(tm
     release = tmp_path / "unavailable release"
     arguments = [
         "bash",
-        str(ROOT / "scripts/install-release.sh"),
+        str(INSTALLER),
         "--dry-run",
         "--web-release",
         str(release),
@@ -594,7 +638,7 @@ def test_explicit_web_release_dry_run_does_not_open_assets_or_run_build_tools(tm
 def test_incomplete_or_invalid_web_release_selection_refuses_without_effects(tmp_path, arguments):
     prefix = tmp_path / "unused"
     result = subprocess.run(
-        ["bash", str(ROOT / "scripts/install-release.sh"), "--dry-run", *arguments],
+        ["bash", str(INSTALLER), "--dry-run", *arguments],
         check=False,
         capture_output=True,
         text=True,
@@ -612,7 +656,7 @@ def test_web_release_selection_cannot_reconfigure_an_existing_release(tmp_path, 
     result = subprocess.run(
         [
             "bash",
-            str(ROOT / "scripts/install-release.sh"),
+            str(INSTALLER),
             "--dry-run",
             "--web-release",
             str(tmp_path / "absent-assets"),
@@ -635,7 +679,13 @@ def web_installer_fixture(tmp_path):
     scripts = tmp_path / "installer scripts"
     scripts.mkdir()
     for name in ("install-release.sh", "release-functions.sh", "release-profile.py"):
-        (scripts / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+        source = (ROOT / "scripts" / name).read_text()
+        if name == "release-functions.sh":
+            source = source.replace("/etc/hfcache/authority.json", str(tmp_path / "authority.json"))
+        (scripts / name).write_text(source)
+    guard = scripts.parent / "src/hfcache/authority_guard.py"
+    guard.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "src/hfcache/authority_guard.py", guard)
     (scripts / "web-release.py").write_text(
         "import json,os,sys\nfrom pathlib import Path\n"
         "Path(os.environ['WEB_COMMAND']).write_text(json.dumps({"

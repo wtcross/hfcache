@@ -1,0 +1,268 @@
+# Select and recover database authority
+
+Database authority owns saved Library configuration, durable jobs and their history.
+This transition preserves the existing archive UUID and publication engine. It does
+not move model bytes, initialize an archive, change mounts or grant host privileges.
+Use a separately authorized maintenance window for an installed transition. Source
+fixtures and a passing development gate do not qualify an installed writer.
+
+## Prepare the transition
+
+Retain the exact current release and protected bootstrap/credential references.
+Inventory supported configuration, receipts, submission dispositions, scheduled
+observations and protected host outcomes before changing an owner. Unknown formats,
+changing source bytes, incomplete identities and unavailable original evidence stop
+the transition. Preserve the original files and their provenance; never reconstruct
+a runnable command from an old route or request digest.
+
+Freeze old admissions, configuration installation and scheduling. Drain the actual
+API, archive executors, verifiers and scheduled observers, including descendants.
+Hold their protected startup/write interlocks and the original archive exclusion
+through the switch. An exited wrapper, free lock at one instant, expired lease or
+stored “drained” flag is insufficient. Keep old timers disabled. The source tool
+requires fresh stopped-owner/cohort qualification; installed process, service,
+credential and filesystem confinement must be established independently.
+
+The service qualification names the six original runtime interlocks: legacy API
+state, actual API lifetime startup, archive writer, companion, writer instance and
+verifier instance. Root phases that can encounter configured, present or imported
+host-helper state additionally require the original
+`/etc/hfcache/.configuration.lock` and `/etc/hfcache/.host-actions.lock`, both
+root:root0600. A helper that passed its earlier selector check can still be inside
+an effect; closing the selector alone cannot exclude it. Root holds both original
+inodes through source capture and publication. Missing or unsafe originals require
+separate provisioning and drain; the tool never manufactures replacements as proof.
+
+Host-bearing root phases use the fixed protected descriptor
+`/etc/hfcache/authority-maintenance-qualification.json`, which qualifies all eight
+interlocks and the actual stopped cohort. The service retains its independently
+readable six-role `authority.jobs.qualification_file`; it receives no access to the
+root locks. A disabled server helper setting does not establish absence of an
+independently installed helper. Even a supported no-host profile needs fresh complete
+runtime qualification. Source fixture constructors cannot authorize an installed
+profile or replace this descriptor.
+
+Create a protected, database-aware backup plus protected original-store backups.
+Copying a live SQLite main file alone can omit committed WAL state. Use SQLite's
+[online backup API](https://www.sqlite.org/backup.html), verify the complete image,
+and retain schema checksums, archive/controller/owner-lock identities, owned history
+and the migration inventory together. Credentials remain separate protected sources.
+An archive snapshot and a database snapshot can describe different moments.
+
+## Import and select one owner
+
+Import into an unselected generation. The resumable migration ledger binds exact
+source versions, identities, counts and digests; an identical repeated phase observes
+its earlier result and changed bytes under the same source identity conflict.
+Configuration initialization and its migration provenance commit together. Legacy
+terminal outcomes retain their original bytes and identity. Interrupted, incomplete
+or uncertain outcomes remain inert unknown history, with original submission
+namespaces permanently closed. Imported schedules retain provenance and stay disabled.
+
+Verify every imported family, Library aggregate, preserved key and backup before
+selection. The protected selector outside SQL binds this verified generation and
+bootstrap. Cross-file crash windows remain closed until the exact prepared
+transition is verified and finished. After selection, current product configuration
+comes from SQL. Protected endpoint trust, credentials, paths, listeners and host
+bindings still come from deployment bootstrap.
+
+A selected server requires the existing matching database. A missing, corrupt,
+future, mismatched or incompletely selected database stops startup; it never creates
+an empty replacement or returns to TOML. Old installation/admission/schedule paths
+must remain fenced. Exact legacy observations remain available, but a new Sync uses
+the durable job interface and namespace. Do not translate an incomplete old receipt
+into a job or start a second legacy archive runner.
+
+Protected host diagnostics and exact original outcome observations retain their
+existing administrative/helper checks. All new legacy host effects, including
+observer-stop, whole-TOML installs and old-timer changes, are blocked after
+selection. Drain the original observer cohort before cutover. Its files remain
+historical sources; starting a legacy runner would rewrite interrupted receipts.
+Use durable job cancellation for new jobs. Stopping observation never proves
+termination of an archive executor.
+
+### Private maintenance commands
+
+Use the matched installed release's `python -m hfcache.database_admin`, with a
+protected server configuration that already describes the intended database profile,
+credential references and service owner. This is a local operator interface; it is
+not a public REST, browser or MCP command. There is no public qualification override.
+The [source plan example](../tests/fixtures/schemas/authority-source-plan.json)
+shows the strict input grammar; replace its fictional paths with the reviewed exact
+originals. Inventory never discovers arbitrary credentials or invokes a host helper.
+
+Provision protected parent directories and approved root/service read custody
+separately. Root raw-store backup/workspaces are root-only0700 with0600 leaves.
+Service workspaces and database state belong to the approved service UID. Root
+proposals expose only the nonsecret delegation/attestation needed by that service;
+raw protected host originals, credential material and backup bodies remain private.
+Use new output directories for each inspection. Preserve command JSON, immutable
+proposals and all original/partial artifacts together. Commands return `status:held`
+and a nonzero exit when a prerequisite cannot be established.
+
+For example, after the independently authorized drain and provisioning, choose one
+fresh32hex transition ID and use these three phases. Run `freeze-bootstrap` and
+`publish` as root; run `prepare` as the configured service account. These example
+paths require the reviewed custody above; the commands do not provision it.
+
+```sh
+python -m hfcache.database_admin --server-config /etc/hfcache/server.toml \
+  inventory --source-plan /etc/hfcache/authority-sources.json
+
+python -m hfcache.database_admin --server-config /etc/hfcache/server.toml \
+  freeze-bootstrap --transition-id 0123456789abcdef0123456789abcdef \
+  --source-plan /etc/hfcache/authority-sources.json \
+  --raw-backup /var/lib/hfcache-transitions/root/raw-sources \
+  --pre-backup /var/lib/hfcache-transitions/service/pre-import \
+  --final-backup /var/lib/hfcache-transitions/service/selected-image \
+  --service-proposal /var/lib/hfcache-transitions/service/prepared.json \
+  --workspace /var/lib/hfcache-transitions/root/initial-inspection
+
+python -m hfcache.database_admin --server-config /etc/hfcache/server.toml \
+  prepare \
+  --root-proposal /etc/hfcache/.authority.json.0123456789abcdef0123456789abcdef.proposal \
+  --workspace /var/lib/hfcache-transitions/service/import-inspection
+
+python -m hfcache.database_admin --server-config /etc/hfcache/server.toml \
+  publish \
+  --root-proposal /etc/hfcache/.authority.json.0123456789abcdef0123456789abcdef.proposal \
+  --proposal /var/lib/hfcache-transitions/service/prepared.json \
+  --workspace /var/lib/hfcache-transitions/root/final-inspection
+```
+
+`freeze-bootstrap` persists the exact root proposal and protected original-store
+backup, then closes the external barrier before service SQL preparation.
+`prepare` takes the service write owner, freezes native admission, retains a
+pre-import image, imports/verifies/selects the exact generation and seals a final
+whole-database backup/proposal before closing SQL. `publish` obtains fresh root
+qualification, verifies the quiescent live database through a private read-only
+replica and publishes the selected marker. Root never opens the service database
+as a writer or creates SQLite sidecars beside it.
+
+The phase commands support `--dry-run` to inspect prerequisites without completing
+the transition. Inventory is inherently read-only. A dry run does not establish
+future fencing. `status --workspace NEW_DIRECTORY` and
+`history --workspace NEW_DIRECTORY --after 0 --limit 100` inspect native state
+under the appropriate current qualification; `history --output NEW_PRIVATE_FILE`
+retains the full private page. Routine public job observation remains available
+through the job API/CLI. Private status must not open a competing live controller.
+
+For an interrupted initial empty/partial marker, run root
+`repair-bootstrap --root-proposal EXACT_PROPOSAL --workspace NEW_DIRECTORY` only
+after reacquiring all current prerequisites. It preserves the original partial
+inode/bytes and finishes only the exact known proposal. Repeating a phase must use
+the same exact immutable inputs; unknown complete JSON, changed sources, unknown
+partial backups or mismatched proposals remain held for review. Never remove the
+selector to escape an interruption.
+
+If selected maintenance stopped after persisting its root proposal but before
+publishing the frozen marker, root uses the same guarded repair implementation
+through `repair-freeze --root-proposal EXACT_PROPOSAL --workspace NEW_DIRECTORY`.
+It verifies the exact live native graph, original selection/cutover and current
+root qualification before closing that prepared intent. It cannot repair an
+unrelated complete marker or authorize a changed database.
+
+## Restore safely
+
+First freeze admissions and retain current state for diagnosis. Initial supported
+restore is within the same local owner-lock lineage: preserve the original lock's
+device and inode, directory ownership and protected selection history. The native
+lineage row and backup identity bind both values; an accidentally equal inode on
+another filesystem cannot authorize restoration. A fresh directory or lock is a
+different lineage and is refused. Moving controller authority to another host
+needs its own separately authorized procedure.
+
+For selected maintenance, root first runs `freeze --kind backup|restore|downgrade`
+with a fresh `--transition-id`, the original `--cutover-proposal`, a new
+`--final-backup`, `--service-proposal` and `--workspace`. Restore additionally needs
+`--restore-backup`, a new `--current-backup`, `--release-backup` and
+`--release-proposal`; downgrade needs `--history-export`. The retained root proposal
+prints the exact approved paths. A stopped server's persisted `running` or
+`draining` mode does not prove liveness: only fresh stopped-owner proof plus the
+closed external barrier permits service CAS to paused, preserving all jobs,
+bindings, attempts, outcomes, execution identity and claim high-water.
+
+The service runs `backup`, `downgrade-export` or `restore` with that exact
+`--root-proposal` and a new `--workspace`; `restore` also takes a new
+`--restore-workspace`. Root uses `publish` with the matching service proposal after
+fresh independent verification. A backup publishes the same selected authority;
+downgrade publication retains a closed barrier and does not grant an old binary
+permission to run. Restore publication remains `restore_hold` until the supported
+reconciliation release below.
+
+When `backup` or `downgrade-export` stopped after sealing its complete final image
+but before the service proposal, repeat that same phase with the exact root
+proposal and a new workspace. The tool independently verifies the retained image,
+current whole native graph and protected closed barrier before reusing the same
+backup identity. It adds no duplicate native transitions. A downgrade also requires
+the identical private history index. A partial image, changed graph or mismatched
+export stays held with all original evidence preserved. The history JSON is an
+evidence index; the complete downgrade handoff also includes the verified whole
+database image, protected original sources and external selection/proposals.
+
+The forward migration pins the already-held original lock in the same transaction
+as the lineage schema. An existing database with saved configuration, jobs or an
+import ledger requires a fresh maintenance guard for that migration. A derived-only
+stage1 database retains ordinary automatic upgrade under its exclusive local owner.
+An already migrated image with missing or mismatched lineage fails closed.
+
+Close the external selector before replacing database state. Validate the backup's
+image, all schema checksums, stable identities and exact protected bootstrap.
+Preserve the original database and sidecars before selecting the complete image.
+Restore issues a new execution identity while preserving the monotonically
+increasing claim epoch. Execution remains paused; all restored nonterminal jobs
+receive reconciliation holds, including queued jobs with no attempt in the backup.
+A job may have executed after that backup was taken.
+
+An empty restored queue does not prove that no later work existed. A backup can
+omit newer jobs, permanent submission bindings, Library versions, audit history or
+schedule decisions entirely. Before releasing admissions or execution, preserve
+and verify the complete newer authoritative graph and prove that it is retained
+or reconciled. Missing or corrupt current evidence and unmerged newer owned state
+keep a global hold. Do not let a lost old key become a fresh submission or present
+an older Library version as a safely reconciled edit. Keep the claim high-water
+mark from all verified current and backup evidence; unknown history grants no resume.
+Until the complete newer authority is preserved, current Library and job-list
+reads are unavailable. Exact known original evidence may remain observable;
+missing job/key history returns the held-authority error rather than an ordinary
+absence that could encourage resubmission.
+
+Prove prior publishers and descendants stopped or effectively fenced using fresh
+deployment/cohort evidence outside the restored database. Reconcile exact target
+UUIDs, references, manifests and publication checkpoints under archive exclusion.
+Test and distinguish a database older than archive effects, an archive older than
+the database, a missing target and a surviving old worker. Preserve uncertainty and
+scoped holds when evidence cannot establish an outcome. An aggregate reconciliation
+is distinct from a missing original domain result; never invent one. No restore
+enables imported schedules or supplies protected host qualification.
+
+The supported automatic release is deliberately narrow: the verified backup and
+fresh pre-replacement image must preserve the same complete owned graph, and every
+restored nonterminal job must still be queued with no recorded attempt. Fresh
+artifact review and stopped-owner qualification must also pass. Recorded attempts,
+missing current evidence or newer unmerged keys/versions/history retain their
+holds. The tool preserves those images and diagnostics; it does not merge graphs,
+recover an unrecorded original result or mark uncertain work successful. Use a
+separately reviewed forward repair or reconciliation procedure for those cases.
+
+The service's `reconcile --root-proposal EXACT_PROPOSAL --restore-id EXACT_ID
+--workspace NEW_DIRECTORY` appends the actual current review under fresh fencing.
+If eligible, it seals the approved release backup/proposal; root `publish` verifies
+and publishes that exact release. A reconciliation observation alone grants no
+resume. Retain both restore/current images and the original proposal even after a
+successful release. No command enables calendars.
+
+## Downgrade through reconciliation
+
+After database-owned edits or jobs exist, selecting an old binary and stale TOML
+would discard owned intent or revive old work. Freeze admissions and execution,
+retain both stores and exact original history, export the complete owned state,
+and reconcile all outstanding jobs and external effects. A current Library export
+alone omits versions, tombstones, audits, jobs and permanent bindings.
+
+Require an explicit reviewed operator handoff and compatible target format before
+any downgrade. Unsupported or unresolved state keeps the barrier closed; prefer
+forward repair. There is no automatic rollback, deletion of unknown state or
+reactivation of old schedules. See [archive recovery](recovery.md),
+[database operations](database-operations.md) and
+[deployment rollback](deployment-centos-stream-10.md#rollback-compatibility).

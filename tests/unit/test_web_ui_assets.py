@@ -445,8 +445,8 @@ def test_maximum_manifest_does_not_retain_one_descriptor_per_member():
     code = """import json,resource,sys
 from pathlib import Path
 from hfcache.api.ui_assets import capture_assets
-from hfcache.server_config import InstalledPolicy,ServerConfig
-server=ServerConfig.model_validate(json.loads(Path(sys.argv[1]).read_bytes()))
+from hfcache.server_config import InstalledPolicy,validate_server_config_mapping
+server=validate_server_config_mapping(json.loads(Path(sys.argv[1]).read_bytes()),authority_selection_file=Path(sys.argv[4]))
 policy=InstalledPolicy.open(server)
 resource.setrlimit(resource.RLIMIT_NOFILE,(32,resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 capture=capture_assets(server,policy,state_root=server.state_directory,instance_lock_path=Path(sys.argv[2]),application_version=sys.argv[3],wire_source_digest='a'*64,environ={})
@@ -462,6 +462,7 @@ print(json.dumps({'members':4096,'descriptor_limit':32,'closed':True}))
             str(server_path),
             str(profile.lock),
             RuntimeVersions.measured().application,
+            str(profile.root / "authority.json"),
         ],
         capture_output=True,
         text=True,

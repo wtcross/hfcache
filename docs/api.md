@@ -1074,17 +1074,16 @@ change indexed schema2 or grant MCP mutation/job capability.
 
 The [durable job contract](jobs.md) defines atomic admission, principal-bound
 idempotency, immutable execution intent, cancellation and sequenced observation
-for the database authority profile. That profile is not yet selectable. The initial
-SQL configuration and Library-job adapters are described below; worker execution
-is a separate requirement. Legacy routes/receipts elsewhere in this reference retain their
-current schemas and non-resuming behavior. A later selected database profile must
-delegate every compatibility command admission to one owner or refuse it; it must
-not revive legacy request namespaces.
+for the database authority profile. Select it through the qualified
+[authority transition](database-authority.md). SQL configuration and Library-job
+adapters are described below; worker execution requires its independent qualified
+profile. Legacy routes/receipts retain their schemas and non-resuming behavior.
+Selected compatibility paths observe exact known original requests or refuse new
+work in that namespace. They never revive a legacy request as a durable job.
 
 ### SQL Library resource requests
 
-The database authority deployment profile is not yet selectable. These routes
-require the controller-owned resource service; absent authority returns503 and
+These routes require the controller-owned resource service; absent authority returns503 and
 never falls back to TOML. They preserve schema-1 ReadResponse/Envelope framing,
 return committed resource values rather than job admission, and add no MCP tools.
 GET requires `config-read`; POST requires `config-write` before body parsing.
@@ -1126,15 +1125,15 @@ acknowledgement is withheld; read the resource to establish its current version
 before submitting a reconciled edit. The response never substitutes redacted
 values as replacement configuration.
 
-Protected host schedule/observer effects retain their independent fixed helper
-authority and outcomes. Their drain/freeze and application schedule handoff are
-required by the explicit migration contract; SQL resource attachment alone does
-not perform that transition.
+Protected host diagnostics and exact original outcomes retain their independent
+fixed helper authority. Selected authority refuses all new legacy host effects,
+including observer-stop. Their drain/freeze and application schedule handoff are
+required by the migration contract; resource attachment alone does not perform it.
 
 ### SQL Library-job requests
 
 These adapters require the controller-owned SQL job service and fail closed when
-it is absent. The deployment authority profile is not yet selectable. Sync,
+it is absent. Sync,
 saved-intent Plan and explicit revision verification are admitted commands; this surface does not select
 a worker, start execution or grant protected host effects. Legacy request formats
 and key digests remain unchanged and cannot be silently promoted into this lane.

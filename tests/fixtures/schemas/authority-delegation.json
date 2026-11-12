@@ -1,0 +1,9 @@
+{
+  "grant": "config-write/import",
+  "identity_projection_digest": "6b0c2da1f71a9d62815f6c8748631d7e9f8c59793897789cc74616eaa0b7b472",
+  "root_guard_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "root_proposal_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema_version": 1,
+  "source_reference": "/owned/administrator.json",
+  "subject": "archive-admin"
+}

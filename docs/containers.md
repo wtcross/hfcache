@@ -807,6 +807,16 @@ schedule and observer effects, with no same-name user-manager fallback. New
 schedule history stays inside the sole optional fixed timer-directory writable
 bind; no application container receives that bind, private outcomes or a manager
 socket. See [native provisioning](web-ui/deployment.md#optional-native-schedule-and-observer-provisioning).
+
+Database-authority-aware releases additionally capture `host-helper/authority_guard.py`
+as `helper_authority_module`. The helper loads that exact indexed sibling before
+effect dispatch; a mutable application or candidate import cannot replace it.
+Its selection barrier refuses every new legacy host effect after cutover, including
+whole-TOML installation, old-timer changes and observer-stop. Diagnostics and exact
+original host outcome reads retain their existing checks. Refresh the complete
+protected helper index
+through a separately authorized deployment; an old or incomplete index is refused.
+See [database migration and recovery](database-authority.md).
 The optional native observer context fragment/domain/state label is not a
 rootless binding or a container escape hatch. Rootless rejects that optional
 deployment role and continues to deny system schedule/observer effects even

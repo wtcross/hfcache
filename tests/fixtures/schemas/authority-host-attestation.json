@@ -1,0 +1,11 @@
+{
+  "attestation_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "backup_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "backup_file": "/owned/backup/host-operation.json",
+  "backup_reference": "owned-host-backup/operation",
+  "export_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "profile_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema_version": 1,
+  "source_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "source_file": "/owned/original/host-operation.json"
+}

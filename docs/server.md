@@ -63,12 +63,13 @@ the certificate/key before accepting connections.
 | Top-level key | Type/default | Constraint or meaning |
 | --- | --- | --- |
 | `schema_version` | required integer | Exactly `1` |
-| `archive_config` | path, `/etc/hfcache/config.toml` | Installed archive policy, not caller-selected candidate authority |
+| `archive_config` | path, `/etc/hfcache/config.toml` | Protected bootstrap; also product intent in the legacy profile, never a caller-selected authority |
 | `state_directory` | path, `/var/lib/hfcache/api` | Local service-private control state; outside publication trees |
 | `credentials` | required table | Required writer source and optional reader/MCP sources below |
 | `basic` | absent | Optional restart-only Basic administrator; exact HTTPS origin and protected administrator source below |
 | `web` | table, disabled by default | Matching immutable browser artifact; [settings below](#web-artifact-settings) |
 | `read_index` | table, `profile="legacy"` | Explicit local SQLite observation profile; [settings](#read-index-settings) |
+| `authority` | table, `profile="legacy"` | Explicit product/job owner; [protected selection settings](#database-authority-selection-contract) |
 | `host_helper` | table, disabled by default | Fixed protected host helper opt-in; [settings below](#host-helper-settings) |
 | `listener` | table, defaults below | Unix/TCP/TLS and browser/proxy policy |
 | `limits` | table, defaults below | Bounded resource policy for metadata, command routes and runner |
@@ -1102,11 +1103,60 @@ and rollback.
 
 The [database job contract](jobs.md#authority-selection-and-preservation)
 requires explicit deployment selection after drain/import/backup/verification.
-The profile is not yet selectable. Missing selected authoritative state must
-refuse startup rather than create replacement state or fall back to TOML.
+The protected `[authority]` setting defaults to `profile="legacy"`. Selecting
+`profile="database"` requires the existing database and the matching external
+selection barrier; startup never imports, creates replacement state or falls
+back to TOML. A legacy startup seeing a barrier also refuses. Use
+[Select and recover database authority](database-authority.md) for the qualified
+root/service-account handoff, backup and restore procedure.
 Protected bootstrap and worker/verifier confinement remain independent of
 editable product intent. Imported schedules remain disabled pending a separately
 authorized transition; no current timer behavior changes by reading this contract.
+
+The production selection path is fixed at `/etc/hfcache/authority.json`, shared
+by the API, captured helper and trusted native/rootless installer guards. It is
+not an editable product setting or environment override. The root-owned parent
+may use0750 with the approved service group; a root-owned0640 ordinary single-link
+marker is readable by that group. Root publication does not open the service-owned
+database as a writer. The service account prepares native state; root independently
+verifies its quiesced read-only replica before publishing selection. Interrupted
+first publication leaves an empty/partial closed barrier, preserved for explicit
+verified repair. Later changes replace the complete marker atomically.
+
+`authority.execution_mode` is `"paused"` by default. `"running"` requires exact
+selected native/external identity, no restore hold and fresh protected deployment
+qualification. Its `authority.jobs` table supplies a separate `worker_secret`
+credential reference, `writer_socket`, `verifier_socket`, `companion_lock`,
+`instance_lock_directory`, `writer_uid`, `verifier_uid` and `qualification_file`.
+All paths are protected, disjoint from archive/database/operation state and never
+request-selected. The initial0600 IPC profile requires controller and both worker
+roles to use the same supported nonroot service UID. Distinct role endpoints and
+the offline verifier boundary remain mandatory; shared UID does not establish
+filesystem or descendant isolation. Other UID/ACL/container profiles need their
+own qualified bindings and are not inferred from a source fixture.
+
+The worker key must differ from every current public credential and any delivered
+Hub credential. Compare bounded protected bytes, including canonical trailing
+newlines, from the configured sources; different filenames/inodes alone do not
+prove different credentials. A configured Hub source therefore needs qualified
+read custody for this comparison. An inaccessible configured source cannot count
+as distinct. This introduces no ambient token discovery or caller-selected source,
+and neither credential bytes nor their comparison digests become persisted job
+intent, principal identity or public output.
+
+The qualification path binds actual current process/cohort and protected profile
+evidence. A saved boolean, old receipt, expired lease or empty SQL queue cannot
+prove fencing. Production qualification uses the strict current kernel provider;
+unsupported or missing proof leaves execution closed. This does not provision
+systemd units, cgroups, credentials, mounts or security policy. Schedules retain
+their independent default-closed gate even when ordinary job execution runs.
+
+Host-bearing root maintenance has a separate fixed protected qualification
+descriptor, `/etc/hfcache/authority-maintenance-qualification.json`. It covers the
+six service/runtime originals plus the existing root-only configuration and
+host-action locks. The service descriptor remains six-role and grants no root-lock
+access. See the [maintenance prerequisites](database-authority.md#prepare-the-transition);
+these descriptors and original locks require separately qualified provisioning.
 
 ### SQL product resource ownership
 
@@ -1116,17 +1166,20 @@ and protected bootstrap digest must agree. Its transactions contain only bounded
 local SQL, never Hub, archive or helper I/O. Shutdown drains request ownership
 before releasing owned resources; a borrowed database is closed by its owner.
 
-The adapter has no deployment-config selection switch yet. Its absent-service
-response is503, and initialized saved state must be preserved as described in the
+The adapter's absent-service response is503, and initialized saved state must be
+preserved as described in the
 [database runbook](database-operations.md#preserve-database-owned-configuration).
 When attached, the adapter freezes legacy managed configuration writes and new
 generic legacy archive/job command admission while preserving original observation/outcome routes.
 A complete selected authority requires the durable job and migration barriers in
 the [job contract](jobs.md); attachment alone is not production cutover evidence.
 
-Protected host schedule/observer effects retain their independent authorized
-helper lane and outcome evidence until the explicit scheduler transition; resource
-attachment does not claim host drain or schedule handoff.
+Protected host diagnostics and exact outcome observation retain their independent
+administrative/helper checks. Selected authority refuses all new legacy host
+effects, including observer-stop, whole-TOML installs and old-timer changes, and
+all legacy archive admissions. A known original legacy identity remains observable;
+its namespace never becomes a new durable request. Resource attachment alone does
+not prove drain or cutover.
 
 
 SQL product reads capture immutable scalar rows under one bounded snapshot, then
@@ -1139,8 +1192,12 @@ Registry protection during response encoding never nests an archive or SQL lease
 
 The initial job service borrows the exact Library/ReadIndex controller owner.
 Attaching mismatched Library/job objects refuses startup; shutdown drains request
-work but does not close a borrowed database. Typed claimed-worker components are
-implemented separately; deployment authority selection remains unavailable.
+work but does not close a borrowed database. Selected startup constructs one
+ReadIndex→LibraryState→JobState→JobController chain with the protected typed worker
+endpoints; it does not start the legacy archive runner or legacy verification
+client or host runner. Legacy stores remain read-only historical sources. The
+original observer cohort must drain before selection; new jobs use durable
+cancellation.
 
 Admission writes only bounded local SQL. A coherent configuration capture is
 validated outside read leases, then guarded against complete current membership,

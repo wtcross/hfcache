@@ -754,8 +754,9 @@ and never resubmit a POST, cancel an executor or clear protected pending state.
 
 The initial SQL adapters have their own `DurableJobClient`; adding their URLs to
 the legacy operation route set would lose their distinct identity and outcome
-contract. The deployment authority profile is not yet selectable. With its
-controller-owned service, use the existing configured `ApiClient` transport:
+contract. With the explicitly selected controller-owned service, use the existing
+configured `ApiClient` transport. Selection requires the separately qualified
+[authority transition](database-authority.md):
 
 ```python
 from hfcache.client_jobs import DurableJobClient
