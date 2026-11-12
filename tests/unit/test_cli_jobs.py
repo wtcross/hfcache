@@ -312,6 +312,15 @@ def test_raw_selector_validation_does_not_strip_sha_or_read_local_paths(remote, 
     assert not remote.requests
 
 
+@pytest.mark.parametrize("revision", [SELECTOR, SELECTOR + "@main", "../state@" + "a" * 40])
+def test_verification_requires_immutable_scope_before_client_creation(remote, revision):
+    result = remote.invoke(["jobs", "submit", "verify", revision])
+    assert result.exit_code == 10, result.output
+    assert json.loads(result.stdout)["errors"][0]["code"] == "HFARG002"
+    assert not remote.constructed
+    assert not remote.requests
+
+
 @pytest.mark.parametrize(
     "flags",
     [

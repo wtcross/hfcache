@@ -1134,8 +1134,8 @@ not perform that transition.
 ### SQL Library-job requests
 
 These adapters require the controller-owned SQL job service and fail closed when
-it is absent. The deployment authority profile is not yet selectable. Sync and
-saved-intent Plan are the initial admitted commands; this surface does not select
+it is absent. The deployment authority profile is not yet selectable. Sync,
+saved-intent Plan and explicit revision verification are admitted commands; this surface does not select
 a worker, start execution or grant protected host effects. Legacy request formats
 and key digests remain unchanged and cannot be silently promoted into this lane.
 
@@ -1143,6 +1143,7 @@ and key digests remain unchanged and cannot be silently promoted into this lane.
 | --- | --- | --- |
 | POST `/api/v2/jobs/syncs` | write | Explicit schema1/jobs-v1, optional whole-repository selectors; durable job acceptance |
 | POST `/api/v2/jobs/plans` | read | Same selection shape; saved intent only, no candidate TOML or managed installation |
+| POST `/api/v2/jobs/verifications` | write | Explicit schema1/jobs-v1, mode revision and canonical TYPE:ID@SHA; private offline verification |
 | GET `/api/v2/jobs` | read | Bounded current jobs, optional limit/after job ID |
 | GET `/api/v2/jobs/lookup` | read | Original key in Idempotency-Key header; principal-scoped job observation |
 | GET `/api/v2/jobs/{job_id}` | read | Frozen intent, normalized items and current authoritative job state |
@@ -1155,6 +1156,12 @@ The request key grammar is unchanged, but jobs-v1 hashing is separately scoped t
 authentication method, credential class and stable subject. Raw keys/tokens are
 never persisted. Same-key conflicting command/body returns409/HFAPI012. A stale
 configuration snapshot returns409/HFAPI007 without a binding or partial job.
+
+Verification freezes current product policy and the exact revision selector. It
+does not require a configured Library entry or inspect the archive at admission.
+Its execution scope is distinct from Library selection and has zero transfer
+items. Full/new/estimate modes, caller paths and candidate configuration are
+refused by this adapter. The worker binds the exact publication before hashing.
 
 Fresh admission retains no callable or in-memory queue authority. Missing/expired
 legacy history is not permission to execute. Current SQL job discovery and outcome

@@ -119,7 +119,7 @@ goes further and refuses a repository that remains configured (`AD-20`).
 | `version` | no | Local or explicit server application/dependency versions |
 | `client describe` | no | Validated nonsecret selected client authority through authenticated capability/version reads |
 | `operations show`, `operations lookup`, `operations wait` | no | Authenticated observation of existing receipts/results; never submission |
-| `jobs submit sync`, `jobs submit plan` | SQL admission only | Retain saved intent as a durable job; acceptance is not execution success |
+| `jobs submit sync`, `jobs submit plan`, `jobs submit verify` | SQL admission only | Retain frozen intent as a durable job; acceptance is not execution success |
 | `jobs list`, `jobs show`, `jobs lookup`, `jobs history` | no | Discover and inspect server-owned jobs, including retained bindings after verbose-history expiry |
 
 Legacy keyed sync/plan/diagnostic/verification/maintenance commands write private
@@ -137,11 +137,16 @@ The existing commands above retain their legacy behavior until explicit cutover.
 ```text
 hfcache [CLIENT OPTIONS] jobs submit sync [SELECTOR...]
 hfcache [CLIENT OPTIONS] jobs submit plan [SELECTOR...]
+hfcache [CLIENT OPTIONS] jobs submit verify TYPE:ID@SHA
 hfcache [CLIENT OPTIONS] jobs list [--limit N] [--after JOB_ID]
 hfcache [CLIENT OPTIONS] jobs show JOB_ID
 hfcache [CLIENT OPTIONS] jobs history JOB_ID
 hfcache [CLIENT OPTIONS] jobs lookup KEY
 ```
+
+`jobs submit verify` names one archived immutable revision and freezes product
+policy. It runs in the private offline verifier; admission neither scans storage
+nor hashes content. It accepts no full/new/estimate mode or configuration path.
 
 Submission always returns durable admission. `--detach` is optional; these commands
 do not wait and refuse `--wait-timeout`. They generate a nonsecret request key

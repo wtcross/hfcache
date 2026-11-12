@@ -77,9 +77,15 @@ JOB_TRANSITIONS: dict[JobState, frozenset[JobState]] = {
 }
 
 ITEM_TRANSITIONS: dict[ItemState, frozenset[ItemState]] = {
-    ItemState.QUEUED: frozenset({ItemState.RESOLVING, ItemState.CANCELLED}),
+    ItemState.QUEUED: frozenset({ItemState.RESOLVING, ItemState.FAILED, ItemState.CANCELLED}),
     ItemState.RESOLVING: frozenset(
-        {ItemState.TRANSFERRING, ItemState.FAILED, ItemState.CANCELLED, ItemState.NEEDS_ATTENTION}
+        {
+            ItemState.TRANSFERRING,
+            ItemState.RECONCILING,
+            ItemState.FAILED,
+            ItemState.CANCELLED,
+            ItemState.NEEDS_ATTENTION,
+        }
     ),
     ItemState.TRANSFERRING: frozenset(
         {ItemState.PREPARED, ItemState.FAILED, ItemState.CANCELLED, ItemState.NEEDS_ATTENTION}

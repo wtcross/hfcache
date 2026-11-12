@@ -417,7 +417,10 @@ REQUEST_MODELS = (
     }
     | {"IntentRetirement": "hfcache.wire_models:IntentRetirement"}
     | {"ConfigApplicationSubmission": "hfcache.config_models:ConfigApplicationSubmission"}
-    | {"JobSubmission": "hfcache.job_models:JobSubmission"}
+    | {
+        name: "hfcache.job_models:" + name
+        for name in ("JobSubmission", "JobVerificationSubmission")
+    }
     | {
         name: "hfcache.library_models:" + name
         for name in (
@@ -863,6 +866,17 @@ DURABLE_JOB_ROUTES = (
         "JobAcceptance",
         (),
         request_body="JobSubmission",
+    ),
+    Route(
+        "jobs_verify",
+        "POST",
+        "/api/v2/jobs/verifications",
+        "default",
+        "job_acceptance",
+        ("verify",),
+        "JobAcceptance",
+        (),
+        request_body="JobVerificationSubmission",
     ),
     Route(
         "jobs_list",

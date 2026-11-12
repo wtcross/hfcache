@@ -7,7 +7,6 @@ Save never reloads TOML, resolves credentials, constructs a Hub or opens artifac
 # SQL fragments are module constants; all request/identity values use bound parameters.
 # ruff: noqa: S608
 
-import hashlib
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -20,7 +19,9 @@ from pydantic import ValidationError
 from hfcache.config import RepositoryConfig
 from hfcache.errors import OperationError, RequestError
 from hfcache.identity import parse_selector
+from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.job_contract import LibraryVersion, ProductPolicy
+from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot
 from hfcache.library_models import (
     MAX_LIBRARY_ENTRIES,
     LibraryEntryView,
@@ -164,15 +165,7 @@ class LibraryState:
     def __init__(self, index: ReadIndex, bootstrap: ApplicationConfig) -> None:
         self.index = index
         self.bootstrap = bootstrap
-        self.bootstrap_digest = hashlib.sha256(
-            serialize(
-                {
-                    "hub": bootstrap.hub.model_dump(mode="json"),
-                    "archive_root": str(bootstrap.storage.archive_root),
-                    "archive_id": bootstrap.storage.archive_id,
-                }
-            ).encode()
-        ).hexdigest()
+        self.bootstrap_digest = bootstrap_digest(bootstrap)
         with index.snapshot() as snapshot:
             rows = snapshot.query("SELECT archive_id FROM controller WHERE singleton=1")
             if rows != ((bootstrap.storage.archive_id,),):
@@ -530,6 +523,47 @@ class LibraryState:
             )
         except IndexError, ValueError, TypeError:
             raise _unavailable() from None
+
+    def metadata_snapshot(self) -> LibraryMetadataSnapshot:
+        """Capture complete current labels separately from any execution intent."""
+        observed = datetime.now(UTC)
+        with self.index.snapshot() as snapshot:
+            self._identity(snapshot)
+            rows = snapshot.query(
+                "SELECT h.current_version,r.repository_type,r.repository_id,v.enabled,"
+                "v.desired_revision,(SELECT json_group_array(tag) FROM (SELECT tag "
+                "FROM library_tags t WHERE t.repository_key=h.repository_key "
+                "AND t.version=h.current_version ORDER BY tag)) "
+                "FROM library_heads h JOIN repositories r USING(repository_key) "
+                "JOIN library_versions v ON v.repository_key=h.repository_key "
+                "AND v.version=h.current_version WHERE v.removed=0 "
+                "ORDER BY r.repository_type,r.repository_id LIMIT ?",
+                (MAX_LIBRARY_ENTRIES + 1,),
+            )
+        if len(rows) > MAX_LIBRARY_ENTRIES:
+            raise RequestError(code="HFAPI006", status_code=413)
+        try:
+            if any(type(row[3]) is not int or row[3] not in {0, 1} for row in rows):
+                raise _unavailable()
+            metadata = LibraryMetadataSnapshot(
+                schema_version=1,
+                observed_at=observed,
+                entries=tuple(
+                    LibraryMetadataEntry(
+                        version=row[0],
+                        repository_type=row[1],
+                        repository_id=row[2],
+                        enabled=bool(row[3]),
+                        revision=row[4],
+                        tags=json.loads(row[5]),
+                    )
+                    for row in rows
+                ),
+            )
+        except ValidationError, ValueError, TypeError:
+            raise _unavailable() from None
+        with nonsecret_guard(metadata.model_dump(mode="json"), reading=True):
+            return metadata
 
     def save_policy(self, request: SaveProductPolicy, principal: Principal) -> ProductPolicyView:
         with self.index.snapshot() as snapshot:

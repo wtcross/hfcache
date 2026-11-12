@@ -207,6 +207,29 @@ explicit; no-confirm refusal submits nothing. Native activated services and sele
 separate profiles. Follow the [deployment guide](deployment-centos-stream-10.md)
 for profile-specific isolation, NAS and workload validation before use.
 
+### 2.8 Database-owned jobs and typed workers
+
+The database authority components use the existing local ReadIndex write owner
+for Library configuration, immutable admission and claimed attempts. The profile
+is not yet deployment-selectable. A short FULL-durability claim binds one queued
+job to its attempt, logical execution epoch, physical worker and domain run ID.
+One active workflow includes uncertain attempts. No SQL lease spans external I/O.
+
+Separate authenticated Unix endpoints admit writer Sync/Plan and credential-free
+offline revision Verify. Workers receive frozen typed intent and protected
+bootstrap, never SQL access or arbitrary executable plans. Resolution is durably
+acknowledged before transfer or retained-reference updates. Reports preserve the
+actual frozen configuration fingerprint; current Library labels travel separately
+as a complete bounded metadata snapshot. Monotonic reports and their exact ACKs
+commit together; reconnect resends pending bytes without rerunning a domain step.
+
+Controller health proves neither executor availability nor archive integrity.
+Restart begins paused and can observe the same active attempt. Lease expiry or
+socket loss retains ownership; process-stop proof alone does not reconcile
+publication effects. See [jobs](jobs.md#claimed-execution-and-worker-roles),
+[worker security](security.md#typed-worker-authority) and
+[decision 168](adr/decision-168.md).
+
 ## 3. Architecture decisions
 
 These decisions govern current contracts. A change requires an explicit
@@ -428,6 +451,16 @@ global archive mutation exclusion remain authoritative. See
 [indexed observations](discovery.md#indexed-observations) and
 [decision 167](adr/decision-167.md). Legacy live reads retain their fresh-byte
 validation rules.
+
+**Product-authority amendment (2026-11-11, decision 168).** The local SQLite
+owner additionally stores editable Library intent and durable job control state.
+This is separate authority for product configuration/admission, not a replacement
+for immutable archive manifests, references or transaction journals. Claims,
+resolved SHAs, message ACKs and original results are durable SQL facts; external
+effects still require exact filesystem evidence. The database and sidecars remain
+outside NFS. Deployment selection requires the migration/restore barriers in the
+[job contract](jobs.md#authority-selection-and-preservation); source components
+alone do not select it. Legacy operation evidence remains preserved.
 
 ### AD-13 — Repair replaces a damaged instance without changing what the revision *is*
 

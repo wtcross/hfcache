@@ -1,0 +1,491 @@
+"""Bounded pull-worker IPC with original-peer proof and exact report retries.
+
+No process is spawned and no database is opened here. The controller handler owns
+short transactions and exact duplicate/sequence decisions. Listener drain retains
+report delivery until that handler has joined or reconciled its active owners.
+"""
+
+import array
+import json
+import math
+import os
+import socket
+import stat
+import struct
+import threading
+import time
+from typing import TYPE_CHECKING, Protocol, Self
+
+from hfcache.api.lifecycle import open_directory
+from hfcache.job_process import PeerProcess
+from hfcache.job_protocol import (
+    MAX_FRAME_BYTES,
+    Claimed,
+    ClaimIdle,
+    ClaimReply,
+    ControllerBinding,
+    HelloReply,
+    JobLease,
+    JobProtocolError,
+    ReportAck,
+    ReportPayload,
+    WorkerClaim,
+    WorkerHello,
+    WorkerIdentity,
+    WorkerReport,
+    WorkerRequest,
+    WorkerRole,
+    canonical_bytes,
+    capability_digest,
+    decode_message,
+    payload_digest,
+)
+from hfcache.verification_protocol import check_peer, connect_private
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_HEADER = struct.Struct("!I")
+_MAX_TIMEOUT = 60
+_MAX_CONNECTIONS = 16
+_MIN_FRAME_BYTES = 2
+_MIN_FRAME_LIMIT = 1024
+
+
+class JobHandler(Protocol):
+    def claim(self, request: WorkerClaim, peer: PeerProcess) -> ClaimReply: ...
+    def report(self, report: WorkerReport, peer: PeerProcess, *, role: WorkerRole) -> ReportAck: ...
+    def drain(self) -> None: ...
+
+
+def _pairs(items: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in items:
+        if key in result:
+            raise JobProtocolError
+        result[key] = value
+    return result
+
+
+def _read(connection: socket.socket, count: int, deadline: float) -> bytes:
+    result = bytearray()
+    while len(result) < count:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise JobProtocolError
+        connection.settimeout(remaining)
+        data, ancillary, flags, _ = connection.recvmsg(
+            min(65536, count - len(result)),
+            socket.CMSG_SPACE(32 * array.array("i").itemsize),
+            socket.MSG_CMSG_CLOEXEC,
+        )
+        for level, kind, body in ancillary:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                descriptors = array.array("i")
+                descriptors.frombytes(body[: len(body) - (len(body) % descriptors.itemsize)])
+                for descriptor in descriptors:
+                    os.close(descriptor)
+        if ancillary or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC) or not data:
+            raise JobProtocolError
+        result.extend(data)
+    return bytes(result)
+
+
+def receive_message(
+    connection: socket.socket, *, maximum: int = MAX_FRAME_BYTES, deadline: float
+) -> object:
+    try:
+        size = _HEADER.unpack(_read(connection, _HEADER.size, deadline))[0]
+        if not _MIN_FRAME_BYTES <= size <= maximum:
+            raise JobProtocolError
+        value = json.loads(_read(connection, size, deadline), object_pairs_hook=_pairs)
+        canonical_bytes(value)  # Reject nonfinite/open values and bounded depth before dispatch.
+    except OSError, ValueError, UnicodeError, RecursionError, struct.error:
+        raise JobProtocolError from None
+    else:
+        return value
+
+
+def send_message(
+    connection: socket.socket, value: object, *, maximum: int = MAX_FRAME_BYTES
+) -> None:
+    body = canonical_bytes(value)
+    if len(body) > maximum:
+        raise JobProtocolError
+    try:
+        connection.sendall(_HEADER.pack(len(body)) + body)
+    except OSError:
+        raise JobProtocolError from None
+
+
+def _budgets(timeout: float, maximum: int) -> None:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int | float)
+        or not math.isfinite(timeout)
+        or not 0 < timeout <= _MAX_TIMEOUT
+        or type(maximum) is not int
+        or not _MIN_FRAME_LIMIT <= maximum <= MAX_FRAME_BYTES
+    ):
+        raise JobProtocolError
+
+
+def _listener(listener: socket.socket, path: Path) -> None:
+    parent = -1
+    try:
+        parent = open_directory(path.parent)
+        directory = os.fstat(parent)
+        info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if (
+            listener.family != socket.AF_UNIX
+            or listener.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_STREAM
+            or not listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+            or listener.getsockname() != str(path)
+            or not stat.S_ISSOCK(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) not in {0o600, 0o660}
+            or directory.st_uid not in {0, os.geteuid()}
+            or stat.S_IMODE(directory.st_mode) & 0o022
+        ):
+            raise JobProtocolError
+    except OSError, ValueError:
+        raise JobProtocolError from None
+    finally:
+        if parent >= 0:
+            os.close(parent)
+
+
+class JobServer:
+    """One protected role endpoint; caller owns its inode and outer instance lock."""
+
+    def __init__(  # noqa: PLR0913 - fixed protected endpoint and finite transport budgets
+        self,
+        listener: socket.socket,
+        *,
+        path: Path,
+        role: WorkerRole,
+        expected_uid: int,
+        binding: ControllerBinding,
+        authority_digest: str,
+        handler: JobHandler,
+        timeout_seconds: float = 5.0,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
+        max_connections: int = 4,
+    ) -> None:
+        _budgets(timeout_seconds, max_frame_bytes)
+        if (
+            role not in {"writer", "verifier"}
+            or type(expected_uid) is not int
+            or expected_uid < 0
+            or type(max_connections) is not int
+            or not 1 <= max_connections <= _MAX_CONNECTIONS
+        ):
+            raise JobProtocolError
+        _listener(listener, path)
+        self.binding = decode_message(ControllerBinding, binding)
+        capability_digest(authority_digest)  # Canonical SHA-256 validation, without I/O.
+        self.authority_digest = authority_digest
+        self.role: WorkerRole = role
+        self.expected_uid, self.handler = expected_uid, handler
+        self.timeout_seconds, self.max_frame_bytes = timeout_seconds, max_frame_bytes
+        self._listener = listener
+        self._capacity = threading.BoundedSemaphore(max_connections)
+        self._mutex = threading.RLock()
+        self._clients: set[threading.Thread] = set()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._draining = False
+        self._closed = False
+        self.rejected_messages = 0
+
+    def start(self) -> None:
+        with self._mutex:
+            if self._thread is not None or self._closed:
+                raise JobProtocolError
+            self._listener.settimeout(0.1)
+            self._thread = threading.Thread(
+                target=self._serve, name="hfcache-job-ipc", daemon=False
+            )
+            self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                connection, _ = self._listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                if not self._stop.is_set():
+                    self._draining = True
+                return
+            if not self._capacity.acquire(blocking=False):
+                connection.close()
+                continue
+            thread = threading.Thread(
+                target=self._connection,
+                args=(connection,),
+                name="hfcache-job-message",
+                daemon=False,
+            )
+            with self._mutex:
+                self._clients.add(thread)
+            try:
+                thread.start()
+            except RuntimeError:
+                with self._mutex:
+                    self._clients.remove(thread)
+                self._capacity.release()
+                connection.close()
+                self._draining = True
+
+    def _connection(self, connection: socket.socket) -> None:
+        try:
+            with connection:
+                connection.settimeout(self.timeout_seconds)
+                check_peer(connection, self.expected_uid)
+                request = decode_message(
+                    WorkerRequest,
+                    receive_message(
+                        connection,
+                        maximum=self.max_frame_bytes,
+                        deadline=time.monotonic() + self.timeout_seconds,
+                    ),
+                )
+                advertised = (
+                    request.worker if isinstance(request, WorkerHello | WorkerClaim) else None
+                )
+                instance = (
+                    advertised.instance_id
+                    if advertised is not None
+                    else request.scope.worker_incarnation_id
+                )
+                with PeerProcess.from_socket(
+                    connection,
+                    instance_id=instance,
+                    expected_uid=self.expected_uid,
+                    advertised=advertised,
+                ) as peer:
+                    reply = self._dispatch(request, peer)
+                    peer.check()
+                    send_message(connection, reply, maximum=self.max_frame_bytes)
+        except Exception:  # noqa: BLE001 - no private frame, capability or raw exception is echoed
+            with self._mutex:
+                self.rejected_messages += 1
+        finally:
+            with self._mutex:
+                self._clients.discard(threading.current_thread())
+            self._capacity.release()
+
+    def _dispatch(self, request: WorkerRequest, peer: PeerProcess) -> object:
+        if isinstance(request, WorkerHello):
+            if (
+                request.role != self.role
+                or request.archive_id != self.binding.archive_id
+                or request.authority_digest != self.authority_digest
+            ):
+                raise JobProtocolError
+            return HelloReply(schema_version=1, binding=self.binding)
+        if isinstance(request, WorkerClaim):
+            if request.role != self.role or request.binding != self.binding:
+                raise JobProtocolError
+            with self._mutex:
+                draining = self._draining
+            if draining:
+                return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
+            reply = decode_message(ClaimReply, self.handler.claim(request, peer))
+            if isinstance(reply, Claimed) and (
+                reply.lease.scope.binding() != self.binding
+                or reply.lease.scope.worker_incarnation_id != peer.identity.instance_id
+                or (reply.lease.intent.command == "verify") != (self.role == "verifier")
+            ):
+                raise JobProtocolError
+            return reply
+        if request.scope.binding() != self.binding:
+            raise JobProtocolError
+        reply = decode_message(ReportAck, self.handler.report(request, peer, role=self.role))
+        if (
+            reply.scope != request.scope
+            or reply.sequence != request.sequence
+            or reply.payload_digest != payload_digest(request.payload)
+        ):
+            raise JobProtocolError
+        return reply
+
+    def stop_admission(self) -> None:
+        with self._mutex:
+            self._draining = True
+
+    def drain(self) -> None:
+        self.stop_admission()
+        # This call must join/reconcile actual owners outside every SQL lease.
+        # On failure the listener, active handoff and outer owner remain available.
+        self.handler.drain()
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+        while True:
+            with self._mutex:
+                clients = tuple(self._clients)
+            if not clients:
+                break
+            for client in clients:
+                client.join()
+        self._closed = True
+
+    def close(self) -> None:
+        if not self._closed:
+            self.drain()
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+class JobClient:
+    """One pending exact report survives lost ACKs; no command is ever rerun here."""
+
+    def __init__(  # noqa: PLR0913 - fixed peer identity and finite transport budgets
+        self,
+        path: Path,
+        *,
+        role: WorkerRole,
+        expected_uid: int,
+        expected_socket_owner_uid: int | None = None,
+        timeout_seconds: float = 5.0,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
+    ) -> None:
+        _budgets(timeout_seconds, max_frame_bytes)
+        if (
+            not path.is_absolute()
+            or role not in {"writer", "verifier"}
+            or type(expected_uid) is not int
+            or expected_uid < 0
+        ):
+            raise JobProtocolError
+        self.path, self.expected_uid = path, expected_uid
+        self.role: WorkerRole = role
+        self.expected_socket_owner_uid = expected_socket_owner_uid
+        self.timeout_seconds, self.max_frame_bytes = timeout_seconds, max_frame_bytes
+        self.lease: JobLease | None = None
+        self._pending_bytes: bytes | None = None
+        self.draining = False
+        self._sequence = 0
+        self._last_kind: str | None = None
+        self._mutex = threading.RLock()
+
+    @property
+    def pending(self) -> WorkerReport | None:
+        """A detached view; mutable legacy Envelope.data cannot alter the retry."""
+        body = self._pending_bytes
+        if body is None:
+            return None
+        return decode_message(WorkerReport, json.loads(body))
+
+    def _exchange(self, message: object, authority: object) -> object:
+        try:
+            with connect_private(
+                self.path,
+                expected_uid=self.expected_uid,
+                expected_socket_owner_uid=self.expected_socket_owner_uid,
+                timeout_seconds=self.timeout_seconds,
+            ) as connection:
+                deadline = time.monotonic() + self.timeout_seconds
+                send_message(connection, message, maximum=self.max_frame_bytes)
+                return decode_message(
+                    authority,
+                    receive_message(connection, maximum=self.max_frame_bytes, deadline=deadline),
+                )
+        except Exception:  # noqa: BLE001 - fixed private refusal never echoes token/frame diagnostics
+            raise JobProtocolError from None
+
+    def hello(
+        self, worker: WorkerIdentity, *, archive_id: str, authority_digest: str
+    ) -> ControllerBinding:
+        request = WorkerHello(
+            schema_version=1,
+            action="hello",
+            role=self.role,
+            worker=worker,
+            archive_id=archive_id,
+            authority_digest=authority_digest,
+        )
+        reply = self._exchange(request, HelloReply)
+        if not isinstance(reply, HelloReply) or reply.binding.archive_id != archive_id:
+            raise JobProtocolError
+        if self.lease is not None and reply.binding != self.lease.scope.binding():
+            raise JobProtocolError
+        return reply.binding
+
+    def claim(self, worker: WorkerIdentity, binding: ControllerBinding) -> ClaimReply:
+        with self._mutex:
+            if self.pending is not None or self.lease is not None:
+                raise JobProtocolError
+            if self.draining:
+                return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
+            request = WorkerClaim(
+                schema_version=1, action="claim", role=self.role, worker=worker, binding=binding
+            )
+            reply = self._exchange(request, ClaimReply)
+            if not isinstance(reply, Claimed | ClaimIdle):
+                raise JobProtocolError
+            if isinstance(reply, Claimed):
+                lease = reply.lease
+                if (
+                    lease.scope.binding() != binding
+                    or lease.scope.worker_incarnation_id != worker.instance_id
+                    or (lease.intent.command == "verify") != (self.role == "verifier")
+                ):
+                    raise JobProtocolError
+                self.lease = lease
+                self._sequence = lease.last_sequence
+                self._last_kind = None
+            return reply
+
+    def report(self, payload: ReportPayload, *, item_ordinal: int | None = None) -> ReportAck:
+        with self._mutex:
+            if self.lease is None or self.pending is not None:
+                raise JobProtocolError
+            scope = decode_message(
+                type(self.lease.scope),
+                self.lease.scope.model_dump(mode="json") | {"item_ordinal": item_ordinal},
+            )
+            pending = WorkerReport(
+                schema_version=1,
+                action="report",
+                scope=scope,
+                capability=self.lease.capability,
+                sequence=self._sequence + 1,
+                payload=payload,
+            )
+            self._pending_bytes = canonical_bytes(pending)
+            return self.retry_pending()
+
+    def retry_pending(self) -> ReportAck:
+        with self._mutex:
+            pending = self.pending
+            if pending is None:
+                raise JobProtocolError
+            reply = self._exchange(pending, ReportAck)
+            if (
+                not isinstance(reply, ReportAck)
+                or reply.scope != pending.scope
+                or reply.sequence != pending.sequence
+                or reply.payload_digest != payload_digest(pending.payload)
+            ):
+                raise JobProtocolError
+            self._sequence = pending.sequence
+            self._last_kind = pending.payload.kind
+            self.draining = self.draining or reply.control == "drain"
+            self._pending_bytes = None
+            return reply
+
+    def finish(self) -> None:
+        with self._mutex:
+            if self.pending is not None or self._last_kind not in {"outcome", "drain"}:
+                raise JobProtocolError
+            self.lease = None
+            self._last_kind = None

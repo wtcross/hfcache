@@ -10,7 +10,12 @@ from hfcache.client_errors import UncertainSubmission
 from hfcache.client_jobs import DurableJobClient
 from hfcache.errors import ConfigurationError, HfcacheError
 from hfcache.identity import parse_run_id
-from hfcache.job_models import MAX_JOB_ITEMS, JobHeader, JobSubmission
+from hfcache.job_models import (
+    MAX_JOB_ITEMS,
+    JobHeader,
+    JobSubmission,
+    JobVerificationSubmission,
+)
 from hfcache.models import serialize
 from hfcache.redaction import is_sanitized_json, redact_text
 
@@ -86,6 +91,23 @@ def _identifier(value: str) -> str:
         raise ConfigurationError.single(message, code="HFARG002") from None
 
 
+def _verification(values: list[str] | None) -> JobVerificationSubmission:
+    message = "jobs verification requires one immutable revision selector"
+    if values is None or len(values) != 1:
+        raise ConfigurationError.single(message, code="HFARG002")
+    try:
+        return JobVerificationSubmission.model_validate(
+            {
+                "schema_version": 1,
+                "namespace": "jobs-v1",
+                "mode": "revision",
+                "revision": values[0],
+            }
+        )
+    except ValueError, HfcacheError:
+        raise ConfigurationError.single(message, code="HFARG002") from None
+
+
 def _admission(submitted: DurableSubmission) -> str:
     payload = {
         "schema_version": 1,
@@ -94,22 +116,24 @@ def _admission(submitted: DurableSubmission) -> str:
         "acceptance": submitted.acceptance.model_dump(mode="json"),
     }
     if not is_sanitized_json(payload):
-        route = "/api/v2/jobs/" + (
-            "syncs" if submitted.acceptance.job.command.value == "sync" else "plans"
-        )
+        route = "/api/v2/jobs/" + {
+            "sync": "syncs",
+            "plan": "plans",
+            "verify": "verifications",
+        }.get(submitted.acceptance.job.command.value, "")
         raise UncertainSubmission(submitted.key, route)
     return serialize(payload, indent=None)
 
 
 def _submit(
-    ctx: typer.Context, command: Literal["sync", "plan"], selectors: list[str] | None
+    ctx: typer.Context, command: Literal["sync", "plan", "verify"], selectors: list[str] | None
 ) -> None:
     started_at = _started_at()
     options = _options(ctx)
     job_id = None
     try:
         _check(options, submitting=True)
-        body = _selection(selectors)
+        body = _verification(selectors) if command == "verify" else _selection(selectors)
         with cli_client.connect(options) as api:
             submitted = DurableJobClient(api).submit(
                 command,
@@ -165,6 +189,15 @@ def submit_plan(
 ) -> None:
     """Admit a Plan of saved intent and return its durable job identity."""
     _submit(ctx, "plan", selectors)
+
+
+@submit_app.command("verify")
+def submit_verify(
+    ctx: typer.Context,
+    revision: Annotated[str, typer.Argument(help="Archived TYPE:ID@SHA to verify offline.")],
+) -> None:
+    """Admit exact revision verification in the private offline executor."""
+    _submit(ctx, "verify", [revision])
 
 
 def _header_lines(header: JobHeader) -> dict[str, str]:

@@ -307,6 +307,11 @@ def open_transaction(  # noqa: PLR0913 - the journal's required identity fields,
     )
     file = JournalFile(journal=journal)
     _write(layout, file)
+    # The filesystem journal remains durable if the controller acknowledgement
+    # is lost. Every producer uses this one boundary before its next effect.
+    from hfcache.job_execution import acknowledge_transaction  # noqa: PLC0415 - optional job scope
+
+    acknowledge_transaction(transaction_id)
     return Transaction(layout=layout, file=file)
 
 

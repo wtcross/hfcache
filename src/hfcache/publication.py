@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Final, Literal, Self, final
 from hfcache.errors import IntegrityError, Problem, SynchronizationError
 from hfcache.hashing import FileDigest, ObjectIdentity, sha256_file
 from hfcache.identity import TYPE_DIRECTORIES, CommitSha, PublicationId, RepositoryIdentity
+from hfcache.job_execution import ExecutionControlLost, LibraryMetadataEntry, current_execution
 from hfcache.manifests import RevisionManifest
 from hfcache.models import Reference
 from hfcache.paths import RepositoryLayout, resolve_within
@@ -624,9 +625,17 @@ def rebuild_catalog(
     its `enabled` flag, published-but-not-configured is `managed = false` with
     `enabled = null`, and configured-but-never-published simply has no entry yet.
     """
+    hooks = current_execution()
+    overlay: Mapping[str, RepositoryConfig | LibraryMetadataEntry] = configured
+    if hooks is not None:
+        hooks.require_control()
+        if hooks.metadata is None:
+            message = "catalog rewriting requires the complete current Library metadata"
+            raise ExecutionControlLost(message)
+        overlay = {entry.identity.selector: entry for entry in hooks.metadata.entries}
     states = VerificationStates.of(layout)
     entries = [
-        _catalog_entry(layout, identity, configured.get(identity.selector), states)
+        _catalog_entry(layout, identity, overlay.get(identity.selector), states)
         for identity in published_repositories(layout)
     ]
     return RepositoriesCatalog(
@@ -638,7 +647,7 @@ def rebuild_catalog(
 def _catalog_entry(
     layout: ArchiveLayout,
     identity: RepositoryIdentity,
-    configured: RepositoryConfig | None,
+    configured: RepositoryConfig | LibraryMetadataEntry | None,
     states: VerificationStates,
 ) -> RepositoryCatalogEntry:
     """One repository's retained state, read from its references and manifests."""

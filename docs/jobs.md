@@ -55,7 +55,7 @@ retain a second admission lane after cutover.
 
 ### Transactional Library-job admission
 
-The first SQL admission adapters cover Sync and saved-intent Plan. They require
+The SQL admission adapters cover Sync, saved-intent Plan and exact-revision Verify. They require
 the controller-owned Library/job services; deployment selection and execution are
 separate requirements. Other commands in the closed vocabulary above must refuse
 until their typed adapters are implemented. No job is executed merely by admission.
@@ -128,6 +128,12 @@ Published-but-unrecorded work is adopted only by exact evidence matching; never
 republish blindly. SQL completion cannot invent verification or host effects.
 Outcomes retain original domain Envelope, exit code, run ID, transaction IDs and
 report identity. Progress text cannot establish terminal success.
+Verification findings, verification outcome and exit classification must agree:
+clean verification exits0; findings mean failed verification and exit40.
+Contradictory worker evidence retains the original result and an attention hold,
+without inventing a terminal success or failure.
+Error-bearing Envelopes, reports or repository results cannot establish success;
+ordinary warnings retain their documented successful classification.
 
 Progress events have monotonically increasing per-job sequence IDs, actual phases
 and measured units; unknown totals stay unknown. Attempt/epoch/sequence validation
@@ -151,8 +157,8 @@ owner's attempt/epoch, cancellation and effect proofs; this table grants none.
 
 | Item state | Allowed next states |
 | --- | --- |
-| queued | resolving, cancelled |
-| resolving | transferring, failed, cancelled, needs_attention |
+| queued | resolving, failed, cancelled |
+| resolving | transferring, reconciling, failed, cancelled, needs_attention |
 | transferring | prepared, failed, cancelled, needs_attention |
 | prepared | publishing, reconciling, needs_attention |
 | publishing | reconciling, needs_attention |
@@ -171,6 +177,12 @@ recovery, a persisted cancellation request must be honored at the next proven sa
 boundary. Failed-item retry derives frozen configuration and resolved item records
 from the original job, never from caller-supplied replacements.
 
+A known command failure before an item starts may classify it failed directly
+from queued, retaining its null unresolved SHA. A retained revision can enter
+reconciliation from resolving with exact publication/reference evidence and no
+transfer phase. Neither transition invents work; both require the accepted outcome
+or checkpoint and the controller's effect checks.
+
 ## Execution and recovery boundary
 
 Only the controller opens SQL. A worker receives a closed typed command and
@@ -186,6 +198,92 @@ prior-owner stop. Destructive maintenance and transmitted protected external
 effects require their exact existing evidence/reconciliation rules. A generic
 retry cannot replay them. See [archive recovery](recovery.md) and
 [protected host effects](host-administration.md).
+
+### Claimed execution and worker roles
+
+The SQL executor starts paused. A trusted controller resume permits short claims
+from committed queued jobs, with one active archive workflow across writer and
+verifier roles. A claim freezes an attempt ID, domain run ID, ownership epoch,
+worker incarnation and configuration fingerprint. Claimed, running, stopping and
+uncertain attempts all occupy that slot. Queue coalescing ends at claim. No public
+HTTP request spawns a process or retains the executable command in a callable queue.
+
+The writer role runs Sync and saved-intent Plan. Revision verification has a
+separate typed admission scope and runs only in the credential-free offline
+verifier role. It does not grant the verifier Hub or general writer authority.
+Other scopes/commands remain refused until their closed adapters are implemented.
+Legacy verification IPC and its exact recovery remain a separate namespace.
+
+Protected Unix peers authenticate each role before claim. Every subsequent message
+is bounded and binds controller/execution identity, default target/archive, job,
+optional item, attempt, epoch and monotonic sequence. An attempt capability is
+separate from REST, MCP and Hub credentials; only its digest is stored. Persist
+accepted message identity and acknowledgement together with its SQL transition.
+An exact duplicate observes that acknowledgement; changed duplicates, sequence
+gaps, stale incarnations and cross-attempt reports cannot change state. Backpressure
+never authorizes unrecorded transfer or a replacement worker.
+
+Workers materialize only admitted entries and policy against their protected
+bootstrap. The operational configuration fingerprint describes those actual frozen
+values; the job intent digest separately records resource versions, complete
+managed-ID warnings and request identity. Use the same operational fingerprint in
+domain reports, publication journals and retention records. Keep original desired
+revisions in provenance while retries resolve facts against once-recorded SHAs.
+
+Sync acknowledges the resolved SHA before retained-revision handling, capacity
+planning, transfer or any current-reference update. This applies to serial and
+queue-ahead paths. A lost checkpoint must stop and join the producer; continuation
+policy cannot swallow it as an ordinary repository failure. Verify acknowledges its
+exact publication identity before hashing. Neither callback holds a SQL transaction
+across archive or Hub I/O.
+
+Catalog labels are a separate complete, bounded current-Library metadata snapshot.
+It contains actual identity/version, enabled state, desired revision and tags; it
+cannot replace execution configuration or its fingerprint. Complete frozen bare
+managed IDs determine dependency warnings only. Never invent unselected repository
+configuration or treat a partial metadata snapshot as the whole Library. If the
+complete metadata cannot fit the execution bound, retain the queued job and refuse
+that claim truthfully; no partial catalog rewrite or execution begins.
+
+Controller restart reconnects exact active attempts and accepts their pending
+acknowledgements. Socket loss and expired heartbeat/lease are suspicion, not stop
+proof. They cannot release the active slot. Controller-validated kernel/process and
+descendant evidence, plus required artifact reconciliation, precedes any replacement.
+Workers retain the archive lock and independent companion lease through joined
+execution. Drain stops new claims while preserving active reports and ownership.
+Worker processes receive no database paths, mounts, descriptors or SQL capability;
+deployment selection requires tested path/mount/credential separation as well as
+source-level isolation. These components do not themselves enable deployment.
+The lease carries its recorded attempt state and message sequence. A fresh worker
+may begin only a claimed attempt with sequence zero; it cannot reconstruct an
+already-started execution from an observed lease. The existing client can resend
+its exact pending frame after reconnect without executing the command again.
+Before receiving a lease or sending a report, the original worker may retry
+hello/claim within a bounded deadline against the same protected binding. A lost
+committed grant observes that worker's claimed/zero-sequence attempt; a changed
+binding or already-started attempt cannot become a fresh dispatch.
+
+### Understand a job that is not advancing
+
+Open the server Jobs list in a fresh authenticated session and use the existing
+job ID. Closing a tab or losing local storage does not remove accepted work.
+Check the current state and last recorded phase before submitting a new Sync.
+Queued means accepted intent; it does not mean transfer has begun. Saving a later
+Library edit cannot change that job's frozen versions or resolved SHA.
+
+A healthy API may have a paused, unavailable or busy executor. Operators should
+check executor availability and drain state separately from API readiness. A
+lost heartbeat or connection leaves the original owner in place; do not clear
+its hold or start another writer. After reconnect, observe the same job rather
+than repeat its action. A retained revision can reconcile without a transfer;
+an unknown total remains unknown.
+
+Needs attention means the server lacks sufficient safe outcome evidence. Preserve
+the original job, run and transaction identities and use [archive recovery](recovery.md)
+for publication evidence. Known process stop alone cannot establish whether a
+publication happened. Legacy receipt/helper uncertainty still follows
+[original-job recovery](job-recovery.md). Database authority remains unavailable
+for deployment until the cutover and installed qualification are complete.
 
 ## Authority selection and preservation
 

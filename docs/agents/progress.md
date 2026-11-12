@@ -76,6 +76,25 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   No execution, deployment selector, cutover/restore or integrated job UI claimed;
   DBJ004 next, stage2 remains active and stages3–5 draft. Local delivery only.
 
+- [x] DBJ-004 Execute durable jobs through typed claimed workers
+  (2026-11-12, this local commit — [task](plans/tasks/dbj-004-worker-protocol.md)).
+  Seventh append-only migration seals claims/attempts/epochs and exact message ACKs;
+  separate writer Sync/Plan and offline revision Verify preserve frozen versions,
+  once-resolved SHA, original report identity and global archive exclusion.
+  Actual SQLite/controller/worker crashes, lost claim/report responses, same-worker
+  reconnect, publication/verification, stopped-but-uncertain holds and predecessor
+  wheel refusal pass. Outcome contradictions retain original evidence and attention.
+  Strict gate3 passes12379backend/52opt-in excluded,4316webunit/4687combined,
+  16builtChromium,actualzoom,realAPI/root-prefix/indexedCaddyBasicSQLite,
+  three locked wheel profiles and16wheel/CLI smoke cases;1055inputs unchanged.
+  Human architecture/server/security/deployment/API/CLI/client/jobs/schema/development
+  and ADR168/INV025 updated;221document/32helper alignment passes. Prior interrupted
+  and failed gates and every fixture correction remain in the task. Actual tested
+  schema7 wheel retained with169source-module matches. Profile remains unselectable;
+  recovery/retry/cutover/schedules/UI and stage acceptance still required. DBJ005 next.
+  Local delivery only; no production/deployment/publication/schedule authority;
+  stages3–5 remain draft and the active stage2 goal continues.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts

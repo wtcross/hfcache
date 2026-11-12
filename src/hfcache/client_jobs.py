@@ -27,6 +27,7 @@ from hfcache.job_models import (
     JobLookup,
     JobPage,
     JobSubmission,
+    JobVerificationSubmission,
 )
 from hfcache.redaction import is_sanitized_json, redact_text, stable_registry
 from hfcache.url_paths import uri_path
@@ -37,7 +38,11 @@ if TYPE_CHECKING:
     from hfcache.client import ApiClient
 
 _ROOT = "/api/v2/jobs"
-_SUBMISSIONS = {"sync": _ROOT + "/syncs", "plan": _ROOT + "/plans"}
+_SUBMISSIONS = {
+    "sync": _ROOT + "/syncs",
+    "plan": _ROOT + "/plans",
+    "verify": _ROOT + "/verifications",
+}
 _KEY = re.compile(r"[A-Za-z0-9._~+-]{1,128}")
 _MAX_REMEMBERED = 128
 _TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
@@ -120,8 +125,8 @@ class DurableJobClient:
 
     def submit(
         self,
-        command: Literal["sync", "plan"],
-        body: JobSubmission,
+        command: Literal["sync", "plan", "verify"],
+        body: JobSubmission | JobVerificationSubmission,
         *,
         key: str | None = None,
         on_key: Callable[[str], None] | None = None,
@@ -129,13 +134,19 @@ class DurableJobClient:
         if (
             not isinstance(command, str)
             or command not in _SUBMISSIONS
-            or not isinstance(body, JobSubmission)
+            or not isinstance(
+                body, JobVerificationSubmission if command == "verify" else JobSubmission
+            )
         ):
             raise ClientProtocolError
         route = _SUBMISSIONS[command]
         retained = _key(uuid4().hex if key is None else key)
         try:
-            request = _decode(JobSubmission, body.model_dump(mode="json", warnings="error"))
+            request = (
+                _decode(JobVerificationSubmission, body.model_dump(mode="json", warnings="error"))
+                if command == "verify"
+                else _decode(JobSubmission, body.model_dump(mode="json", warnings="error"))
+            )
         except ValueError, HfcacheError:
             raise ClientProtocolError from None
         with stable_registry():
@@ -158,13 +169,14 @@ class DurableJobClient:
                     accepted.job.command.value != command
                     or accepted.job.principal.authentication_method != "bearer"
                     or (
-                        command == "sync"
+                        command in {"sync", "verify"}
                         and accepted.job.principal.credential_class != "rest-writer"
                     )
                     or (command == "sync" and accepted.job.item_count < 1)
-                    or (command == "plan" and accepted.job.item_count != 0)
+                    or (command in {"plan", "verify"} and accepted.job.item_count != 0)
                     or (
-                        request.selectors
+                        isinstance(request, JobSubmission)
+                        and request.selectors
                         and command == "sync"
                         and accepted.job.item_count != len(request.selectors)
                     )

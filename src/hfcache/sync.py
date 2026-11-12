@@ -40,6 +40,13 @@ from hfcache.identity import (
     new_publication_id,
     new_transaction_id,
 )
+from hfcache.job_execution import (
+    ExecutionCheckpoint,
+    acknowledge,
+    acknowledge_resolution,
+    current_execution,
+    execution_fingerprint,
+)
 from hfcache.logging import emit, submit_with_context
 from hfcache.manifests import (
     FileEntry,
@@ -728,6 +735,17 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
         pending_manifest=str(layout.archive_relative(pending)),
     )
 
+    if current_execution() is not None:
+        prepared = _publication_checkpoint(
+            layout,
+            manifest,
+            phase="prepared",
+            transaction_id=TransactionId(transaction.journal.transaction_id),
+            manifest_digest=sha256_file(pending).digest,
+        )
+        acknowledge(prepared)
+        acknowledge(prepared.model_copy(update={"phase": "publishing"}))
+
     repository = RepositoryLayout(archive=layout, identity=identity)
     commit_sha = CommitSha(manifest.commit_sha)
     publication_id = PublicationId(manifest.publication_id)
@@ -809,6 +827,61 @@ def _current_pair(layout: ArchiveLayout, repository: RepositoryLayout) -> tuple[
         return None
     reference = read_reference(layout, repository.current_ref)
     return (reference.commit_sha, reference.publication_id)
+
+
+def _publication_checkpoint(
+    layout: ArchiveLayout,
+    manifest: RevisionManifest,
+    *,
+    phase: Literal["prepared", "committed"],
+    transaction_id: TransactionId,
+    manifest_digest: str | None = None,
+) -> ExecutionCheckpoint:
+    identity = RepositoryIdentity.of(manifest.repository_type, manifest.repository_id)
+    repository = RepositoryLayout(layout, identity)
+    sha, publication = CommitSha(manifest.commit_sha), PublicationId(manifest.publication_id)
+    manifest_path = repository.manifest(sha, publication)
+    return ExecutionCheckpoint(
+        phase=phase,
+        repository_type=identity.type,
+        repository_id=identity.id,
+        commit_sha=sha,
+        transaction_id=transaction_id,
+        publication_id=publication,
+        publication_generation=manifest.publication_generation,
+        manifest_sha256=manifest_digest or sha256_file(manifest_path).digest,
+        manifest_path=str(layout.archive_relative(manifest_path)),
+        tree_path=str(layout.archive_relative(repository.instance(sha, publication))),
+        revision_ref_path=str(layout.archive_relative(repository.revision_ref(sha))),
+        current_ref_path=str(layout.archive_relative(repository.current_ref)),
+        previous=_current_pair(layout, repository) if phase == "prepared" else None,
+    )
+
+
+def _reference_checkpoint(
+    layout: ArchiveLayout,
+    identity: RepositoryIdentity,
+    reference: Reference,
+    *,
+    phase: Literal["retained_reference"],
+) -> ExecutionCheckpoint:
+    repository = RepositoryLayout(layout, identity)
+    sha = CommitSha(reference.commit_sha)
+    manifest = layout.published / reference.manifest
+    return ExecutionCheckpoint(
+        phase=phase,
+        repository_type=identity.type,
+        repository_id=identity.id,
+        commit_sha=sha,
+        publication_id=reference.publication_id,
+        publication_generation=reference.publication_generation,
+        manifest_sha256=sha256_file(manifest).digest,
+        manifest_path=str(layout.archive_relative(manifest)),
+        tree_path=str(layout.archive_relative(layout.published / reference.tree)),
+        revision_ref_path=str(layout.archive_relative(repository.revision_ref(sha))),
+        current_ref_path=str(layout.archive_relative(repository.current_ref)),
+        previous=_current_pair(layout, repository),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -915,7 +988,16 @@ def _plan_repository(
     """Resolve and cost one repository without mutating cache or publication state."""
     identity = RepositoryIdentity.from_config(repository)
     started = _now()
-    facts = client.repository(identity, repository.revision)
+    hooks = current_execution()
+    if hooks is not None:
+        hooks.require_control()
+    reference = (
+        hooks.pinned_shas.get(identity.selector, repository.revision)
+        if hooks
+        else repository.revision
+    )
+    facts = client.repository(identity, reference)
+    acknowledge_resolution(identity, facts.commit_sha)
     emit(
         "repository.resolved",
         repository=identity.selector,
@@ -991,6 +1073,15 @@ def _download_repository(  # noqa: PLR0913 - queue admission and §7.3 identity
     """Download one queue entry; only one producer calls this at a time."""
     warnings = list(admitted_warnings)
 
+    acknowledge(
+        ExecutionCheckpoint(
+            phase="transferring",
+            repository_type=plan.identity.type,
+            repository_id=plan.identity.id,
+            commit_sha=plan.facts.commit_sha,
+        )
+    )
+
     transaction_id = new_transaction_id()
     transaction = open_transaction(
         layout,
@@ -998,7 +1089,7 @@ def _download_repository(  # noqa: PLR0913 - queue admission and §7.3 identity
         operation="publication",
         run_id=run_id,
         archive_id=config.storage.archive_id,
-        config_fingerprint=config.fingerprint(),
+        config_fingerprint=execution_fingerprint(config),
         repository_id=plan.identity.id,
         repository_type=plan.identity.type,
         commit_sha=plan.facts.commit_sha,
@@ -1167,6 +1258,7 @@ def _finish_ingest(  # noqa: PLR0913 - the the ingestion contract sequence's inp
     # docs/cli.md sync contract, from the snapshot rather than the Hub: detection reads
     # the same bytes that were hashed and will be published, so it cannot report
     # a dependency the archived revision does not actually declare.
+    hooks = current_execution()
     observations = detect_dependencies(
         snapshot,
         declared=repository.declared_dependencies,
@@ -1175,7 +1267,9 @@ def _finish_ingest(  # noqa: PLR0913 - the the ingestion contract sequence's inp
         # `base_model` value names a repository without a type prefix. Matching
         # across types is deliberate — a dataset and a model sharing an id is
         # pathological, and reporting it managed is the harmless direction.
-        managed=sorted({entry.id for entry in configured.values()}),
+        managed=hooks.managed_repositories
+        if hooks is not None
+        else sorted({entry.id for entry in configured.values()}),
     )
     dependency_warnings = [
         Problem(
@@ -1266,6 +1360,15 @@ def _finish_ingest(  # noqa: PLR0913 - the the ingestion contract sequence's inp
         staging_absent=str(layout.archive_relative(staging.directory)),
     )
     transaction.commit()
+    if current_execution() is not None:
+        acknowledge(
+            _publication_checkpoint(
+                layout,
+                manifest,
+                phase="committed",
+                transaction_id=transaction_id,
+            )
+        )
     emit(
         "publication.completed",
         repository=identity.selector,
@@ -1339,7 +1442,7 @@ def _apply_retention(
             plan,
             envelope={
                 "archive_id": config.storage.archive_id,
-                "config_fingerprint": config.fingerprint(),
+                "config_fingerprint": execution_fingerprint(config),
                 "run_id": run_id,
             },
         )
@@ -1401,8 +1504,14 @@ def _retained_result(
         not current.exists()
         or read_reference(layout, current).publication_id != held.publication_id
     )
+    checkpoint = None
+    if current_execution() is not None:
+        checkpoint = _reference_checkpoint(layout, identity, held, phase="retained_reference")
+        acknowledge(checkpoint)
     if moved:
         publish_current_reference(layout, held)
+    if checkpoint is not None:
+        acknowledge(checkpoint.model_copy(update={"phase": "committed"}))
     return RepositoryRunResult(
         duration_seconds=(_now() - started).total_seconds(),
         publication_generation=held.publication_generation,

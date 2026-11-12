@@ -1,7 +1,7 @@
 # Select one database authority for product intent and durable jobs
 
 - Decision identity: 168.
-- Status: Accepted; SQL product resources implemented, authority selection pending.
+- Status: Accepted; SQL resources, durable admission and claimed workers implemented, authority selection pending.
 - Date: 2026-11-11.
 
 ## Context and decision
@@ -140,3 +140,34 @@ SQL JSON and the new enum-bearing wire family use strict JSON interpretation,
 with exactly three pinned enum lowerings. Browser durable acceptance has its own
 closed response kind and cannot be decoded as a legacy operation receipt. These
 adapters do not select deployment authority, execute work or expand MCP.
+
+
+## Claimed worker separation and frozen provenance
+
+Use a separate authenticated bounded job protocol and durable attempt/message
+ledger. Do not adapt legacy receipt callables into resumable commands or widen the
+credential-free verifier to run Hub work. Writer and offline verifier roles have
+separate protected peers and bootstrap authority. Claims serialize one workflow;
+uncertain owners retain that slot. A lease/epoch is SQL fencing, never external
+termination proof. Reconnect acknowledges the exact pending message rather than
+restarting execution. Workers receive no database mount/path/descriptor capability.
+
+Operational configuration and catalog curation have different lifetimes. Materialize
+real selected admitted repositories/policy against protected bootstrap, preserve its
+configuration fingerprint across all domain producers, and retain the separate job
+intent digest. Pass frozen managed bare IDs explicitly for dependency warnings.
+Supply actual current-Library labels through a separate complete bounded snapshot;
+never construct dummy configurations or silently drop unselected catalog entries.
+A metadata-bound refusal preserves the queued job. Durable resolution acknowledgement
+must precede retained-reference handling as well as download; changing desired refs
+to pinned SHAs would falsify provenance. Revision verification similarly binds exact
+publication evidence before hashing. These choices retain legacy defaults and
+AD19 producer joins, archive preflight/global flock and private verifier confinement.
+
+The source controller starts paused on restart. First-attempt claims and exact
+original-worker reconnect are implemented; known process stop still retains an
+uncertain workflow until artifact reconciliation. Later recovery/cutover must
+supply that barrier before replacement. Complete PID/UID/proc visibility and
+installed descendant/path/mount/credential confinement remain deployment
+qualifications. Source fixtures cannot certify them. Protocol, worker and native
+SQLite process checks are described in [development](../development.md#validate-claimed-workers).

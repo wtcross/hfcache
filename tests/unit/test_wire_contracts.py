@@ -197,6 +197,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
                 "ROOT": "/api/v2/jobs" if module == "durable_jobs" else "/api/v2/library",
                 "SYNC": "/api/v2/jobs/syncs",
                 "PLAN": "/api/v2/jobs/plans",
+                "VERIFY": "/api/v2/jobs/verifications",
                 "publication_path": "/api/v2/repositories/{repository_type}/{namespace}/{name}",
                 "ROUTE": prefix + "/catalog/refreshes",
                 "_APPLICATIONS": "/api/v1/config/applications",

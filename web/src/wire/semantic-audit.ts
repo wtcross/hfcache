@@ -1,6 +1,13 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "hfcache.job_models._verification_revision":
+            "ad12f1f120a2a12e2c6f93a1e3314d63727adcd21c029ffbc713ad175be230a0",
+        "hfcache.job_models.AdmissionEventData.selection":
+            "214de1263064658f05655f1d9e2daa4d1bbe980644f473c3974b17fb2840d2b2",
+        "hfcache.job_models.JobEvent.payload_kind":
+            "f69f18ad5bf32bc23f2dd8a908424ea6e8823ce2649b9fe80c865acb8ff340dc",
+
         "hfcache.job_models.JobSubmission.canonical":
             "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
         "hfcache.job_models.FrozenLibraryIntent.scope":

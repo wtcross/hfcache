@@ -1,4 +1,5 @@
 /** Exact ports of the pinned jobs-v1 model hooks; these grant no execution. */
+import { canonicalHex, repositorySegments } from "../api/identity";
 import { WireError } from "./json";
 import { isRecord } from "./runtime";
 
@@ -58,6 +59,9 @@ function repositorySelector(value: unknown): string {
 const terminalStates = new Set(["succeeded", "failed", "cancelled"]);
 
 export const jobSemanticIds: readonly string[] = [
+    "hfcache.job_models._verification_revision",
+    "hfcache.job_models.AdmissionEventData.selection",
+    "hfcache.job_models.JobEvent.payload_kind",
     "hfcache.job_models.JobSubmission.canonical",
     "hfcache.job_models.FrozenLibraryIntent.scope",
     "hfcache.job_models.JobPrincipal.identity",
@@ -69,8 +73,36 @@ export const jobSemanticIds: readonly string[] = [
 ];
 
 export function applyJobSemantic(id: string, value: unknown): void {
+    if (id === "hfcache.job_models._verification_revision") {
+        const source = text(value),
+            colon = source.indexOf(":"),
+            at = source.indexOf("@");
+        check(colon > 0 && at > colon);
+        repositorySegments(source.slice(0, colon), source.slice(colon + 1, at));
+        check(canonicalHex(source.slice(at + 1), 40));
+        return;
+    }
     const row = record(value);
     switch (id) {
+        case "hfcache.job_models.AdmissionEventData.selection":
+            check(
+                row.command === "verify"
+                    ? row.item_count === 0 && row.selected_repositories === 0
+                    : row.selected_repositories !== 0,
+            );
+            return;
+        case "hfcache.job_models.JobEvent.payload_kind": {
+            const indicator: Readonly<Record<string, string>> = {
+                admitted: "command",
+                attempt: "action",
+                phase: "phase",
+                outcome: "summary",
+                attention: "reason",
+            };
+            const key = indicator[text(row.kind)];
+            check(key !== undefined && Object.hasOwn(record(row.data), key));
+            return;
+        }
         case "hfcache.job_models.JobSubmission.canonical":
             check(canonical(strings(row.selectors ?? [])));
             return;

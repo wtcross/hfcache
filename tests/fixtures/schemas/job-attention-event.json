@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-11T12:00:03.000000Z",
+  "data": {
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "epoch": 1,
+    "reason": "control_lost"
+  },
+  "job_id": "4c1e8a55b0d24f1e9a3c7d2b6f80e114",
+  "kind": "attention",
+  "schema_version": 1,
+  "sequence": 4
+}

@@ -83,7 +83,7 @@ def test_managed_export_request_modes_are_closed_without_changing_literal_forms(
         )
 
 
-def test_discriminated_union_lowering_refuses_any_new_or_callable_discriminator():
+def test_discriminated_union_lowering_refuses_unaudited_or_callable_discriminator():
     for discriminator, choices in (
         ("other", {}),
         (lambda _value: "kind", {}),
@@ -93,5 +93,5 @@ def test_discriminated_union_lowering_refuses_any_new_or_callable_discriminator(
             Exporter().node(
                 {"type": "tagged-union", "discriminator": discriminator, "choices": choices}
             )
-    with pytest.raises(ValueError, match="fixed managed-edit"):
+    with pytest.raises(ValueError, match="closed managed-edit or frozen-job"):
         check_json_schema({"discriminator": {"propertyName": "unknown", "mapping": {}}})

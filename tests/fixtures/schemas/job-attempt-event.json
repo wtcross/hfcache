@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-11T12:00:01.000000Z",
+  "data": {
+    "action": "claimed",
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "domain_run_id": "b71d0e4a3c8f42d190a6c5b3e7f18d24",
+    "epoch": 1,
+    "worker_role": "writer"
+  },
+  "job_id": "4c1e8a55b0d24f1e9a3c7d2b6f80e114",
+  "kind": "attempt",
+  "schema_version": 1,
+  "sequence": 2
+}

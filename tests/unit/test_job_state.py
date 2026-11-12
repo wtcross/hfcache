@@ -18,12 +18,12 @@ from hfcache.config import RepositoryConfig
 from hfcache.errors import HfcacheError
 from hfcache.job_contract import ProductPolicy
 from hfcache.job_identity import JobCommand, key_digest, request_digest, specification_digest
-from hfcache.job_models import JobSubmission, JobTerminalSummary
+from hfcache.job_models import AdmissionEventData, JobSubmission, JobTerminalSummary
 from hfcache.job_state import JobLimits, JobState
 from hfcache.library_models import RemoveLibraryEntry, SaveLibraryEntry, SaveProductPolicy
 from hfcache.library_state import LibraryState
 from hfcache.models import format_timestamp
-from hfcache.read_database import ReadIndex, Statement
+from hfcache.read_database import MIGRATIONS, ReadIndex, Statement
 from hfcache.redaction import register_secret
 from hfcache.reporting import Envelope
 from hfcache.server_config import ReadIndexConfig
@@ -197,7 +197,7 @@ def test_admission_commits_one_complete_frozen_default_target_with_no_external_i
     with closing(sqlite3.connect(index.path.as_uri() + "?mode=ro", uri=True)) as native:
         assert native.execute("PRAGMA foreign_key_check").fetchall() == []
     assert index.runtime["synchronous"] == 2
-    assert index.runtime["schema_version"] == 6
+    assert index.runtime["schema_version"] == len(MIGRATIONS)
     for path in index.root.iterdir():
         if path.is_file():
             raw = path.read_bytes()
@@ -574,8 +574,10 @@ def test_plan_is_durable_without_fabricated_transfer_items_and_keyset_history_su
         assert page.jobs == tuple(value.job for value in reversed(values[2:]))
         assert page.next_cursor == values[2].job.job_id
         assert jobs.get(values[0].job.job_id).items == ()
-        assert jobs.history(values[0].job.job_id).events[0].data.selected_repositories == 1
-        assert jobs.history(values[0].job.job_id).events[0].data.item_count == 0
+        data = jobs.history(values[0].job.job_id).events[0].data
+        assert isinstance(data, AdmissionEventData)
+        assert data.selected_repositories == 1
+        assert data.item_count == 0
     with _open(tmp_path, initialize=False) as (_, _, jobs):
         final = jobs.list(limit=2, after=page.next_cursor)
         assert final.jobs == tuple(value.job for value in reversed(values[:2]))

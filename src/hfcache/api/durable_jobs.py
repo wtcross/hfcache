@@ -12,7 +12,14 @@ from hfcache.api.commands import _key, _no_query, offload_command
 from hfcache.api.models import ReadResponse
 from hfcache.errors import OperationError, RequestError
 from hfcache.job_identity import JobCommand
-from hfcache.job_models import MAX_JOB_ITEMS, JobAcceptance, JobLinks, JobLookup, JobSubmission
+from hfcache.job_models import (
+    MAX_JOB_ITEMS,
+    JobAcceptance,
+    JobLinks,
+    JobLookup,
+    JobSubmission,
+    JobVerificationSubmission,
+)
 from hfcache.library_state import nonsecret_guard
 from hfcache.redaction import RedactionSnapshot
 from hfcache.services.context import ServiceResult
@@ -30,8 +37,9 @@ if TYPE_CHECKING:
 ROOT = "/api/v2/jobs"
 SYNC = ROOT + "/syncs"
 PLAN = ROOT + "/plans"
-MUTATIONS = frozenset({SYNC, PLAN})
-WRITER_MUTATIONS = frozenset({SYNC})
+VERIFY = ROOT + "/verifications"
+MUTATIONS = frozenset({SYNC, PLAN, VERIFY})
+WRITER_MUTATIONS = frozenset({SYNC, VERIFY})
 _MAX_LIMIT_DIGITS = 5
 
 
@@ -118,6 +126,17 @@ def install_job_routes(app: FastAPI, render: Render, server: ServerConfig) -> No
 
         def work() -> _PreparedJob:
             admitted = state.admit(JobCommand.PLAN, body, request.state.principal, key)
+            return _accepted(request, admitted, server)
+
+        return await _publish(request, work)
+
+    @app.post(VERIFY, response_model=JobAcceptance, status_code=202)
+    async def verify(request: Request, body: JobVerificationSubmission) -> Response:
+        _no_query(request)
+        state, key = _state(request, write=True), _key(request)
+
+        def work() -> _PreparedJob:
+            admitted = state.admit(JobCommand.VERIFY, body, request.state.principal, key)
             return _accepted(request, admitted, server)
 
         return await _publish(request, work)

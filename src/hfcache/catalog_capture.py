@@ -19,6 +19,7 @@ from hfcache.catalog_storage import CatalogWriter, publication_binding
 from hfcache.catalog_weights import extract_weights
 from hfcache.errors import ConfigurationError, HfcacheError, Problem
 from hfcache.identity import CommitSha, PublicationId, RepositoryIdentity
+from hfcache.job_execution import ExecutionControlLost, current_execution
 from hfcache.locking import require_archive_lock
 from hfcache.logging import emit
 from hfcache.models import dump
@@ -135,6 +136,18 @@ class CatalogCapture:
             active_sync=active_sync,
             card_budget=self.budget,
         )
+        hooks = current_execution()
+        if hooks is not None:
+            hooks.require_control()
+            if hooks.metadata is None:
+                message = "catalog capture requires complete current Library metadata"
+                raise ExecutionControlLost(message)
+            self.curation = ObservedCuration(
+                {entry.identity: entry.tags for entry in hooks.metadata.entries},
+                hooks.metadata.curation_fingerprint(),
+                hooks.metadata.observed_at,
+            )
+            return
         try:
             current = self.curation_source() if self.curation_source is not None else self.config
             if (current.storage.archive_root, current.storage.archive_id) != (
@@ -154,6 +167,8 @@ class CatalogCapture:
                 current.curation_fingerprint(),
                 datetime.now(UTC),
             )
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - isolate only the optional fresh curation source
             self.curation_failed = True
             if required_curation:
@@ -185,6 +200,8 @@ class CatalogCapture:
             self.writer.write(record)
         except HfcacheError as exc:
             return (exc.problems[0].code,)
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - this independently atomic adjunct cannot roll back publication
             return ("HFVER007",)
         return ()
@@ -224,6 +241,8 @@ class CatalogCapture:
             record, card = self.publication_records(
                 identity, CommitSha(sha), PublicationId(publication)
             )
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - failure to bind optional evidence never reclassifies publication
             return True
         observation_incomplete = (not self._write(record)) or record.status != "complete"
@@ -262,6 +281,8 @@ class CatalogCapture:
                 digest,
                 archive_id=self.config.storage.archive_id,
             )
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - isolate this independently optional adjunct
             card = None
         return observation, card
@@ -273,6 +294,8 @@ class CatalogCapture:
         except ExtractionError as exc:
             result = ExtractionResult("failed", diagnostics=(exc.reason,))
             record = self._record(manifest, digest, result)
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - preserve a truthful failed observation for an extractor defect
             result = ExtractionResult("failed", diagnostics=("extractor_failure",))
             record = self._record(manifest, digest, result)
@@ -312,6 +335,8 @@ class CatalogCapture:
         self.capacity_warnings.clear()
         try:
             incomplete = self._capture(identity, sha, publication)
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - only optional supplemental work is inside this boundary
             incomplete = True
         warnings = tuple(self.capacity_warnings[code] for code in sorted(self.capacity_warnings))
@@ -322,6 +347,8 @@ class CatalogCapture:
     ) -> list[RepositoryRunResult]:
         try:
             self.begin(active_sync)
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - optional namespace/guard refusal cannot change archive outcomes
             self.curation_failed = True
         updated = []
@@ -352,6 +379,8 @@ class CatalogCapture:
     ) -> tuple[Problem, ...]:
         try:
             self.begin()
+        except ExecutionControlLost:
+            raise
         except Exception:  # noqa: BLE001 - optional capture cannot invalidate a committed repair
             self.curation_failed = True
         return self._safe_capture(identity, sha, publication)

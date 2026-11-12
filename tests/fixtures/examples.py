@@ -37,8 +37,22 @@ from hfcache.config_models import (
     ManagedValidation,
 )
 from hfcache.job_contract import LibraryVersion, ProductPolicy, SyncIntent
+from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot
 from hfcache.job_identity import JobCommand
-from hfcache.job_models import AdmissionEventData, FrozenLibraryIntent, JobEvent, JobSubmission
+from hfcache.job_models import (
+    AdmissionEventData,
+    AttemptEventData,
+    AttentionEventData,
+    FrozenLibraryIntent,
+    FrozenVerificationIntent,
+    JobEvent,
+    JobSubmission,
+    JobTerminalSummary,
+    JobVerificationSubmission,
+    OutcomeEventData,
+    PhaseEventData,
+)
+from hfcache.job_protocol import AttemptScope, ReportAck
 from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import (
     DependencyObservation,
@@ -822,7 +836,132 @@ def job_admission_event() -> JobEvent:
     )
 
 
+def verification_job_intent() -> FrozenVerificationIntent:
+    selected = sync_intent()
+    return FrozenVerificationIntent(
+        schema_version=1,
+        namespace="jobs-v1",
+        command="verify",
+        request=JobVerificationSubmission(
+            schema_version=1,
+            namespace="jobs-v1",
+            mode="revision",
+            revision=f"model:{REPOSITORY_ID}@{SHA}",
+        ),
+        target_id="default",
+        archive_id=ARCHIVE_ID,
+        authority_digest=selected.authority_digest,
+        policy_version=selected.policy_version,
+        policy=selected.policy,
+    )
+
+
+def job_attempt_event() -> JobEvent:
+    return JobEvent(
+        schema_version=1,
+        job_id=RUN,
+        sequence=2,
+        kind="attempt",
+        at=at("2026-11-11T12:00:01Z"),
+        data=AttemptEventData(
+            attempt_id="e" * 32, epoch=1, worker_role="writer", domain_run_id=PLAN, action="claimed"
+        ),
+    )
+
+
+def job_phase_event() -> JobEvent:
+    return JobEvent(
+        schema_version=1,
+        job_id=RUN,
+        sequence=3,
+        kind="phase",
+        at=at("2026-11-11T12:00:02Z"),
+        data=PhaseEventData(
+            attempt_id="e" * 32,
+            epoch=1,
+            item_ordinal=0,
+            phase="prepared",
+            commit_sha=SHA,
+            publication_id=PUBLICATION,
+        ),
+    )
+
+
+def job_outcome_event() -> JobEvent:
+    summary = JobTerminalSummary(
+        state="succeeded",
+        completed_at=at("2026-11-11T12:01:00Z"),
+        domain_run_id=PLAN,
+        exit_code=0,
+        result_digest=DIGEST,
+        report="runs/owned-job-result.json",
+        transaction_ids=(TRANSACTION,),
+    )
+    return JobEvent(
+        schema_version=1,
+        job_id=RUN,
+        sequence=4,
+        kind="outcome",
+        at=summary.completed_at,
+        data=OutcomeEventData(attempt_id="e" * 32, epoch=1, summary=summary),
+    )
+
+
+def job_attention_event() -> JobEvent:
+    return JobEvent(
+        schema_version=1,
+        job_id=RUN,
+        sequence=4,
+        kind="attention",
+        at=at("2026-11-11T12:00:03Z"),
+        data=AttentionEventData(attempt_id="e" * 32, epoch=1, reason="control_lost"),
+    )
+
+
+def library_metadata_snapshot() -> LibraryMetadataSnapshot:
+    return LibraryMetadataSnapshot(
+        schema_version=1,
+        observed_at=at("2026-11-11T12:00:00Z"),
+        entries=(
+            LibraryMetadataEntry(
+                repository_type="model",
+                repository_id=REPOSITORY_ID,
+                version=1,
+                enabled=True,
+                revision="main",
+                tags=("coding",),
+            ),
+        ),
+    )
+
+
+def job_report_ack() -> ReportAck:
+    return ReportAck(
+        schema_version=1,
+        scope=AttemptScope(
+            controller_id="f527c70c-6a62-4e9c-b99a-5e35a19df1f3",
+            execution_id="1" * 32,
+            target_id="default",
+            archive_id=ARCHIVE_ID,
+            job_id=RUN,
+            attempt_id="e" * 32,
+            epoch=1,
+            worker_incarnation_id="2" * 32,
+        ),
+        sequence=1,
+        payload_digest=DIGEST,
+        control="continue",
+    )
+
+
 EXAMPLES = {
+    "library-metadata-snapshot": library_metadata_snapshot,
+    "job-report-ack": job_report_ack,
+    "verification-job-intent": verification_job_intent,
+    "job-attempt-event": job_attempt_event,
+    "job-phase-event": job_phase_event,
+    "job-outcome-event": job_outcome_event,
+    "job-attention-event": job_attention_event,
     "library-job-intent": library_job_intent,
     "job-admission-event": job_admission_event,
     "library-interchange": library_interchange,

@@ -1,5 +1,6 @@
 """Closed jobs-v1 JSON export without weakening legacy wire authorities."""
 
+import copy
 import json
 from enum import StrEnum
 from typing import Annotated
@@ -9,11 +10,21 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from hfcache.job_contract import ItemState, JobState
 from hfcache.job_identity import JobCommand
-from hfcache.job_models import AdmissionEventData
+from hfcache.job_models import (
+    AdmissionEventData,
+    FrozenJobIntent,
+    JobEvent,
+    JobVerificationSubmission,
+)
 from hfcache.wire_audit import AUDITED_HOOKS, AUDITED_SOURCES
 from hfcache.wire_registry import DURABLE_JOB_ROUTES, validate_payload
-from hfcache.wire_schema import Exporter, build_contracts, hook_identity
-from tests.web_wire_corpus import _durable_job_samples, malformed_serialized_corpus
+from hfcache.wire_schema import Exporter, build_contracts, check_json_schema, hook_identity
+from tests.fixtures.examples import EXAMPLES
+from tests.web_wire_corpus import (
+    _durable_job_samples,
+    malformed_serialized_corpus,
+    serialized_corpus,
+)
 
 
 def test_registered_job_routes_have_distinct_acceptance_and_exact_read_commands():
@@ -23,6 +34,14 @@ def test_registered_job_routes_have_distinct_acceptance_and_exact_read_commands(
     } == {
         ("POST", "/api/v2/jobs/syncs", "job_acceptance", "JobAcceptance", ("sync",), "none"),
         ("POST", "/api/v2/jobs/plans", "job_acceptance", "JobAcceptance", ("plan",), "none"),
+        (
+            "POST",
+            "/api/v2/jobs/verifications",
+            "job_acceptance",
+            "JobAcceptance",
+            ("verify",),
+            "none",
+        ),
         ("GET", "/api/v2/jobs", "read", "JobPage", ("jobs list",), "none"),
         ("GET", "/api/v2/jobs/lookup", "read", "JobLookup", ("jobs lookup",), "none"),
         ("GET", "/api/v2/jobs/{job_id}", "read", "JobDetail", ("jobs show",), "none"),
@@ -100,6 +119,11 @@ def test_each_new_semantic_hook_has_an_independent_original_model_negative():
     assert {
         "JobSubmission",
         "RequestJobSubmission",
+        "JobVerificationSubmission",
+        "RequestJobVerificationSubmission",
+        "FrozenVerificationIntent",
+        "AdmissionEventData",
+        "JobEvent",
         "FrozenLibraryIntent",
         "JobPrincipal",
         "JobTerminalSummary",
@@ -121,3 +145,66 @@ def test_each_new_semantic_hook_has_an_independent_original_model_negative():
         and entry["value"].get("coalesced") is True
         for entry in negatives
     )
+
+
+@pytest.mark.parametrize("target", ["missing", "extra", "changed-target", "unknown-path"])
+def test_frozen_intent_tagged_union_is_an_exact_audited_core_authority(target):
+    whole = copy.deepcopy(TypeAdapter(FrozenJobIntent).core_schema)
+    assert whole["type"] == "definitions"
+    held = whole["schema"]
+    assert held["type"] == "tagged-union"
+    choices = held["choices"]
+    path = "JobDetail.intent"
+    if target == "missing":
+        del choices["verify"]
+    if target == "extra":
+        choices["shell"] = choices["sync"]
+    if target == "changed-target":
+        choices["verify"] = choices["sync"]
+    if target == "unknown-path":
+        path = "Unreviewed.intent"
+    with pytest.raises(ValueError, match="Only the closed"):
+        Exporter().node(dict(held), path=path)
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {"sync": "#/$defs/FrozenLibraryIntent", "plan": "#/$defs/FrozenLibraryIntent"},
+        {
+            "sync": "#/$defs/FrozenLibraryIntent",
+            "plan": "#/$defs/FrozenLibraryIntent",
+            "verify": "#/$defs/FrozenLibraryIntent",
+        },
+    ],
+)
+def test_frozen_intent_json_schema_mapping_never_silently_accepts_drift(mapping):
+    with pytest.raises(ValueError, match="Only the closed frozen job command mapping"):
+        check_json_schema({"discriminator": {"propertyName": "command", "mapping": mapping}})
+
+
+@pytest.mark.parametrize(
+    "authority",
+    [
+        JobVerificationSubmission,
+        AdmissionEventData,
+        JobEvent,
+    ],
+)
+def test_each_new_public_validator_is_pinned_and_drift_refuses_export(monkeypatch, authority):
+    hook = {
+        JobVerificationSubmission: "hfcache.job_models._verification_revision",
+        AdmissionEventData: "hfcache.job_models.AdmissionEventData.selection",
+        JobEvent: "hfcache.job_models.JobEvent.payload_kind",
+    }[authority]
+    monkeypatch.setitem(AUDITED_HOOKS, hook, "0" * 64)
+    with pytest.raises(ValueError, match="Unaudited or changed wire validator: " + hook):
+        build_contracts()
+
+
+def test_private_restart_formats_are_golden_but_never_browser_authorities():
+    definitions = build_contracts()["definitions"]
+    names = {entry["definition"] for entry in serialized_corpus()}
+    assert {"job-report-ack", "library-metadata-snapshot"} <= EXAMPLES.keys()
+    assert {"ReportAck", "LibraryMetadataSnapshot"}.isdisjoint(definitions)
+    assert {"ReportAck", "LibraryMetadataSnapshot"}.isdisjoint(names)

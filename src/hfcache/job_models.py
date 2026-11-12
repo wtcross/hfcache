@@ -6,6 +6,8 @@ from typing import Annotated, Literal, Self
 from pydantic import BeforeValidator, Field, model_validator
 
 from hfcache.config_models import SchemaOne, WholeSelector  # noqa: TC001 - Pydantic fields
+from hfcache.errors import ConfigurationError
+from hfcache.identity import parse_selector
 from hfcache.job_contract import (
     ItemState,
     JobModel,
@@ -14,11 +16,12 @@ from hfcache.job_contract import (
     LibraryVersion,
     ProductPolicy,
 )
-from hfcache.job_identity import JobCommand  # noqa: TC001 - Pydantic enum
+from hfcache.job_identity import JobCommand
 from hfcache.models import (
     ArchiveIdField,
     ArchivePath,
     CommitShaField,
+    PublicationIdField,
     RepositoryIdField,
     RunIdField,
     Sha256,
@@ -82,6 +85,53 @@ class FrozenLibraryIntent(JobVersionedModel):
             message = "invalid frozen Library job scope"
             raise ValueError(message)
         return self
+
+
+def _verification_revision(value: object) -> str:
+    if not isinstance(value, str):
+        message = "verification requires an immutable revision selector"
+        raise ValueError(message)  # noqa: TRY004 - Pydantic validators require ValueError
+    try:
+        parsed = parse_selector(value)
+    except ConfigurationError:
+        message = "verification requires an immutable revision selector"
+        raise ValueError(message) from None
+    if parsed.commit_sha is None:
+        message = "verification requires an immutable revision selector"
+        raise ValueError(message)
+    return str(parsed)
+
+
+class JobVerificationSubmission(JobModel):
+    """An explicit archived revision, never a candidate path or moving ref."""
+
+    schema_version: SchemaOne
+    namespace: Literal["jobs-v1"]
+    mode: Literal["revision"]
+    revision: Annotated[str, BeforeValidator(_verification_revision), Field(max_length=256)]
+
+
+class FrozenVerificationIntent(JobVersionedModel):
+    schema_version: SchemaOne
+    namespace: Literal["jobs-v1"]
+    command: Literal["verify"]
+    request: JobVerificationSubmission
+    target_id: Literal["default"]
+    archive_id: ArchiveIdField
+    authority_digest: Sha256
+    policy_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    policy: ProductPolicy
+    entries: Annotated[
+        tuple[LibraryVersion, ...], BeforeValidator(as_tuple), Field(max_length=0)
+    ] = ()
+    managed_repositories: Annotated[
+        tuple[RepositoryIdField, ...], BeforeValidator(as_tuple), Field(max_length=0)
+    ] = ()
+
+
+FrozenJobIntent = Annotated[
+    FrozenLibraryIntent | FrozenVerificationIntent, Field(discriminator="command")
+]
 
 
 class JobPrincipal(JobModel):
@@ -166,7 +216,7 @@ class JobItem(JobModel):
 
 class JobDetail(JobModel):
     job: JobHeader
-    intent: FrozenLibraryIntent
+    intent: FrozenJobIntent
     items: Annotated[
         tuple[JobItem, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
     ]
@@ -203,17 +253,94 @@ class JobLookup(JobModel):
 class AdmissionEventData(JobModel):
     command: JobCommand
     item_count: int = Field(strict=True, ge=0, le=MAX_JOB_ITEMS)
-    selected_repositories: int = Field(strict=True, ge=1, le=MAX_JOB_ITEMS)
+    selected_repositories: int = Field(strict=True, ge=0, le=MAX_JOB_ITEMS)
     policy_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+
+    @model_validator(mode="after")
+    def selection(self) -> Self:
+        if (
+            self.command is JobCommand.VERIFY
+            and (self.item_count != 0 or self.selected_repositories != 0)
+        ) or (self.command is not JobCommand.VERIFY and self.selected_repositories == 0):
+            message = "admission event differs from command scope"
+            raise ValueError(message)
+        return self
+
+
+class AttemptEventData(JobModel):
+    attempt_id: RunIdField
+    epoch: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    worker_role: Literal["writer", "verifier"]
+    domain_run_id: RunIdField
+    action: Literal["claimed", "started", "stopping", "stopped", "uncertain"]
+
+
+class PhaseEventData(JobModel):
+    attempt_id: RunIdField
+    epoch: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    item_ordinal: int | None = Field(strict=True, ge=0, lt=MAX_JOB_ITEMS)
+    phase: Literal[
+        "resolving",
+        "transferring",
+        "prepared",
+        "publishing",
+        "reconciling",
+        "verifying",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "needs_attention",
+    ]
+    commit_sha: CommitShaField | None = None
+    publication_id: PublicationIdField | None = None
+
+
+class OutcomeEventData(JobModel):
+    attempt_id: RunIdField
+    epoch: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    summary: JobTerminalSummary
+
+
+class AttentionEventData(JobModel):
+    attempt_id: RunIdField
+    epoch: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    reason: Literal[
+        "control_lost",
+        "outcome_ambiguous",
+        "worker_unavailable",
+        "lease_suspect",
+        "authorization",
+        "evidence_unsafe",
+    ]
 
 
 class JobEvent(JobVersionedModel):
     schema_version: SchemaOne
     job_id: RunIdField
     sequence: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
-    kind: Literal["admitted"]
+    kind: Literal["admitted", "attempt", "phase", "outcome", "attention"]
     at: Timestamp
-    data: AdmissionEventData
+    data: (
+        AdmissionEventData
+        | AttemptEventData
+        | PhaseEventData
+        | OutcomeEventData
+        | AttentionEventData
+    )
+
+    @model_validator(mode="after")
+    def payload_kind(self) -> Self:
+        expected = {
+            "admitted": AdmissionEventData,
+            "attempt": AttemptEventData,
+            "phase": PhaseEventData,
+            "outcome": OutcomeEventData,
+            "attention": AttentionEventData,
+        }
+        if not isinstance(self.data, expected[self.kind]):
+            message = "job event kind differs from its typed payload"
+            raise ValueError(message)  # noqa: TRY004 - Pydantic validators require ValueError
+        return self
 
 
 class JobHistory(JobModel):

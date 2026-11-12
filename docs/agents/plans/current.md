@@ -4,12 +4,12 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) |
-| Current task | [DBJ-004](tasks/dbj-004-worker-protocol.md) |
+| Current task | [DBJ-005](tasks/dbj-005-progress-events.md) |
 | Blocker | None |
 | Last completed plan | [Stage 1: Database-backed reads](2026-11-10-plan-database-backed-reads.md) (completed 2026-11-11) |
-| Last completed task | [DBJ-003](tasks/dbj-003-durable-admission.md) |
+| Last completed task | [DBJ-004](tasks/dbj-004-worker-protocol.md) |
 | Branch | main |
-| Updated | 2026-11-11 |
+| Updated | 2026-11-12 |
 
 The 2026-11-11 user instruction authorizes stage-2 implementation, migration/restore
 drills and owned validation. Task records own status, dependencies and evidence.

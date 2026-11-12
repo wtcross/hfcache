@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from pydantic import ValidationError
 
 from hfcache.api.basic import ProtectedAdministratorRecord
 from hfcache.api.intents import IntentState
@@ -27,7 +28,9 @@ from hfcache.catalog_storage import parse_record
 from hfcache.errors import ExitCode, HfcacheError, IntegrityError, SafetyError
 from hfcache.host_models import HostStatus
 from hfcache.job_contract import SyncIntent
-from hfcache.job_models import FrozenLibraryIntent, JobEvent
+from hfcache.job_execution import LibraryMetadataSnapshot
+from hfcache.job_models import FrozenLibraryIntent, FrozenVerificationIntent, JobEvent
+from hfcache.job_protocol import ReportAck
 from hfcache.library_models import LibraryInterchange
 from hfcache.manifests import FileProvenance, RevisionManifest
 from hfcache.models import (
@@ -61,6 +64,13 @@ from tests.fixtures.examples import EXAMPLES, at
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
+    "library-metadata-snapshot": LibraryMetadataSnapshot,
+    "job-report-ack": ReportAck,
+    "verification-job-intent": FrozenVerificationIntent,
+    "job-attempt-event": JobEvent,
+    "job-phase-event": JobEvent,
+    "job-outcome-event": JobEvent,
+    "job-attention-event": JobEvent,
     "library-job-intent": FrozenLibraryIntent,
     "job-admission-event": JobEvent,
     "library-interchange": LibraryInterchange,
@@ -127,6 +137,9 @@ def test_every_fixture_round_trips(name):
             HostStatus,
             IntentState,
             FrozenLibraryIntent,
+            FrozenVerificationIntent,
+            LibraryMetadataSnapshot,
+            ReportAck,
             JobEvent,
         ),
     ):
@@ -1022,3 +1035,15 @@ def test_timestamps_survive_a_round_trip_through_the_file():
     reloaded = load(RevisionManifest, raw, error=IntegrityError, code="HFVER007")
 
     assert reloaded.published_at - reloaded.verified_at == timedelta(seconds=4, microseconds=539000)
+
+
+@pytest.mark.parametrize("name", ["library-metadata-snapshot", "job-report-ack"])
+@pytest.mark.parametrize("version", [None, True, 1.0, 2])
+def test_private_restart_json_never_defaults_or_coerces_explicit_format_identity(name, version):
+    value = json.loads((FIXTURES / f"{name}.json").read_text())
+    if version is None:
+        del value["schema_version"]
+    else:
+        value["schema_version"] = version
+    with pytest.raises(ValidationError):
+        MODEL_FOR[name].model_validate_json(json.dumps(value))

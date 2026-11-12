@@ -1,0 +1,15 @@
+{
+  "at": "2026-11-11T12:00:02.000000Z",
+  "data": {
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+    "epoch": 1,
+    "item_ordinal": 0,
+    "phase": "prepared",
+    "publication_id": "9f14c0b7a2d4423fa0e6b1c8d95e3f27"
+  },
+  "job_id": "4c1e8a55b0d24f1e9a3c7d2b6f80e114",
+  "kind": "phase",
+  "schema_version": 1,
+  "sequence": 3
+}

@@ -8,7 +8,9 @@
 Durable archive and operation evidence is versioned JSON. Policy and rendered
 TOML are distinct configuration domains. Archive formats live
 on the archive filesystem; independent operation control state (§13) and scheduled observation handles (§14) live in private local storage.
-There is no database (`AD-12`). This document defines each format
+Local SQLite holds indexed observations and the separately selected product/job
+authority; neither the database nor its sidecars may live on NFS (`AD-12`).
+This document defines each format
 precisely enough that a reader with no access to the source can validate an
 archive, and that a future version can be recognised and refused rather than
 misread.
@@ -2237,7 +2239,7 @@ configuration/audit evidence refuse. No accepted historical migration is rewritt
 Schema1/jobs-v1 specifications retain selected Library versions and nonsecret
 policy, request identity, default archive/authority and managed dependency IDs.
 The strict JSON decoder accepts only the closed command model. Current adapters
-support Sync and saved-intent Plan; the SQL command vocabulary does not itself
+support Sync, saved-intent Plan and a separate revision-verification intent; the SQL command vocabulary does not itself
 grant execution authority. New request digests, specification digests and key
 digests have separate domains. Basic subjects and bearer classes remain distinct.
 
@@ -2253,3 +2255,43 @@ before a guarded deletion. Unknown/future/corrupt evidence is preserved. Compact
 terminal summaries, job/spec/item identities and principal bindings remain; no
 missing historical key becomes an implicit new admission. Database snapshots,
 restore fencing and authority selection remain separate required operations.
+
+### Claimed attempt schema
+
+Migration7 appends physical process incarnations, permanent logical execution
+epochs, paused execution control, attempts and deferred claim seals. Native
+uniqueness retains one active workflow while claimed, running, stopping or
+uncertain; heartbeat expiry changes no ownership. Immutable message identities,
+payload digests and acknowledgements reject changed duplicates and stale scope.
+Stop evidence, phase/publication checkpoints, actual transaction IDs and original
+attempt results remain separate from final job results. The first six migration
+checksums and all admitted intent remain unchanged.
+
+A controller restart can change its physical incarnation while reconnecting the
+same logical execution/attempt. Restore requires a new logical execution identity
+and a separately tested paused reconciliation barrier. Raw attempt capabilities
+and worker/Hub/public credentials never become SQL command data. Only capability
+digests are retained. Current-Library label snapshots are bounded, complete
+observations; they cannot replace frozen execution configuration or provenance.
+
+Revision-verification intent has an explicit immutable selector and empty transfer
+items, rather than invented Library entries. The operational configuration
+fingerprint remains the canonical actual frozen configuration; resource versions
+and the full managed-ID warning set remain in the separate job intent digest.
+
+Golden shapes are [verification intent](../tests/fixtures/schemas/verification-job-intent.json),
+[attempt event](../tests/fixtures/schemas/job-attempt-event.json),
+[phase event](../tests/fixtures/schemas/job-phase-event.json),
+[outcome event](../tests/fixtures/schemas/job-outcome-event.json) and
+[attention event](../tests/fixtures/schemas/job-attention-event.json).
+The [report ACK](../tests/fixtures/schemas/job-report-ack.json) and
+[Library metadata snapshot](../tests/fixtures/schemas/library-metadata-snapshot.json)
+are private protocol/storage examples, not browser or public transport authority.
+Every metadata snapshot explicitly requires schema1; missing or coerced versions
+refuse. Complete metadata is bounded to10,000 entries/8MiB.
+
+Original canonical attempt Envelopes are bounded to4MiB. A report's fixed
+kind/envelope wrapper adds at most64 bytes; it does not increase the original
+result allowance. Final item facts use a separate compact versioned classification
+and digest of the validated repository result. They neither truncate nor replace
+the full original result, including long errors and warnings.

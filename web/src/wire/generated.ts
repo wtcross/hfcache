@@ -1,6 +1,6 @@
-/** Generated from source digest 2172fdcf06a51f947b71ffea1de8ef04799a038e07063d0c8a140e829d70f32b. Run generate:wire; do not edit. */
+/** Generated from source digest e300c920b572043b89dde6f39697b44473087311f104a84657a5f05e36b8552c. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "2172fdcf06a51f947b71ffea1de8ef04799a038e07063d0c8a140e829d70f32b";
+    "e300c920b572043b89dde6f39697b44473087311f104a84657a5f05e36b8552c";
 import {
     wireObject,
     wireRequestObject,
@@ -43,6 +43,25 @@ export type AreaFindingPayload = {
     readonly ["path"]: string;
     readonly ["stale"]: boolean;
     readonly ["transaction_id"]: string;
+};
+export type AttemptEventData = {
+    readonly ["attempt_id"]: string;
+    readonly ["epoch"]: number;
+    readonly ["worker_role"]: "writer" | "verifier";
+    readonly ["domain_run_id"]: string;
+    readonly ["action"]:
+        "claimed" | "started" | "stopping" | "stopped" | "uncertain";
+};
+export type AttentionEventData = {
+    readonly ["attempt_id"]: string;
+    readonly ["epoch"]: number;
+    readonly ["reason"]:
+        | "control_lost"
+        | "outcome_ambiguous"
+        | "worker_unavailable"
+        | "lease_suspect"
+        | "authorization"
+        | "evidence_unsafe";
 };
 export type CandidateInvalidPayload = {
     readonly ["valid"]: false;
@@ -340,6 +359,19 @@ export type FrozenLibraryIntent = {
     readonly ["namespace"]: "jobs-v1";
     readonly ["command"]: "sync" | "plan";
     readonly ["request"]: JobSubmission;
+    readonly ["target_id"]: "default";
+    readonly ["archive_id"]: string;
+    readonly ["authority_digest"]: string;
+    readonly ["policy_version"]: number;
+    readonly ["policy"]: ProductPolicy;
+    readonly ["entries"]: readonly LibraryVersion[];
+    readonly ["managed_repositories"]: readonly string[];
+};
+export type FrozenVerificationIntent = {
+    readonly ["schema_version"]: 1;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["command"]: "verify";
+    readonly ["request"]: JobVerificationSubmission;
     readonly ["target_id"]: "default";
     readonly ["archive_id"]: string;
     readonly ["authority_digest"]: string;
@@ -889,16 +921,22 @@ export type JobCommand =
     | "repair";
 export type JobDetail = {
     readonly ["job"]: JobHeader;
-    readonly ["intent"]: FrozenLibraryIntent;
+    readonly ["intent"]: FrozenLibraryIntent | FrozenVerificationIntent;
     readonly ["items"]: readonly JobItem[];
 };
 export type JobEvent = {
     readonly ["schema_version"]: 1;
     readonly ["job_id"]: string;
     readonly ["sequence"]: number;
-    readonly ["kind"]: "admitted";
+    readonly ["kind"]:
+        "admitted" | "attempt" | "phase" | "outcome" | "attention";
     readonly ["at"]: string;
-    readonly ["data"]: AdmissionEventData;
+    readonly ["data"]:
+        | AdmissionEventData
+        | AttemptEventData
+        | PhaseEventData
+        | OutcomeEventData
+        | AttentionEventData;
 };
 export type JobHeader = {
     readonly ["job_id"]: string;
@@ -970,6 +1008,12 @@ export type JobTerminalSummary = {
     readonly ["result_digest"]: string | null;
     readonly ["report"]: string | null;
     readonly ["transaction_ids"]: readonly string[];
+};
+export type JobVerificationSubmission = {
+    readonly ["schema_version"]: 1;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["mode"]: "revision";
+    readonly ["revision"]: string;
 };
 export type LibraryEntryView = {
     readonly ["version"]: number;
@@ -1086,6 +1130,29 @@ export type OriginalIntent = {
         "admitted" | "not_admitted" | "retired_unknown" | "unknown";
     readonly ["operation"]: ClientOperation | null;
     readonly ["disposition"]: PublicIntentDisposition | null;
+};
+export type OutcomeEventData = {
+    readonly ["attempt_id"]: string;
+    readonly ["epoch"]: number;
+    readonly ["summary"]: JobTerminalSummary;
+};
+export type PhaseEventData = {
+    readonly ["attempt_id"]: string;
+    readonly ["epoch"]: number;
+    readonly ["item_ordinal"]: number | null;
+    readonly ["phase"]:
+        | "resolving"
+        | "transferring"
+        | "prepared"
+        | "publishing"
+        | "reconciling"
+        | "verifying"
+        | "succeeded"
+        | "failed"
+        | "cancelled"
+        | "needs_attention";
+    readonly ["commit_sha"]: string | null;
+    readonly ["publication_id"]: string | null;
 };
 export type PlanPayload = {
     readonly ["repositories"]: readonly PlannedRepositoryPayload[];
@@ -1559,6 +1626,12 @@ export type RequestJobSubmission = {
     readonly ["schema_version"]: 1;
     readonly ["namespace"]: "jobs-v1";
     readonly ["selectors"]?: readonly string[];
+};
+export type RequestJobVerificationSubmission = {
+    readonly ["schema_version"]: 1;
+    readonly ["namespace"]: "jobs-v1";
+    readonly ["mode"]: "revision";
+    readonly ["revision"]: string;
 };
 export type RequestLibraryInterchange = {
     readonly ["schema_version"]: 1;
@@ -2119,28 +2192,31 @@ export function decodeAcceptance(value: unknown): Acceptance {
     );
 }
 export function decodeAdmissionEventData(value: unknown): AdmissionEventData {
-    return ((input: unknown) => {
-        const object = wireObject(input, [
-            "command",
-            "item_count",
-            "selected_repositories",
-            "policy_version",
-        ]);
-        return Object.freeze({
-            ["command"]: decodeJobCommand(object["command"]),
-            ["item_count"]: wireInteger(object["item_count"], "0", "100"),
-            ["selected_repositories"]: wireInteger(
-                object["selected_repositories"],
-                "1",
-                "100",
-            ),
-            ["policy_version"]: wireInteger(
-                object["policy_version"],
-                "1",
-                "9007199254740991",
-            ),
-        });
-    })(value);
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "command",
+                "item_count",
+                "selected_repositories",
+                "policy_version",
+            ]);
+            return Object.freeze({
+                ["command"]: decodeJobCommand(object["command"]),
+                ["item_count"]: wireInteger(object["item_count"], "0", "100"),
+                ["selected_repositories"]: wireInteger(
+                    object["selected_repositories"],
+                    "0",
+                    "100",
+                ),
+                ["policy_version"]: wireInteger(
+                    object["policy_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+            });
+        })(value),
+        ["hfcache.job_models.AdmissionEventData.selection"],
+    );
 }
 export function decodeApiProblem(value: unknown): ApiProblem {
     return decodeClientProblem(value);
@@ -2165,6 +2241,71 @@ export function decodeAreaFindingPayload(value: unknown): AreaFindingPayload {
                 null,
                 null,
             ),
+        });
+    })(value);
+}
+export function decodeAttemptEventData(value: unknown): AttemptEventData {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "attempt_id",
+            "epoch",
+            "worker_role",
+            "domain_run_id",
+            "action",
+        ]);
+        return Object.freeze({
+            ["attempt_id"]: checked(
+                wireString(object["attempt_id"], null, null, null),
+                ["hfcache.identity.parse_run_id"],
+            ),
+            ["epoch"]: wireInteger(object["epoch"], "1", "9007199254740991"),
+            ["worker_role"]: wireUnion<"writer" | "verifier">(
+                object["worker_role"],
+                [
+                    (member: unknown) => wireLiteral(member, "writer"),
+                    (member: unknown) => wireLiteral(member, "verifier"),
+                ],
+            ),
+            ["domain_run_id"]: checked(
+                wireString(object["domain_run_id"], null, null, null),
+                ["hfcache.identity.parse_run_id"],
+            ),
+            ["action"]: wireUnion<
+                "claimed" | "started" | "stopping" | "stopped" | "uncertain"
+            >(object["action"], [
+                (member: unknown) => wireLiteral(member, "claimed"),
+                (member: unknown) => wireLiteral(member, "started"),
+                (member: unknown) => wireLiteral(member, "stopping"),
+                (member: unknown) => wireLiteral(member, "stopped"),
+                (member: unknown) => wireLiteral(member, "uncertain"),
+            ]),
+        });
+    })(value);
+}
+export function decodeAttentionEventData(value: unknown): AttentionEventData {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["attempt_id", "epoch", "reason"]);
+        return Object.freeze({
+            ["attempt_id"]: checked(
+                wireString(object["attempt_id"], null, null, null),
+                ["hfcache.identity.parse_run_id"],
+            ),
+            ["epoch"]: wireInteger(object["epoch"], "1", "9007199254740991"),
+            ["reason"]: wireUnion<
+                | "control_lost"
+                | "outcome_ambiguous"
+                | "worker_unavailable"
+                | "lease_suspect"
+                | "authorization"
+                | "evidence_unsafe"
+            >(object["reason"], [
+                (member: unknown) => wireLiteral(member, "control_lost"),
+                (member: unknown) => wireLiteral(member, "outcome_ambiguous"),
+                (member: unknown) => wireLiteral(member, "worker_unavailable"),
+                (member: unknown) => wireLiteral(member, "lease_suspect"),
+                (member: unknown) => wireLiteral(member, "authorization"),
+                (member: unknown) => wireLiteral(member, "evidence_unsafe"),
+            ]),
         });
     })(value);
 }
@@ -3668,6 +3809,67 @@ export function decodeFrozenLibraryIntent(value: unknown): FrozenLibraryIntent {
             "hfcache.models.VersionedModel._check_schema_version",
             "hfcache.job_models.FrozenLibraryIntent.scope",
         ],
+    );
+}
+export function decodeFrozenVerificationIntent(
+    value: unknown,
+): FrozenVerificationIntent {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "namespace",
+                "command",
+                "request",
+                "target_id",
+                "archive_id",
+                "authority_digest",
+                "policy_version",
+                "policy",
+                "entries",
+                "managed_repositories",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+                ["command"]: wireLiteral(object["command"], "verify"),
+                ["request"]: decodeJobVerificationSubmission(object["request"]),
+                ["target_id"]: wireLiteral(object["target_id"], "default"),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["authority_digest"]: checked(
+                    wireString(object["authority_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["policy_version"]: wireInteger(
+                    object["policy_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["policy"]: decodeProductPolicy(object["policy"]),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeLibraryVersion(member),
+                    null,
+                    0,
+                ),
+                ["managed_repositories"]: wireArray(
+                    object["managed_repositories"],
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.identity.parse_repository_id",
+                        ]),
+                    null,
+                    0,
+                ),
+            });
+        })(value),
+        ["hfcache.models.VersionedModel._check_schema_version"],
     );
 }
 export function decodeFullVerificationSummary(
@@ -6185,7 +6387,13 @@ export function decodeJobDetail(value: unknown): JobDetail {
             const object = wireObject(input, ["job", "intent", "items"]);
             return Object.freeze({
                 ["job"]: decodeJobHeader(object["job"]),
-                ["intent"]: decodeFrozenLibraryIntent(object["intent"]),
+                ["intent"]: wireUnion<
+                    FrozenLibraryIntent | FrozenVerificationIntent
+                >(object["intent"], [
+                    (member: unknown) => decodeFrozenLibraryIntent(member),
+                    (member: unknown) => decodeFrozenLibraryIntent(member),
+                    (member: unknown) => decodeFrozenVerificationIntent(member),
+                ]),
                 ["items"]: wireArray(
                     object["items"],
                     (member: unknown) => decodeJobItem(member),
@@ -6222,14 +6430,37 @@ export function decodeJobEvent(value: unknown): JobEvent {
                     "1",
                     "9007199254740991",
                 ),
-                ["kind"]: wireLiteral(object["kind"], "admitted"),
+                ["kind"]: wireUnion<
+                    "admitted" | "attempt" | "phase" | "outcome" | "attention"
+                >(object["kind"], [
+                    (member: unknown) => wireLiteral(member, "admitted"),
+                    (member: unknown) => wireLiteral(member, "attempt"),
+                    (member: unknown) => wireLiteral(member, "phase"),
+                    (member: unknown) => wireLiteral(member, "outcome"),
+                    (member: unknown) => wireLiteral(member, "attention"),
+                ]),
                 ["at"]: checked(wireString(object["at"], null, null, null), [
                     "timestamp.serialized",
                 ]),
-                ["data"]: decodeAdmissionEventData(object["data"]),
+                ["data"]: wireUnion<
+                    | AdmissionEventData
+                    | AttemptEventData
+                    | PhaseEventData
+                    | OutcomeEventData
+                    | AttentionEventData
+                >(object["data"], [
+                    (member: unknown) => decodeAdmissionEventData(member),
+                    (member: unknown) => decodeAttemptEventData(member),
+                    (member: unknown) => decodePhaseEventData(member),
+                    (member: unknown) => decodeOutcomeEventData(member),
+                    (member: unknown) => decodeAttentionEventData(member),
+                ]),
             });
         })(value),
-        ["hfcache.models.VersionedModel._check_schema_version"],
+        [
+            "hfcache.models.VersionedModel._check_schema_version",
+            "hfcache.job_models.JobEvent.payload_kind",
+        ],
     );
 }
 export function decodeJobHeader(value: unknown): JobHeader {
@@ -6583,6 +6814,30 @@ export function decodeJobTerminalSummary(value: unknown): JobTerminalSummary {
         })(value),
         ["hfcache.job_models.JobTerminalSummary.outcome"],
     );
+}
+export function decodeJobVerificationSubmission(
+    value: unknown,
+): JobVerificationSubmission {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "schema_version",
+            "namespace",
+            "mode",
+            "revision",
+        ]);
+        return Object.freeze({
+            ["schema_version"]: checked(
+                wireLiteral(object["schema_version"], 1),
+                ["hfcache.config_models._one"],
+            ),
+            ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+            ["mode"]: wireLiteral(object["mode"], "revision"),
+            ["revision"]: checked(
+                wireString(object["revision"], null, 256, null),
+                ["hfcache.job_models._verification_revision"],
+            ),
+        });
+    })(value);
 }
 export function decodeLibraryEntryView(value: unknown): LibraryEntryView {
     return ((input: unknown) => {
@@ -7176,6 +7431,82 @@ export function decodeOriginalIntent(value: unknown): OriginalIntent {
                 object["disposition"],
                 [
                     (member: unknown) => decodePublicIntentDisposition(member),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+        });
+    })(value);
+}
+export function decodeOutcomeEventData(value: unknown): OutcomeEventData {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["attempt_id", "epoch", "summary"]);
+        return Object.freeze({
+            ["attempt_id"]: checked(
+                wireString(object["attempt_id"], null, null, null),
+                ["hfcache.identity.parse_run_id"],
+            ),
+            ["epoch"]: wireInteger(object["epoch"], "1", "9007199254740991"),
+            ["summary"]: decodeJobTerminalSummary(object["summary"]),
+        });
+    })(value);
+}
+export function decodePhaseEventData(value: unknown): PhaseEventData {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "attempt_id",
+            "epoch",
+            "item_ordinal",
+            "phase",
+            "commit_sha",
+            "publication_id",
+        ]);
+        return Object.freeze({
+            ["attempt_id"]: checked(
+                wireString(object["attempt_id"], null, null, null),
+                ["hfcache.identity.parse_run_id"],
+            ),
+            ["epoch"]: wireInteger(object["epoch"], "1", "9007199254740991"),
+            ["item_ordinal"]: wireUnion<number | null>(object["item_ordinal"], [
+                (member: unknown) => wireInteger(member, "0", "99"),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["phase"]: wireUnion<
+                | "resolving"
+                | "transferring"
+                | "prepared"
+                | "publishing"
+                | "reconciling"
+                | "verifying"
+                | "succeeded"
+                | "failed"
+                | "cancelled"
+                | "needs_attention"
+            >(object["phase"], [
+                (member: unknown) => wireLiteral(member, "resolving"),
+                (member: unknown) => wireLiteral(member, "transferring"),
+                (member: unknown) => wireLiteral(member, "prepared"),
+                (member: unknown) => wireLiteral(member, "publishing"),
+                (member: unknown) => wireLiteral(member, "reconciling"),
+                (member: unknown) => wireLiteral(member, "verifying"),
+                (member: unknown) => wireLiteral(member, "succeeded"),
+                (member: unknown) => wireLiteral(member, "failed"),
+                (member: unknown) => wireLiteral(member, "cancelled"),
+                (member: unknown) => wireLiteral(member, "needs_attention"),
+            ]),
+            ["commit_sha"]: wireUnion<string | null>(object["commit_sha"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "hfcache.identity.parse_commit_sha",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["publication_id"]: wireUnion<string | null>(
+                object["publication_id"],
+                [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.identity.parse_publication_id",
+                        ]),
                     (member: unknown) => wireNull(member),
                 ],
             ),
@@ -9525,6 +9856,30 @@ export function decodeRequestJobSubmission(
         })(value),
         ["hfcache.job_models.JobSubmission.canonical"],
     );
+}
+export function decodeRequestJobVerificationSubmission(
+    value: unknown,
+): RequestJobVerificationSubmission {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "schema_version",
+            "namespace",
+            "mode",
+            "revision",
+        ]);
+        return Object.freeze({
+            ["schema_version"]: checked(
+                wireLiteral(object["schema_version"], 1),
+                ["hfcache.config_models._one"],
+            ),
+            ["namespace"]: wireLiteral(object["namespace"], "jobs-v1"),
+            ["mode"]: wireLiteral(object["mode"], "revision"),
+            ["revision"]: checked(
+                wireString(object["revision"], null, 256, null),
+                ["hfcache.job_models._verification_revision"],
+            ),
+        });
+    })(value);
 }
 export function decodeRequestLibraryInterchange(
     value: unknown,
@@ -12570,6 +12925,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeApiProblem(value);
         case "AreaFindingPayload":
             return decodeAreaFindingPayload(value);
+        case "AttemptEventData":
+            return decodeAttemptEventData(value);
+        case "AttentionEventData":
+            return decodeAttentionEventData(value);
         case "CandidateInvalidPayload":
             return decodeCandidateInvalidPayload(value);
         case "CandidateValidPayload":
@@ -12642,6 +13001,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeFinding(value);
         case "FrozenLibraryIntent":
             return decodeFrozenLibraryIntent(value);
+        case "FrozenVerificationIntent":
+            return decodeFrozenVerificationIntent(value);
         case "FullVerificationSummary":
             return decodeFullVerificationSummary(value);
         case "HashReuse":
@@ -12756,6 +13117,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeJobSubmission(value);
         case "JobTerminalSummary":
             return decodeJobTerminalSummary(value);
+        case "JobVerificationSubmission":
+            return decodeJobVerificationSubmission(value);
         case "LibraryEntryView":
             return decodeLibraryEntryView(value);
         case "LibraryInterchange":
@@ -12788,6 +13151,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeOperationsPayload(value);
         case "OriginalIntent":
             return decodeOriginalIntent(value);
+        case "OutcomeEventData":
+            return decodeOutcomeEventData(value);
+        case "PhaseEventData":
+            return decodePhaseEventData(value);
         case "PlanPayload":
             return decodePlanPayload(value);
         case "PlanResultPayload":
@@ -12900,6 +13267,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestIntentRetirement(value);
         case "RequestJobSubmission":
             return decodeRequestJobSubmission(value);
+        case "RequestJobVerificationSubmission":
+            return decodeRequestJobVerificationSubmission(value);
         case "RequestLibraryInterchange":
             return decodeRequestLibraryInterchange(value);
         case "RequestLiteralCandidatePlan":
@@ -16766,6 +17135,31 @@ export const routeContracts = {
             throw new WireError("schema");
         },
         decodeBody: decodeRequestJobSubmission,
+    },
+    jobs_verify_default: {
+        method: "POST",
+        path: "/api/v2/jobs/verifications",
+        commands: ["verify"],
+        bindingIds: [],
+        responseKind: "job_acceptance",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobAcceptance,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: decodeRequestJobVerificationSubmission,
     },
     jobs_list_default: {
         method: "GET",
@@ -21129,6 +21523,21 @@ export const routeDefinitions = [
         path_parameters: [],
         query_parameters: [],
         request_body: "RequestJobSubmission",
+        response_kind: "job_acceptance",
+        success: "JobAcceptance",
+    },
+    {
+        binding_ids: [],
+        commands: ["verify"],
+        cursor: "none",
+        failure: [],
+        id: "jobs_verify",
+        method: "POST",
+        mode: "default",
+        path: "/api/v2/jobs/verifications",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestJobVerificationSubmission",
         response_kind: "job_acceptance",
         success: "JobAcceptance",
     },

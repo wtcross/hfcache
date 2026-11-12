@@ -529,6 +529,99 @@ def test_actual_cli_reconnects_to_durable_jobs_and_freezes_saved_intent(authorit
         )
 
 
+@pytest.mark.parametrize("authority", ["", "/management"], indirect=True)
+def test_actual_verification_cli_recovers_one_lost_admission_and_frozen_policy(authority):  # noqa: PLR0915 - one real reconnect journey
+    remote = authority
+    revision = FIRST + "@" + examples.SHA
+    denied = remote.invoke(
+        ["jobs", "submit", "verify", revision],
+        role="reader",
+        flags=["--idempotency-key", "owned-reader-verification"],
+    )
+    assert denied.exit_code != 0
+    assert json.loads(denied.stdout)["errors"][0]["code"] == "HFAPI002"
+    assert remote.wire.requests[-1].status == 403
+    assert remote.wire.requests[-1].body_reads == 0
+
+    lost = remote.invoke(
+        ["jobs", "submit", "verify", revision], flags=["--idempotency-key", LOST_KEY]
+    )
+    assert lost.exit_code == 20, lost.stdout + lost.stderr
+    uncertain = json.loads(lost.stdout)
+    assert uncertain["errors"][0]["code"] == "HFAPI020"
+    assert uncertain["data"]["route"] == ROOT + "/verifications"
+    assert uncertain["data"]["idempotency_key"] == LOST_KEY
+    assert uncertain["data"]["work_may_continue"] is True
+    assert remote.wire.truncated
+    posts = [record for record in remote.wire.requests if record.lost_key]
+    assert len(posts) == 1
+    assert posts[0].method == "POST"
+    assert posts[0].path == remote.prefix + ROOT + "/verifications"
+
+    page = remote.read(["jobs", "list"], role="reader")
+    assert len(page["jobs"]) == 1
+    header = page["jobs"][0]
+    identifier = header["job_id"]
+    assert_queued(header)
+    assert header["command"] == "verify"
+    assert header["item_count"] == 0
+    original = remote.read(["jobs", "show", identifier], role="reader")
+    assert original["items"] == []
+    intent = original["intent"]
+    assert intent["request"] == {
+        "schema_version": 1,
+        "namespace": "jobs-v1",
+        "mode": "revision",
+        "revision": revision,
+    }
+    assert intent["entries"] == intent["managed_repositories"] == []
+    assert intent["policy_version"] == 1
+    assert intent["policy"]["maximum_revisions"] == 3
+    history = assert_first_event(remote, identifier, role="reader")
+    assert history["events"][0]["data"]["selected_repositories"] == 0
+    assert history["events"][0]["data"]["item_count"] == 0
+    replay = remote.submit("verify", revision, LOST_KEY)
+    assert replay["job"] == header
+    assert not replay["created"]
+    assert not replay["coalesced"]
+
+    remote.stop()
+    with remote.open_index() as index:
+        library = LibraryState(index, remote.bootstrap)
+        library.save_policy(
+            SaveProductPolicy(
+                expected_version=1,
+                policy=ProductPolicy.model_validate(
+                    library.policy().policy.model_dump() | {"maximum_revisions": 5}
+                ),
+            ),
+            WRITER,
+        )
+    remote.start()
+    assert remote.read(["jobs", "show", identifier], role="reader") == original
+    assert remote.read(["jobs", "lookup", LOST_KEY])["job"] == header
+    assert assert_first_event(remote, identifier) == history
+    fresh = remote.submit("verify", SECOND + "@" + examples.SHA, "owned-fresh-verification")
+    assert fresh["created"]
+    assert fresh["job"]["job_id"] != identifier
+    fresh_detail = remote.read(["jobs", "show", fresh["job"]["job_id"]])
+    assert fresh_detail["intent"]["policy_version"] == 2
+    assert fresh_detail["intent"]["policy"]["maximum_revisions"] == 5
+    assert fresh_detail["intent"]["request"]["revision"] == SECOND + "@" + examples.SHA
+    assert fresh_detail["items"] == []
+    with remote.index.snapshot() as snapshot:
+        assert snapshot.query("SELECT COUNT(*) FROM jobs") == ((2,),)
+        assert snapshot.query("SELECT COUNT(*) FROM job_bindings") == ((2,),)
+        assert snapshot.query("SELECT COUNT(*) FROM job_events") == ((2,),)
+        assert snapshot.query("SELECT COUNT(*) FROM job_items") == ((0,),)
+        assert snapshot.query("SELECT COUNT(*) FROM job_results") == ((0,),)
+    assert all(ROOT in record.path for wire in remote.wires for record in wire.requests)
+    for token in remote.tokens.values():
+        assert token.read_text() not in "".join(
+            result.stdout + result.stderr for result in remote.results
+        )
+
+
 def run_owned_cli():
     """A fresh real CLI process with the same unavailable-external boundaries."""
     directory = Path(sys.argv[1])

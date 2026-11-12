@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from hfcache.api.auth import Capability, require_capability
 from hfcache.errors import HfcacheError, OperationError, RequestError
@@ -27,7 +27,9 @@ from hfcache.job_models import (
     MAX_JOB_EVENTS_PAGE,
     MAX_JOB_ITEMS,
     AdmissionEventData,
+    FrozenJobIntent,
     FrozenLibraryIntent,
+    FrozenVerificationIntent,
     JobDetail,
     JobEvent,
     JobHeader,
@@ -37,6 +39,7 @@ from hfcache.job_models import (
     JobPrincipal,
     JobSubmission,
     JobTerminalSummary,
+    JobVerificationSubmission,
 )
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
@@ -52,8 +55,10 @@ _MIB = 1024 * 1024
 _BINDING_BYTES = 1024
 _HEADER_BYTES = 4096
 _SUMMARY_BYTES = 65536
+_WORKER_ROW_BYTES = 1024
 _HEADER_WIDTH = 13
-_SUPPORTED = frozenset({JobCommand.SYNC, JobCommand.PLAN})
+_SUPPORTED = frozenset({JobCommand.SYNC, JobCommand.PLAN, JobCommand.VERIFY})
+_INTENT = TypeAdapter(FrozenJobIntent)
 _TERMINAL = "('succeeded','failed','cancelled')"
 _HEADER = """j.job_id,j.command,j.state,j.principal_method,j.principal_class,
     j.principal_subject,j.created_at,j.intent_digest,j.policy_version,j.item_count,
@@ -65,14 +70,30 @@ _USAGE = f"""(
         ELSE specification_bytes+{_HEADER_BYTES}+
             COALESCE(length(CAST(terminal_summary AS BLOB)),0) END),0) FROM jobs)
     +(SELECT COUNT(*)*{_BINDING_BYTES} FROM job_bindings)
-    +(SELECT COALESCE(SUM(length(CAST(e.event AS BLOB))),0) FROM job_events e
-        JOIN jobs j USING(job_id) WHERE j.state IN {_TERMINAL})
+    +(SELECT COALESCE(SUM(length(CAST(event AS BLOB))),0) FROM job_events)
     +(SELECT COALESCE(SUM(r.byte_count),0) FROM job_results r
         JOIN jobs j USING(job_id) WHERE j.state IN {_TERMINAL})
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM execution_incarnations)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM execution_epochs)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM execution_control)
+    +(SELECT COALESCE(SUM({_HEADER_BYTES}
+        +COALESCE(length(CAST(metadata_json AS BLOB)),0)),0) FROM job_attempts)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_attempt_seals)
+    +(SELECT COALESCE(SUM({_WORKER_ROW_BYTES}+length(CAST(payload_json AS BLOB))
+        +length(CAST(ack_json AS BLOB))),0) FROM job_worker_messages)
+    +(SELECT COALESCE(SUM({_WORKER_ROW_BYTES}+length(CAST(proof_json AS BLOB))),0)
+        FROM job_stop_evidence)
+    +(SELECT COALESCE(SUM({_WORKER_ROW_BYTES}+byte_count),0) FROM job_attempt_results)
+    +(SELECT COUNT(*)*{_WORKER_ROW_BYTES} FROM job_attempt_transactions)
+    +(SELECT COALESCE(SUM({_WORKER_ROW_BYTES}+length(CAST(evidence_json AS BLOB))),0)
+        FROM job_attempt_checkpoints)
 )"""
-_CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner o WHERE o.singleton=1
+_POLICY_CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner o WHERE o.singleton=1
         AND o.bootstrap_digest=? AND o.policy_version=?)
-    AND EXISTS(SELECT 1 FROM targets WHERE target_id='default' AND archive_id=? AND enabled=1)
+    AND EXISTS(SELECT 1 FROM targets WHERE target_id='default' AND archive_id=? AND enabled=1)"""
+_CAPTURE = (
+    _POLICY_CAPTURE
+    + """
     AND NOT EXISTS(
         SELECT 1 FROM json_each(?) captured
         LEFT JOIN repositories r ON r.repository_type=captured.value->>'$.repository.type'
@@ -99,6 +120,7 @@ _CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner o WHERE o.singleton=1
          ON v.repository_key=h.repository_key AND v.version=h.current_version
          JOIN repositories r USING(repository_key) WHERE v.removed=0 ORDER BY r.repository_id))
         =json(?)"""
+)
 _COALESCE = """SELECT j.job_id FROM jobs j JOIN job_specifications s USING(job_id)
     WHERE j.principal_method=? AND j.principal_class=? AND j.principal_subject=?
         AND j.command=? AND j.intent_digest=? AND j.state='queued'
@@ -244,15 +266,23 @@ class JobState:
         return found[1]
 
     def admit(
-        self, command: JobCommand, request: JobSubmission, principal: Principal, key: str
+        self,
+        command: JobCommand,
+        request: JobSubmission | JobVerificationSubmission,
+        principal: Principal,
+        key: str,
     ) -> Admission:
         if not isinstance(command, JobCommand) or command not in _SUPPORTED:
             raise RequestError(code="HFAPI006", status_code=422, message="Unsupported job command")
         require_capability(
-            principal, Capability.WRITE if command is JobCommand.SYNC else Capability.READ
+            principal, Capability.READ if command is JobCommand.PLAN else Capability.WRITE
         )
         try:
-            request = JobSubmission.model_validate_json(request.model_dump_json())
+            request = (
+                JobVerificationSubmission.model_validate_json(request.model_dump_json())
+                if command is JobCommand.VERIFY
+                else JobSubmission.model_validate_json(request.model_dump_json())
+            )
         except ValidationError, ValueError, TypeError, AttributeError:
             raise RequestError(code="HFAPI006", status_code=422) from None
         digest = key_digest(principal, key)
@@ -265,24 +295,7 @@ class JobState:
         try:
             with nonsecret_guard((key, body)):
                 pass
-            capture = self.library.capture(request.selectors, maximum=MAX_JOB_ITEMS)
-            try:
-                intent = FrozenLibraryIntent(
-                    schema_version=1,
-                    namespace="jobs-v1",
-                    command="sync" if command is JobCommand.SYNC else "plan",
-                    request=request,
-                    target_id="default",
-                    archive_id=capture.archive_id,
-                    authority_digest=self.library.bootstrap_digest,
-                    policy_version=capture.policy.version,
-                    policy=capture.policy.policy,
-                    entries=capture.entries,
-                    managed_repositories=capture.managed_repositories,
-                )
-                intent = FrozenLibraryIntent.model_validate_json(intent.model_dump_json())
-            except ValidationError, ValueError, TypeError:
-                raise _unsafe() from None
+            intent = self._capture_intent(command, request)
             specification = _json(intent.model_dump(mode="json"))
             if len(specification.encode()) > self.limits.max_specification_bytes:
                 raise RequestError(code="HFAPI006", status_code=413)
@@ -311,12 +324,47 @@ class JobState:
                 return Admission(found[1], created=False, coalesced=False)
             raise
 
+    def _capture_intent(
+        self, command: JobCommand, request: JobSubmission | JobVerificationSubmission
+    ) -> FrozenJobIntent:
+        try:
+            if isinstance(request, JobVerificationSubmission):
+                policy = self.library.policy()
+                return FrozenVerificationIntent(
+                    schema_version=1,
+                    namespace="jobs-v1",
+                    command="verify",
+                    request=request,
+                    target_id="default",
+                    archive_id=self.library.bootstrap.storage.archive_id,
+                    authority_digest=self.library.bootstrap_digest,
+                    policy_version=policy.version,
+                    policy=policy.policy,
+                )
+            capture = self.library.capture(request.selectors, maximum=MAX_JOB_ITEMS)
+            intent = FrozenLibraryIntent(
+                schema_version=1,
+                namespace="jobs-v1",
+                command="sync" if command is JobCommand.SYNC else "plan",
+                request=request,
+                target_id="default",
+                archive_id=capture.archive_id,
+                authority_digest=self.library.bootstrap_digest,
+                policy_version=capture.policy.version,
+                policy=capture.policy.policy,
+                entries=capture.entries,
+                managed_repositories=capture.managed_repositories,
+            )
+            return FrozenLibraryIntent.model_validate_json(intent.model_dump_json())
+        except ValidationError, ValueError, TypeError:
+            raise _unsafe() from None
+
     def _commit(  # noqa: PLR0913 - explicit immutable transaction inputs
         self,
         *,
         command: JobCommand,
-        request: JobSubmission,
-        intent: FrozenLibraryIntent,
+        request: JobSubmission | JobVerificationSubmission,
+        intent: FrozenJobIntent,
         specification: str,
         principal: Principal,
         key: str,
@@ -337,15 +385,20 @@ class JobState:
             + _SUMMARY_BYTES
             + _HEADER_BYTES
         )
-        captured = (
+        captured: tuple[str | int, ...] = (
             intent.authority_digest,
             intent.policy_version,
             intent.archive_id,
-            _json([entry.model_dump(mode="json") for entry in intent.entries]),
-            int(not request.selectors),
-            len(intent.entries),
-            _json(intent.managed_repositories),
         )
+        capture_sql = _POLICY_CAPTURE
+        if isinstance(intent, FrozenLibraryIntent):
+            capture_sql = _CAPTURE
+            captured += (
+                _json([entry.model_dump(mode="json") for entry in intent.entries]),
+                int(not intent.request.selectors),
+                len(intent.entries),
+                _json(intent.managed_repositories),
+            )
         coalesce = (*owner, command.value, intent_digest, specification)
         binding = (*owner, digest)
         event = JobEvent(
@@ -377,12 +430,12 @@ class JobState:
                 + " AND NOT EXISTS("
                 + _COALESCE
                 + ") AND "
-                + _CAPTURE
+                + capture_sql
                 + f" AND (SELECT COUNT(*) FROM jobs WHERE state NOT IN {_TERMINAL})<?"
                 " AND (SELECT COUNT(*) FROM jobs)<? AND (SELECT COUNT(*) FROM job_bindings)<?"
                 + " AND "
                 + _USAGE
-                + "+?+?<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE job_id=?)"
+                + "+?+?+?<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE job_id=?)"
                 " RETURNING 'created',job_id",
                 (
                     job_id,
@@ -403,6 +456,7 @@ class JobState:
                     self.limits.max_bindings,
                     reserved,
                     _BINDING_BYTES,
+                    len(event_json.encode("utf-8")),
                     self.limits.max_bytes,
                     job_id,
                 ),
@@ -436,7 +490,7 @@ class JobState:
                 + ")),?,'jobs-v1' WHERE "
                 + missing_binding
                 + " AND "
-                + _CAPTURE
+                + capture_sql
                 + " AND (SELECT COUNT(*) FROM job_bindings)<? AND "
                 + _USAGE
                 + "+?<=?"
@@ -476,7 +530,7 @@ class JobState:
                 binding,
             ),
             Statement(
-                "SELECT 'status',(" + _CAPTURE + "),EXISTS(SELECT 1 FROM jobs WHERE job_id=?)",
+                "SELECT 'status',(" + capture_sql + "),EXISTS(SELECT 1 FROM jobs WHERE job_id=?)",
                 (*captured, job_id),
             ),
         )
@@ -533,7 +587,7 @@ class JobState:
             if len(specifications) != 1:
                 raise _unsafe()
             spec = specifications[0]
-            intent = FrozenLibraryIntent.model_validate_json(spec[3])
+            intent = _INTENT.validate_json(spec[3])
             if (
                 spec[:3] != (1, header.command.value, header.intent_digest)
                 or specification_digest(intent.model_dump(mode="json")) != header.intent_digest

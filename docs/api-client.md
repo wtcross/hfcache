@@ -759,12 +759,22 @@ controller-owned service, use the existing configured `ApiClient` transport:
 
 ```python
 from hfcache.client_jobs import DurableJobClient
-from hfcache.job_models import JobSubmission
+from hfcache.job_models import JobSubmission, JobVerificationSubmission
 
 jobs = DurableJobClient(api)
 request = JobSubmission(schema_version=1, namespace="jobs-v1", selectors=())
 submitted = jobs.submit("sync", request)
 current = jobs.detail(submitted.acceptance.job.job_id)
+
+verification = jobs.submit(
+    "verify",
+    JobVerificationSubmission(
+        schema_version=1,
+        namespace="jobs-v1",
+        mode="revision",
+        revision="model:example/model@" + "a" * 40,
+    ),
+)
 ```
 
 Submission generates or retains a key before exactly one POST. Lost or malformed
@@ -775,6 +785,12 @@ digest, and retain the exact metadata Envelope through `JobRead.response`.
 Lookup uses the key header and the current principal; a fresh client can discover
 jobs with `list()` without any local registry. The client cache is bounded and
 never an authority for runnable work or outcome.
+
+Sync and Plan freeze saved Library selection; Verify freezes its explicit
+canonical `TYPE:ID@SHA` scope and policy with no transfer items. Verify requires
+writer admission permission and executes only through the offline verifier role.
+Other verification scopes remain refused. Attempt/phase/outcome events are typed
+observations; terminal state comes from the preserved original domain result.
 
 Browser contracts identify durable202 responses as `job_acceptance`, separately
 from legacy `acceptance`. Legacy submit/read adapters refuse the wrong kind.

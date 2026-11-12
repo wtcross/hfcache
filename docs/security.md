@@ -1652,3 +1652,29 @@ artifact effects. The controller must validate typed specification/result conten
 and reconcile external evidence. Unsafe/future history remains preserved rather
 than removed to regain capacity. CLI error rendering withholds handles that have
 become known credentials while retaining the actual uncertainty classification.
+
+### Typed worker authority
+
+Fixed protected Unix endpoints authenticate the writer and offline verifier roles
+using kernel peer identity. Attempt HMAC capabilities are distinct from public
+REST/MCP and Hub credentials; only their digests enter SQL. Full scope, current
+execution identity, monotonic sequence and canonical payload digest bind each
+report. Matching duplicates observe the stored ACK. Changed duplicates, gaps and
+stale/cross-attempt reports refuse before effects. Fresh execution permission is
+checked independently of frozen product configuration.
+
+The minimal worker bootstrap checks inherited descriptors before importing model
+libraries or reading credentials. Workers receive no SQLite paths, mounts or
+descriptors; source import/audit checks deny SQL connection and process creation,
+and the verifier initializes Hub offline mode before importing command services.
+Those checks do not prove an installed OS boundary. Deployment qualification must
+demonstrate actual path/mount/FD isolation, network denial and separate credential delivery.
+
+Kernel peer/process start identity, retained pidfd and the actual companion lease
+support stopped-owner evidence. Complete matching PID/UID/proc visibility is a
+prerequisite. Session/group inspection is not proof against escaped descendants;
+selected deployment confinement/fencing must cover that case. Lost sockets and
+expired leases never prove death. Even known process termination retains an
+uncertain active slot until exact archive/journal effects reconcile. Original
+results and ambiguous evidence are preserved, never converted to successful
+progress or replay permission. No new MCP authority is introduced.

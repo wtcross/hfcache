@@ -1714,3 +1714,12 @@ sanitization checks remain effective; no cursor grants content entitlement.
 [Decision167 refinement](adr/decision-167.md#opaque-cursor-presentation-refinement-2026-11-11)
 and [deterministic service/transport tests](../tests/unit/test_indexed_cursor_privacy.py)
 retain INV-024 and the fourteen-tool boundary.
+
+
+Claimed SQL attempts retain the sole active workflow slot while uncertain. Exact
+monotonic message acknowledgement, once-resolved SHA and original desired-revision
+provenance survive reconnect. A complete current-Library catalog-label snapshot is
+separate from frozen execution configuration and its fingerprint; partial metadata
+never becomes whole-Library authority. Writer and offline verifier roles cannot
+exchange Hub/SQL/host capabilities. Source components alone do not establish tested
+deployment path/mount/descriptor isolation or authorize profile selection.

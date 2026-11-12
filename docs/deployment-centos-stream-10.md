@@ -20,6 +20,28 @@ different managers and authority. Never redirect legacy system-bus controls into
 the user manager. [Container role matrix](containers.md#role-profile-matrix)
 records actual UID/network/mount/state/secret boundaries.
 
+### Database worker profile qualification
+
+The database-owned Library/job components are source-only and not yet selectable
+as a deployment profile. Existing units, timers and private verification protocols
+retain their current contracts. Do not start a second admission owner or infer a
+schedule transition from the presence of SQLite tables or worker modules.
+
+Selection requires a tested drain/import/backup/verify/cutover and fenced-restore
+barrier. The controller alone may open its protected local database. Qualify
+separate fixed writer/verifier peers, bootstrap and attempt-key delivery, absence
+of SQL paths/mounts/descriptors in both workers, and the verifier's lack of Hub
+credentials/network access. Keep endpoint trust, archive identity, listener and
+host authority protected. Complete PID/UID/proc visibility and a demonstrated
+descendant-confinement/fencing boundary are required before relying on stop proof.
+Python audit hooks and source process fixtures do not prove that installed boundary.
+
+Controller startup remains paused until reconciliation; a ready API is not proof
+of executor readiness. Keep migrated schedules disabled pending a separate
+operator transition. These qualifications authorize no host, security, NAS or
+production-data changes. See the [job contract](jobs.md#authority-selection-and-preservation)
+and [database operations](database-operations.md).
+
 ## Prerequisites and identities
 
 The web UI's [administrator provisioning guide](web-ui/deployment.md)

@@ -22,17 +22,28 @@ from hfcache.errors import (
     Problem,
     SafetyError,
 )
+from hfcache.hashing import sha256_file
 from hfcache.hub import HubClient
 from hfcache.identity import (
+    CommitSha,
     RepositoryIdentity,
     RunId,
     TransactionId,
     new_transaction_id,
     parse_selector,
 )
+from hfcache.job_execution import (
+    ExecutionCheckpoint,
+    ExecutionControlLost,
+    ExecutionHooks,
+    acknowledge,
+    current_execution,
+    execution_fingerprint,
+    execution_hooks,
+)
 from hfcache.locking import exclusive_lock, lock_path
 from hfcache.logging import emit, under_systemd
-from hfcache.paths import ArchiveLayout
+from hfcache.paths import ArchiveLayout, RepositoryLayout
 from hfcache.preflight import (
     READ_ONLY,
     UNPROVABLE_READ_ONLY,
@@ -131,6 +142,7 @@ class CommandServices:
     token_file: Path | None = None
     config_label: str = "installed configuration"
     curation_source: Callable[[], ApplicationConfig] | None = None
+    execution: ExecutionHooks | None = None
 
     @property
     def layout(self) -> ArchiveLayout:
@@ -251,8 +263,9 @@ class CommandServices:
 
     def plan_sync(self, request: SelectionRequest = ALL_CONFIGURED) -> ServiceResult:
         """Resolve and cost configured repositories without locks or archive writes."""
-        with self.context.activate():
+        with self.context.activate(), execution_hooks(self.execution):
             try:
+                self._require_metadata()
                 token = resolve_token(self.config.hub, token_file=self.token_file)
                 selected = _select(self.config, list(request.selectors))
                 client = HubClient.of(token, endpoint=self.config.hub.endpoint)
@@ -278,8 +291,9 @@ class CommandServices:
 
     def synchronize(self, request: SelectionRequest = ALL_CONFIGURED) -> ServiceResult:
         """Guard, reconcile, then run the existing bounded/joined transfer engine."""
-        with self.context.activate():
+        with self.context.activate(), execution_hooks(self.execution):
             try:
+                self._require_metadata()
                 token = resolve_token(self.config.hub, token_file=self.token_file)
                 selected = _select(self.config, list(request.selectors))
                 client = HubClient.of(token, endpoint=self.config.hub.endpoint)
@@ -342,10 +356,12 @@ class CommandServices:
 
     def verify(self, request: VerificationRequest) -> ServiceResult:
         """Resolve, hash, write report, and merge catalog within one archive lock."""
-        with self.context.activate():
+        with self.context.activate(), execution_hooks(self.execution):
             command = request.command
             payload: dict[str, Any] = {}
             try:
+                if current_execution() is not None:
+                    execution_fingerprint(self.config)
                 mode = request.mode
                 if mode == "estimate":
                     return LocalQueries(self.config).estimate_verification()
@@ -364,6 +380,8 @@ class CommandServices:
                         targets = resolve_run(
                             self.layout, _run_to_verify(self.layout, request.run_id)
                         )
+                    if current_execution() is not None:
+                        _acknowledge_verification(self.layout, targets)
                     outcome = verify_targets(targets, started_at=self.context.started_at)
                     report = build_report(
                         outcome,
@@ -396,6 +414,13 @@ class CommandServices:
                     )
             except HfcacheError as error:
                 return _failure(command, error, payload)
+
+    def _require_metadata(self) -> None:
+        if (hooks := current_execution()) is not None:
+            execution_fingerprint(self.config)
+            if hooks.metadata is None:
+                message = "writer execution requires the complete current Library metadata"
+                raise ExecutionControlLost(message)
 
     def prune(self, request: MaintenanceRequest) -> ServiceResult:
         """Plan under ownership on apply, preserving reconciliation-before-work."""
@@ -985,13 +1010,41 @@ def _purge_identities(
     return tuple(archived[selector] for selector in sorted(wanted))
 
 
+def _acknowledge_verification(layout: ArchiveLayout, targets: Sequence[Resolved]) -> None:
+    for resolved in targets:
+        if (target := resolved.target) is None:
+            continue
+        reference = target.reference
+        repository = RepositoryLayout(layout, target.identity)
+        manifest = layout.published / reference.manifest
+        acknowledge(
+            ExecutionCheckpoint(
+                phase="verifying",
+                repository_type=target.identity.type,
+                repository_id=target.identity.id,
+                commit_sha=reference.commit_sha,
+                publication_id=reference.publication_id,
+                publication_generation=reference.publication_generation,
+                manifest_sha256=sha256_file(manifest).digest,
+                manifest_path=str(layout.archive_relative(manifest)),
+                tree_path=str(layout.archive_relative(target.tree)),
+                revision_ref_path=str(
+                    layout.archive_relative(
+                        repository.revision_ref(CommitSha(reference.commit_sha))
+                    )
+                ),
+                current_ref_path=str(layout.archive_relative(repository.current_ref)),
+            )
+        )
+
+
 def _run_envelope(config: ApplicationConfig) -> dict[str, Any]:
     """The provenance fields every durable report carries (`docs/schemas.md` §6)."""
     versions = RuntimeVersions.measured()
     return {
         "application_version": versions.application,
         "archive_id": config.storage.archive_id,
-        "config_fingerprint": config.fingerprint(),
+        "config_fingerprint": execution_fingerprint(config),
         "hostname": socket.gethostname(),
         "huggingface_hub_version": versions.huggingface_hub,
         # Schema 1 describes the execution host only. A daemon's systemd unit

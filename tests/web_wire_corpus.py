@@ -65,6 +65,7 @@ from hfcache.job_identity import JobCommand
 from hfcache.job_models import (
     AdmissionEventData,
     FrozenLibraryIntent,
+    FrozenVerificationIntent,
     JobAcceptance,
     JobDetail,
     JobEvent,
@@ -77,6 +78,7 @@ from hfcache.job_models import (
     JobPrincipal,
     JobSubmission,
     JobTerminalSummary,
+    JobVerificationSubmission,
 )
 from hfcache.library_models import (
     LibraryEntryView,
@@ -199,6 +201,12 @@ def request_samples() -> dict[str, dict[str, Any]]:
             "repositories": [{"type": "model", "id": examples.REPOSITORY_ID}],
         },
         "JobSubmission": {"schema_version": 1, "namespace": "jobs-v1", "selectors": [selector]},
+        "JobVerificationSubmission": {
+            "schema_version": 1,
+            "namespace": "jobs-v1",
+            "mode": "revision",
+            "revision": selector + "@" + examples.SHA,
+        },
     }
     result = {}
     for name, model in request_authorities().items():
@@ -212,6 +220,7 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 SaveProductPolicy,
                 LibraryInterchange,
                 JobSubmission,
+                JobVerificationSubmission,
             ),
         ):
             body = parsed.model_dump(mode="json")
@@ -337,6 +346,24 @@ def _durable_job_samples() -> list[BaseModel]:
     item = JobItem(ordinal=0, configuration=version, state=ItemState.QUEUED, commit_sha=None)
     plan_intent = FrozenLibraryIntent.model_validate(intent.model_dump() | {"command": "plan"})
     plan = header(JobCommand.PLAN, job_id=examples.PLAN)
+    verification = JobVerificationSubmission(
+        schema_version=1,
+        namespace="jobs-v1",
+        mode="revision",
+        revision=f"dataset:{examples.REPOSITORY_ID}@{examples.SHA}",
+    )
+    verification_intent = FrozenVerificationIntent(
+        schema_version=1,
+        namespace="jobs-v1",
+        command="verify",
+        request=verification,
+        target_id="default",
+        archive_id=examples.ARCHIVE_ID,
+        authority_digest=intent.authority_digest,
+        policy_version=3,
+        policy=policy,
+    )
+    verify = header(JobCommand.VERIFY, job_id="e" * 32)
     event = JobEvent(
         schema_version=1,
         job_id=queued.job_id,
@@ -382,6 +409,22 @@ def _durable_job_samples() -> list[BaseModel]:
     samples: list[BaseModel] = [
         JobDetail(job=queued, intent=intent, items=(item,)),
         JobDetail(job=plan, intent=plan_intent, items=()),
+        JobDetail(job=verify, intent=verification_intent, items=()),
+        verification,
+        JobEvent(
+            schema_version=1,
+            job_id=verify.job_id,
+            sequence=1,
+            kind="admitted",
+            at=datetime(2026, 11, 11, 12, tzinfo=UTC),
+            data=AdmissionEventData(
+                command=JobCommand.VERIFY, item_count=0, selected_repositories=0, policy_version=3
+            ),
+        ),
+        examples.job_attempt_event(),
+        examples.job_phase_event(),
+        examples.job_outcome_event(),
+        examples.job_attention_event(),
         JobSubmission(schema_version=1, namespace="jobs-v1"),
         JobPrincipal(
             authentication_method="bearer",
@@ -393,7 +436,7 @@ def _durable_job_samples() -> list[BaseModel]:
             credential_class="rest-reader",
             subject="credential-class:rest-reader",
         ),
-        JobPage(jobs=(queued, plan), next_cursor=plan.job_id),
+        JobPage(jobs=(queued, plan, verify), next_cursor=plan.job_id),
         JobPage(jobs=(), next_cursor=None),
         JobLookup(job=queued),
         JobHistory(job_id=queued.job_id, events=(event,), expired=False, summary=None),
@@ -405,7 +448,7 @@ def _durable_job_samples() -> list[BaseModel]:
         header(state=state)
         for state in (JobState.RUNNING, JobState.CANCEL_REQUESTED, JobState.NEEDS_ATTENTION)
     )
-    for job in (queued, plan):
+    for job in (queued, plan, verify):
         for created, coalesced in ((True, False), (False, True), (False, False)):
             location = "/management/api/v2/jobs/" + job.job_id
             samples.append(
@@ -420,6 +463,57 @@ def _durable_job_samples() -> list[BaseModel]:
                     links=JobLinks(status=location, history=location + "/history"),
                 )
             )
+    # Independent public variants exercise every new enum/optional payload branch.
+    for action in ("claimed", "started", "stopping", "stopped", "uncertain"):
+        for role in ("writer", "verifier"):
+            sample = examples.job_attempt_event()
+            samples.append(
+                type(sample).model_validate(
+                    sample.model_dump()
+                    | {"data": sample.data.model_dump() | {"action": action, "worker_role": role}}
+                )
+            )
+    for phase in (
+        "resolving",
+        "transferring",
+        "prepared",
+        "publishing",
+        "reconciling",
+        "verifying",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "needs_attention",
+    ):
+        sample = examples.job_phase_event()
+        samples.append(
+            type(sample).model_validate(
+                sample.model_dump()
+                | {
+                    "data": sample.data.model_dump()
+                    | {
+                        "phase": phase,
+                        "item_ordinal": None,
+                        "commit_sha": None,
+                        "publication_id": None,
+                    }
+                }
+            )
+        )
+    for reason in (
+        "control_lost",
+        "outcome_ambiguous",
+        "worker_unavailable",
+        "lease_suspect",
+        "authorization",
+        "evidence_unsafe",
+    ):
+        sample = examples.job_attention_event()
+        samples.append(
+            type(sample).model_validate(
+                sample.model_dump() | {"data": sample.data.model_dump() | {"reason": reason}}
+            )
+        )
     return samples
 
 
@@ -1182,6 +1276,7 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "library_import",
         "jobs_sync",
         "jobs_plan",
+        "jobs_verify",
         "jobs_list",
         "jobs_lookup",
         "jobs_detail",
@@ -1337,6 +1432,9 @@ def _job_malformed_candidates(name, value):
     if name in {
         "JobSubmission",
         "RequestJobSubmission",
+        "JobVerificationSubmission",
+        "RequestJobVerificationSubmission",
+        "FrozenVerificationIntent",
         "FrozenLibraryIntent",
         "JobEvent",
         "JobAcceptance",
@@ -1345,6 +1443,7 @@ def _job_malformed_candidates(name, value):
         yield value | {"schema_version": 1.0}
     if name in {"JobSubmission", "RequestJobSubmission"}:
         yield value | {"selectors": ["model:org/name@" + "a" * 40]}
+    yield from _job_execution_malformed_candidates(name, value)
     if name == "FrozenLibraryIntent":
         entry = value["entries"][0]
         yield value | {"entries": [entry, entry]}
@@ -1399,6 +1498,35 @@ def _job_malformed_candidates(name, value):
         yield value | {"created": True, "coalesced": True}
     if name == "JobItem":
         yield value | {"ordinal": 100}
+
+
+def _job_execution_malformed_candidates(name, value):
+    """Worker-era public shapes retain independent exact scope/kind refusals."""
+    if name in {"JobVerificationSubmission", "RequestJobVerificationSubmission"}:
+        for revision in (
+            "model:org/name",
+            "model:org/name@main",
+            "model:org/name@" + "A" * 40,
+            "model:org/name@" + "a" * 39,
+            "model:org/name@" + "a" * 41,
+            "https://example.invalid/revision",
+            "model:../name@" + "a" * 40,
+        ):
+            yield value | {"revision": revision}
+        for mode in ("new", "full", "estimate"):
+            yield value | {"mode": mode}
+    if name == "FrozenVerificationIntent":
+        yield value | {
+            "entries": [{"version": 1, "repository": {"type": "model", "id": "org/name"}}]
+        }
+        yield value | {"managed_repositories": ["org/name"]}
+    if name == "AdmissionEventData":
+        yield value | {"command": "verify", "item_count": 1, "selected_repositories": 0}
+        yield value | {"command": "verify", "item_count": 0, "selected_repositories": 1}
+        yield value | {"command": "sync", "selected_repositories": 0}
+    if name == "JobEvent":
+        for kind in ("attempt", "phase", "outcome", "attention"):
+            yield value | {"kind": kind}
 
 
 def malformed_serialized_corpus() -> list[dict[str, Any]]:

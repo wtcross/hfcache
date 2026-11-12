@@ -112,7 +112,7 @@ JOBS_READ_PATHS = (
     "/api/v2/jobs/{job_id}/history",
 )
 JOBS_READER_POST_PATHS = ("/api/v2/jobs/plans",)
-JOBS_WRITER_POST_PATHS = ("/api/v2/jobs/syncs",)
+JOBS_WRITER_POST_PATHS = ("/api/v2/jobs/syncs", "/api/v2/jobs/verifications")
 ROUTES = (
     tuple(("GET", PREFIX + path) for path in READ_PATHS)
     + tuple(("GET", PREFIX + path) for path in ADMIN_READ_PATHS)
@@ -225,7 +225,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (68 if docs_enabled else 67)
+    assert len(actual) == (69 if docs_enabled else 68)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -245,7 +245,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     jobs_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
-    assert len(jobs_documented) == 6
+    assert len(jobs_documented) == 7
     assert documented | library_documented | jobs_documented == actual
     assert not archive.exists()
     assert not lock.exists()
@@ -581,13 +581,29 @@ def test_durable_job_posts_have_explicit_closed_namespace_and_no_host_fields(con
     schema = create_app(server, instance_lock_path=lock).openapi()
     for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS):
         body = schema["paths"][path]["post"]["requestBody"]
+        expected = (
+            "JobVerificationSubmission" if path == "/api/v2/jobs/verifications" else "JobSubmission"
+        )
         assert body["content"]["application/json"]["schema"]["$ref"] == (
-            "#/components/schemas/JobSubmission"
+            "#/components/schemas/" + expected
         )
     request = schema["components"]["schemas"]["JobSubmission"]
     assert request["additionalProperties"] is False
     assert set(request["properties"]) == {"schema_version", "namespace", "selectors"}
     assert set(request["required"]) == {"schema_version", "namespace"}
     assert request["properties"]["namespace"]["const"] == "jobs-v1"
+    assert not archive.exists()
+    assert not lock.exists()
+
+
+def test_durable_revision_verify_has_exact_closed_request_and_no_other_scope(configured):
+    server, archive, lock = configured
+    schema = create_app(server, instance_lock_path=lock).openapi()
+    request = schema["components"]["schemas"]["JobVerificationSubmission"]
+    assert request["additionalProperties"] is False
+    assert set(request["properties"]) == {"schema_version", "namespace", "mode", "revision"}
+    assert set(request["required"]) == {"schema_version", "namespace", "mode", "revision"}
+    assert request["properties"]["namespace"]["const"] == "jobs-v1"
+    assert request["properties"]["mode"]["const"] == "revision"
     assert not archive.exists()
     assert not lock.exists()

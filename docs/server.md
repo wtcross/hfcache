@@ -1139,14 +1139,14 @@ Registry protection during response encoding never nests an archive or SQL lease
 
 The initial job service borrows the exact Library/ReadIndex controller owner.
 Attaching mismatched Library/job objects refuses startup; shutdown drains request
-work but does not close a borrowed database. Deployment authority selection and
-worker execution remain separate, unimplemented transitions in this profile.
+work but does not close a borrowed database. Typed claimed-worker components are
+implemented separately; deployment authority selection remains unavailable.
 
 Admission writes only bounded local SQL. A coherent configuration capture is
 validated outside read leases, then guarded against complete current membership,
 entry aggregates, policy and protected bindings in the FULL-durability commit.
 The job graph and its first event are natively sealed together. SQL queued rows,
-not a retained callback or in-memory queue, are the future execution source.
+not a retained callback or in-memory queue, are the execution source.
 
 Defaults permit16 pending jobs,10,000 retained identities,100,000 permanent key
 bindings and256MiB of charged logical state. A specification is at most1MiB by
@@ -1156,9 +1156,33 @@ Pressure refuses new jobs/bindings; exact duplicate observation still works.
 Verbose history defaults to30days and expires only after known terminal evidence
 and content digests validate. Compact identities/bindings remain indefinitely.
 
-The initial REST/CLI adapters can retain Sync and saved-intent Plan while Hub and
+The REST/CLI adapters can retain Sync, saved-intent Plan and exact-revision Verify while Hub and
 archive are unavailable. Acceptance means queued durable intent, not readiness or
 success. Plan uses a global execution record rather than transfer items. Admission
 and every read carry credential-registry proof across the worker response handoff.
 Legacy generic admission remains held when this authority is attached; protected
 host effects and original observations retain their existing separate contracts.
+
+### Claimed worker availability and drain
+
+The controller starts execution-paused, including after restart. A trusted resume
+permits claims from SQL; a drain closes new claims while continuing active reports
+and preserving the original worker's archive lock and companion lease. Writer and
+offline verifier endpoints have separate protected roles. They never receive the
+database file, path or descriptors. No public request starts a worker process.
+
+A healthy API can serve saved configuration and jobs while no executor is
+available. A queued job has not started. A missing heartbeat makes an attempt
+suspect; it neither frees the single active slot nor proves cancellation. Exact
+reconnect accepts the recorded attempt and pending report without executing it
+again. A new worker can dispatch only a fresh claimed attempt with sequence zero.
+Stopped-owner evidence remains uncertain until publication/journal reconciliation.
+See [job troubleshooting](jobs.md#understand-a-job-that-is-not-advancing).
+
+Controller byte accounting includes attempts, complete metadata snapshots,
+messages/ACKs, checkpoints, original outcomes and events in every state. Both
+admission and report writes check the shared logical budget; duplicate ACK
+observation remains available when new writes cannot fit. Refusing a complete
+metadata snapshot preserves queued intent rather than publishing partial labels.
+These source safeguards do not replace the installed process, credential and
+mount qualification in the [deployment guide](deployment-centos-stream-10.md#database-worker-profile-qualification).

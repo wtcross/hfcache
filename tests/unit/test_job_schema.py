@@ -8,12 +8,27 @@ from contextlib import closing
 import pytest
 
 import hfcache.read_database as database
-from hfcache.job_contract import ITEM_TRANSITIONS, JOB_TRANSITIONS, ItemState, JobState
+from hfcache.job_contract import JOB_TRANSITIONS, ItemState, JobState
 from hfcache.job_identity import JobCommand
 from hfcache.job_schema import JOB_SCHEMA
 from hfcache.read_database import DATABASE_NAME, ReadIndex
 from hfcache.server_config import ReadIndexConfig
 from tests.fixtures import examples
+
+# This fixture deliberately executes immutable migration6, before the guarded
+# retained/preflight edges introduced in migration7. Pin its accepted contract.
+_MIGRATION_SIX_ITEM_EDGES = {
+    "queued": {"resolving", "cancelled"},
+    "resolving": {"transferring", "failed", "cancelled", "needs_attention"},
+    "transferring": {"prepared", "failed", "cancelled", "needs_attention"},
+    "prepared": {"publishing", "reconciling", "needs_attention"},
+    "publishing": {"reconciling", "needs_attention"},
+    "reconciling": {"succeeded", "failed", "cancelled", "needs_attention"},
+    "needs_attention": {"resolving", "transferring", "reconciling", "failed", "cancelled"},
+    "succeeded": set(),
+    "failed": set(),
+    "cancelled": set(),
+}
 
 NOW = "2026-11-11T10:00:00.000000Z"
 PRINCIPAL = ("basic", "rest-writer", "schema-test-administrator")
@@ -669,7 +684,7 @@ def test_native_job_transition_edges_match_the_pure_contract(db, source):
 
 
 @pytest.mark.parametrize("source", list(ItemState))
-def test_native_item_transition_edges_match_the_pure_contract(db, source):
+def test_native_item_transition_edges_match_accepted_migration_six(db, source):
     routes = {
         "queued": (),
         "resolving": ("resolving",),
@@ -688,7 +703,7 @@ def test_native_item_transition_edges_match_the_pure_contract(db, source):
         db.execute("UPDATE job_items SET commit_sha=?", ("d" * 40,))
         for state in routes[source.value]:
             db.execute("UPDATE job_items SET state=?", (state,))
-        if target == source or target in ITEM_TRANSITIONS[source]:
+        if target == source or target.value in _MIGRATION_SIX_ITEM_EDGES[source.value]:
             db.execute("UPDATE job_items SET state=?", (target.value,))
         else:
             with pytest.raises(sqlite3.IntegrityError):

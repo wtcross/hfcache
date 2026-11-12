@@ -1,0 +1,22 @@
+{
+  "at": "2026-11-11T12:01:00.000000Z",
+  "data": {
+    "attempt_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "epoch": 1,
+    "summary": {
+      "completed_at": "2026-11-11T12:01:00.000000Z",
+      "domain_run_id": "b71d0e4a3c8f42d190a6c5b3e7f18d24",
+      "exit_code": 0,
+      "report": "runs/owned-job-result.json",
+      "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "state": "succeeded",
+      "transaction_ids": [
+        "e5f60718293a4b5c6d7e8f90a1b2c3d4"
+      ]
+    }
+  },
+  "job_id": "4c1e8a55b0d24f1e9a3c7d2b6f80e114",
+  "kind": "outcome",
+  "schema_version": 1,
+  "sequence": 4
+}

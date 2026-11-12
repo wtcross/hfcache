@@ -20,7 +20,7 @@ from hfcache.client_errors import (
     UncertainSubmission,
 )
 from hfcache.client_jobs import DurableJobClient
-from hfcache.job_models import JobSubmission
+from hfcache.job_models import FrozenVerificationIntent, JobSubmission, JobVerificationSubmission
 from hfcache.redaction import register_secret
 from tests.fixtures import examples
 
@@ -36,6 +36,13 @@ TIME = "2026-11-11T18:00:00.000000Z"
 ROOT = "/api/v2/jobs"
 SELECTOR = "model:organization/model-name"
 BODY = {"schema_version": 1, "namespace": "jobs-v1", "selectors": [SELECTOR]}
+REVISION = SELECTOR + "@" + "a" * 40
+VERIFY_BODY = {
+    "schema_version": 1,
+    "namespace": "jobs-v1",
+    "mode": "revision",
+    "revision": REVISION,
+}
 
 
 def _intent(*, command="sync") -> dict[str, Any]:
@@ -70,14 +77,16 @@ def _intent(*, command="sync") -> dict[str, Any]:
         "schema_version": 1,
         "namespace": "jobs-v1",
         "command": command,
-        "request": copy.deepcopy(BODY),
+        "request": copy.deepcopy(VERIFY_BODY if command == "verify" else BODY),
         "target_id": "default",
         "archive_id": ARCHIVE,
         "authority_digest": "e" * 64,
         "policy_version": 3,
         "policy": policy,
-        "entries": [{"version": 2, "repository": repository}],
-        "managed_repositories": ["organization/model-name", "organization/other-model"],
+        "entries": [] if command == "verify" else [{"version": 2, "repository": repository}],
+        "managed_repositories": (
+            [] if command == "verify" else ["organization/model-name", "organization/other-model"]
+        ),
     }
 
 
@@ -236,19 +245,24 @@ def test_wrapper_borrows_owner_without_requests_or_additional_transport(configur
     assert transport.closed
 
 
-@pytest.mark.parametrize("command", ["sync", "plan"])
+@pytest.mark.parametrize("command", ["sync", "plan", "verify"])
 def test_one_post_freezes_typed_body_and_exposes_same_key_before_transmission(configured, command):
     keys, sent = [], []
-    body = JobSubmission.model_validate_json(json.dumps(BODY))
+    original = VERIFY_BODY if command == "verify" else BODY
+    model = JobVerificationSubmission if command == "verify" else JobSubmission
+    body = model.model_validate_json(json.dumps(original))
 
     def remember(key):
         keys.append(key)
-        object.__setattr__(body, "selectors", ("model:changed/after-freeze",))
+        if command == "verify":
+            object.__setattr__(body, "revision", SELECTOR + "@" + "b" * 40)
+        else:
+            object.__setattr__(body, "selectors", ("model:changed/after-freeze",))
 
     def respond(request):
         sent.append(request)
         assert keys == [request.headers["idempotency-key"]]
-        assert json.loads(request.content) == BODY
+        assert json.loads(request.content) == original
         assert request.headers["authorization"] == "Bearer " + TOKEN
         assert request.headers["accept-encoding"] == "identity"
         assert request.headers["content-type"] == "application/json"
@@ -259,7 +273,8 @@ def test_one_post_freezes_typed_body_and_exposes_same_key_before_transmission(co
     with ApiClient(configured, transport=httpx.MockTransport(respond)) as api:
         submission = DurableJobClient(api).submit(command, body, on_key=remember)
     assert len(sent) == 1
-    assert sent[0].url.path == "/management" + ROOT + ("/syncs" if command == "sync" else "/plans")
+    suffix = {"sync": "/syncs", "plan": "/plans", "verify": "/verifications"}[command]
+    assert sent[0].url.path == "/management" + ROOT + suffix
     assert submission.key == keys[0]
     assert submission.acceptance.job.job_id == JOB
     assert submission.acceptance.job.item_count == (1 if command == "sync" else 0)
@@ -292,25 +307,50 @@ def test_existing_and_coalesced_bindings_keep_identity_without_new_key(configure
     assert third.acceptance.job.terminal.exit_code == 0
 
 
-def test_lost_post_response_retains_key_and_new_namespace_without_retry(configured):
+@pytest.mark.parametrize("command", ["sync", "verify"])
+def test_lost_post_response_retains_key_and_new_namespace_without_retry(configured, command):
     sent = []
 
     def lost(request):
         sent.append(request)
         raise httpx.ReadError(TOKEN + " private transport detail", request=request)
 
+    body = (
+        JobVerificationSubmission.model_validate_json(json.dumps(VERIFY_BODY))
+        if command == "verify"
+        else JobSubmission.model_validate_json(json.dumps(BODY))
+    )
     with (
         ApiClient(configured, transport=httpx.MockTransport(lost), sleep=lambda _: None) as api,
         pytest.raises(UncertainSubmission) as caught,
     ):
-        DurableJobClient(api).submit(
-            "sync", JobSubmission.model_validate_json(json.dumps(BODY)), key="retained"
-        )
+        DurableJobClient(api).submit(command, body, key="retained")
     assert len(sent) == 1
     assert caught.value.key == "retained"
-    assert caught.value.route == ROOT + "/syncs"
+    assert caught.value.route == ROOT + ("/verifications" if command == "verify" else "/syncs")
     assert caught.value.operation_id is None
     assert TOKEN not in str(caught.value)
+
+
+def test_verification_detail_retains_exact_revision_without_library_items(configured):
+    detail = _detail(command="verify")
+    payload = _read("jobs show", detail)
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        return _response(payload)
+
+    with ApiClient(configured, transport=httpx.MockTransport(respond)) as api:
+        observed = DurableJobClient(api).detail(JOB)
+    assert observed.data.job.job_id == JOB
+    assert observed.data.job.item_count == 0
+    assert isinstance(observed.data.intent, FrozenVerificationIntent)
+    assert observed.data.intent.request.revision == REVISION
+    assert observed.data.intent.entries == observed.data.intent.managed_repositories == ()
+    assert observed.data.items == ()
+    assert observed.response.model_dump(mode="json") == payload
+    assert [request.method for request in sent] == ["GET"]
 
 
 def _bad_acceptance(payload, kind):

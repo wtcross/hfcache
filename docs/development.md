@@ -722,3 +722,22 @@ only the three pinned enums and the named job invariants; differential tests use
 hand-authored original models. Distinct job_acceptance responses cannot enter the
 legacy operation adapter. Run the complete applicable gate after focused checks;
 stage acceptance also requires built UI, migration/restore and worker drills.
+
+### Validate claimed workers
+
+```bash
+uv run --locked --extra server --extra mcp pytest tests/unit/test_job_attempt_schema.py tests/unit/test_job_protocol.py tests/unit/test_job_ipc.py tests/unit/test_job_process.py tests/unit/test_job_worker.py tests/unit/test_job_worker_bootstrap.py tests/unit/test_job_controller.py tests/unit/test_job_outcome.py tests/unit/test_database_job_process.py
+```
+
+Native SQLite constraints and owned controller/worker processes exercise fixed
+roles, exact capabilities/epochs, immutable report replay, persisted SHA pins,
+controller restart and global serialization. The actual HTTP root/prefix fixture
+publishes ordinary files and verifies them offline. Lost acknowledgements must
+observe the same committed scope; neither a new domain run nor a second writer
+is a recovery mechanism. Process termination after publication preserves an
+uncertain hold until artifact reconciliation.
+
+These fixtures own their SQLite files, sockets, child processes and archive trees.
+They do not access production data or establish installed mount/SELinux/cgroup
+isolation, deployment cutover, fenced restore or schedule activation. Run the
+applicable full gate after focused checks and retain failed attempts as evidence.

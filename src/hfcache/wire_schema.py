@@ -147,17 +147,28 @@ def check_json_schema(node: object) -> None:
             for child in value:
                 check_json_schema(child)
         elif key == "discriminator":
-            if (
-                not isinstance(value, dict)
-                or set(value) != {"propertyName", "mapping"}
-                or value["propertyName"] != "kind"
-                or not isinstance(value["mapping"], dict)
-                or any(not isinstance(target, str) for target in value["mapping"].values())
-            ):
-                message = "Only the fixed managed-edit kind discriminator is audited"
-                raise ValueError(message)
+            _check_discriminator(value)
         elif key in {"items", "additionalProperties", "propertyNames"} and isinstance(value, dict):
             check_json_schema(value)
+
+
+def _check_discriminator(value: object) -> None:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"propertyName", "mapping"}
+        or value["propertyName"] not in {"kind", "command"}
+        or not isinstance(value["mapping"], dict)
+        or any(not isinstance(target, str) for target in value["mapping"].values())
+    ):
+        message = "Only closed managed-edit or frozen-job discriminators are audited"
+        raise ValueError(message)
+    if value["propertyName"] == "command" and value["mapping"] != {
+        "sync": "#/$defs/FrozenLibraryIntent",
+        "plan": "#/$defs/FrozenLibraryIntent",
+        "verify": "#/$defs/FrozenVerificationIntent",
+    }:
+        message = "Only the closed frozen job command mapping is audited"
+        raise ValueError(message)
 
 
 def hook_identity(function: Callable[..., object]) -> tuple[str, Callable[..., object]]:
@@ -167,6 +178,17 @@ def hook_identity(function: Callable[..., object]) -> tuple[str, Callable[..., o
 
 def source_hash(function: Callable[..., object]) -> str:
     return hashlib.sha256(inspect.getsource(function).encode()).hexdigest()
+
+
+def _tagged_model_identity(schema: dict[str, Any]) -> str | None:
+    while schema["type"] in {"function-before", "function-after", "default"}:
+        schema = schema["schema"]
+    if schema["type"] == "definition-ref":
+        return schema["schema_ref"].split(":", 1)[0]
+    if schema["type"] == "model":
+        authority = schema["cls"]
+        return authority.__module__ + "." + authority.__qualname__
+    return None
 
 
 class Exporter:
@@ -306,12 +328,25 @@ class Exporter:
                 )
             return {"kind": "object", "fields": fields, "extra": "forbid", "semantic_ids": []}
         if kind == "tagged-union":
-            if schema["discriminator"] != "kind" or set(schema["choices"]) != {
+            managed = schema["discriminator"] == "kind" and set(schema["choices"]) == {
                 "repository-upsert",
                 "repository-remove",
                 "settings-replace",
-            }:
-                message = "Only the closed managed-edit union is audited"
+            }
+            frozen = (
+                path == "JobDetail.intent"
+                and schema["discriminator"] == "command"
+                and {
+                    tag: _tagged_model_identity(choice) for tag, choice in schema["choices"].items()
+                }
+                == {
+                    "sync": "hfcache.job_models.FrozenLibraryIntent",
+                    "plan": "hfcache.job_models.FrozenLibraryIntent",
+                    "verify": "hfcache.job_models.FrozenVerificationIntent",
+                }
+            )
+            if not managed and not frozen:
+                message = "Only the closed managed-edit and frozen-job unions are audited"
                 raise ValueError(message)
             return {
                 "kind": "union",

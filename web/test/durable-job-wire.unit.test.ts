@@ -2,6 +2,10 @@ import { expect, test, vi } from "vitest";
 import {
     decodeAcceptance,
     decodeFrozenLibraryIntent,
+    decodeFrozenVerificationIntent,
+    decodeJobEvent,
+    decodeAdmissionEventData,
+    decodeRequestJobVerificationSubmission,
     decodeJobAcceptance,
     decodeJobDetail,
     decodeJobHeader,
@@ -12,6 +16,7 @@ import {
     routeContracts,
 } from "../src/wire/generated";
 import { parseWireJson, WireError } from "../src/wire/json";
+import { isRecord } from "../src/wire/runtime";
 import { buildRequestInput } from "../src/api/request";
 import { ApiClient } from "../src/api/client";
 import { applyJobSemantic } from "../src/wire/job-semantics";
@@ -363,4 +368,196 @@ test("job pagination uses a bounded inner cursor and keeps the outer read cursor
     expect(() => {
         applyJobSemantic("unknown", {});
     }).toThrow(WireError);
+});
+
+const verificationRequest = {
+    schema_version: 1,
+    namespace: "jobs-v1",
+    mode: "revision",
+    revision: "dataset:owned/data@" + "a".repeat(40),
+};
+const verificationIntent = {
+    ...intent,
+    command: "verify",
+    request: verificationRequest,
+    entries: [],
+    managed_repositories: [],
+};
+
+test("revision verification uses its own exact request and durable acceptance mode", () => {
+    const route = routeContracts.jobs_verify_default;
+    expect(route.responseKind).toBe("job_acceptance");
+    expect(route.path).toBe("/api/v2/jobs/verifications");
+    expect(
+        decodeRequestJobVerificationSubmission(
+            buildRequestInput(route.path, verificationRequest),
+        ).revision,
+    ).toBe(verificationRequest.revision);
+    for (const change of [
+        { mode: "full" },
+        { mode: "new" },
+        { mode: "estimate" },
+        { revision: "model:owned/model" },
+        { revision: "model:owned/model@main" },
+        { revision: "model:owned/model@" + "A".repeat(40) },
+        { revision: "model:owned/model@" + "a".repeat(39) },
+        { revision: "https://example.invalid/model" },
+        { selectors: [] },
+        { candidate: "/tmp/unapproved" },
+        { archive_root: "/tmp/unapproved" },
+        { token: "unapproved" },
+        { namespace: "legacy-receipt-v1" },
+        { schema_version: true },
+    ])
+        expect(() =>
+            route.decodeBody(wire({ ...verificationRequest, ...change })),
+        ).toThrow(WireError);
+    for (const field of ["schema_version", "namespace", "mode", "revision"]) {
+        const value = Object.fromEntries(
+            Object.entries(verificationRequest).filter(
+                ([key]) => key !== field,
+            ),
+        );
+        expect(() => route.decodeBody(wire(value))).toThrow(WireError);
+    }
+    expect(() =>
+        route.decodeBody(
+            parseWireJson(
+                JSON.stringify(verificationRequest).replace(
+                    '"schema_version":1',
+                    '"schema_version":1.0',
+                ),
+            ),
+        ),
+    ).toThrow(WireError);
+});
+
+test("frozen verification intent carries zero Library execution items", () => {
+    const value = decodeFrozenVerificationIntent(wire(verificationIntent));
+    expect(value.entries).toEqual([]);
+    expect(value.managed_repositories).toEqual([]);
+    const detail = {
+        job: { ...header, command: "verify", item_count: 0 },
+        intent: verificationIntent,
+        items: [],
+    };
+    expect(decodeJobDetail(wire(detail)).items).toEqual([]);
+    for (const change of [
+        { entries: [configuration] },
+        { managed_repositories: [repository.id] },
+    ])
+        expect(() =>
+            decodeFrozenVerificationIntent(
+                wire({ ...verificationIntent, ...change }),
+            ),
+        ).toThrow(WireError);
+    for (const change of [
+        { job: { ...detail.job, item_count: 1 } },
+        { items: [item] },
+        { intent: { ...verificationIntent, command: "sync" } },
+    ])
+        expect(() => decodeJobDetail(wire({ ...detail, ...change }))).toThrow(
+            WireError,
+        );
+});
+
+test("admission event requires explicit zero verification scope and nonempty Library selection", () => {
+    expect(
+        decodeAdmissionEventData(
+            wire({
+                command: "verify",
+                item_count: 0,
+                selected_repositories: 0,
+                policy_version: 3,
+            }),
+        ).command,
+    ).toBe("verify");
+    for (const value of [
+        {
+            command: "verify",
+            item_count: 1,
+            selected_repositories: 0,
+            policy_version: 3,
+        },
+        {
+            command: "verify",
+            item_count: 0,
+            selected_repositories: 1,
+            policy_version: 3,
+        },
+        {
+            command: "sync",
+            item_count: 0,
+            selected_repositories: 0,
+            policy_version: 3,
+        },
+        {
+            command: "plan",
+            item_count: 0,
+            selected_repositories: 0,
+            policy_version: 3,
+        },
+    ])
+        expect(() => decodeAdmissionEventData(wire(value))).toThrow(WireError);
+});
+
+const attemptId = "e".repeat(32),
+    epoch = 1;
+const eventData: Readonly<Record<string, unknown>> = {
+    admitted: event.data,
+    attempt: {
+        attempt_id: attemptId,
+        epoch,
+        worker_role: "writer",
+        domain_run_id: "d".repeat(32),
+        action: "started",
+    },
+    phase: {
+        attempt_id: attemptId,
+        epoch,
+        item_ordinal: 0,
+        phase: "publishing",
+        commit_sha: "a".repeat(40),
+        publication_id: "b".repeat(32),
+    },
+    outcome: { attempt_id: attemptId, epoch, summary },
+    attention: { attempt_id: attemptId, epoch, reason: "control_lost" },
+};
+
+test("each event kind requires its actual closed typed payload", () => {
+    for (const [kind, data] of Object.entries(eventData)) {
+        expect(decodeJobEvent(wire({ ...event, kind, data })).kind).toBe(kind);
+        for (const other of Object.keys(eventData))
+            if (other !== kind)
+                expect(() =>
+                    decodeJobEvent(wire({ ...event, kind: other, data })),
+                ).toThrow(WireError);
+        if (!isRecord(data))
+            throw new Error("Expected original typed event data");
+        const extra = {
+            ...event,
+            kind,
+            data: { ...data, token: "unapproved" },
+        };
+        expect(() => decodeJobEvent(wire(extra))).toThrow(WireError);
+    }
+    expect(() => decodeJobEvent(wire({ ...event, kind: "progress" }))).toThrow(
+        WireError,
+    );
+});
+
+test("new before-validator rejects primitive authority and keeps unknown hook refusal", () => {
+    for (const value of [null, 1, false, {}, [], "model:org/name@main"])
+        expect(() => {
+            applyJobSemantic(
+                "hfcache.job_models._verification_revision",
+                value,
+            );
+        }).toThrow(WireError);
+    expect(() => {
+        applyJobSemantic(
+            "hfcache.job_models._verification_revision",
+            "model:owned/model@" + "a".repeat(40),
+        );
+    }).not.toThrow();
 });
