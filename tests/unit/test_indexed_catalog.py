@@ -171,6 +171,7 @@ def test_library_shares_one_match_plan_and_facets_count_distinct_repositories(
         plan = original("EXPLAIN QUERY PLAN " + sql, parameters)
         assert sum("MATERIALIZE matched" in detail for _, _, _, detail in plan) == 1
         assert any(detail == "MATERIALIZE publication_states" for _, _, _, detail in plan)
+        assert sum(detail == "MATERIALIZE visible_formats" for _, _, _, detail in plan) == 1
         variants_plan = next(
             node for node, _, _, detail in plan if detail == "MATERIALIZE matching_variants"
         )

@@ -1615,8 +1615,10 @@ installed confinement requires the selected profile's validation.
 - **`INV-024` — Indexed reads declare observation truth.** A controller-owned
   local SQLite projection is rebuildable and subordinate to archive evidence.
   One write lane, validated coherent generation promotion and bounded read
-  transactions separate ingestion from requests. Requests perform no archive/Hub
-  I/O, never trigger refresh and never fall back to live reads. Missing usable
+  transactions separate ingestion from requests. Reused unit statements cannot
+  inherit owner transaction or checkpoint permissions. Lost owner-control isolation
+  closes the writer and prevents later unit execution. Requests perform no
+  archive/Hub I/O, never trigger refresh and never fall back to live reads. Missing usable
   generations refuse; incomplete scans cannot authorize deletion or empty success.
   The collector revalidates inventory and transaction state before replacement.
   It holds neither the SQL writer nor the archive mutation lock while reading.
@@ -1636,10 +1638,14 @@ installed confinement requires the selected profile's validation.
   and final MCP transport guards remain in force.
 
 Contract: [indexed discovery](discovery.md#indexed-observations),
-[decision 167](adr/decision-167.md). Contract enforcement:
+[decision 167](adr/decision-167.md), [writer control isolation](adr/decision-170.md).
+Contract enforcement:
 [observation models](../src/hfcache/read_models.py),
 [local SQLite ownership](../src/hfcache/read_database.py),
+[writer authorization tests](../tests/unit/test_writer_authorization.py),
+[checkpoint-role tests](../tests/unit/test_checkpoint_role.py),
 [bounded read-lease tests](../tests/unit/test_read_database_pool.py),
+[reader lifecycle tests](../tests/unit/test_reader_lifecycle.py),
 [target and evidence constraints](../src/hfcache/read_projection_schema.py),
 [validated evidence normalization](../src/hfcache/read_projection.py),
 [indexed query capability](../src/hfcache/services/indexed_queries.py),
@@ -1654,6 +1660,29 @@ Contract: [indexed discovery](discovery.md#indexed-observations),
 [strict MCP profile tests](../tests/unit/test_indexed_mcp.py),
 [real-file lifecycle tests](../tests/unit/test_read_database.py),
 [contract regressions](../tests/unit/test_read_models.py).
+
+[Read-role control separation](adr/decision-170.md#read-role-amendment-2026-11-13)
+retains fresh file checks, transactions and budgets. Indexed requests retain
+current health and capture fresh visibility cohorts. Only a fixed no-argument
+health SELECT avoids unused UDF registration; any general query on a cohort-bearing
+lease installs that exact cohort first. Partial/reentrant installation remains
+failed for the lease. Expired views retain no usable native/control/cohort
+reference; healthy idle handles retain no previous lease cohort, memo, transaction
+or deadline. Unsafe readers retire; failed native close retains handle/control
+metadata and ownership while closing new admission. The accepted writer policy
+remains unchanged.
+
+[Checkpoint-role separation](adr/decision-170.md#checkpoint-role-amendment-2026-11-13)
+keeps main strict authorization installed while one private maintenance handle
+executes only fixed checkpoints on the same writer thread. It adds no application
+write lane, reader lease or broader SQL permission. Threshold/result handling,
+busy/queue/deadline bounds and actual-COMMIT guards remain. Unknown close retains
+the exact handle and owner lock with admission closed: maintenance close may retry
+after writer termination, while unknown main close requires process recovery.
+A fatal-only process hold retains one registry entry per unresolved owner and its
+fixed writable handles/lock, including failed construction with no returned owner
+and collected caller/error references. No global cap or eviction may release an
+unresolved entry or automatically release main uncertainty.
 
 ## Database-owned intent and jobs
 
@@ -1737,9 +1766,20 @@ stable through COMMIT; refused units add no version/audit and do not poison late
 work. Resource encoding refuses unsafe current data rather than rewriting typed
 intent. [Real transaction/registration tests](../tests/unit/test_library_privacy.py)
 cover queued registration, actual COMMIT fencing and late read collisions.
+Immutable registry snapshots may proceed during that commit using the separate
+short data lock; registration remains fenced and callback-bearing paths acquire
+stability before data ([decision 169](adr/decision-169.md)).
 Prepared resource responses also retain their encoding registry snapshot and
 recheck it after the worker await before returning bytes. A withheld acknowledgement
 does not roll back or rewrite an already committed resource version.
+[Owner-control isolation](adr/decision-170.md) keeps submitted SQL units separate
+from transaction and checkpoint authority. Missing control observations or failed
+callback installation, removal or restoration close the writer and fail affected
+or pending volatile SQL futures. Admitted durable jobs and outcomes are preserved;
+existing uncertainty holds and reconciliation remain required. An affected actual
+COMMIT may already be durable; use original-key or version observation to reconcile
+its withheld acknowledgement. [Native writer-control tests](../tests/unit/test_writer_authorization.py)
+cover strict preparation, fatal integrity loss and retained committed outcomes.
 
 Job admission separates caller-request identity from frozen execution identity.
 A successful guarded snapshot commit compares complete selected aggregates and

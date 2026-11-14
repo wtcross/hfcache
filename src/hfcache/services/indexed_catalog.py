@@ -98,7 +98,7 @@ WITH intent AS (
     WHERE index_visible(t.tag)
 ), effective_tags AS NOT MATERIALIZED (
     SELECT t.* FROM public_tags t JOIN intent i WHERE NOT i.current_tags OR t.origin='configured'
-), visible_formats AS NOT MATERIALIZED (
+), visible_formats AS MATERIALIZED (
     SELECT p.repository_key,d.format FROM intent i JOIN publications p
     JOIN dataset_formats d ON d.catalog_generation=i.generation
         AND d.publication_key=p.publication_key

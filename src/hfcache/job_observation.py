@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from hfcache.errors import OperationError, RequestError
 from hfcache.job_contract import AttemptState, ItemState
+from hfcache.job_event_parser import parse_retained_event
 from hfcache.job_execution import materialize
 from hfcache.job_identity import specification_digest
 from hfcache.job_measurements import JobMeasurement
@@ -287,11 +288,11 @@ class JobObservations:
                 raise _unsafe()
             for sequence, body in rows:
                 try:
-                    event = JobEvent.model_validate_json(body)
+                    event_job_id, event_sequence = parse_retained_event(body)
                     if (
-                        event.job_id != job_id
-                        or event.sequence != after + 1
-                        or sequence != event.sequence
+                        event_job_id != job_id
+                        or event_sequence != after + 1
+                        or sequence != event_sequence
                     ):
                         raise _unsafe()
                 except ValidationError, ValueError, TypeError:

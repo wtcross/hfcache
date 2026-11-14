@@ -28,6 +28,11 @@ def new_operation_id() -> str:
 
 
 def _freeze(value: object) -> object:
+    # Identity checks cannot invoke metaclass equality/hash. Subclasses still
+    # follow the generic protocol, including scalar-looking mutable Mappings.
+    kind = type(value)
+    if kind is str or kind is int or kind is float or kind is bool or value is None:
+        return value
     if isinstance(value, Mapping):
         return MappingProxyType({key: _freeze(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
@@ -36,6 +41,11 @@ def _freeze(value: object) -> object:
 
 
 def _thaw(value: object) -> object:
+    kind = type(value)
+    if kind is str or kind is int or kind is float or kind is bool or value is None:
+        return value
+    if kind is MappingProxyType:
+        return {key: _thaw(item) for key, item in cast("Mapping[object, object]", value).items()}
     if isinstance(value, Mapping):
         return {key: _thaw(item) for key, item in value.items()}
     if isinstance(value, tuple):

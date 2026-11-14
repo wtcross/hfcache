@@ -88,6 +88,18 @@ exercise native commit, queued registration and exact/folded API refusal. This
 implements INV-002 within the selected authority design; no credential source or
 privileged capability changes.
 
+[Decision 169](decision-169.md) keeps that actual-COMMIT registration barrier
+separate from short immutable registry reads. Metadata snapshots may proceed while
+registration remains fenced. Callback-bearing paths retain stability-before-data
+ordering and the queued, commit and late-presentation checks remain required.
+
+[Decision 170](decision-170.md) preserves those guards while separating reusable
+unit statements from owner transaction controls. A lost owner-control proof is
+fatal, including after an actual COMMIT. The affected acknowledgement is withheld
+and queued SQL units cannot continue. Preserve the committed outcome for
+original-binding or resource-version observation through the normal recovery
+procedure.
+
 Prepared Library responses carry a private registry snapshot from guarded encoding
 through the worker handoff. The request handler refuses a stale snapshot after
 awaiting the worker, before returning its bytes. Encoding alone cannot establish
@@ -186,6 +198,17 @@ boundaries immediately. Prefix-retained public events are independent of immutab
 worker message/ACK/effect evidence; compact bindings/outcomes remain permanent.
 Unknown evidence refuses pruning. Logical attempt/message/byte capacity remains
 explicit and does not permit unsafe continuation or reassignment when exhausted.
+
+Retained-prefix validation may select a private strict JSON branch by the event's
+declared kind before validating its payload. Each branch inherits the existing
+event fields, constraints and final kind/payload check; accepted JSON and durable
+schema remain unchanged. Preserve JSON-mode enum/timestamp interpretation,
+duplicate-key behavior and classified corruption failures. Private parsed models
+do not escape retention validation: the original scalar sequence/body remains the
+stored and returned evidence. Every call still reads and checks the current
+header, floor, complete retained prefix and sequence order. This introduces no
+validation cache, skipped evidence or authority to prune unknown events. Current
+nonsecret transaction guards remain independent and cover actual COMMIT.
 
 Provide authenticated finite SSE alongside coherent JSON snapshots/event pages.
 Execution-scoped cursor IDs survive controller restarts and require resnapshot

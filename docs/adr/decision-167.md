@@ -97,14 +97,26 @@ Runtime selection checks the actually linked SQLite (minimum3.51.3), not just Py
 See [database lifecycle](../../src/hfcache/read_database.py) and
 [operator guidance](../database-operations.md).
 
+[Decision 170](decision-170.md) amends writer preparation and control isolation.
+Ordinary SQL units retain strict authorization while fixed owner controls use a
+separately qualified preparation path. Lost owner-control isolation closes the
+writer; existing read-only capabilities, deadlines and checkpoint limits remain.
+
 The controller may reuse successful read-only connections within its existing
-reader ceiling. Each lease validates local file/owner identities, starts a fresh
-transaction and deadline, and installs its newly captured visibility functions.
-Returning a connection ends the transaction, removes those functions and their
-request-local memos, and clears the deadline handler. Failed or interrupted leases
-discard their connection. Owner shutdown closes idle connections after active
-leases drain. Reuse carries SQLite setup and prepared state while every observation
-and authorization decision belongs to the new transaction.
+reader ceiling. Each lease validates local file/owner identities and starts a
+fresh transaction and deadline. Indexed requests capture fresh visibility cohorts;
+any general query on a cohort-bearing lease installs that exact cohort before
+native SQL. Only the fixed private fresh-health SELECT can avoid registering
+unused visibility functions. Returning a connection
+ends the transaction, removes any installed functions and their request-local
+memos, and clears the deadline handler. Healthy idle handles retain no sensitive
+cohort. Failed or interrupted leases discard their connection; failed native close
+retains the handle/control metadata and ownership until close succeeds. Owner
+shutdown closes idle connections after active leases drain. Reuse carries setup
+and prepared state while every observation belongs to the new transaction.
+The [read-role amendment](decision-170.md#read-role-amendment-2026-11-13) keeps strict
+read authorization separate from uncached owner controls while preserving the
+accepted writer policy.
 
 ## Target and evidence identity
 
@@ -177,10 +189,28 @@ a generation-wide variant/type-only repository cross product. Regular regression
 checks inspect the plan shape and keyed lookup. Hardware-sensitive latency targets
 are validated separately on a reproducible concurrent corpus.
 
+Visible dataset formats are materialized once inside the same query for page
+enrichment and format facets. This preserves the exact publication joins,
+visibility predicates and global coverage while avoiding a generation-wide format
+scan for every page row. This is a transient SQLite relation, not retained result
+state; snapshots, query deadlines and the existing cache bounds remain unchanged.
+
 Visibility shape prefilters preserve the prior ASCII/Unicode and known-secret
 semantics. Connection-local scalar and ASCII-JSON predicate memos expire with
 their read snapshot and retain fixed, bounded inputs. They never reuse decisions
 across a changed registry capture.
+
+The existing snapshot-local ASCII JSON memo may retain separate lazy raw-text
+and structured-JSON visibility proofs for the same key. Variant eligibility may
+reuse only the raw proof under its existing truthy-original/unescaped fast path;
+a JSON proof is not a raw-text or eligibility proof. Computing one predicate
+must not eagerly evaluate the other or change malformed-input exceptions.
+An uncomputed placeholder may occupy the same bounded key entry; it proves
+nothing. Failed predicates retain an uncomputed slot, never a cached exception
+or visibility result, and each later request repeats the original evaluation.
+Escaped, non-ASCII, oversized and failed-fast-path values retain the original
+fallbacks. The same 64-entry/two-MiB key bounds, snapshot lifetime and independent
+raw credential-registry delivery fences apply; this adds no second memo.
 
 ## Bounded result reuse and delivery
 
@@ -204,6 +234,14 @@ cold costs accompany performance evidence. Unit checks establish accounting and
 isolation rather than hardware-sensitive latency. This grants no writer,
 configuration or job authority.
 
+Latency qualification uses a declared finite warmup and separately reports cold
+costs and bounded refusals. Native job/configuration pressure is required during
+the exact measured interval; warmup may precede those writes after the actual
+attempt grant and visibility cohort exist. Ordinary cache admission and fresh
+snapshot, health, visibility and budget checks still apply. This does not promise
+successful uncached queries under write load or permit changing the measured
+targets, discarding attempts, pinning a cohort or reclassifying failed runs.
+
 Indexed JSON sizing uses `bounded_json_size` to prove the compact ASCII length
 before `bounded_json_bytes` invokes the native encoder. A cache hit carries its
 separate exact ASCII data-size proof through the internal query result. The
@@ -224,6 +262,13 @@ while avoiding a second structural copy. The original DTO and response tree stay
 private through validation and byte sealing. Caller-facing copies remain isolated
 from the cache, and later DTO mutation cannot alter the sealed REST body.
 
+Structural freezing and copying may handle exact built-in JSON scalar types
+directly before generic mapping checks. Thawing an exact immutable mapping proxy
+also uses a direct recursive dictionary copy. Mutable containers still receive fresh
+copies, and mapping/subclass fallbacks retain their existing behavior. This
+specialization changes neither retained data, encoded-size proofs, visibility
+captures nor transport bounds.
+
 A private `RedactionSnapshot` captures the raw registered-credential tuple before
 query execution. The worker refuses if sanitization would alter the strict indexed
 payload or the tuple changes during query execution or encoding. The request checks
@@ -231,6 +276,10 @@ that capture again after worker completion. A newly registered case variant
 invalidates this capture even when the query visibility cohort is unchanged.
 The capture is never serialized. MCP retains its final bounded transport
 redaction and byte checks after SDK serialization.
+
+[Decision 169](decision-169.md) separates the immutable registry snapshot's short
+data lock from registration stability across database commits. Current capture and
+delivery fences remain unchanged, including generic callback behavior.
 
 The indexed worker checks an owned JSON tree against canonical sanitization with
 `is_sanitized_json`. An unchanged plain tree passes without allocating a sanitized
@@ -258,8 +307,11 @@ Python object-overhead accounting.
 and executable jobs after tested cutover. It narrowly supersedes legacy
 non-resumption and TOML-only product intent for that selected profile. Legacy
 receipts/fences, archive evidence authority, protected bootstrap/helper effects,
-private verification and global archive exclusion remain in force. The profile
-is not yet selectable; this amendment grants no migration or schedule activation.
+private verification and global archive exclusion remain in force. The source
+implementation now provides the explicit selection and fenced maintenance workflow
+in decision168. Installed selection still requires separately qualified host
+bindings and an authorized protected operator transition. Source availability
+grants no authority to operate a deployed archive or enable scheduling.
 
 
 ## Opaque cursor presentation refinement (2026-11-11)

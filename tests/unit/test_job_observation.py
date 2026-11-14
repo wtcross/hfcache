@@ -177,6 +177,71 @@ def test_unknown_event_prefix_refuses_report_before_ack_and_is_never_evicted(con
     assert _rows(index, "SELECT pruned_through FROM job_event_retention") == ((0,),)
 
 
+def test_retained_prefix_uses_private_schema_parser_and_preserves_original_rows(
+    context, monkeypatch
+):
+    index, _library, jobs, controller, _path, _child, peer = context
+    lease = ready(context)
+    _report(controller, peer, lease, 3, progress("4096"))
+    expected = _rows(index, "SELECT sequence,event FROM job_events ORDER BY sequence")
+
+    def public_parser_must_not_revalidate_retained_rows(*_args, **_kwargs):
+        message = "retained rows used the eight-branch public union"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(
+        JobEvent, "model_validate_json", public_parser_must_not_revalidate_retained_rows
+    )
+    _raw, floor, rows, cutoff = JobObservations(jobs)._retained(lease.scope.job_id)
+    assert tuple(rows) == expected
+    assert floor == cutoff == 0
+    assert all(type(sequence) is int and type(body) is str for sequence, body in rows)
+
+
+@pytest.mark.parametrize("damage", ["future-event", "missing-event", "floor"])
+def test_private_retained_parser_never_hides_current_prefix_corruption(context, damage):
+    index, _library, jobs, controller, _path, _child, peer = context
+    lease = ready(context)
+    _report(controller, peer, lease, 3, progress("1"))
+    _report(controller, peer, lease, 4, progress("2"))
+    if damage == "future-event":
+        units = (
+            Statement("DROP TRIGGER immutable_job_events"),
+            Statement("UPDATE job_events SET event=json_set(event,'$.future_extension',1)"),
+        )
+    elif damage == "missing-event":
+        units = (
+            Statement("DROP TRIGGER retain_job_events"),
+            Statement(
+                "DELETE FROM job_events WHERE sequence=("
+                "SELECT min(sequence) FROM job_events WHERE kind='progress')"
+            ),
+        )
+    else:
+        units = (
+            Statement("DROP TRIGGER event_retention_forward"),
+            Statement("UPDATE job_event_retention SET pruned_through=999999"),
+        )
+    # Owned offline damage bypasses one named native guard, not runtime policy.
+    index.submit(units).result(timeout=5)
+    tables = (
+        "jobs",
+        "job_events",
+        "job_event_retention",
+        "job_attempts",
+        "job_worker_messages",
+        "job_progress_current",
+    )
+    before = {table: _rows(index, "SELECT * FROM " + table) for table in tables}
+    with pytest.raises(HfcacheError) as append:
+        _report(controller, peer, lease, 5, progress("3"))
+    assert append.value.problems[0].code == "HFAPI023"
+    with pytest.raises(HfcacheError) as prune:
+        JobObservations(jobs).prune(lease.scope.job_id, keep_count=1)
+    assert prune.value.problems[0].code == "HFAPI023"
+    assert {table: _rows(index, "SELECT * FROM " + table) for table in tables} == before
+
+
 def test_floor_native_guards_and_concurrent_reads_do_not_hold_writer(context):
     index, _library, jobs, controller, _path, _child, peer = context
     lease = ready(context)

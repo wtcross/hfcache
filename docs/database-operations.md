@@ -120,6 +120,66 @@ FULL synchronous, bounded busy handling and controller-owned checkpoints. Unknow
 schema/application identities, migration checksums and wrong archive UUID refuse.
 A second controller is refused even if its daemon lock is different. Preserve
 the original owner-lock inode with the directory; replacing it is not recovery.
+Startup also qualifies the runtime's separation between submitted SQL and fixed
+owner controls under the same startup deadline. A failed qualification refuses
+readiness without accepting application units. See [decision 170](adr/decision-170.md).
+
+## Diagnose a refused writer
+
+Retain the original problem code, configured limits and exact installed Python/SQLite
+identity. A pinned reader can cause a bounded WAL-pressure refusal; let that reader
+drain through the normal owner procedure. Ordinary SQL or budget refusals retain
+later-unit recovery when rollback succeeds and strict authorization remains
+established. Checkpoints keep the main strict authorizer installed and use one
+private fixed-PRAGMA handle on the same writer thread. Existing WAL-pressure,
+busy and deadline refusals retain their original meaning; a checkpoint return
+alone does not prove the WAL was truncated.
+
+A missing owner-control authorization observation or failed callback installation,
+removal or restoration closes the writer immediately. Retrying against that owner
+cannot restore its integrity. Stop and fully drain the service through its normal
+procedure, preserve the database and all sidecars, and investigate the exact runtime
+before an approved restart. Keep the original owner-lock inode. Use the
+[derived-index preservation procedure](#preserve-a-refused-index) only for a derived
+index. For selected intent/jobs, follow [authority preservation and recovery](database-authority.md)
+and keep the selected state; publications cannot rebuild its intent or history.
+
+If native close has an unknown result, retain the handle and original owner lock
+with admission closed. The normal serialized owner-close procedure can retry only
+the maintenance handle after its writer thread terminates. Main retains its
+creator-thread restriction; an unknown main close result requires process
+recovery, and caller close refuses without releasing ownership. A wrapper may
+have raised after native close completed; preserve that uncertainty rather than
+opening a replacement handle or discarding the lock. The process retains an
+unresolved owner/handles/lock in fatal quarantine, at most one entry per owner,
+even if startup failed without returning an owner. There is no eviction of
+unresolved entries to meet a global cap. This includes a failed maintenance-close retry;
+discarding the failure does not establish a safe close. Use
+the approved process recovery procedure. See the
+[checkpoint-role contract](adr/decision-170.md#checkpoint-role-amendment-2026-11-13).
+
+A failed response can follow an actual durable COMMIT. After recovery, observe the
+[same job or original request key](jobs.md#admission-and-identity), or the current
+Library resource version, before submitting another change. A missing acknowledgement
+does not establish rollback. Preserve the original outcome and reconciliation
+evidence; source qualification grants no installed rollout or authority transition.
+
+## Diagnose a refused read
+
+Record the problem code, exact installed runtime and configured read limits.
+Every indexed request reads fresh health in a new transaction, including a
+catalog-cache hit. The fixed health query omits unused visibility callbacks;
+general queries on a cohort-bearing lease still install the exact cohort and
+retain the same budgets/currentness checks. It does not retain a health result
+or relax read permissions.
+
+A failed or interrupted lease retires its native reader. When native close
+succeeds, later requests can obtain a fresh reader within the original pool
+limit. A failed close retains the handle/control record and database ownership
+and closes new admission; use the normal service drain and close retry. Preserve
+selected state and sidecars through the existing authority procedure. Reader
+retirement does not fail an admitted durable job or replace its outcome.
+See the [read-role amendment](adr/decision-170.md#read-role-amendment-2026-11-13).
 
 ## Preserve a refused index
 

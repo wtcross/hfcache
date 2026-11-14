@@ -1066,8 +1066,8 @@ wrong owners/modes and unexplained entries refuse without cleanup.
 | `readers` | `8` | 1–32 active short read transactions |
 | `writer_queue` | `8` | 1–128 pending volatile SQL units; no durable jobs |
 | `busy_timeout_ms` | `250` | 1–5000; lock contention refuses within this bound |
-| `query_timeout_ms` | `1000` | 1–10000; snapshot/write-unit deadline and SQL cancellation budget |
-| `startup_timeout_ms` | `30000` | 1–300000; schema validation/migration/integrity-check SQL deadline |
+| `query_timeout_ms` | `1000` | 1–10000; snapshot/write-unit SQL deadline; first-reader control qualification consumes that lease budget |
+| `startup_timeout_ms` | `30000` | 1–300000; schema/migration/integrity and writer-control qualification deadline |
 | `max_result_rows` | `10001` | 1–100001 rows across one read snapshot |
 | `max_result_bytes` | `8388608` | 1024–67108864 bytes across one read snapshot |
 | `wal_limit_bytes` | `67108864` | 1048576–1073741824; checkpoint pressure threshold |
@@ -1079,12 +1079,27 @@ wrong owners/modes and unexplained entries refuse without cleanup.
 | `collection_max_total_bytes` | `268435456` | 1024–1073741824; aggregate archive metadata bytes per source observation |
 
 One owner lock and writer thread own migrations, transactions and checkpoints.
+One additional fixed private maintenance handle performs only the existing
+checkpoint PRAGMAs on that writer thread, leaving main strict authorization
+installed. It adds no application SQL lane, reader slot or checkpoint cadence;
+configured WAL/busy/queue/deadline limits and result handling remain unchanged.
 Foreign keys, WAL, FULL synchronous durability, busy timeout, trusted-schema off
 and both automatic checkpoints and close checkpoints disabled are read back at
 startup. SQLite temporary work uses memory so it cannot spill to an ambient
 network filesystem. The owner inode is bound to the database identity; a missing/replaced
 lock never creates a new write owner for existing state. Read connections are
 query-only, with an authorizer denying writes, attach and PRAGMAs/checkpoints.
+Read-only leases retain a strict authorizer and use qualified uncached deferred
+`BEGIN`/`ROLLBACK` controls and qualification's empty `COMMIT`. First-handle
+qualification consumes the original `query_timeout_ms` budget. Each lease still
+validates files/owner and starts a fresh transaction. Indexed requests retain
+current health and visibility checks. A fixed private health SELECT uses the same
+row/byte/statement/deadline checks without registering unused UDFs. General queries
+on a cohort-bearing lease install that exact cohort first. Installed callbacks
+are removed before reuse, and expired views/healthy idle handles retain no cohort.
+Partial/reentrant installation fails the lease. See the
+[read-role contract](adr/decision-170.md#read-role-amendment-2026-11-13) and
+[refused-read guidance](database-operations.md#diagnose-a-refused-read).
 Parameter binding is mandatory for data. A pinned reader can prevent checkpoint
 completion: new writes then refuse at the WAL threshold rather than grow forever.
 One already bounded write unit may cross that threshold. Read/write queue budgets
@@ -1092,6 +1107,27 @@ remain independent of archive availability. The scheduler runs one source worker
 It reports an overdue observation while a kernel call is blocked, discards that
 result and waits for the source slot before trying again. The SQL writer checks
 the staging deadline before work and before starting a commit.
+
+Submitted SQL units cannot own transactions, savepoints or checkpoints. The writer
+keeps strict unit authorization installed while separately preparing its fixed
+owner controls. Empty owner transactions qualify that separation before readiness
+under the existing startup deadline; every later owner control must still observe
+its expected authorization. A missing observation or failed callback installation,
+removal or restoration closes the writer and fails affected or pending volatile SQL
+futures. Admitted durable jobs and outcomes remain preserved, with existing
+uncertainty holds and reconciliation. An actual COMMIT can already be durable when
+its acknowledgement is withheld. See [decision 170](adr/decision-170.md)
+and [diagnose a refused writer](database-operations.md#diagnose-a-refused-writer).
+
+Unknown native close retains the exact writable handle and original owner lock
+with admission closed. Serialized owner close may retry the maintenance handle
+only after the writer terminates. Main retains its creator-thread restriction;
+an unknown main close result holds ownership for process recovery and caller
+close refuses. A fatal-only process hold, with one entry per unresolved owner and
+its fixed writable handles, survives failed construction before an owner is
+returned and collection of caller/error references. It has no global eviction
+policy and never releases unknown main authority to meet a cap. See the
+[checkpoint-role contract](adr/decision-170.md#checkpoint-role-amendment-2026-11-13).
 
 The ordinary runner publishes one best-effort scope hint after storing a terminal
 domain result. The in-memory slot coalesces domains and up to 32 exact repository

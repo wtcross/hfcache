@@ -272,7 +272,9 @@ def test_poisoned_idle_configuration_refuses_and_discards_instead_of_inheriting(
         elif poison == "rows":
             connection.row_factory = sqlite3.Row
         else:
-            connection.execute("BEGIN")
+            # The idle handle now keeps strict SQL authorization; only the
+            # actual owner-control path can inject a native open transaction.
+            index._reader_controls[connection].transaction("BEGIN")
         with pytest.raises(ReadIndexError), index.snapshot():
             pytest.fail("poisoned connection was leased")
         assert not index._idle_readers
@@ -357,7 +359,10 @@ def test_full_reader_settings_run_once_per_connection_and_readonly_flags_remain(
                 connection = _connection(reader)
                 assert reader.query("SELECT 1") == ((1,),)
         assert settings_calls == [False]
-        assert connection.execute("PRAGMA query_only").fetchone() == (1,)
+        # _settings already read back query_only=ON. Idle handles now retain
+        # strict authorization instead of delegating trusted PRAGMA access.
+        with pytest.raises(sqlite3.DatabaseError):
+            connection.execute("PRAGMA query_only")
         assert connection.getconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE)
         assert connection.getlimit(sqlite3.SQLITE_LIMIT_ATTACHED) == 0
         assert connection.getlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH) == database.MAX_SQL_BYTES
@@ -440,7 +445,7 @@ def test_failed_udf_cleanup_discards_native_handle_and_releases_capacity(tmp_pat
         monkeypatch.setattr(database.sqlite3, "connect", connect)
 
         def lease():
-            with index.snapshot() as reader:
+            with index.snapshot(visibility=ReadVisibility.capture()) as reader:
                 reader.query("SELECT 1")
 
         with pytest.raises(ReadIndexError):

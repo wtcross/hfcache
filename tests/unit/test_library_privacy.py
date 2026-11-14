@@ -19,7 +19,8 @@ from hfcache.job_contract import ProductPolicy
 from hfcache.library_models import LibraryInterchange, SaveLibraryEntry, SaveProductPolicy
 from hfcache.library_state import LibraryState
 from hfcache.read_database import DATABASE_NAME, ReadIndex, Statement
-from hfcache.redaction import register_secret
+from hfcache.read_visibility import ReadVisibility
+from hfcache.redaction import REDACTED, RedactionSnapshot, redact_text, register_secret
 from hfcache.server_config import ReadIndexConfig
 from tests.intent_fixtures import create_app
 from tests.unit.test_library_api import ORIGIN, ROOT
@@ -207,12 +208,12 @@ def test_registration_waits_until_the_actual_sql_commit(tmp_path, monkeypatch):
         def __getattr__(self, name):
             return getattr(self.connection, name)
 
-        def execute(self, sql, *args, **kwargs):
+        def executescript(self, sql, *args, **kwargs):
             if sql == "COMMIT" and armed.is_set():
                 before_commit.set()
                 if not release_commit.wait(5):
                     pytest.fail("Owned commit barrier was not released")
-            return self.connection.execute(sql, *args, **kwargs)
+            return self.connection.executescript(sql, *args, **kwargs)
 
     def native_connect(path, *args, **kwargs):
         connection = connect(path, *args, **kwargs)
@@ -223,6 +224,19 @@ def test_registration_waits_until_the_actual_sql_commit(tmp_path, monkeypatch):
     monkeypatch.setattr(sqlite3, "connect", native_connect)
     with _open_library(tmp_path) as (_, state):
         request = _edit(state, tags=(secret,))
+        prior_registry = RedactionSnapshot.capture()
+        prior_visibility = ReadVisibility.capture()
+
+        def immutable_metadata():
+            captured = RedactionSnapshot.capture()
+            visible = ReadVisibility.capture()
+            return (
+                captured.current(),
+                visible.current(),
+                prior_registry.current(),
+                prior_visibility.current(),
+                redact_text(secret),
+            )
 
         def register_and_observe():
             registration_attempted.set()
@@ -231,7 +245,7 @@ def test_registration_waits_until_the_actual_sql_commit(tmp_path, monkeypatch):
             registered.set()
 
         armed.set()
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             saving = pool.submit(state.save, request, ADMIN)
             registering = None
             try:
@@ -239,6 +253,11 @@ def test_registration_waits_until_the_actual_sql_commit(tmp_path, monkeypatch):
                 registering = pool.submit(register_and_observe)
                 assert registration_attempted.wait(5)
                 assert not registered.wait(0.05)
+                # ADR169: immutable metadata proceeds while registration still
+                # waits for this actual native COMMIT, using the old coherent tuple.
+                metadata = pool.submit(immutable_metadata)
+                assert metadata.result(timeout=1) == (True, True, True, True, secret)
+                assert not registered.is_set()
                 # The real transaction is still uncommitted to independent WAL readers.
                 assert state.get(*MODEL).version == 1
             finally:
@@ -248,6 +267,9 @@ def test_registration_waits_until_the_actual_sql_commit(tmp_path, monkeypatch):
                 registering.result(timeout=5)
     assert registered.is_set()
     assert observed_versions == [2]
+    assert not prior_registry.current()
+    assert not prior_visibility.current()
+    assert redact_text(secret) == REDACTED
 
 
 @pytest.mark.parametrize("folded", [False, True])

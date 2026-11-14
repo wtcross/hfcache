@@ -393,7 +393,8 @@ def _installed_memo(connection, visibility):
 def _installed_json_memo(connection, visibility):
     probe = _ConnectionProbe(connection)
     visibility.install(cast("sqlite3.Connection", probe))
-    return getclosurevars(probe.callbacks["index_json_visible"]).nonlocals["short_json_visible"]
+    proof = getclosurevars(probe.callbacks["index_json_visible"]).nonlocals["json_proof"]
+    return getclosurevars(proof).nonlocals["short_json_proof"]
 
 
 def _counted_visibility(literals=()):
@@ -545,7 +546,12 @@ def test_direct_json_and_variant_predicates_remain_pure_without_connection_memo_
             )
         for _ in range(2):
             assert visibility.json_visible(raw)
-        assert calls == [raw] * 8
+        # Installed eligibility reuses one independent raw proof; the direct
+        # methods still perform their original checks on every invocation.
+        assert calls == [raw] * 7
+        for _ in range(2):
+            assert visibility.variant_eligible(raw, 1)
+        assert calls == [raw] * 9
 
 
 def _counted_json_visibility(literals=()):
@@ -619,7 +625,9 @@ def test_sql_json_memo_preserves_escaped_keys_and_refusals_without_caching_excep
                 connection.execute("SELECT index_json_visible(?)", (values[2],)).fetchone()
         assert calls.count(values[0]) == calls.count(values[1]) == 1
         assert calls.count(values[2]) == 2
-        assert memo.cache_info().currsize == 2
+        # The failed key has an uncomputed placeholder, not a cached error or
+        # decision. Both attempts above still invoked the original parser.
+        assert memo.cache_info().currsize == 3
 
 
 def test_json_memo_connections_reinstallation_and_close_never_reuse_entries():

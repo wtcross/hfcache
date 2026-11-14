@@ -15,7 +15,9 @@ from hfcache.redaction import (
     REDACTED,
     SECRET_KEYS,
     _registered,
+    _registered_values,
     _registry_lock,
+    stable_registry,
 )
 from hfcache.services.catalog_queries import _eligible
 
@@ -43,10 +45,22 @@ _SCALAR_MEMO_ENTRIES = 256
 _SCALAR_MEMO_CHARACTERS = 256
 _JSON_MEMO_ENTRIES = 64
 _JSON_MEMO_BYTES = 32 * 1024
+_UNKNOWN = None
+
+
+@dataclass(slots=True)
+class _JSONProof:
+    raw_visible: bool | None = _UNKNOWN
+    json_visible: bool | None = _UNKNOWN
 
 
 def _keys() -> tuple[str, ...]:
-    with _registry_lock:
+    secrets = _registered_values()
+    if all(type(value) is str for value in secrets):
+        return tuple(sorted({value.casefold() for value in secrets}))
+    # Custom folding/hash/comparison can reenter registration or change the
+    # iterated set. Preserve that atomic behavior without DATA->stability order.
+    with stable_registry(), _registry_lock:
         return tuple(sorted({value.casefold() for value in _registered}))
 
 
@@ -189,16 +203,38 @@ class ReadVisibility:
             )
 
         # An independent connection-local memo retains at most two MiB of
-        # ASCII JSON character payload, plus entry overhead. Larger and
-        # non-ASCII artifacts always execute the unchanged pure predicate.
+        # ASCII JSON character payload, plus entry overhead. Its independent
+        # raw/JSON decisions stay lazy: eligibility cannot force JSON parsing
+        # or substitute a JSON decision for its original raw-text fast path.
+        # An uncomputed placeholder after an exception consumes the same key
+        # budget but retains no result/exception (INV-002/024, decision 167).
         @lru_cache(maxsize=_JSON_MEMO_ENTRIES)
-        def short_json_visible(raw: str) -> bool:
-            return self.json_visible(raw)
+        def short_json_proof(_raw: str) -> _JSONProof:
+            return _JSONProof()
+
+        def json_proof(raw: str | None) -> _JSONProof | None:
+            if isinstance(raw, str) and len(raw) <= _JSON_MEMO_BYTES and raw.isascii():
+                return short_json_proof(raw)
+            return None
 
         def json_visible(raw: str | None) -> bool:
-            if isinstance(raw, str) and len(raw) <= _JSON_MEMO_BYTES and raw.isascii():
-                return short_json_visible(raw)
-            return self.json_visible(raw)
+            proof = json_proof(raw)
+            if proof is None:
+                return self.json_visible(raw)
+            if proof.json_visible is _UNKNOWN:
+                proof.json_visible = self.json_visible(raw)
+            return proof.json_visible is True
+
+        def variant_eligible(raw: str, original: int) -> bool:
+            if not original:
+                return False
+            proof = json_proof(raw)
+            if proof is not None and "\\" not in raw:
+                if proof.raw_visible is _UNKNOWN:
+                    proof.raw_visible = self.visible(raw)
+                if proof.raw_visible is True:
+                    return True
+            return self.variant_eligible(raw, original)
 
         connection.create_function("index_visible", 1, scalar_visible, deterministic=True)
         connection.create_function("index_json_visible", 1, json_visible, deterministic=True)
@@ -206,5 +242,5 @@ class ReadVisibility:
             "index_variant_visible", 1, self.variant_visible, deterministic=True
         )
         connection.create_function(
-            "index_variant_eligible", 2, self.variant_eligible, deterministic=True
+            "index_variant_eligible", 2, variant_eligible, deterministic=True
         )

@@ -81,6 +81,25 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
                 raise WorkerBootstrapError
             threading.Event().wait(0.01)
 
+    # A barrier follows the real durable journal append in the original worker.
+    # The parent can kill/reap this process without unwinding domain cleanup.
+    from hfcache.transactions import Transaction
+
+    real_checkpoint = Transaction.checkpoint
+
+    def filesystem_checkpoint(self, name, **evidence):
+        recorded = real_checkpoint(self, name, **evidence)
+        if self.journal.operation == "publication":
+            barrier(
+                name,
+                transaction_id=self.journal.transaction_id,
+                sequence=recorded.sequence,
+                **evidence,
+            )
+        return recorded
+
+    Transaction.checkpoint = filesystem_checkpoint
+
     class FixtureHub:
         endpoint = "https://huggingface.co"
 
@@ -216,7 +235,7 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
         identity,
         companion_path=Path(spec["companion"]),
         heartbeat_seconds=0.1,
-        report_attempts=10,
+        report_attempts=spec.get("report_attempts", 10),
         retry_seconds=spec.get("retry_seconds", 1.0),
     )
     result = worker.run_once()

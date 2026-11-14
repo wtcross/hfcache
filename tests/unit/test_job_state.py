@@ -24,7 +24,8 @@ from hfcache.library_models import RemoveLibraryEntry, SaveLibraryEntry, SavePro
 from hfcache.library_state import LibraryState
 from hfcache.models import format_timestamp
 from hfcache.read_database import MIGRATIONS, ReadIndex, Statement
-from hfcache.redaction import register_secret
+from hfcache.read_visibility import ReadVisibility
+from hfcache.redaction import REDACTED, RedactionSnapshot, redact_text, register_secret
 from hfcache.reporting import Envelope
 from hfcache.server_config import ReadIndexConfig
 from tests.fixtures import examples
@@ -833,17 +834,30 @@ def test_secret_registration_cannot_cross_the_actual_admission_commit(tmp_path, 
     native = sqlite3.connect
 
     class CommitBarrier(sqlite3.Connection):
-        def execute(self, sql, *args, **kwargs):
+        def executescript(self, sql, *args, **kwargs):
             if sql == "COMMIT" and armed.is_set():
                 entered.set()
                 assert release.wait(5)
-            return super().execute(sql, *args, **kwargs)
+            return super().executescript(sql, *args, **kwargs)
 
     def connect(*args, **kwargs):
         return native(*args, **kwargs, factory=CommitBarrier)
 
     monkeypatch.setattr(sqlite3, "connect", connect)
     with _open(tmp_path) as (_, _, jobs):
+        prior_registry = RedactionSnapshot.capture()
+        prior_visibility = ReadVisibility.capture()
+
+        def immutable_metadata():
+            captured = RedactionSnapshot.capture()
+            visible = ReadVisibility.capture()
+            return (
+                captured.current(),
+                visible.current(),
+                prior_registry.current(),
+                prior_visibility.current(),
+                redact_text("late-private-job-key"),
+            )
 
         def register():
             registration_started.set()
@@ -851,7 +865,7 @@ def test_secret_registration_cannot_cross_the_actual_admission_commit(tmp_path, 
             registered.set()
 
         armed.set()
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             pending = pool.submit(_admit, jobs, "late-private-job-key")
             registering = None
             try:
@@ -859,6 +873,15 @@ def test_secret_registration_cannot_cross_the_actual_admission_commit(tmp_path, 
                 registering = pool.submit(register)
                 assert registration_started.wait(5)
                 assert not registered.wait(0.05)
+                metadata = pool.submit(immutable_metadata)
+                assert metadata.result(timeout=1) == (
+                    True,
+                    True,
+                    True,
+                    True,
+                    "late-private-job-key",
+                )
+                assert not registered.is_set()
                 assert jobs.list().jobs == ()
             finally:
                 release.set()
@@ -867,6 +890,9 @@ def test_secret_registration_cannot_cross_the_actual_admission_commit(tmp_path, 
             assert accepted.created
             assert jobs.list().jobs == (accepted.job,)
         assert registered.is_set()
+        assert not prior_registry.current()
+        assert not prior_visibility.current()
+        assert redact_text("late-private-job-key") == REDACTED
 
 
 _CRASH_CHILD = """
@@ -877,10 +903,10 @@ mode,root=sys.argv[1],Path(sys.argv[2])
 native=sqlite3.connect
 armed=False
 class CrashConnection(sqlite3.Connection):
-    def execute(self,sql,*args,**kwargs):
+    def executescript(self,sql,*args,**kwargs):
         if armed and sql=='COMMIT' and mode=='before':
             os._exit(73)
-        result=super().execute(sql,*args,**kwargs)
+        result=super().executescript(sql,*args,**kwargs)
         if armed and sql=='COMMIT' and mode=='after':
             os._exit(74)
         return result

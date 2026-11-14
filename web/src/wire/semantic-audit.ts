@@ -83,7 +83,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity":
             "7ece53533f3dc58cb6dbb21aa1b5e99f0a94302a5cf93fe05d4d8c98c448db45",
         "indexed.response":
-            "4081ae8fbf794d9ad550c31c4eaf88a77dacb695549c89cbfddd8c642b9a720e",
+            "b28f249ae5432679e9f716c4198a8c7c8274df7f54fa5913f196e3664e57e9c5",
         "indexed.profile":
             "d93a09126d990e32a90022afe7845820f7ecfb3a2bc8096c510e8f2463944b82",
         "hfcache.indexed_wire_models.IndexedCollector.coherent_progress":

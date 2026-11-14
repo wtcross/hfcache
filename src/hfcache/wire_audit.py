@@ -741,7 +741,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.services.indexed_catalog",
-            "9c6ef8a2de2eeab8a7448275af95c70623bcf56ca23e345ff4285f16c397d0eb",
+            "150f427e4eb47940ad8c8eb301ddb4690e6966cc5273ad2a5073b321e338f959",
         ),
         (
             "hfcache.services.indexed_reports",

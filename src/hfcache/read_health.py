@@ -201,21 +201,7 @@ def read_health_snapshot(
             last_attempt,
             last_complete,
         ),
-    ) = snapshot.query(
-        "SELECT c.controller_id,c.archive_id,c.projection_generation,g.state,"
-        "g.policy_fingerprint,g.curation_fingerprint,g.coverage,g.reconciled_at,"
-        "g.inventory_at,g.metadata_at,g.reports_at,g.policy_at,s.observed_at,"
-        "coalesce(h.state,'initializing'),json_extract(h.status_json,'$.collection_reason'),"
-        "h.observed_at,coalesce(h.health_generation,0),coalesce(p.phase,'idle'),"
-        "coalesce(p.heartbeat_generation,0),p.heartbeat_at,coalesce(p.pending_domains_json,'[]'),"
-        "p.pending_repository_count,coalesce(p.failed_attempts,0),"
-        "coalesce(p.writer_queue_depth,0),p.last_attempt_at,p.last_complete_scan FROM controller c "
-        "LEFT JOIN catalog_generations g ON g.catalog_generation=c.projection_generation "
-        "AND g.target_id='default' LEFT JOIN target_health h ON h.target_id='default' "
-        "LEFT JOIN collector_progress p ON p.target_id='default' "
-        "LEFT JOIN storage_observations s ON s.target_id='default' AND s.kind='health' "
-        "WHERE c.singleton=1"
-    )
+    ) = snapshot._health_query()  # noqa: SLF001 - fixed owner SQL has no general bypass flag
     if generation and ready != "ready":
         message = "selected catalog health scope is invalid"
         raise ReadIndexError.single(message, code="HFAPI023")

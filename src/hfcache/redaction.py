@@ -38,6 +38,7 @@ _SIGNED_URL_FRAGMENTS = ("x-amz-", "x-goog-", "sig=", "signature=", "token=")
 _registered: set[str] = set()
 _sorted_registered: tuple[str, ...] = ()
 _registry_lock = RLock()
+_registry_stability_lock = RLock()
 _SANITIZED_KEY_ENTRIES = 128
 _SANITIZED_VALUE_ENTRIES = 256
 _SANITIZED_MEMO_CHARACTERS = 256
@@ -49,10 +50,17 @@ def stable_registry() -> Generator[None]:
     """Fence registration during bounded validation and a local authority commit.
 
     Only controller-local work belongs inside this scope: no network, archive,
-    helper calls or event streaming. RLock permits the existing scanners to run.
+    helper calls or event streaming. ADR169 keeps immutable reads independent
+    of this barrier. Both locks are reentrant, always stability before data.
     """
-    with _registry_lock:
+    with _registry_stability_lock:
         yield
+
+
+def _registered_values() -> tuple[str, ...]:
+    """ADR169: capture the existing immutable tuple without callbacks or copying."""
+    with _registry_lock:
+        return _sorted_registered
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,11 +71,19 @@ class RedactionSnapshot:
 
     @classmethod
     def capture(cls) -> RedactionSnapshot:
-        with _registry_lock:
+        if cls is RedactionSnapshot:
+            secrets = _registered_values()
+            return cls(secrets)
+        # A subclass constructor may reenter registration. It must already own
+        # stability before holding data, preserving its original atomic behavior.
+        with _registry_stability_lock, _registry_lock:
             return cls(_sorted_registered)
 
     def current(self) -> bool:
-        with _registry_lock:
+        if type(self) is RedactionSnapshot:
+            with _registry_lock:
+                return self._secrets is _sorted_registered
+        with _registry_stability_lock, _registry_lock:
             return self._secrets is _sorted_registered
 
 
@@ -78,7 +94,7 @@ def register_secret(value: str) -> None:
     if not value:
         message = "an empty value cannot be registered as a credential"
         raise ValueError(message)
-    with _registry_lock:
+    with _registry_stability_lock, _registry_lock:
         if value not in _registered:
             ordered = tuple(sorted((*_registered, value), key=lambda item: (-len(item), item)))
             _registered.add(value)
@@ -89,7 +105,7 @@ def clear_registered_secrets() -> None:
     """Clear only at process teardown or between isolated tests, never per request."""
     global _sorted_registered  # noqa: PLW0603 - preserve the original set's identity
 
-    with _registry_lock:
+    with _registry_stability_lock, _registry_lock:
         _registered.clear()
         _sorted_registered = ()
 
@@ -102,7 +118,7 @@ def contains_secret(value: str, *, charge: Callable[[int], None]) -> bool:
     existing general-purpose redaction behavior remains unchanged.
     """
     folded: str | None = None
-    with _registry_lock:
+    with _registry_stability_lock, _registry_lock:
         for secret in _registered:
             if folded is None:
                 charge(len(value))
@@ -124,8 +140,7 @@ def contains_secret(value: str, *, charge: Callable[[int], None]) -> bool:
 
 def redact_text(value: str, *, folded_literals: bool = False) -> str:
     """Remove known literals/shapes; catalog checks can also suppress casefolded literals."""
-    with _registry_lock:
-        secrets = _sorted_registered
+    secrets = _registered_values()
     if folded_literals:
         folded = value.casefold()
         if any(secret.casefold() in folded for secret in secrets):

@@ -742,10 +742,86 @@ They do not access production data or establish installed mount/SELinux/cgroup
 isolation, deployment cutover, fenced restore or schedule activation. Run the
 applicable full gate after focused checks and retain failed attempts as evidence.
 
+### Validate durable-state failures
+
+Choose a fresh owned temporary directory for every attempt and retain it with the
+command, source identity and result. Do not reuse a previous `--basetemp` path or
+rely on shared pytest temporary-directory retention to preserve failed processes'
+SQLite files, publication trees and logs. Keep the owned path short enough for
+the fixture's Unix socket addresses (at most 107 UTF-8 bytes); use a fresh short
+basename, without a symlink or permission change.
+
+```bash
+uv run --locked --extra server --extra mcp pytest -q \
+  tests/unit/test_database_job_process.py \
+  tests/unit/test_job_native_faults.py \
+  tests/unit/test_writer_authorization.py \
+  tests/unit/test_checkpoint_role.py \
+  tests/unit/test_reader_lifecycle.py \
+  tests/unit/test_authority_compatibility_process.py \
+  --basetemp .scratch/dsf-1
+```
+
+These checks cross actual controller COMMIT and filesystem publication boundaries,
+then inspect durable messages, immutable intent, original outcomes and exact
+publication evidence after restart. Real SQLite full, busy, bounded-queue and WAL
+pressure must leave no partial admission or report acknowledgement. Configured
+longer report-retry windows can prove same-worker reconnect; separate production
+default-budget cases must also prove truthful bounded worker exit and retained
+uncertainty or the exact already committed outcome. A test retry window does not
+change production defaults or authorize replacement from a timeout.
+
+[Writer authorization tests](../tests/unit/test_writer_authorization.py) exercise
+allowed statement reuse, submitted owner-command denial after real checkpoints,
+uncached runtime qualification, rollback without implicit commit and fatal loss of
+control isolation. Callback failures must close the owner without a later request.
+A lost observation after native COMMIT must withhold acknowledgement, preserve the
+committed row and stop queued DML. Keep actual-COMMIT pause/process-death fixtures
+attached to the native control path when changing preparation
+([decision 170](adr/decision-170.md)).
+
+[Checkpoint-role tests](../tests/unit/test_checkpoint_role.py) enforce the
+[fixed maintenance role](adr/decision-170.md#checkpoint-role-amendment-2026-11-13).
+They must exercise actual threshold PASSIVE/TRUNCATE calls, main preparation reuse,
+submitted checkpoint denial, pinned-reader refusal/recovery and custom limits.
+Retain the existing PASSIVE frame comparison and unexamined TRUNCATE result row.
+Cut actual maintenance setup/authorization/native close boundaries, including a
+wrapper raising after native close, and prove retained ownership/closed admission.
+Maintenance close retry after writer exit must not become caller-thread main
+close retry. A failed-constructor case must discard exception/caller references,
+run garbage collection and still prove strong native/owner retention and exclusion
+of a second owner, including persistent maintenance-close failure before any
+owner is returned. Prove the fatal quarantine retains at most one entry per
+unresolved owner/its fixed two writable handles, never evicts unresolved entries
+to fit a global cap and never releases unknown main authority. Keep original application
+COMMIT faults attached to native COMMIT.
+
+[Reader lifecycle tests](../tests/unit/test_reader_lifecycle.py) exercise fresh
+health with retained preparation, exact cohort installation for general SQL,
+strict owner-command denial, partial/reentrant failure, original aggregate limits
+and lease deadlines, cross-thread expiry and failed-close metadata retention.
+Keep the [backup/resilience checks](../tests/unit/test_read_resilience.py) and
+actual health/currentness/privacy checks. Early benchmark evidence must trace the
+fixed health SELECT and its plan once alongside general queries; diagnostic cache
+reuse alone cannot establish latency acceptance.
+
+The compatibility fixture runs actual wheel clients and observers against the
+selected API, then stops that API and exercises the genuine closed downgrade
+barrier. Preserve known originals, unknown handles, disabled imported schedules
+and unchanged database/archive/host state. A refused connection to the stopped
+API is different evidence from selected HTTP refusal. Source installer/startup
+guards do not qualify an installed principal, manager, mount or security policy.
+
+Use the [indexed write-pressure workload](read-index-performance.md#measure-reads-during-job-and-configuration-writes)
+to measure reads during native progress and configuration commits. Run hardware
+measurements separately from other heavy owned tests under the declared resource
+budget; keep failed distributions and writer evidence. The full applicable gate
+and actual production-built storage-denied UI/API/CLI/MCP journeys remain required.
+
 ### Validate durable progress and reconnects
 
 ```bash
-uv run --locked --extra server --extra mcp pytest tests/unit/test_job_observation_models.py tests/unit/test_job_progress_schema.py tests/unit/test_job_observation.py tests/unit/test_job_progress_execution.py tests/unit/test_job_worker_progress.py tests/unit/test_hub_progress.py tests/unit/test_job_streams.py tests/unit/test_durable_job_observation_api.py tests/unit/test_job_observation_client.py tests/unit/test_cli_jobs.py tests/unit/test_cli_job_observation.py tests/unit/test_job_observation_functional.py tests/unit/test_job_observation_helper.py
+uv run --locked --extra server --extra mcp pytest tests/unit/test_retained_job_event_parser.py tests/unit/test_job_observation_models.py tests/unit/test_job_progress_schema.py tests/unit/test_job_observation.py tests/unit/test_job_progress_execution.py tests/unit/test_job_worker_progress.py tests/unit/test_hub_progress.py tests/unit/test_job_streams.py tests/unit/test_durable_job_observation_api.py tests/unit/test_job_observation_client.py tests/unit/test_cli_jobs.py tests/unit/test_cli_job_observation.py tests/unit/test_job_observation_functional.py tests/unit/test_job_observation_helper.py
 ```
 
 These fixtures check exact decimal precision/overflow, unknown totals, bounded
@@ -756,6 +832,13 @@ it cannot invent a completed verification scope. Concurrent SQL readers and
 finite HTTP event streams release their metadata leases before network waits.
 Authentication, disconnect, slow-reader deadlines, late privacy changes and
 polling fallback have explicit failure tests.
+
+When changing retained-event decoding, compare strict JSON acceptance for all
+event kinds, including enum/date values, duplicate keys and unknown future fields.
+The parser fixtures compare the private validation path with the public event
+contract. Real SQLite fixtures verify malformed history is preserved and refuses
+both pruning and acknowledgement of the next progress append. Parser timings
+alone do not prove read responsiveness during native progress commits.
 
 The required web gate also runs `scripts/check-web-job-observation-fixture.py`
 through owned Caddy with private trusted TLS, API Basic auth and real SQLite.

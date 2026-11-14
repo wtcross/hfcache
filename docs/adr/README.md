@@ -36,8 +36,8 @@ provide technical evidence, not a claim of installed-host acceptance.
 | Local discovery and supplemental metadata | [Separate curation from publication authority](decision-133.md) | [AD-12](ad-12.md), [AD-14](ad-14.md), [AD-17](ad-17.md), [Candidate identity](decision-119.md), [Guarded client candidates](decision-122.md), [MCP read capability](decision-125.md), [Publication-bound README design](decision-142.md), [Fresh-byte bounded parsing reuse](decision-157.md) |
 | Replacement browser UI design | [Authenticated same-Caddy application assets](decision-140.md) | [Bounded Basic provider](decision-146.md), [Bounded capture and bootstrap](decision-147.md), [Narrow host/config helper](decision-141.md), [Inert exact-publication cards](decision-142.md), [Separate strict assets and real acceptance](decision-143.md), [Independent native runtime copies](decision-158.md), [Dedicated rootless archive-lock metadata](decision-159.md), [Precise generated browser contracts](decision-145.md); [Source removal](decision-161.md); protected provisioning and profile compatibility remain prerequisites |
 | Original-intent recovery and manual writes | [Permanent key closure](decision-164.md) | [Protected rootless writer mode](decision-165.md), [recovery contract](../job-recovery.md) |
-| Indexed observations and local SQLite | [Versioned read projection](decision-167.md) | [AD-12](ad-12.md), [legacy fresh-byte parsing](decision-157.md) |
-| Database-owned product intent and durable jobs | [Explicit authority cutover](decision-168.md) | [Legacy admission](decision-114.md), [private execution](decision-115.md), [permanent fences](decision-164.md), [read projection](decision-167.md) |
+| Indexed observations and local SQLite | [Versioned read projection](decision-167.md) | [AD-12](ad-12.md), [legacy fresh-byte parsing](decision-157.md), [credential snapshot concurrency](decision-169.md), [stable writer authorization](decision-170.md) |
+| Database-owned product intent and durable jobs | [Explicit authority cutover](decision-168.md) | [Legacy admission](decision-114.md), [private execution](decision-115.md), [permanent fences](decision-164.md), [read projection](decision-167.md), [stable writer authorization](decision-170.md) |
 
 ## Architecture records
 
@@ -229,3 +229,5 @@ status and current-contract links before applying a historical choice.
 | 166 | [Preserve the exact successful committed prune sequence predating container cleanup](decision-166.md) |
 | 167 | [Serve versioned observations from one local SQLite read projection](decision-167.md) |
 | 168 | [Select one database authority for product intent and durable jobs](decision-168.md) |
+| 169 | [Separate credential registration stability from snapshot reads](decision-169.md) |
+| 170 | [Keep strict writer authorization stable across SQL units](decision-170.md) |

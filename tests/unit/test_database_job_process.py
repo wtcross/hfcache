@@ -56,6 +56,19 @@ def wait_for(callback, *, timeout=12):
 
 class Harness:
     def __init__(self, directory, prefix):
+        original = directory
+        if len(os.fsencode(directory / "runtime/sockets/verifier.sock")) >= 108:
+            # A retained private worktree has a longer prefix than /tmp.
+            # Keep a real owned sibling, never a source or socket symlink.
+            directory = directory.parent / (
+                "p" + hashlib.sha256(directory.name.encode()).hexdigest()[:8]
+            )
+            assert not directory.exists()
+            directory.mkdir(mode=0o700)
+            (directory / "fixture-path.json").write_text(
+                json.dumps({"pytest_directory": str(original), "owned_directory": str(directory)})
+            )
+        assert len(os.fsencode(directory / "runtime/sockets/verifier.sock")) < 108
         self.directory, self.prefix = directory, prefix
         self.runtime = directory / "runtime"
         self.private = directory / "controller-private"
@@ -238,6 +251,7 @@ class Harness:
         mode="run",
         barrier=None,
         retry_seconds=1.0,
+        report_attempts=10,
         fail_repository=None,
     ):
         observations = self.runtime / (name + ".jsonl")
@@ -247,6 +261,7 @@ class Harness:
             "name": name,
             "barrier": barrier,
             "retry_seconds": retry_seconds,
+            "report_attempts": report_attempts,
             "config": str(self.config),
             "socket": str(self.runtime / "sockets" / (role + ".sock")),
             "mount": str(self.mount),
@@ -583,12 +598,331 @@ def test_controller_death_before_claim_commit_rolls_back_whole_claim_and_same_jo
     assert_publication(h, detail, SHA_A)
 
 
+@pytest.mark.parametrize("harness", ["/management"], indirect=True)
+@pytest.mark.parametrize("moment", ["before", "after"])
+@pytest.mark.parametrize(
+    ("kind", "phase"),
+    [
+        ("resolved", None),
+        ("checkpoint", "prepared"),
+        ("checkpoint", "committed"),
+        ("outcome", None),
+    ],
+)
+def test_actual_report_commit_death_preserves_pending_frame_and_original_worker(
+    harness, kind, phase, moment
+):
+    h = harness
+    (h.runtime / "controls" / "allow-sync").touch()
+    job = h.submit("sync", [FIRST])
+    specification = h.sql("SELECT * FROM job_specifications WHERE job_id=?", (job,))
+    binding = h.description["binding"]
+    arm = h.runtime / "controls" / "crash-report.json"
+    arm.write_text(json.dumps({"kind": kind, "phase": phase, "moment": moment}))
+    worker = h.worker("report-commit", retry_seconds=1.0)
+    assert h.controller.wait(timeout=12) == (75 if moment == "before" else 76)
+    assert worker.poll() is None
+    evidence = json.loads((h.private / "report-commit.json").read_text())
+    assert evidence["job_id"] == job
+    persisted = h.sql(
+        "SELECT * FROM job_worker_messages WHERE attempt_id=? AND sequence=?",
+        (evidence["attempt_id"], evidence["sequence"]),
+    )
+    assert len(persisted) == (moment == "after")
+    if persisted:
+        for field in ("message_id", "payload_digest", "payload_json", "ack_json"):
+            assert persisted[0][field] == evidence[field]
+    before = h.sql("SELECT * FROM job_attempts WHERE job_id=?", (job,))[0]
+    assert before["last_sequence"] == evidence["sequence"] - (moment == "before")
+    if kind == "resolved":
+        assert h.sql("SELECT commit_sha FROM job_items WHERE job_id=?", (job,)) == [
+            {"commit_sha": SHA_A if moment == "after" else None}
+        ]
+    if kind == "checkpoint":
+        # Published files still need whole-run bookkeeping and an original
+        # outcome; a wire committed checkpoint is truthful SQL reconciling.
+        stored_phase = "reconciling" if phase == "committed" else phase
+        assert h.sql(
+            "SELECT COUNT(*) AS n FROM job_attempt_checkpoints WHERE job_id=? AND phase=?",
+            (job, stored_phase),
+        ) == [{"n": int(moment == "after")}]
+    assert bool(h.sql("SELECT * FROM job_results WHERE job_id=?", (job,))) == (
+        kind == "outcome" and moment == "after"
+    )
+    published = {
+        str(path.relative_to(h.root)): path.read_bytes()
+        for path in ArchiveLayout(h.root).published.rglob("*")
+        if path.is_file() and not path.is_relative_to(ArchiveLayout(h.root).catalog)
+    }
+    # Neither a changed current ref nor a new controller may change the pin.
+    h.head.write_text(SHA_B)
+    arm.unlink()
+    h.start_controller(initialize=False)
+    assert h.description["binding"] == binding
+    observed = h.finished(worker, "report-commit")
+    detail = h.terminal(job)
+    assert detail["job"]["state"] == "succeeded"
+    assert h.sql("SELECT * FROM job_specifications WHERE job_id=?", (job,)) == specification
+    after = h.sql("SELECT * FROM job_attempts WHERE job_id=?", (job,))[0]
+    for field in (
+        "attempt_id",
+        "epoch",
+        "execution_id",
+        "worker_incarnation_id",
+        "domain_run_id",
+        "config_fingerprint",
+    ):
+        assert after[field] == before[field]
+    accepted = h.sql(
+        "SELECT payload_digest,payload_json,ack_json FROM job_worker_messages "
+        "WHERE attempt_id=? AND sequence=?",
+        (evidence["attempt_id"], evidence["sequence"]),
+    )
+    assert accepted == [{field: evidence[field] for field in accepted[0]}]
+    assert [record["sha"] for record in observed if record["kind"] == "download"] == [SHA_A]
+    assert h.sql("SELECT COUNT(*) AS n FROM job_attempts") == [{"n": 1}]
+    assert h.sql("SELECT COUNT(*) AS n FROM job_bindings") == [{"n": 1}]
+    assert h.sql("SELECT COUNT(*) AS n FROM job_attempt_results") == [{"n": 1}]
+    assert h.sql("SELECT COUNT(*) AS n FROM job_results") == [{"n": 1}]
+    for relative, content in published.items():
+        assert (h.root / relative).read_bytes() == content
+    assert_publication(h, detail, SHA_A)
+    assert_outcome(h, detail, before["config_fingerprint"])
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "revision_tree_renamed",
+        "manifest_published",
+        "revision_ref_published",
+        "current_ref_replaced",
+    ],
+)
+def test_actual_worker_kill_inside_publication_preserves_exact_files_and_holds_authority(  # noqa: PLR0915 - one complete stopped-owner evidence lifetime
+    tmp_path, monkeypatch, boundary
+):
+    from functools import partial  # noqa: PLC0415
+
+    from hfcache import locking, preflight  # noqa: PLC0415
+    from hfcache.job_controller import JobController  # noqa: PLC0415
+    from hfcache.job_observation import JobObservations  # noqa: PLC0415
+    from hfcache.job_state import JobState  # noqa: PLC0415
+    from hfcache.library_state import LibraryState  # noqa: PLC0415
+    from tests.unit import test_job_recovery as recovery_fixtures  # noqa: PLC0415
+
+    h = Harness(tmp_path, "/management")
+    try:
+        h.start_controller(initialize=True)
+        (h.runtime / "controls" / "allow-sync").touch()
+        prior = h.submit("sync", [FIRST])
+        h.finished(h.worker("previous"), "previous")
+        assert_publication(h, h.terminal(prior), SHA_A)
+        previous = {
+            str(path.relative_to(h.root)): path.read_bytes()
+            for path in ArchiveLayout(h.root).published.rglob("*")
+            if path.is_file()
+        }
+        h.head.write_text(SHA_B)
+        # An edited version gives the failed attempt a different immutable
+        # specification to preserve beside the previously successful job.
+        saved = h.request(
+            "POST",
+            "/api/v2/library/entries/save",
+            administrator=True,
+            json={
+                "expected_version": 1,
+                "repository": {"type": "model", "id": "organization/first-model", "tags": ["new"]},
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        job = h.submit("sync", [FIRST])
+        specification = h.sql("SELECT * FROM job_specifications WHERE job_id=?", (job,))
+        child = h.worker("publication-cut", barrier=boundary, retry_seconds=0.05)
+        marker = json.loads(h.barrier("publication-cut", boundary).read_text())
+        journal = json.loads(
+            ArchiveLayout(h.root).journal(TransactionId(marker["transaction_id"])).read_text()
+        )
+        assert journal["checkpoints"][-1]["name"] == boundary
+        assert journal["checkpoints"][-1]["sequence"] == marker["sequence"]
+        recovery_fixtures._register_owned(child, domain_worker=True)
+        child.kill()
+        assert child.wait(timeout=5) != 0
+        h.stop.touch()
+        assert h.controller is not None
+        assert h.controller.wait(timeout=8) == 0, (h.runtime / "controller.log").read_text()
+        retained = {
+            str(path.relative_to(h.root)): path.read_bytes()
+            for path in h.root.rglob("*")
+            if path.is_file()
+        }
+        config = load_config(h.config)
+        monkeypatch.setattr(locking, "LOCK_DIRECTORY", h.runtime / "command-lock")
+        table = parse_mount_table(h.mount.read_text())
+        monkeypatch.setattr(preflight, "guarded", partial(preflight.guarded, table=table))
+        profile = ReadIndexConfig.model_validate(
+            {"profile": "indexed", "directory": str(h.database)}
+        )
+        with ReadIndex(profile, archive_root=h.root, archive_id=config.storage.archive_id) as index:
+            jobs = JobState(LibraryState(index, config))
+            controller = JobController(
+                jobs,
+                worker_secret=h.secret.read_bytes(),
+                intent_lock_path=h.companion,
+                authorize=lambda _p, _c: True,
+                fencing=recovery_fixtures._fence,
+            )
+            try:
+                assert controller.recover_stopped() == "hold"
+                assert controller.recover_stopped() == "hold"
+                detail = jobs.get(job)
+                outcome = JobObservations(jobs).outcome(job)
+                assert detail.job.state == "needs_attention"
+                assert detail.job.terminal is None
+                assert detail.intent.entries[0].version == 2
+                assert detail.items[0].commit_sha == SHA_B
+                assert outcome.original_availability == "not_produced"
+                assert outcome.attempts[0].state == "uncertain"
+                assert (
+                    h.sql("SELECT * FROM job_specifications WHERE job_id=?", (job,))
+                    == specification
+                )
+                assert h.sql("SELECT COUNT(*) AS n FROM job_attempts WHERE job_id=?", (job,)) == [
+                    {"n": 1}
+                ]
+                assert h.sql("SELECT COUNT(*) AS n FROM job_results WHERE job_id=?", (job,)) == [
+                    {"n": 0}
+                ]
+                controller.resume()
+                with recovery_fixtures._worker(h.companion) as (_other, peer):
+                    assert recovery_fixtures._claim(controller, peer).reason == "busy"
+                assert retained == {
+                    str(path.relative_to(h.root)): path.read_bytes()
+                    for path in h.root.rglob("*")
+                    if path.is_file()
+                }
+                for relative, content in previous.items():
+                    if relative.endswith("current.json") and boundary == "current_ref_replaced":
+                        continue
+                    assert (h.root / relative).read_bytes() == content
+            finally:
+                controller.close()
+    finally:
+        h.close()
+
+
+@pytest.mark.parametrize("moment", ["before", "after"])
+def test_product_default_outcome_retry_exhaustion_keeps_accepted_authority(  # noqa: PLR0915 - default-budget death and qualified recovery
+    tmp_path, monkeypatch, moment
+):
+    from functools import partial  # noqa: PLC0415
+
+    from hfcache import locking, preflight  # noqa: PLC0415
+    from hfcache.job_controller import JobController  # noqa: PLC0415
+    from hfcache.job_observation import JobObservations  # noqa: PLC0415
+    from hfcache.job_state import JobState  # noqa: PLC0415
+    from hfcache.library_state import LibraryState  # noqa: PLC0415
+    from tests.unit import test_job_recovery as recovery_fixtures  # noqa: PLC0415
+
+    h = Harness(tmp_path, "/management")
+    try:
+        h.start_controller(initialize=True)
+        (h.runtime / "controls" / "allow-sync").touch()
+        job = h.submit("sync", [FIRST])
+        specification = h.sql("SELECT * FROM job_specifications WHERE job_id=?", (job,))
+        binding = h.sql("SELECT * FROM job_bindings WHERE job_id=?", (job,))
+        arm = h.runtime / "controls" / "crash-report.json"
+        arm.write_text(json.dumps({"kind": "outcome", "phase": None, "moment": moment}))
+        worker = h.worker("default-budget", report_attempts=3, retry_seconds=0.1)
+        recovery_fixtures._register_owned(worker, domain_worker=True)
+        assert h.controller is not None
+        assert h.controller.wait(timeout=12) == (75 if moment == "before" else 76)
+        # Keep the controller down until the original product-default budget
+        # exhausts. Popen.wait joins the original isolated fixture cohort.
+        assert worker.wait(timeout=8) != 0
+        assert (
+            "job execution stopped without an acknowledged terminal outcome"
+            in (h.runtime / "default-budget.log").read_text()
+        )
+        assert [
+            record["sha"]
+            for record in h.observations("default-budget")
+            if record["kind"] == "download"
+        ] == [SHA_A]
+        retained = {
+            str(path.relative_to(h.root)): path.read_bytes()
+            for path in h.root.rglob("*")
+            if path.is_file()
+        }
+        original = h.sql("SELECT * FROM job_results WHERE job_id=?", (job,))
+        assert len(original) == (moment == "after")
+        arm.unlink()
+        h.head.write_text(SHA_B)
+        h.start_controller(initialize=False)
+        if moment == "before":
+            wait_for(lambda: h.detail(job)["job"]["state"] == "needs_attention")
+            assert h.detail(job)["job"]["terminal"] is None
+            probe = h.worker("default-no-replay", mode="claim")
+            assert h.finished(probe, "default-no-replay")[-1]["reply"]["reason"] == "busy"
+        else:
+            detail = h.terminal(job)
+            assert detail["job"]["state"] == "succeeded"
+            attempt = h.sql("SELECT config_fingerprint FROM job_attempts WHERE job_id=?", (job,))[0]
+            assert_outcome(h, detail, attempt["config_fingerprint"])
+            assert h.sql("SELECT * FROM job_results WHERE job_id=?", (job,)) == original
+        assert h.sql("SELECT * FROM job_specifications WHERE job_id=?", (job,)) == specification
+        assert h.sql("SELECT * FROM job_bindings WHERE job_id=?", (job,)) == binding
+        assert h.sql("SELECT COUNT(*) AS n FROM job_attempts WHERE job_id=?", (job,)) == [{"n": 1}]
+        assert_publication(h, h.detail(job), SHA_A)
+        h.stop.touch()
+        assert h.controller.wait(timeout=8) == 0
+        config = load_config(h.config)
+        monkeypatch.setattr(locking, "LOCK_DIRECTORY", h.runtime / "command-lock")
+        table = parse_mount_table(h.mount.read_text())
+        monkeypatch.setattr(preflight, "guarded", partial(preflight.guarded, table=table))
+        profile = ReadIndexConfig.model_validate(
+            {"profile": "indexed", "directory": str(h.database)}
+        )
+        with ReadIndex(profile, archive_root=h.root, archive_id=config.storage.archive_id) as index:
+            jobs = JobState(LibraryState(index, config))
+            controller = JobController(
+                jobs,
+                worker_secret=h.secret.read_bytes(),
+                intent_lock_path=h.companion,
+                authorize=lambda _p, _c: True,
+                fencing=recovery_fixtures._fence,
+            )
+            try:
+                expected = "adopted" if moment == "before" else "idle"
+                assert controller.recover_stopped() == expected
+                outcome = JobObservations(jobs).outcome(job)
+                assert outcome.state == "succeeded"
+                assert outcome.original_availability == (
+                    "not_produced" if moment == "before" else "whole_job"
+                )
+                if moment == "before":
+                    assert outcome.items[0].source == "exact_publication"
+                    terminal = jobs.get(job).job.terminal
+                    assert terminal is not None
+                    assert terminal.domain_run_id is None
+                assert h.sql("SELECT * FROM job_results WHERE job_id=?", (job,)) == original
+                assert retained == {
+                    str(path.relative_to(h.root)): path.read_bytes()
+                    for path in h.root.rglob("*")
+                    if path.is_file()
+                }
+            finally:
+                controller.close()
+    finally:
+        h.close()
+
+
 def install_claim_crash_fixture(runtime, private):
     """Exit the actual SQL owner before native COMMIT, with no product seam."""
     native = sqlite3.connect
 
     class ClaimCrashConnection(sqlite3.Connection):
-        def execute(self, sql, *args, **kwargs):
+        def executescript(self, sql, *args, **kwargs):
             if sql == "COMMIT" and (runtime / "controls" / "crash-claim-before-commit").exists():
                 rows = (
                     super()
@@ -616,7 +950,37 @@ def install_claim_crash_fixture(runtime, private):
                     }
                     (private / "claim-before-commit.json").write_text(json.dumps(evidence))
                     os._exit(73)
-            return super().execute(sql, *args, **kwargs)
+            report_arm = runtime / "controls" / "crash-report.json"
+            if sql == "COMMIT" and report_arm.exists():
+                fault = json.loads(report_arm.read_text())
+                row = (
+                    super()
+                    .execute(
+                        "SELECT message_id,attempt_id,sequence,job_id,payload_digest,"
+                        "payload_json,ack_json FROM job_worker_messages WHERE kind=? "
+                        "AND (? IS NULL OR json_extract(payload_json,'$.checkpoint.phase')=?) "
+                        "ORDER BY sequence DESC LIMIT 1",
+                        (fault["kind"], fault["phase"], fault["phase"]),
+                    )
+                    .fetchone()
+                )
+                if row:
+                    columns = (
+                        "message_id",
+                        "attempt_id",
+                        "sequence",
+                        "job_id",
+                        "payload_digest",
+                        "payload_json",
+                        "ack_json",
+                    )
+                    evidence = dict(zip(columns, row, strict=True))
+                    evidence["moment"] = fault["moment"]
+                    if fault["moment"] == "after":
+                        super().executescript(sql, *args, **kwargs)
+                    (private / "report-commit.json").write_text(json.dumps(evidence))
+                    os._exit(75 if fault["moment"] == "before" else 76)
+            return super().executescript(sql, *args, **kwargs)
 
     def connect(*args, **kwargs):
         return native(*args, **kwargs, factory=ClaimCrashConnection)

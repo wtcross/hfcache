@@ -18,7 +18,7 @@ import time
 from concurrent.futures import Future
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import UUID, uuid4
 
 from hfcache.api.lifecycle import open_directory
@@ -62,6 +62,24 @@ _VISIBILITY_FUNCTIONS = (
     ("index_variant_visible", 1),
     ("index_variant_eligible", 2),
 )
+_HEALTH_SQL = (
+    "SELECT c.controller_id,c.archive_id,c.projection_generation,g.state,"
+    "g.policy_fingerprint,g.curation_fingerprint,g.coverage,g.reconciled_at,"
+    "g.inventory_at,g.metadata_at,g.reports_at,g.policy_at,s.observed_at,"
+    "coalesce(h.state,'initializing'),json_extract(h.status_json,'$.collection_reason'),"
+    "h.observed_at,coalesce(h.health_generation,0),coalesce(p.phase,'idle'),"
+    "coalesce(p.heartbeat_generation,0),p.heartbeat_at,coalesce(p.pending_domains_json,'[]'),"
+    "p.pending_repository_count,coalesce(p.failed_attempts,0),"
+    "coalesce(p.writer_queue_depth,0),p.last_attempt_at,p.last_complete_scan FROM controller c "
+    "LEFT JOIN catalog_generations g ON g.catalog_generation=c.projection_generation "
+    "AND g.target_id='default' LEFT JOIN target_health h ON h.target_id='default' "
+    "LEFT JOIN collector_progress p ON p.target_id='default' "
+    "LEFT JOIN storage_observations s ON s.target_id='default' AND s.kind='health' "
+    "WHERE c.singleton=1"
+)
+# Fatal ownership uncertainty must outlive failed constructors and garbage collection.
+_UNCLOSED_OWNERS: dict[int, ReadIndex] = {}
+_UNCLOSED_OWNERS_LOCK = threading.Lock()
 SQLValue = str | bytes | int | float | None
 SQLRow = tuple[Any, ...]
 
@@ -371,12 +389,264 @@ def _write_authorizer(action: int, _first: str | None, second: str | None, *_: o
     return sqlite3.SQLITE_OK
 
 
+class _WriterControlError(RuntimeError):
+    """Lost owner-control isolation is fatal, including after an actual COMMIT."""
+
+
+class _CheckpointRole:
+    """Only the original writer thread can issue fixed maintenance PRAGMAs."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+        self.thread = threading.current_thread()
+        self.operation: str | None = None
+        self.observed = False
+        self.failed = False
+        self.active = False
+        self.cursor: sqlite3.Cursor | None = None
+
+    def activate(self) -> None:
+        if threading.current_thread() is not self.thread or self.active or self.failed:
+            self.failed = True
+            raise _WriterControlError
+        try:
+            self.connection.set_authorizer(self.authorize)
+        except BaseException as error:
+            self.failed = True
+            raise _WriterControlError from error
+        self.active = True
+
+    def authorize(
+        self,
+        action: int,
+        first: str | None,
+        second: str | None,
+        database: str | None,
+        source: str | None,
+    ) -> int:
+        if (
+            threading.current_thread() is self.thread
+            and not self.failed
+            and action == sqlite3.SQLITE_PRAGMA
+            and first == "wal_checkpoint"
+            and self.operation is not None
+            and second == self.operation
+            and database == "main"
+            and source is None
+        ):
+            self.observed = True
+            return sqlite3.SQLITE_OK
+        if self.operation is not None:
+            self.failed = True
+        return sqlite3.SQLITE_DENY
+
+    def _pragma(self, mode: Literal["PASSIVE", "TRUNCATE"], *, fetch: bool) -> SQLRow:
+        if (
+            threading.current_thread() is not self.thread
+            or not self.active
+            or self.failed
+            or self.operation is not None
+            or self.connection.in_transaction
+        ):
+            self.failed = True
+            raise _WriterControlError
+        statements = {
+            "PASSIVE": "PRAGMA main.wal_checkpoint(PASSIVE)",
+            "TRUNCATE": "PRAGMA main.wal_checkpoint(TRUNCATE)",
+        }
+        self.operation, self.observed = mode, False
+        row: SQLRow = ()
+        try:
+            try:
+                self.cursor = self.connection.execute(statements[mode])
+                if fetch:
+                    row = self.cursor.fetchone()
+            except sqlite3.Error as error:
+                if not self.observed or self.failed:
+                    self.failed = True
+                    raise _WriterControlError from error
+                raise
+            except BaseException as error:
+                self.failed = True
+                raise _WriterControlError from error
+            finally:
+                try:
+                    self.close_pending_cursor()
+                except BaseException as error:
+                    self.failed = True
+                    raise _WriterControlError from error
+            if not self.observed or self.failed:
+                self.failed = True
+                raise _WriterControlError
+            return row
+        finally:
+            self.operation = None
+
+    def close_pending_cursor(self) -> None:
+        # Close-only retry is also safe after the owning writer has joined.
+        if self.cursor is not None:
+            self.cursor.close()
+            self.cursor = None
+
+    def checkpoint(self, *, truncate_only: bool = False) -> None:
+        if not truncate_only:
+            held = self._pragma("PASSIVE", fetch=True)
+            # Preserve the original policy, including BUSY/-1/-1 tuples.
+            if held[1] != held[2]:
+                raise _failure(unavailable=True)
+        # The existing policy does not inspect the TRUNCATE result row.
+        self._pragma("TRUNCATE", fetch=False)
+
+
+class _WriterControl:
+    """Keep unit authorization stable; owner controls never enter its SQL cache.
+
+    CPython 3.14 executescript prepares/finalizes directly, without execute's
+    statement cache. Explicit autocommit=True prevents its legacy pre-COMMIT.
+    Only the fixed owner transaction operation gains temporary permission;
+    all other authorizer actions retain the ordinary write-unit policy.
+    """
+
+    def __init__(
+        self, connection: sqlite3.Connection, *, checkpoint_role: _CheckpointRole | None = None
+    ) -> None:
+        self.connection = connection
+        self._checkpoint_role = checkpoint_role
+        self._operation: str | None = None
+        self._observed = False
+        self._set_authorizer(enabled=True)
+
+    def _set_authorizer(self, *, enabled: bool) -> None:
+        try:
+            self.connection.set_authorizer(self.authorize if enabled else None)
+        except Exception as error:
+            # Native callback state is unknown: never recover as a unit error.
+            raise _WriterControlError from error
+
+    def authorize(self, action: int, first: str | None, second: str | None, *rest: object) -> int:
+        if (
+            action == sqlite3.SQLITE_TRANSACTION
+            and self._operation is not None
+            and first == self._operation
+        ):
+            self._observed = True
+            return sqlite3.SQLITE_OK
+        return _write_authorizer(action, first, second, *rest)
+
+    def transaction(self, operation: Literal["BEGIN", "COMMIT", "ROLLBACK"]) -> None:
+        if self.connection.autocommit is not True or self._operation is not None:
+            raise _WriterControlError
+        scripts = {"BEGIN": "BEGIN IMMEDIATE", "COMMIT": "COMMIT", "ROLLBACK": "ROLLBACK"}
+        if operation not in scripts:
+            raise _WriterControlError
+        self._operation = operation
+        self._observed = False
+        try:
+            self.connection.executescript(scripts[operation]).close()
+            if not self._observed:
+                raise _WriterControlError
+        finally:
+            self._operation = None
+
+    def qualify(self, deadline: float) -> None:
+        # Startup accepts no application DML until all exact owner controls have
+        # repeatedly proved uncached authorization on the actual linked runtime.
+        try:
+            for operation in ("BEGIN", "ROLLBACK", "BEGIN", "COMMIT") * 2:
+                if time.monotonic() >= deadline:
+                    raise _failure(budget=True)
+                self.transaction(operation)
+        finally:
+            self._set_authorizer(enabled=True)
+
+    def checkpoint(self, *, truncate_only: bool = False) -> None:
+        if (
+            self.connection.in_transaction
+            or self._operation is not None
+            or self._checkpoint_role is None
+        ):
+            raise _WriterControlError
+        self._checkpoint_role.checkpoint(truncate_only=truncate_only)
+
+
+class _ReaderControlError(RuntimeError):
+    """The native read-control premise failed; retire this exact handle."""
+
+
+class _ReaderControl:
+    """INV-024: cache only strict reads, never an owner's transaction permission."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+        self.operation: str | None = None
+        self.observed = False
+        self.qualified = False
+        self.failed = False
+        self.visibility_installed = False
+
+    def authorize(self, action: int, first: str | None, second: str | None, *rest: object) -> int:
+        if (
+            action == sqlite3.SQLITE_TRANSACTION
+            and self.operation is not None
+            and first == self.operation
+        ):
+            self.observed = True
+            return sqlite3.SQLITE_OK
+        return _read_authorizer(action, first, second, *rest)
+
+    def transaction(self, operation: Literal["BEGIN", "COMMIT", "ROLLBACK"]) -> None:
+        if self.connection.autocommit is not True or self.operation is not None or self.failed:
+            self.failed = True
+            raise _ReaderControlError
+        scripts = {"BEGIN": "BEGIN", "COMMIT": "COMMIT", "ROLLBACK": "ROLLBACK"}
+        if operation not in scripts:
+            self.failed = True
+            raise _ReaderControlError
+        self.operation, self.observed = operation, False
+        try:
+            self.connection.executescript(scripts[operation]).close()
+            if not self.observed:
+                raise _ReaderControlError  # noqa: TRY301 - latch native premise loss before retirement
+        except BaseException:
+            self.failed = True
+            raise
+        finally:
+            self.operation = None
+
+    def qualify(self, deadline: float) -> None:
+        try:
+            self.connection.set_authorizer(self.authorize)
+            for operation in ("BEGIN", "ROLLBACK", "BEGIN", "COMMIT") * 2:
+                if time.monotonic() >= deadline:
+                    raise _failure(budget=True)  # noqa: TRY301 - qualification shares lease failure latch
+                self.transaction(operation)
+            # As with writer qualification, expire every probe VM before grant.
+            self.connection.set_authorizer(self.authorize)
+        except BaseException:
+            self.failed = True
+            raise
+        self.qualified = True
+
+
 class ReadSnapshot:
     """Finite query capability, intentionally without writer/connection access."""
 
     def __init__(
-        self, connection: sqlite3.Connection, config: ReadIndexConfig, *, deadline: float
+        self,
+        connection: sqlite3.Connection,
+        config: ReadIndexConfig,
+        *,
+        deadline: float,
+        control: _ReaderControl | None = None,
+        visibility: ReadVisibility | None = None,
     ) -> None:
+        # The writer's original accounting view has no pooled-reader role.
+        self._managed_reader = control is not None
+        self._control: _ReaderControl | None = control
+        self._visibility = visibility
+        self._visibility_state: Literal["pending", "installing", "installed", "failed"] = (
+            "pending" if visibility is not None else "installed"
+        )
         self._connection: sqlite3.Connection | None = connection
         self._owner_thread = threading.get_ident()
         self._failed = False
@@ -393,13 +663,60 @@ class ReadSnapshot:
             self._failed = True
             raise
 
-    def _query(self, sql: str, parameters: tuple[SQLValue, ...]) -> tuple[SQLRow, ...]:
-        connection = self._connection
+    def _checked_connection(self) -> sqlite3.Connection:
+        connection, control = self._connection, self._control
         if connection is None or threading.get_ident() != self._owner_thread:
             raise _failure(unavailable=True)
         self.statements += 1
         if self.statements > MAX_STATEMENTS or time.monotonic() >= self._deadline:
             raise _failure(budget=True)
+        if self._managed_reader and (
+            control is None
+            or not control.qualified
+            or control.failed
+            or control.operation is not None
+        ):
+            raise _failure()
+        if self._visibility_state in {"installing", "failed"}:
+            self._visibility_state = "failed"
+            raise _failure()
+        return connection
+
+    def _health_query(self) -> tuple[SQLRow, ...]:
+        """Only the fixed fresh health SELECT has no visibility SQL functions."""
+        try:
+            connection = self._checked_connection()
+            return self._fetch(connection, _HEALTH_SQL, ())
+        except BaseException:
+            self._failed = True
+            raise
+
+    def _query(self, sql: str, parameters: tuple[SQLValue, ...]) -> tuple[SQLRow, ...]:
+        connection = self._checked_connection()
+        if self._visibility_state == "pending":
+            control, visibility = self._control, self._visibility
+            if control is None or visibility is None:
+                raise _failure()
+            # Cleanup tracks an attempted install even if callback 1..4 fails.
+            control.visibility_installed = True
+            self._visibility_state = "installing"
+            try:
+                visibility.install(connection)
+            except BaseException:
+                self._visibility_state = "failed"
+                raise
+            # An installer may swallow a refused recursive query. Never fetch
+            # with that partial installation, even after a caught exception.
+            if self._visibility_state == "failed":
+                raise _failure()
+            self._visibility_state = "installed"
+            if time.monotonic() >= self._deadline:
+                raise _failure(budget=True)
+        return self._fetch(connection, sql, parameters)
+
+    def _fetch(
+        self, connection: sqlite3.Connection, sql: str, parameters: tuple[SQLValue, ...]
+    ) -> tuple[SQLRow, ...]:
         found = []
         for row in connection.execute(sql, parameters):
             self.rows += 1
@@ -418,6 +735,8 @@ class ReadSnapshot:
 
     def _expire(self) -> None:
         self._connection = None
+        self._control = None
+        self._visibility = None
 
     def require_generation(self) -> int:
         """Pin a usable generation; an initialized schema is not an empty catalog."""
@@ -476,6 +795,10 @@ class ReadIndex:
         self._close_mutex = threading.Lock()
         self._readers = threading.BoundedSemaphore(config.readers)
         self._idle_readers: list[sqlite3.Connection] = []
+        self._reader_controls: dict[sqlite3.Connection, _ReaderControl] = {}
+        self._writer_connection: sqlite3.Connection | None = None
+        self._checkpoint_connection: sqlite3.Connection | None = None
+        self._checkpoint_role: _CheckpointRole | None = None
         self._active_readers = 0
         self._reader_started: dict[object, float] = {}
         self._queue: queue.Queue[_WriteUnit | None] = queue.Queue(config.writer_queue)
@@ -627,6 +950,103 @@ class ReadIndex:
             )
             return version, owned
 
+    def _hold_uncertain_owner(self) -> None:
+        with self._mutex:
+            self._closed = True
+        with _UNCLOSED_OWNERS_LOCK:
+            _UNCLOSED_OWNERS[id(self)] = self
+
+    def _open_checkpoint_role(
+        self, main: sqlite3.Connection, *, archive_id: str, lock_inode: str, deadline: float
+    ) -> _CheckpointRole:
+        self._validate_files()
+        connection = sqlite3.connect(
+            self.path.as_uri() + "?mode=rw",
+            uri=True,
+            isolation_level=None,
+            autocommit=True,
+            cached_statements=0,
+            check_same_thread=False,
+            timeout=self.config.busy_timeout_ms / 1000,
+        )
+        # Record native ownership before any setup can fail. No SQL is exposed
+        # to callers; False permits only joined-owner close retry.
+        with self._mutex:
+            self._checkpoint_connection = connection
+        _disable_close_checkpoint(connection)
+        connection.set_progress_handler(lambda until=deadline: int(time.monotonic() >= until), 1000)
+        try:
+            connection.execute(f"PRAGMA busy_timeout={self.config.busy_timeout_ms}")
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA trusted_schema=OFF")
+            connection.execute("PRAGMA temp_store=MEMORY")
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("PRAGMA wal_autocheckpoint=0")
+            expected_settings = {
+                "busy_timeout": self.config.busy_timeout_ms,
+                "foreign_keys": 1,
+                "trusted_schema": 0,
+                "temp_store": 2,
+                "synchronous": 2,
+                "wal_autocheckpoint": 0,
+            }
+            if connection.execute("PRAGMA journal_mode").fetchone() != ("wal",) or any(
+                connection.execute(f"PRAGMA {key}").fetchone() != (value,)
+                for key, value in expected_settings.items()
+            ):
+                raise _failure()
+            connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, self.config.max_result_bytes)
+            connection.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, MAX_SQL_BYTES)
+            connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+            version = _schema_identity(
+                connection, created=False, archive_id=archive_id, lock_inode=lock_inode
+            )
+            if version != len(MIGRATIONS):
+                raise _failure()
+            if version >= _OWNER_LINEAGE_VERSION:
+                _owner_lineage(connection, os.fstat(self._lock))
+            expected = main.execute(
+                "SELECT controller_id FROM controller WHERE singleton=1"
+            ).fetchone()
+            if (
+                connection.execute(
+                    "SELECT controller_id FROM controller WHERE singleton=1"
+                ).fetchone()
+                != expected
+            ):
+                raise _failure()
+            if time.monotonic() >= deadline:
+                raise _failure(budget=True)
+            self._validate_files()
+        finally:
+            # Never park an expired startup deadline on the maintenance role.
+            connection.set_progress_handler(None, 0)
+        role = _CheckpointRole(connection)
+        with self._mutex:
+            self._checkpoint_role = role
+        role.activate()
+        return role
+
+    def _close_writer_handles(self) -> None:
+        # Only the writer uses this path. A caller may retry maintenance.close
+        # after join, but MAIN's native thread policy remains unchanged.
+        for name in ("_checkpoint_connection", "_writer_connection"):
+            with self._mutex:
+                connection = getattr(self, name)
+            if connection is None:
+                continue
+            try:
+                if name == "_checkpoint_connection" and self._checkpoint_role is not None:
+                    self._checkpoint_role.close_pending_cursor()
+                connection.close()
+            except BaseException:  # noqa: BLE001 - final drain must retain every uncertain native handle
+                self._hold_uncertain_owner()
+            else:
+                with self._mutex:
+                    setattr(self, name, None)
+                    if name == "_checkpoint_connection":
+                        self._checkpoint_role = None
+
     def _writer(  # noqa: PLR0912, PLR0915 - single owner covers startup, commit and fatal drain
         self, *, created: bool, archive_id: str, checkpoint: Callable[[str], None] | None
     ) -> None:
@@ -642,8 +1062,13 @@ class ReadIndex:
             if version < _OWNER_LINEAGE_VERSION <= len(MIGRATIONS) and owned:
                 proof = _migration_qualification(self._migration_guard)
             connection = sqlite3.connect(
-                self.path, isolation_level=None, timeout=self.config.busy_timeout_ms / 1000
+                self.path,
+                isolation_level=None,
+                autocommit=True,
+                timeout=self.config.busy_timeout_ms / 1000,
             )
+            with self._mutex:
+                self._writer_connection = connection
             _disable_close_checkpoint(connection)
             connection.set_progress_handler(
                 lambda until=deadline: int(time.monotonic() >= until), 1000
@@ -668,6 +1093,11 @@ class ReadIndex:
                 )
             if len(MIGRATIONS) >= _OWNER_LINEAGE_VERSION:
                 _owner_lineage(connection, os.fstat(self._lock))
+            checkpoint_role = self._open_checkpoint_role(
+                connection, archive_id=archive_id, lock_inode=lock_inode, deadline=deadline
+            )
+            control = _WriterControl(connection, checkpoint_role=checkpoint_role)
+            control.qualify(deadline)
             if time.monotonic() >= deadline:
                 raise _failure(budget=True)  # noqa: TRY301 - classify missed startup deadline
             connection.set_progress_handler(None, 0)
@@ -700,7 +1130,7 @@ class ReadIndex:
                     if unit.deadline is not None and time.monotonic() >= unit.deadline:
                         raise _failure(budget=True)
                     self._validate_files()
-                    self._checkpoint(connection)
+                    self._checkpoint(control)
                     deadline = time.monotonic() + self.config.query_timeout_ms / 1000
                     if unit.deadline is not None:
                         deadline = min(deadline, unit.deadline)
@@ -710,8 +1140,7 @@ class ReadIndex:
                         lambda until=deadline: int(time.monotonic() >= until), 1000
                     )
                     with unit.guard() if unit.guard is not None else nullcontext():
-                        connection.execute("BEGIN IMMEDIATE")
-                        connection.set_authorizer(_write_authorizer)
+                        control.transaction("BEGIN")
                         result = ReadSnapshot(connection, self.config, deadline=deadline)
                         rows = []
                         for statement in unit.statements:
@@ -721,26 +1150,23 @@ class ReadIndex:
                             if statement.require_rows and not statement_rows:
                                 raise _failure()
                             rows.extend(statement_rows)
-                        connection.set_authorizer(None)
                         if time.monotonic() >= deadline:
                             raise _failure(budget=True)
-                        connection.execute("COMMIT")
+                        control.transaction("COMMIT")
                     future.set_result(tuple(rows))
                 except (sqlite3.Error, HfcacheError, OSError, ValueError, OverflowError) as error:
-                    connection.set_authorizer(None)
                     connection.set_progress_handler(None, 0)
                     if connection.in_transaction:
-                        connection.execute("ROLLBACK")
+                        control.transaction("ROLLBACK")
                     future.set_exception(
                         _sql_failure(error)
                         if isinstance(error, sqlite3.Error)
                         else (error if isinstance(error, HfcacheError) else _failure())
                     )
                 finally:
-                    connection.set_authorizer(None)
                     connection.set_progress_handler(None, 0)
             self._validate_files()
-            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            control.checkpoint(truncate_only=True)
         except BaseException as error:  # noqa: BLE001 - never strand accepted futures
             failure = _sql_failure(error) if isinstance(error, sqlite3.Error) else _failure()
             if not self._ready.done():
@@ -757,16 +1183,15 @@ class ReadIndex:
                 if unit is not None and not unit.future.done():
                     unit.future.set_exception(failure)
         finally:
-            if connection is not None:
-                connection.close()
+            self._close_writer_handles()
 
-    def _checkpoint(self, connection: sqlite3.Connection) -> None:
+    def _checkpoint(self, control: _WriterControl) -> None:
+        role = self._checkpoint_role
+        if role is None or not role.active or role.failed:
+            raise _WriterControlError
         wal = self.path.with_name(DATABASE_NAME + "-wal")
         if wal.exists() and wal.stat().st_size >= self.config.wal_limit_bytes:
-            held = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
-            if held[1] != held[2]:
-                raise _failure(unavailable=True)
-            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            control.checkpoint()
 
     def backup(  # noqa: PLR0912, PLR0915 - one owner retains source/destination through durable copy
         self,
@@ -929,7 +1354,9 @@ class ReadIndex:
         return future
 
     @contextmanager
-    def snapshot(self, *, visibility: ReadVisibility | None = None) -> Generator[ReadSnapshot]:
+    def snapshot(  # noqa: PLR0912, PLR0915 - one owner grants/expires/retires each native lease
+        self, *, visibility: ReadVisibility | None = None
+    ) -> Generator[ReadSnapshot]:
         token = object()
         started = time.monotonic()
         with self._mutex:
@@ -942,25 +1369,41 @@ class ReadIndex:
         reusable = False
         try:
             self._validate_files()
+            fresh = connection is None
             if connection is None:
                 connection = self._new_reader()
             if (
-                connection.in_transaction
+                connection.autocommit is not True
+                or connection.in_transaction
                 or connection.isolation_level is not None
                 or connection.row_factory is not None
                 or connection.text_factory is not str
                 or connection.getconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE) is not True
             ):
                 raise _failure()
-            if visibility is not None:
-                visibility.install(connection)
             deadline = started + self.config.query_timeout_ms / 1000
             connection.set_progress_handler(
                 lambda until=deadline: int(time.monotonic() >= until), 1000
             )
-            connection.execute("BEGIN")
-            connection.set_authorizer(_read_authorizer)
-            reader = ReadSnapshot(connection, self.config, deadline=deadline)
+            if fresh:
+                control = _ReaderControl(connection)
+                with self._mutex:
+                    self._reader_controls[connection] = control
+                control.qualify(deadline)
+            else:
+                with self._mutex:
+                    control = self._reader_controls.get(connection)
+                if (
+                    control is None
+                    or not control.qualified
+                    or control.failed
+                    or control.visibility_installed
+                ):
+                    raise _failure()
+            control.transaction("BEGIN")
+            reader = ReadSnapshot(
+                connection, self.config, deadline=deadline, control=control, visibility=visibility
+            )
             yield reader
             reader._expire()  # noqa: SLF001 - expire authority before native cleanup callbacks
             if time.monotonic() >= deadline:
@@ -968,6 +1411,8 @@ class ReadIndex:
             if not reader._failed:  # noqa: SLF001 - this owner returns the private lease
                 self._clean_reader(connection)
                 reusable = not reader._failed  # noqa: SLF001 - cleanup can refuse reentry
+        except _ReaderControlError:
+            raise _failure() from None
         except sqlite3.Error as error:
             raise _sql_failure(error) from None
         except OSError:
@@ -987,6 +1432,7 @@ class ReadIndex:
         connection = sqlite3.connect(
             self.path.as_uri() + "?mode=ro",
             uri=True,
+            autocommit=True,
             isolation_level=None,
             timeout=self.config.busy_timeout_ms / 1000,
             check_same_thread=False,
@@ -1000,11 +1446,16 @@ class ReadIndex:
         return connection
 
     def _clean_reader(self, connection: sqlite3.Connection) -> None:
+        with self._mutex:
+            control = self._reader_controls.get(connection)
+        if control is None or not control.qualified or control.failed:
+            raise _failure()
         connection.set_progress_handler(None, 0)
-        connection.set_authorizer(None)
-        connection.execute("ROLLBACK")
-        for name, arity in _VISIBILITY_FUNCTIONS:
-            connection.create_function(name, arity, None)
+        control.transaction("ROLLBACK")
+        if control.visibility_installed:
+            for name, arity in _VISIBILITY_FUNCTIONS:
+                connection.create_function(name, arity, None)
+            control.visibility_installed = False
 
     def _return_reader(self, connection: sqlite3.Connection | None, *, reusable: bool) -> None:
         if connection is None:
@@ -1026,6 +1477,8 @@ class ReadIndex:
             if isinstance(error, OSError):
                 raise _failure() from None
             raise
+        with self._mutex:
+            self._reader_controls.pop(connection, None)
 
     def metrics(self) -> dict[str, int | float]:
         """Bounded local pressure/old-reader observations, never archive health."""
@@ -1048,13 +1501,40 @@ class ReadIndex:
                 if self._active_readers:
                     # Retain idle handles and ownership until all read leases drain.
                     raise _failure(unavailable=True)
+            with self._mutex:
+                main = self._writer_connection
+                maintenance = self._checkpoint_connection
+            if maintenance is not None:
+                try:
+                    if self._checkpoint_role is not None:
+                        self._checkpoint_role.close_pending_cursor()
+                    maintenance.close()
+                except BaseException as error:
+                    self._hold_uncertain_owner()
+                    if isinstance(error, sqlite3.Error):
+                        raise _sql_failure(error) from None
+                    if isinstance(error, OSError):
+                        raise _failure() from None
+                    raise
+                with self._mutex:
+                    self._checkpoint_connection = None
+                    self._checkpoint_role = None
+            if main is not None:
+                # Even a wrapper that raised after native close leaves unknown
+                # MAIN state. Never retry on the caller's thread or unlock it.
+                self._hold_uncertain_owner()
+                raise _failure()
             while self._idle_readers:
                 connection = self._idle_readers[-1]
                 connection.close()
                 self._idle_readers.pop()
+                with self._mutex:
+                    self._reader_controls.pop(connection, None)
             with self._mutex:
                 for name in ("_lock", "_directory"):
                     descriptor = getattr(self, name)
                     if descriptor >= 0:
                         os.close(descriptor)
                         setattr(self, name, -1)
+            with _UNCLOSED_OWNERS_LOCK:
+                _UNCLOSED_OWNERS.pop(id(self), None)

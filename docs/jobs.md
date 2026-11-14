@@ -396,6 +396,33 @@ publication happened. Legacy receipt/helper uncertainty still follows
 [original-job recovery](job-recovery.md). Database authority remains unavailable
 for deployment until the cutover and installed qualification are complete.
 
+If the database is full, locked, backpressured or otherwise unavailable, keep the
+existing job and original action key. A failed or missing response does not prove
+the action was never admitted. After service access returns, use the existing
+job page or the original key lookup; do not create a new Sync to recover the
+response. Only the committed job or action can resolve a lost acknowledgement;
+missing history must not make it a new action. A refused pre-commit write must
+leave its earlier accepted state intact.
+
+Internal worker-report retries are finite. A server outage can outlast that budget,
+so the worker may exit without receiving its last acknowledgement. Its exit does
+not erase accepted intent or prove whether a publication happened. Read the stored
+job and keep any uncertain scope held until actual stopped-owner and effect
+reconciliation establish a safe next step.
+
+For an uncertain Save, keep the unsaved text and read the current resource again.
+Compare its version and value before deliberately replacing or discarding the
+draft. Saving current configuration cannot repair or retarget an older job's
+frozen execution. A restored authority with missing newer history stays held;
+unavailable state is not an empty queue or proof that an old key is unused.
+
+Operators should preserve the database, WAL/sidecars, owner lineage and original
+worker/publication evidence before repair. Releasing a lock, restarting an API or
+relieving disk pressure does not establish that an earlier worker stopped. Follow
+the [database preservation runbook](database-operations.md#preserve-admitted-jobs-and-bindings)
+and [fenced authority recovery](database-authority.md); do not replace an owned
+database with a derived read index or delete bindings to clear a failure.
+
 ### Recovery, cancellation and retry
 
 Recovery keeps the original job and frozen configuration. A replacement attempt

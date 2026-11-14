@@ -233,7 +233,8 @@ class ObservationFixture:
         self.private = self.directory / "controller-private"
         self.database = self.directory / "control-database"
         self.controls = self.runtime / "controls"
-        self.sockets = self.runtime / "sockets"
+        # Keep owned UNIX socket paths short enough for long checkout paths.
+        self.sockets = self.directory / "s"
         for path in (self.runtime, self.private, self.controls, self.sockets):
             path.mkdir(mode=0o700)
         self.archive_id = str(uuid4())

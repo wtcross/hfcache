@@ -4,12 +4,12 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) |
-| Current task | None — DBJ-009 is eligible next |
-| Blocker | None |
+| Current task | [DBJ-009](tasks/dbj-009-authoritative-state-adversarial.md) |
+| Blocker | none; DBJ-009 accepted, local delivery in progress |
 | Last completed plan | [Stage 1: Database-backed reads](2026-11-10-plan-database-backed-reads.md) (completed 2026-11-11) |
 | Last completed task | [DBJ-008](tasks/dbj-008-simple-job-and-config-ui.md) |
 | Branch | main |
-| Updated | 2026-11-12 |
+| Updated | 2026-11-14 |
 
 The 2026-11-11 user instruction authorizes stage-2 implementation, migration/restore
 drills and owned validation. Task records own status, dependencies and evidence.

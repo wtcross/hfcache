@@ -24,13 +24,255 @@ FULL_REPOSITORIES = 10000
 FULL_FILES = 1000000
 FULL_SAMPLES = 1000
 FULL_READERS = 20
+PRESSURE_SAMPLES = 6000
 MAX_SAMPLES = 100000
 MAX_WARMUP = 10000
 MAX_OUTAGE_RATIO = 1.25
 HTTP_OK = 200
+WORKLOAD_NAMES = ("library", "library_technical", "detail", "files")
+BOUNDARY_NAMES = ("service", "http")
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+
+class _CompletedRecords:
+    """Immutable completed history; snapshots are explicitly detached mutable copies."""
+
+    __slots__ = ("_count", "_encoded")
+    _count: int
+    _encoded: bytes
+
+    def __init__(self, records: list[dict[str, Any]]) -> None:
+        # Preserve the original compact JSON roundtrip, including key collisions
+        # and tuple/scalar normalization, at the proven-quiescent packing boundary.
+        normalized = json.loads(json.dumps(records, separators=(",", ":")))
+        encoded = json.dumps(normalized, indent=2, sort_keys=True).encode()
+        object.__setattr__(self, "_encoded", encoded)
+        object.__setattr__(self, "_count", len(records))
+
+    def __setattr__(self, _name: str, _value: object) -> None:
+        message = "completed read history is immutable"
+        raise AttributeError(message)
+
+    def __delattr__(self, _name: str) -> None:
+        message = "completed read history is immutable"
+        raise AttributeError(message)
+
+    def __len__(self) -> int:
+        return self._count
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        """Decode one history without retaining or exposing a mutable backing alias."""
+        return json.loads(self._encoded)
+
+
+def _pack_completed_records(result: dict[str, Any]) -> None:
+    """Only callers past the native window and importer may seal actual attempts."""
+    records = result["records"]
+    if not isinstance(records, _CompletedRecords):
+        # Replace only after successful encoding; a failed codec preserves the list.
+        result["records"] = _CompletedRecords(records)
+
+
+def _completed_records_json(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, _CompletedRecords):
+        return value.snapshot()
+    message = f"Object of type {type(value).__name__} is not JSON serializable"
+    raise TypeError(message)
+
+
+def _history_quiescent(importer: Any, pressure: Any) -> bool:
+    thread = getattr(importer, "thread", None)
+    if thread is None or thread.is_alive():
+        return False
+    if pressure is None:
+        return True
+    cas, paused = getattr(pressure, "cas", None), getattr(pressure, "paused", None)
+    return (cas is None or not cas.is_alive()) and paused is not None and paused.is_set()
+
+
+def _complete_record_history(result: dict[str, Any], importer: Any, pressure: Any) -> None:
+    quiescent = _history_quiescent(importer, pressure)
+    if quiescent:
+        _pack_completed_records(result)
+    result["record_storage"] = {
+        "policy": "immutable_completed_json_bytes_v1",
+        "state": "packed" if quiescent else "retained_unpacked_unproven_drain",
+        "boundary": "final_class_checkpoint_after_context_exit",
+        "quiescence_proven": quiescent,
+        # Storage is internal to this module's private codec.
+        "encoded_bytes": len(result["records"]._encoded) if quiescent else None,  # noqa: SLF001
+    }
+
+
+def _artifact_key(key: Any) -> str:
+    if isinstance(key, str):
+        return json.dumps(key)
+    if key is True:
+        return json.dumps("true")
+    if key is False:
+        return json.dumps("false")
+    if key is None:
+        return json.dumps("null")
+    if isinstance(key, (int, float)):
+        return json.dumps(json.dumps(key))
+    message = f"keys must be str, int, float, bool or None, not {type(key).__name__}"
+    raise TypeError(message)
+
+
+def _artifact_chunks(value: Any, level: int, active: set[int]) -> Iterator[str]:
+    if isinstance(value, _CompletedRecords):
+        # Canonical trusted JSON, encoded at the post-quiescence boundary.
+        # Only indentation whitespace changes here; no record is decoded.
+        yield value._encoded.decode().replace("\n", "\n" + "  " * level)  # noqa: SLF001
+        return
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        yield json.dumps(value)
+        return
+    if not isinstance(value, (dict, list, tuple)):
+        # Preserve the existing unsupported-object codec/error behavior.
+        yield json.dumps(value, default=_completed_records_json)
+        return
+    if not value:
+        yield "{}" if isinstance(value, dict) else "[]"
+        return
+    identity = id(value)
+    if identity in active:
+        message = "Circular reference detected"
+        raise ValueError(message)
+    active.add(identity)
+    prefix, child_prefix = "  " * level, "  " * (level + 1)
+    try:
+        if isinstance(value, dict):
+            items = sorted(value.items())
+            yield "{\n"
+            for ordinal, (key, child) in enumerate(items):
+                if ordinal:
+                    yield ",\n"
+                yield child_prefix + _artifact_key(key) + ": "
+                yield from _artifact_chunks(child, level + 1, active)
+            yield "\n" + prefix + "}"
+        else:
+            yield "[\n"
+            for ordinal, child in enumerate(value):
+                if ordinal:
+                    yield ",\n"
+                yield child_prefix
+                yield from _artifact_chunks(child, level + 1, active)
+            yield "\n" + prefix + "]"
+    finally:
+        active.remove(identity)
+
+
+def _workload_sample_counts(
+    samples: int, sample_counts: dict[str, int] | None = None
+) -> dict[str, int]:
+    """Copy a fixed workload geometry; no count changes after measurement starts."""
+    if type(samples) is not int or not 1 <= samples <= MAX_SAMPLES:
+        message = "samples must be an integer in 1..100000"
+        raise ValueError(message)
+    overrides = {} if sample_counts is None else dict(sample_counts)
+    if overrides.keys() - set(WORKLOAD_NAMES):
+        message = "unknown workload sample name"
+        raise ValueError(message)
+    counts = dict.fromkeys(WORKLOAD_NAMES, samples) | overrides
+    if any(type(value) is not int or not 1 <= value <= MAX_SAMPLES for value in counts.values()):
+        message = "workload samples must be integers in 1..100000"
+        raise ValueError(message)
+    return counts
+
+
+def _parse_sample_overrides(overrides: list[str]) -> dict[str, int]:
+    requested: dict[str, int] = {}
+    for override in overrides:
+        name, separator, raw = override.partition("=")
+        if not separator or not raw.isascii() or not raw.isdecimal():
+            message = "workload samples require NAME=COUNT with a decimal count"
+            raise ValueError(message)
+        if name not in WORKLOAD_NAMES or name in requested:
+            message = "workload sample names must be known and occur only once"
+            raise ValueError(message)
+        requested[name] = int(raw)
+    return requested
+
+
+def _resolve_sample_counts(
+    samples: int, overrides: list[str], *, authority_pressure: bool = False
+) -> dict[str, int]:
+    counts = _workload_sample_counts(samples, _parse_sample_overrides(overrides))
+    if authority_pressure and any(value < PRESSURE_SAMPLES for value in counts.values()):
+        message = "authority pressure requires at least6000 measured samples per workload"
+        raise ValueError(message)
+    return counts
+
+
+def _resolve_boundary_sample_counts(
+    samples: int,
+    common_overrides: list[str],
+    service_overrides: list[str],
+    http_overrides: list[str],
+    *,
+    authority_pressure: bool = False,
+) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+    common = _resolve_sample_counts(samples, common_overrides)
+    counts = {
+        boundary: _workload_sample_counts(samples, common | _parse_sample_overrides(overrides))
+        for boundary, overrides in (("service", service_overrides), ("http", http_overrides))
+    }
+    if authority_pressure and any(
+        count < PRESSURE_SAMPLES for workloads in counts.values() for count in workloads.values()
+    ):
+        message = "authority pressure requires at least6000 samples per workload and boundary"
+        raise ValueError(message)
+    return common, counts
+
+
+def _valid_sample_map(counts: Any) -> bool:
+    return (
+        isinstance(counts, dict)
+        and counts.keys() == set(WORKLOAD_NAMES)
+        and all(type(value) is int and 1 <= value <= MAX_SAMPLES for value in counts.values())
+    )
+
+
+def _configured_samples(
+    configuration: dict[str, Any], workload: str, *, boundary: str | None = None
+) -> int | None:
+    """Keep legacy geometry; every present map must be complete and valid."""
+    if "samples_by_workload" in configuration and not _valid_sample_map(
+        configuration["samples_by_workload"]
+    ):
+        return None
+    if "samples_by_boundary" in configuration:
+        boundaries = configuration["samples_by_boundary"]
+        if (
+            not isinstance(boundaries, dict)
+            or boundaries.keys() != set(BOUNDARY_NAMES)
+            or any(not _valid_sample_map(counts) for counts in boundaries.values())
+            or boundary not in BOUNDARY_NAMES
+        ):
+            return None
+        return boundaries[boundary][workload]
+    if "samples_by_workload" in configuration:
+        return configuration["samples_by_workload"][workload]
+    value = configuration.get("samples_per_class")
+    return value if type(value) is int and 1 <= value <= MAX_SAMPLES else None
+
+
+def _sample_counts_match(
+    result: dict[str, Any], boundary: str, expected: int | None, *, legacy: bool
+) -> bool:
+    latency = result.get("latency")
+    server = result.get("server_latency")
+    return (
+        expected is not None
+        and isinstance(latency, dict)
+        and latency.get("count") == expected
+        and result.get("requested_samples", expected if legacy else None) == expected
+        and result.get("completed_samples", latency.get("count") if legacy else None) == expected
+        and (boundary != "http" or (isinstance(server, dict) and server.get("count") == expected))
+    )
 
 
 def prepare_workspace(value: str | None) -> Path:
@@ -141,10 +383,10 @@ def _operations(service: Any) -> dict[str, Callable[[], Any]]:
     }
 
 
-def early_measure(fixture: Any) -> dict[str, Any]:
+def early_measure(fixture: Any) -> dict[str, Any]:  # noqa: PLR0915 - retain every actual query and plan
     from unittest.mock import patch
 
-    from hfcache.read_database import ReadSnapshot
+    from hfcache.read_database import _HEALTH_SQL, ReadSnapshot
     from hfcache.read_visibility import ReadVisibility
     from hfcache.services.indexed_queries import IndexedQueries
 
@@ -157,6 +399,7 @@ def early_measure(fixture: Any) -> dict[str, Any]:
         for name, operation in _operations(service).items():
             trace = []
             actual = ReadSnapshot.query
+            actual_health = ReadSnapshot._health_query  # noqa: SLF001 - fixed query trace
 
             def traced(reader, sql, parameters=(), *, _trace=trace, _actual=actual):
                 item = {"sql": sql, "parameters": parameters}
@@ -169,9 +412,23 @@ def early_measure(fixture: Any) -> dict[str, Any]:
                 finally:
                     item["elapsed_ms"] = (time.perf_counter() - started) * 1000
 
+            def traced_health(reader, *, _trace=trace, _actual=actual_health):
+                item: dict[str, Any] = {"sql": _HEALTH_SQL, "parameters": ()}
+                _trace.append(item)
+                started = time.perf_counter()
+                try:
+                    rows = _actual(reader)
+                    item["rows"] = len(rows)
+                    return rows
+                finally:
+                    item["elapsed_ms"] = (time.perf_counter() - started) * 1000
+
             started = time.perf_counter()
             item: dict[str, Any] = {}
-            with patch.object(ReadSnapshot, "query", traced):
+            with (
+                patch.object(ReadSnapshot, "query", traced),
+                patch.object(ReadSnapshot, "_health_query", traced_health),
+            ):
                 try:
                     page = operation()
                     item |= {
@@ -487,23 +744,49 @@ def _serialized_page(page: Any) -> tuple[bytes, dict[str, Any]]:
     }
 
 
-def concurrent_measure(
+def concurrent_measure(  # noqa: PLR0915 - finite measurement, actual partial counts and joined readers
     operation: Callable[[], tuple[bytes, dict[str, Any]]],
     *,
     samples: int,
     readers: int,
     warmup: int,
+    check_healthy: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     import threading
     from collections import Counter
     from concurrent.futures import ThreadPoolExecutor
 
+    aborted = threading.Event()
+    abort_reason: list[str] = []
+    abort_observed_ns: list[int] = []
+    run_started_ns = time.monotonic_ns()
+    warmup_usage_before = resource.getrusage(resource.RUSAGE_SELF)
+
+    def healthy() -> bool:
+        if aborted.is_set():
+            return False
+        try:
+            if check_healthy is not None:
+                check_healthy()
+        except Exception as problem:  # noqa: BLE001 - retain actual finite failure diagnostic
+            abort_observed_ns.append(time.monotonic_ns())
+            abort_reason.append(f"{type(problem).__name__}: {problem}")
+            aborted.set()
+            return False
+        return True
+
     warmup_errors: list[str] = []
+    warmup_completed = 0
     for _ in range(warmup):
+        if not healthy():
+            break
         try:
             operation()
         except Exception as problem:  # noqa: BLE001 - preserve every failed warmup
             warmup_errors.append(f"{type(problem).__name__}: {problem}")
+        warmup_completed += 1
+    warmup_ended_ns = time.monotonic_ns()
+    warmup_usage_after = resource.getrusage(resource.RUSAGE_SELF)
     gate = threading.Barrier(readers)
     concurrency_lock = threading.Lock()
     active, maximum_active = 0, 0
@@ -513,6 +796,9 @@ def concurrent_measure(
         held = []
         gate.wait()
         for ordinal in range(number, samples, readers):
+            if not healthy():
+                break
+            started_ns = time.monotonic_ns()
             started = time.perf_counter()
             payload = b""
             facts = {}
@@ -530,6 +816,8 @@ def concurrent_measure(
             held.append(
                 {
                     "ordinal": ordinal,
+                    "started_ns": started_ns,
+                    "ended_ns": time.monotonic_ns(),
                     "latency_ms": (time.perf_counter() - started) * 1000,
                     "bytes": len(payload),
                     "facts": facts,
@@ -544,6 +832,7 @@ def concurrent_measure(
         records = [record for values in pool.map(worker, range(readers)) for record in values]
     elapsed = time.perf_counter() - started
     after = resource.getrusage(resource.RUSAGE_SELF)
+    run_ended_ns = time.monotonic_ns()
     errors = Counter(record["error"] for record in records if record["error"] is not None)
     states = Counter(record["facts"].get("observation_state", "error") for record in records)
     statements = Counter(
@@ -558,6 +847,25 @@ def concurrent_measure(
         for record in records
     )
     return {
+        "measured_window": {
+            "started_ns": min((item["started_ns"] for item in records), default=warmup_ended_ns),
+            "ended_ns": max((item["ended_ns"] for item in records), default=warmup_ended_ns),
+        },
+        "warmup_window": {"started_ns": run_started_ns, "ended_ns": warmup_ended_ns},
+        "warmup_wall_seconds": (warmup_ended_ns - run_started_ns) / 1e9,
+        "warmup_cpu_user_seconds": warmup_usage_after.ru_utime - warmup_usage_before.ru_utime,
+        "warmup_cpu_system_seconds": warmup_usage_after.ru_stime - warmup_usage_before.ru_stime,
+        "abort_window": {
+            "started_ns": min(abort_observed_ns),
+            "ended_ns": run_ended_ns,
+        }
+        if abort_observed_ns
+        else None,
+        "run_window": {"started_ns": run_started_ns, "ended_ns": run_ended_ns},
+        "requested_samples": samples,
+        "completed_samples": len(records),
+        "aborted": aborted.is_set(),
+        "abort_reason": abort_reason,
         "latency": distribution([item["latency_ms"] for item in records]),
         "success_latency": distribution(
             [item["latency_ms"] for item in records if item["error"] is None]
@@ -575,10 +883,35 @@ def concurrent_measure(
         "readers": readers,
         "started_worker_threads": gate.parties,
         "maximum_simultaneous_calls": maximum_active,
-        "warmup_requests": warmup,
+        "warmup_requests": warmup_completed,
+        "requested_warmup": warmup,
         "warmup_errors": warmup_errors,
         "records": records,
     }
+
+
+def _with_declared_warmup(measured: dict[str, Any], warmed: dict[str, Any]) -> dict[str, Any]:
+    """Retain an ordinary, paused-native warmup without changing measured attempts."""
+    if warmed["requested_samples"] != 0 or warmed["completed_samples"] != 0:
+        message = "declared warmup must contain no measured requests"
+        raise ValueError(message)
+    measured["declared_warmup"] = warmed
+    for name in (
+        "warmup_window",
+        "warmup_requests",
+        "requested_warmup",
+        "warmup_errors",
+        "warmup_wall_seconds",
+        "warmup_cpu_user_seconds",
+        "warmup_cpu_system_seconds",
+    ):
+        measured[name] = warmed[name]
+    measured["run_window"] = {
+        "started_ns": warmed["run_window"]["started_ns"],
+        "ended_ns": measured["run_window"]["ended_ns"],
+    }
+    measured["warmup_order"] = "after_native_ready_before_progress_and_CAS"
+    return measured
 
 
 @contextlib.contextmanager
@@ -629,14 +962,20 @@ def service_load(  # noqa: PLR0913 - independent workload, concurrency and sourc
     warmup: int,
     denied: bool,
     checkpoint: Callable[[dict[str, Any]], None] | None = None,
+    pressure: Any = None,
+    sample_counts: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     from datetime import UTC, datetime
 
     from hfcache.read_ingest import record_health
     from hfcache.services.indexed_queries import IndexedQueries
 
-    results = {}
-    with fixture.open() as index, source_denial(fixture.archive_root) as denial:
+    counts = _workload_sample_counts(samples, sample_counts)
+    results: dict[str, Any] = {}
+    with (
+        contextlib.nullcontext(pressure.index) if pressure else fixture.open() as index,
+        source_denial(fixture.archive_root) as denial,
+    ):
         record_health(
             index,
             "unavailable" if denied else "available",
@@ -645,13 +984,55 @@ def service_load(  # noqa: PLR0913 - independent workload, concurrency and sourc
         )
         service = IndexedQueries(index, fixture.archive_root, 100, 8 * 1024**2)
         for name, call in _operations(service).items():
+            expected_samples = counts[name]
             before = _source_health(index)
             with ImportPressure(index, fixture.spec.repositories) as importer:
-                results[name] = concurrent_measure(
-                    lambda operation=call: _serialized_page(operation()),
-                    samples=samples,
-                    readers=readers,
-                    warmup=warmup,
+                warmed = (
+                    concurrent_measure(
+                        lambda operation=call: _serialized_page(operation()),
+                        samples=0,
+                        readers=readers,
+                        warmup=warmup,
+                        check_healthy=pressure.check_healthy,
+                    )
+                    if pressure
+                    else None
+                )
+                if warmed is not None:
+                    results[name] = {
+                        "declared_warmup": warmed,
+                        "stage": "warmup_completed_before_native_measurement",
+                    }
+                    if checkpoint:
+                        checkpoint(results)
+                if warmed is not None and warmed["aborted"]:
+                    measured = warmed | {"requested_samples": expected_samples}
+                else:
+                    with pressure.window() if pressure else contextlib.nullcontext():
+                        measured = concurrent_measure(
+                            lambda operation=call: _serialized_page(operation()),
+                            samples=expected_samples,
+                            readers=readers,
+                            warmup=0 if pressure else warmup,
+                            check_healthy=pressure.check_healthy if pressure else None,
+                        )
+                results[name] = (
+                    _with_declared_warmup(measured, warmed) if warmed is not None else measured
+                )
+            if pressure:
+                results[name]["authority_pressure"] = pressure.window_facts(
+                    results[name]["measured_window"]
+                )
+                results[name]["warmup_authority_pressure"] = pressure.window_facts(
+                    results[name]["warmup_window"]
+                )
+                results[name]["abort_authority_pressure"] = (
+                    pressure.window_facts(results[name]["abort_window"])
+                    if results[name]["abort_window"] is not None
+                    else None
+                )
+                results[name]["run_authority_pressure"] = pressure.window_facts(
+                    results[name]["run_window"]
                 )
             results[name]["importer"] = importer.facts()
             results[name]["source_health"] = {
@@ -666,8 +1047,12 @@ def service_load(  # noqa: PLR0913 - independent workload, concurrency and sourc
                 for path in fixture.directory.iterdir()
                 if path.is_file()
             }
+            _complete_record_history(results[name], importer, pressure)
             if checkpoint:
                 checkpoint(results)
+            if results[name].get("aborted", False):
+                msg = "native service pressure stopped with an incomplete read sample"
+                raise RuntimeError(msg)
         results["source_denial"] = denial
     return results
 
@@ -902,8 +1287,12 @@ def _http_load_worker() -> int:
     ):
         message = "owned HTTP worker requires a loopback fixture"
         raise ValueError(message)
+    warmup_only = configuration.get("warmup_only", False)
+    if type(warmup_only) is not bool or (warmup_only and configuration["samples"] != 0):
+        message = "owned warmup driver must contain no measured requests"
+        raise ValueError(message)
     for name, maximum, minimum in (
-        ("samples", MAX_SAMPLES, 1),
+        ("samples", MAX_SAMPLES, 0 if warmup_only else 1),
         ("readers", FULL_READERS, 1),
         ("warmup", MAX_WARMUP, 0),
     ):
@@ -916,15 +1305,29 @@ def _http_load_worker() -> int:
         message = "owned HTTP worker archive must remain in repository scratch"
         raise ValueError(message)
     register_secret(configuration["token"])
+
+    def check_healthy() -> None:
+        marker = configuration.get("abort_marker")
+        if marker is not None:
+            path = Path(marker)
+            if path.parent != archive or path.name != "abort-pressure":
+                msg = "owned HTTP abort capability must be its fixed public leaf"
+                raise ValueError(msg)
+            if path.exists():
+                msg = "native HTTP pressure failed; incomplete sample"
+                raise RuntimeError(msg)
+
     with source_denial(Path(configuration["archive_root"])) as denial:
         result = concurrent_measure(
             lambda: _http_operation(configuration),
             samples=configuration["samples"],
             readers=configuration["readers"],
             warmup=configuration["warmup"],
+            check_healthy=check_healthy,
         )
     result["driver_source_denial"] = denial
     result["driver_process_id"] = os.getpid()
+    result["driver_warmup_only"] = warmup_only
     result["driver_cgroup"] = cgroup_facts()
     result["driver_sources"] = _source_facts()
     _archive_sources(archive, result["driver_sources"])
@@ -938,7 +1341,9 @@ def _http_load_worker() -> int:
     return 0
 
 
-def _spawn_http_load(configuration: dict[str, Any]) -> dict[str, Any]:
+def _spawn_http_load(
+    configuration: dict[str, Any], *, check_healthy: Callable[[], None] | None = None
+) -> dict[str, Any]:
     import math
     import subprocess
 
@@ -946,21 +1351,63 @@ def _spawn_http_load(configuration: dict[str, Any]) -> dict[str, Any]:
     timeout = 60 + 35 * (
         configuration["warmup"] + math.ceil(configuration["samples"] / configuration["readers"])
     )
-    completed = subprocess.run(  # noqa: S603 - fixed interpreter/helper; private JSON uses stdin
+    abort_marker = None
+    if check_healthy is not None:
+        archive = Path(configuration["source_archive"])
+        abort_marker = Path(configuration.get("abort_marker", ""))
+        if (
+            not archive.is_relative_to(ROOT / ".scratch")
+            or archive.resolve() != archive
+            or abort_marker != archive / "abort-pressure"
+            or abort_marker.exists()
+            or abort_marker.is_symlink()
+        ):
+            message = "HTTP pressure abort capability requires a new fixed owned leaf"
+            raise ValueError(message)
+    started = time.monotonic()
+    child = subprocess.Popen(  # noqa: S603 - fixed interpreter/helper; private JSON uses stdin
         [sys.executable, str(Path(__file__).absolute()), "--http-load-worker"],
-        input=json.dumps(configuration),
-        capture_output=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        check=False,
-        timeout=timeout,
     )
+    assert child.stdin is not None
+    child.stdin.write(json.dumps(configuration))
+    child.stdin.close()
+    child.stdin = None
+    failed_at = None
+    try:
+        while True:
+            if check_healthy is not None and failed_at is None:
+                try:
+                    check_healthy()
+                except Exception:  # noqa: BLE001 - only the fixed public abort leaf crosses processes
+                    assert abort_marker is not None
+                    with abort_marker.open("x") as marker:
+                        os.fchmod(marker.fileno(), 0o600)
+                        marker.write("pressure failed\n")
+                    failed_at = time.monotonic()
+            remaining = min(
+                timeout - (time.monotonic() - started),
+                40 - (time.monotonic() - failed_at) if failed_at is not None else timeout,
+            )
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(child.args, timeout)  # noqa: TRY301 - same owned child cleanup
+            try:
+                stdout, stderr = child.communicate(timeout=min(0.1, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException:
+        child.kill()
+        child.communicate(timeout=5)
+        raise
     after = resource.getrusage(resource.RUSAGE_SELF)
-    if completed.returncode:
-        message = (
-            f"owned HTTP load generator exited {completed.returncode}: {completed.stderr[:1024]}"
-        )
+    if child.returncode:
+        message = f"owned HTTP load generator exited {child.returncode}: {stderr[:1024]}"
         raise RuntimeError(message)
-    result = json.loads(completed.stdout)
+    result = json.loads(stdout)
     result["server_process_id"] = os.getpid()
     result["server_cgroup"] = cgroup_facts()
     result["server_process_usage_including_driver_startup_warmup"] = {
@@ -975,13 +1422,48 @@ def _spawn_http_load(configuration: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def api_load(  # noqa: PLR0915 - one explicit owned listener lifecycle, always drained in finally
+def _native_http_measure(
+    configuration: dict[str, Any],
+    pressure: Any,
+    *,
+    warmup_checkpoint: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Warm the same authenticated server before the exact native write window."""
+    if pressure is None:
+        return _spawn_http_load(configuration)
+    warmup_archive = Path(configuration["source_archive"]) / "warmup-driver"
+    warmup_archive.mkdir(mode=0o700)
+    warmed = _spawn_http_load(
+        configuration
+        | {
+            "samples": 0,
+            "warmup_only": True,
+            "source_archive": str(warmup_archive),
+            "abort_marker": str(warmup_archive / "abort-pressure"),
+        },
+        check_healthy=pressure.check_healthy,
+    )
+    if warmup_checkpoint:
+        warmup_checkpoint(warmed)
+    if warmed["aborted"]:
+        measured = warmed | {"requested_samples": configuration["samples"]}
+    else:
+        with pressure.window():
+            measured = _spawn_http_load(
+                configuration | {"warmup": 0}, check_healthy=pressure.check_healthy
+            )
+    return _with_declared_warmup(measured, warmed)
+
+
+def api_load(  # noqa: PLR0912, PLR0913, PLR0915 - one explicit owned listener lifecycle, always drained in finally
     fixture: Any,
     *,
     samples: int,
     readers: int,
     warmup: int,
     checkpoint: Callable[[dict[str, Any]], None] | None = None,
+    pressure: Any = None,
+    sample_counts: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Actual native HTTP, auth, bounded metadata pool, schema2 and serialization."""
     import asyncio
@@ -1001,6 +1483,7 @@ def api_load(  # noqa: PLR0915 - one explicit owned listener lifecycle, always d
     from tests.indexed_benchmark_fixture import ARCHIVE_ID, FACETS
     from tests.intent_fixtures import create_app
 
+    counts = _workload_sample_counts(samples, sample_counts)
     owned = fixture.workspace / "http-service"
     owned.mkdir(mode=0o700)
     token = "owned-indexed-benchmark-reader-" + "R" * 40
@@ -1069,7 +1552,11 @@ def api_load(  # noqa: PLR0915 - one explicit owned listener lifecycle, always d
         deferred = stack.enter_context(DeferredReconciliation())
         stack.enter_context(patch.object(read_reconcile, "collect_archive", held_source))
         stack.enter_context(patch.object(IndexedQueries, "_read", measured_read))
-        app = create_app(server_config, instance_lock_path=owned / "daemon.lock")
+        app = create_app(
+            server_config,
+            instance_lock_path=owned / "daemon.lock",
+            **({"library_state": pressure.library, "job_state": pressure.jobs} if pressure else {}),
+        )
 
         async def timed_app(scope: Any, receive: Any, send: Any) -> None:
             started = time.perf_counter()
@@ -1162,7 +1649,18 @@ def api_load(  # noqa: PLR0915 - one explicit owned listener lifecycle, always d
                             generation = reader.query(
                                 "SELECT projection_generation FROM controller WHERE singleton=1"
                             )[0][0]
-                        result = _spawn_http_load(
+
+                        def retain_warmup(
+                            warmed: dict[str, Any], *, current: str = phase, workload: str = name
+                        ) -> None:
+                            results[current][workload] = {
+                                "declared_warmup": warmed,
+                                "stage": "warmup_completed_before_native_measurement",
+                            }
+                            if checkpoint:
+                                checkpoint(results)
+
+                        result = _native_http_measure(
                             {
                                 "address": address[:2],
                                 "path": path,
@@ -1171,11 +1669,18 @@ def api_load(  # noqa: PLR0915 - one explicit owned listener lifecycle, always d
                                 "archive_id": ARCHIVE_ID,
                                 "generation": generation,
                                 "controller_id": str(app.state.read_profile.controller_id),
-                                "samples": samples,
+                                "samples": counts[name],
                                 "readers": readers,
                                 "warmup": warmup,
                                 "source_archive": str(source_archive),
-                            }
+                                **(
+                                    {"abort_marker": str(source_archive / "abort-pressure")}
+                                    if pressure
+                                    else {}
+                                ),
+                            },
+                            pressure,
+                            warmup_checkpoint=retain_warmup,
                         )
                     server_latencies = []
                     with timing_lock:
@@ -1187,6 +1692,21 @@ def api_load(  # noqa: PLR0915 - one explicit owned listener lifecycle, always d
                         result["server_sql_counts_successful_responses_only"] = True
                         result["server_cache_hits_including_warmup"] = dict(cache_hits)
                     result["server_latency"] = distribution(server_latencies)
+                    if pressure:
+                        result["authority_pressure"] = pressure.window_facts(
+                            result["measured_window"]
+                        )
+                        result["warmup_authority_pressure"] = pressure.window_facts(
+                            result["warmup_window"]
+                        )
+                        result["abort_authority_pressure"] = (
+                            pressure.window_facts(result["abort_window"])
+                            if result["abort_window"] is not None
+                            else None
+                        )
+                        result["run_authority_pressure"] = pressure.window_facts(
+                            result["run_window"]
+                        )
                     result["importer"] = importer.facts()
                     result["source_health"] = {
                         "before": before,
@@ -1195,8 +1715,12 @@ def api_load(  # noqa: PLR0915 - one explicit owned listener lifecycle, always d
                     }
                     result["index_metrics"] = index.metrics()
                     results[phase][name] = result
+                    _complete_record_history(result, importer, pressure)
                     if checkpoint:
                         checkpoint(results)
+                    if result.get("aborted", False):
+                        msg = "native HTTP pressure stopped with an incomplete sample"
+                        raise RuntimeError(msg)
             results["source_control"] = {
                 "actual_collector_held": source_entered.is_set(),
                 "source_calls": source_calls,
@@ -1241,6 +1765,85 @@ def _resource_budget(group: dict[str, Any]) -> bool:
     return 0 < memory <= 8 * 1024**3 and 0 < quota <= 4 * period and period > 0
 
 
+def _declared_warmup_valid(
+    measured: dict[str, Any], configuration: dict[str, Any], boundary: str
+) -> bool:
+    warmed = measured.get("declared_warmup", {})
+    warm_writes = measured.get("warmup_authority_pressure", {})
+    warm_window = warmed.get("warmup_window", {})
+    read_window = measured.get("measured_window", {})
+    valid = (
+        measured.get("warmup_order") == "after_native_ready_before_progress_and_CAS"
+        and warmed.get("requested_samples") == 0
+        and warmed.get("completed_samples") == 0
+        and warmed.get("requested_warmup") == configuration["warmup_per_class"]
+        and warmed.get("warmup_requests") == configuration["warmup_per_class"]
+        and not warmed.get("aborted", True)
+        and warm_window.get("ended_ns", 1) <= read_window.get("started_ns", 0)
+        and warm_writes.get("new_progress_sql_commits") == 0
+        and warm_writes.get("cas_commits") == 0
+    )
+    if boundary != "http":
+        return valid
+    warm_denial = warmed.get("driver_source_denial", {})
+    driver_pid = warmed.get("driver_process_id")
+    server_pid = warmed.get("server_process_id")
+    return (
+        valid
+        and warmed.get("driver_warmup_only") is True
+        and warm_denial.get("enabled") is True
+        and not warm_denial.get("attempts", ["missing"])
+        and type(driver_pid) is int
+        and driver_pid > 0
+        and type(server_pid) is int
+        and driver_pid not in (measured.get("driver_process_id"), server_pid)
+        and server_pid == measured.get("server_process_id")
+        and warmed.get("driver_cgroup", {}).get("path")
+        == measured.get("server_cgroup", {}).get("path")
+        == warmed.get("server_cgroup", {}).get("path")
+        and _resource_budget(warmed.get("driver_cgroup", {}))
+        and _resource_budget(warmed.get("server_cgroup", {}))
+    )
+
+
+def _measurement_complete(result: dict[str, Any], boundary: str) -> bool:
+    """Partial checkpoints retain diagnostics but never qualify as measurements."""
+    required = {
+        "error_count",
+        "warmup_requests",
+        "warmup_errors",
+        "readers",
+        "started_worker_threads",
+        "maximum_simultaneous_calls",
+    }
+    groups = {
+        "latency": {"count", "p95_ms"},
+        "source_health": {"before", "after", "expected"},
+        "importer": {"errors", "selected_generation_changed", "units"},
+    }
+    if boundary == "http":
+        required.update(("driver_process_id", "server_process_id"))
+        groups.update(
+            server_latency={"count", "p95_ms"},
+            driver_source_denial={"enabled", "attempts"},
+            driver_cgroup={"path", "cpu.max", "memory.max"},
+            server_cgroup={"path", "cpu.max", "memory.max"},
+        )
+    return required <= result.keys() and all(
+        isinstance(value := result.get(name), dict) and fields <= value.keys()
+        for name, fields in groups.items()
+    )
+
+
+def _warmup_diagnostic(result: dict[str, Any]) -> dict[str, Any]:
+    warmed = result.get("declared_warmup", result)
+    return {
+        "attempts": warmed.get("warmup_requests", 0),
+        "error_count": len(warmed.get("warmup_errors", [])),
+        "errors": warmed.get("warmup_errors", []),
+    }
+
+
 def assessment(artifact: dict[str, Any]) -> dict[str, Any]:
     """Keep declared targets and every failure visible, including non-scale trials."""
     checks: dict[str, Any] = {}
@@ -1258,19 +1861,17 @@ def assessment(artifact: dict[str, Any]) -> dict[str, Any]:
     for boundary in ("service", "http"):
         phases = artifact.get(boundary, {})
         for phase in ("baseline", "source_blocked"):
-            for name, result in phases.get(phase, {}).items():
-                if "latency" not in result:
+            for name in WORKLOAD_NAMES:
+                result = phases.get(phase, {}).get(name, {})
+                key = f"{boundary}.{phase}.{name}"
+                warmup[key] = _warmup_diagnostic(result)
+                if not _measurement_complete(result, boundary):
+                    checks[key] = {"passed": False, "incomplete_measurement": True}
                     continue
                 target = 200 if name.startswith("library") else 100
                 timing = result["server_latency"] if boundary == "http" else result["latency"]
                 p95 = timing["p95_ms"]
-                key = f"{boundary}.{phase}.{name}"
                 source = result["source_health"]
-                warmup[key] = {
-                    "attempts": result["warmup_requests"],
-                    "error_count": len(result["warmup_errors"]),
-                    "errors": result["warmup_errors"],
-                }
                 checks[key] = {
                     "target_p95_ms": target if boundary == "http" else None,
                     "latency_is_diagnostic": boundary == "service",
@@ -1280,15 +1881,22 @@ def assessment(artifact: dict[str, Any]) -> dict[str, Any]:
                         if boundary == "http"
                         else "service call and exact wrapper serialization"
                     ),
-                    "passed": p95 is not None
+                    "passed": _sample_counts_match(
+                        result,
+                        boundary,
+                        _configured_samples(configuration, name, boundary=boundary),
+                        legacy=not any(
+                            key in configuration
+                            for key in ("samples_by_workload", "samples_by_boundary")
+                        ),
+                    )
+                    and p95 is not None
                     and (boundary == "service" or p95 <= target)
                     and result["error_count"] == 0
                     and result["warmup_requests"] == configuration["warmup_per_class"]
                     and not result["importer"]["errors"]
                     and not result["importer"]["selected_generation_changed"]
                     and result["importer"]["units"] > 0
-                    and result["latency"]["count"] == configuration["samples_per_class"]
-                    and timing["count"] == configuration["samples_per_class"]
                     and result["readers"] == configuration["readers"]
                     and result["started_worker_threads"] == configuration["readers"]
                     and result["maximum_simultaneous_calls"] == configuration["readers"]
@@ -1312,14 +1920,17 @@ def assessment(artifact: dict[str, Any]) -> dict[str, Any]:
             checks[f"{boundary}.{phase}.source_denied"] = {
                 "passed": denial is not None and denial["enabled"] and not denial["attempts"]
             }
-        for name, baseline in phases.get("baseline", {}).items():
-            outage = phases.get("source_blocked", {}).get(name)
-            if "latency" not in baseline or outage is None:
-                continue
+        for name in WORKLOAD_NAMES:
+            baseline = phases.get("baseline", {}).get(name, {})
+            outage = phases.get("source_blocked", {}).get(name, {})
             metric = "server_latency" if boundary == "http" else "latency"
-            first, second = baseline[metric]["p95_ms"], outage[metric]["p95_ms"]
-            ratio = second / first if first else None
-            phase_valid = all(
+            complete = all(_measurement_complete(item, boundary) for item in (baseline, outage))
+            first, second = (
+                baseline.get(metric, {}).get("p95_ms"),
+                outage.get(metric, {}).get("p95_ms"),
+            )
+            ratio = second / first if complete and first and second is not None else None
+            phase_valid = complete and all(
                 result["source_health"]["before"]
                 == result["source_health"]["after"]
                 == result["source_health"]["expected"]
@@ -1338,19 +1949,33 @@ def assessment(artifact: dict[str, Any]) -> dict[str, Any]:
     scale = (
         counts["repositories"] >= FULL_REPOSITORIES
         and counts["manifest_files"] >= FULL_FILES
-        and configuration["samples_per_class"] >= FULL_SAMPLES
+        and all(
+            (_configured_samples(configuration, name, boundary=boundary) or 0) >= FULL_SAMPLES
+            for boundary in BOUNDARY_NAMES
+            for name in WORKLOAD_NAMES
+        )
         and configuration["readers"] == FULL_READERS
         and "http" in artifact
         and "service" in artifact
         and checks["resource_budget"]["passed"]
         and all(
             all(
-                name in artifact.get(boundary, {}).get(phase, {})
-                and artifact[boundary][phase][name]["latency"]["count"] >= FULL_SAMPLES
+                _measurement_complete(
+                    artifact.get(boundary, {}).get(phase, {}).get(name, {}), boundary
+                )
+                and _sample_counts_match(
+                    artifact[boundary][phase][name],
+                    boundary,
+                    _configured_samples(configuration, name, boundary=boundary),
+                    legacy=not any(
+                        key in configuration
+                        for key in ("samples_by_workload", "samples_by_boundary")
+                    ),
+                )
                 and artifact[boundary][phase][name]["readers"] == FULL_READERS
                 and artifact[boundary][phase][name]["started_worker_threads"] == FULL_READERS
                 and artifact[boundary][phase][name]["maximum_simultaneous_calls"] == FULL_READERS
-                for name in ("library", "library_technical", "detail", "files")
+                for name in WORKLOAD_NAMES
             )
             for boundary in ("service", "http")
             for phase in ("baseline", "source_blocked")
@@ -1373,6 +1998,43 @@ def assessment(artifact: dict[str, Any]) -> dict[str, Any]:
                 )
             )
         }
+    if configuration.get("authority_pressure", False):
+        from tests.indexed_authority_pressure import pressure_checks
+
+        checks["native_pressure_sample_floor"] = {
+            "passed": all(
+                (_configured_samples(configuration, name, boundary=boundary) or 0)
+                >= PRESSURE_SAMPLES
+                for boundary in BOUNDARY_NAMES
+                for name in WORKLOAD_NAMES
+            )
+            and configuration["readers"] == FULL_READERS
+        }
+        for boundary in ("service", "http"):
+            for phase in ("baseline", "source_blocked"):
+                for name in WORKLOAD_NAMES:
+                    measured = artifact.get(boundary, {}).get(phase, {}).get(name, {})
+                    facts = measured.get("authority_pressure", {})
+                    checks[f"{boundary}.{phase}.{name}.native_pressure"] = {
+                        "passed": pressure_checks(facts)
+                    }
+                    checks[f"{boundary}.{phase}.{name}.declared_warmup"] = {
+                        "passed": _declared_warmup_valid(measured, configuration, boundary)
+                    }
+            lifecycle = artifact.get("authority_lifecycle", {}).get(boundary, {})
+            checks[f"{boundary}.native_lifecycle"] = {
+                "passed": lifecycle.get("closed") is True
+                and lifecycle.get("producer_exit_code") == 0
+                and not lifecycle.get("errors")
+                and lifecycle.get("actual_owned_byte_proof") is True
+                and lifecycle.get("frozen_intent_unchanged") is True
+                and lifecycle.get("no_invented_terminal_outcome") is True
+                and lifecycle.get("native_progress_rows", -1)
+                == lifecycle.get("observed_new_progress_commits", -2)
+                and lifecycle.get("cas_commits", -1)
+                == lifecycle.get("resource_version_delta", -2)
+                == lifecycle.get("audit_delta", -3)
+            }
     return {
         "full_scale_measured": scale,
         "checks": checks,
@@ -1417,7 +2079,9 @@ def assessment(artifact: dict[str, Any]) -> dict[str, Any]:
 
 
 def _write_artifact(workspace: Path, artifact: dict[str, Any]) -> None:
-    (workspace / "results.json").write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n")
+    # Finish every encoding operation before opening/replacing prior evidence.
+    payload = "".join(_artifact_chunks(artifact, 0, set())) + "\n"
+    (workspace / "results.json").write_text(payload)
 
 
 def _repository_imports() -> None:
@@ -1457,15 +2121,30 @@ def _seed_fixture(workspace: Path, args: argparse.Namespace) -> tuple[Any, dict[
     return fixture, seeding
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 - preserve both explicit owned benchmark boundaries
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", help="New owned repository .scratch leaf.")
     parser.add_argument("--http-load-worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--repositories", type=int, default=64)
     parser.add_argument("--files", type=int, default=34)
     parser.add_argument(
-        "--samples", type=int, default=1000, help="Measured attempts per workload class."
+        "--samples", type=int, default=1000, help="Fallback measured attempts per workload class."
     )
+    parser.add_argument(
+        "--workload-samples",
+        action="append",
+        default=[],
+        metavar="NAME=COUNT",
+        help="Fixed count for one workload; repeat for different names; --samples is the fallback.",
+    )
+    for boundary in BOUNDARY_NAMES:
+        parser.add_argument(
+            f"--{boundary}-workload-samples",
+            action="append",
+            default=[],
+            metavar="NAME=COUNT",
+            help=f"Fixed {boundary} count; overrides --workload-samples for that boundary.",
+        )
     parser.add_argument(
         "--readers", type=int, default=20, help="Actual simultaneous reader workers."
     )
@@ -1480,6 +2159,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--early", action="store_true", help="Capture first service query plans and failures only."
     )
+    parser.add_argument(
+        "--authority-pressure",
+        action="store_true",
+        help="Add real native progress and Library CAS pressure; requires6000 samples per class.",
+    )
     args = parser.parse_args(argv)
     if args.http_load_worker:
         _repository_imports()
@@ -1490,6 +2174,18 @@ def main(argv: list[str] | None = None) -> int:
         or not 0 <= args.warmup <= MAX_WARMUP
     ):
         parser.error("samples 1..100000, readers 1..20 and warmup 0..10000 required")
+    try:
+        sample_counts, boundary_sample_counts = _resolve_boundary_sample_counts(
+            args.samples,
+            args.workload_samples,
+            args.service_workload_samples,
+            args.http_workload_samples,
+            authority_pressure=args.authority_pressure,
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    args.samples_by_workload = sample_counts
+    args.samples_by_boundary = boundary_sample_counts
     workspace = prepare_workspace(args.workspace)
     # The project root and its src root are independent import destinations.
     _repository_imports()
@@ -1502,10 +2198,27 @@ def main(argv: list[str] | None = None) -> int:
         "production_or_installed_acceptance": False,
         "configuration": {
             "samples_per_class": args.samples,
+            "samples_by_workload": sample_counts,
+            "samples_by_boundary": boundary_sample_counts,
+            "requested_workload_samples": args.workload_samples,
+            "requested_service_workload_samples": args.service_workload_samples,
+            "requested_http_workload_samples": args.http_workload_samples,
+            "authority_pressure": args.authority_pressure,
             "readers": args.readers,
             "warmup_per_class": args.warmup,
+            "authority_pressure_warmup": (
+                "after_native_ready_before_progress_and_CAS" if args.authority_pressure else None
+            ),
             "query_timeout_ms": fixture.settings().query_timeout_ms,
             "read_index": fixture.settings().model_dump(mode="json"),
+            "service_pressure_sql_pool": {
+                "actual_read_calls": args.readers,
+                "sql_read_slots": args.readers + 4,
+                "bounded_control_headroom": 4,
+                "scope": "native service-pressure diagnostic only; HTTP defaults unchanged",
+            }
+            if args.authority_pressure
+            else None,
             "service_boundary": ("service call plus exact schema2 Pydantic JSON serialization"),
             "http_boundary": (
                 "real loopback TCP; normal authentication, handler, bounded pool, serialization; "
@@ -1535,39 +2248,82 @@ def main(argv: list[str] | None = None) -> int:
             artifact["advisory_cold"] = advisory_cold(fixture)
             _write_artifact(workspace, artifact)
             artifact["service"] = {}
-            for phase in ("baseline", "source_blocked"):
+            pressure_owner: Any = None
+            if args.authority_pressure:
+                from tests.indexed_authority_pressure import pressure_owner
 
-                def service_checkpoint(results: dict[str, Any], *, current: str = phase) -> None:
-                    artifact["service"][current] = results
-                    _write_artifact(workspace, artifact)
+            artifact["authority_lifecycle"] = {}
+            with (
+                pressure_owner(fixture, readers=args.readers, control_headroom=4)
+                if args.authority_pressure
+                else contextlib.nullcontext(None)
+            ) as pressure:
+                try:
+                    for phase in ("baseline", "source_blocked"):
 
-                artifact["service"][phase] = service_load(
-                    fixture,
-                    samples=args.samples,
-                    readers=args.readers,
-                    warmup=args.warmup,
-                    denied=phase == "source_blocked",
-                    checkpoint=service_checkpoint,
-                )
-                _write_artifact(workspace, artifact)
+                        def service_checkpoint(
+                            results: dict[str, Any], *, current: str = phase
+                        ) -> None:
+                            artifact["service"][current] = results
+                            _write_artifact(workspace, artifact)
+
+                        artifact["service"][phase] = service_load(
+                            fixture,
+                            samples=args.samples,
+                            sample_counts=boundary_sample_counts["service"],
+                            readers=args.readers,
+                            warmup=args.warmup,
+                            denied=phase == "source_blocked",
+                            checkpoint=service_checkpoint,
+                            pressure=pressure,
+                        )
+                        _write_artifact(workspace, artifact)
+                finally:
+                    if pressure:
+                        pressure.close()
+                        artifact["authority_lifecycle"]["service"] = pressure.facts()
             if not args.skip_http:
 
                 def http_checkpoint(results: dict[str, Any]) -> None:
                     artifact["http"] = results
                     _write_artifact(workspace, artifact)
 
-                artifact["http"] = api_load(
-                    fixture,
-                    samples=args.samples,
-                    readers=args.readers,
-                    warmup=args.warmup,
-                    checkpoint=http_checkpoint,
-                )
+                http_fixture = fixture
+                if args.authority_pressure:
+                    from tests.indexed_benchmark_fixture import CorpusSpec, create_fixture
+
+                    http_fixture = create_fixture(
+                        workspace / "http-corpus", CorpusSpec(args.repositories, args.files)
+                    )
+                    artifact["http_corpus"] = http_fixture.facts
+                with (
+                    pressure_owner(http_fixture, readers=8)
+                    if args.authority_pressure
+                    else contextlib.nullcontext(None)
+                ) as pressure:
+                    try:
+                        artifact["http"] = api_load(
+                            http_fixture,
+                            samples=args.samples,
+                            sample_counts=boundary_sample_counts["http"],
+                            readers=args.readers,
+                            warmup=args.warmup,
+                            checkpoint=http_checkpoint,
+                            pressure=pressure,
+                        )
+                    finally:
+                        if pressure:
+                            pressure.close()
+                            artifact["authority_lifecycle"]["http"] = pressure.facts()
         except Exception as error:  # noqa: BLE001 - preserve interrupted/failed benchmark evidence
             artifact["fatal_error"] = {"type": type(error).__name__, "diagnostic": str(error)}
         artifact["assessment"] = assessment(artifact)
     artifact["runner"]["cgroup_after"] = cgroup_facts()
     artifact["sources"] = _source_facts()
+    for lifecycle in artifact.get("authority_lifecycle", {}).values():
+        for event in lifecycle.get("events", []):
+            if event["kind"] == "ready":
+                artifact["sources"].update(event["sources"])
     _archive_sources(workspace, artifact["sources"])
     _write_artifact(workspace, artifact)
     print(
