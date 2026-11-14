@@ -6,10 +6,15 @@
 | Schema version | `1` |
 | Default location | `/etc/hfcache/config.toml` |
 
-Configuration is TOML, parsed with `tomllib`, and validated into strict, frozen
-Pydantic models. It is the complete statement of operator intent. Everything it
-describes is validated **before** any network request or filesystem mutation, so
-an invalid configuration can never partially apply.
+The legacy archive policy is TOML, parsed with `tomllib`, and validated into strict,
+frozen Pydantic models. It describes operator intent for that profile. Everything
+it describes is validated **before** any network request or filesystem mutation,
+so an invalid configuration can never partially apply.
+
+With database authority selected, saved Library entries and product policy are
+SQL resources. Start with [Save and Sync](web-ui/configuration-and-tags.md#save-and-sync-with-database-authority);
+the [authority boundary](#database-authority-boundary) separates those edits from
+protected deployment bootstrap.
 
 Archive policy determines repository/storage intent. Server TOML separately
 owns restart-only transport, credential classes and budgets; client TOML owns

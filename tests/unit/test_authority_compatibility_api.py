@@ -7,9 +7,11 @@ host effects, deployment confinement or the separate operator CLI journey.
 import asyncio
 import base64
 import copy
+import hashlib
 import os
 import secrets
 import sqlite3
+import stat
 from contextlib import closing
 
 import httpx
@@ -27,7 +29,11 @@ from hfcache.job_identity import JobCommand
 from hfcache.job_models import JobPrincipal
 from hfcache.logging import reset as reset_logging
 from hfcache.read_database import ReadIndex
-from hfcache.server_config import InstalledPolicy, validate_server_config_mapping
+from hfcache.server_config import (
+    InstalledPolicy,
+    ReadIndexConfig,
+    validate_server_config_mapping,
+)
 from tests.fixtures.authority_import_process import BACKUP, GENERATION, bootstrap, guard, settings
 from tests.fixtures.authority_import_process import source_plan as configuration_source
 from tests.intent_fixtures import OperationStore
@@ -64,8 +70,66 @@ class OriginalHostSource:
         return True
 
 
+LEGACY_COMMAND_REQUESTS = (
+    ("/api/v1/plans", {"selectors": []}),
+    ("/api/v1/syncs", {"selectors": []}),
+    ("/api/v1/verifications", {"mode": "full"}),
+    ("/api/v1/diagnostics", {"read_only": True}),
+    ("/api/v1/diagnostics", {"read_only": False}),
+    ("/api/v1/catalog/refreshes", {"selectors": []}),
+    ("/api/v1/prune-plans", {"selectors": []}),
+    ("/api/v1/prunes", {"selectors": []}),
+    ("/api/v1/purge-plans", {"all_unmanaged": True}),
+    ("/api/v1/purges", {"all_unmanaged": True}),
+    ("/api/v1/recovery-plans", {}),
+    ("/api/v1/recoveries", {}),
+    ("/api/v1/quarantine-plans", {"transaction_ids": ["a" * 32]}),
+    ("/api/v1/quarantine-cleanups", {"transaction_ids": ["a" * 32]}),
+    ("/api/v1/repairs", {"revision": "model:organization/first-model@" + "1" * 40}),
+)
+
+
+class RefusingHostSource(OriginalHostSource):
+    """Explicit disabled unit helper, with no installed authority claim."""
+
+    def __init__(self, archive_id):
+        super().__init__(archive_id)
+        self.status_calls = 0
+
+    async def async_status(self):
+        self.status_calls += 1
+        return await super().async_status()
+
+
+def tree_identity(directory):
+    """Retain whole owned-tree identity without exposing original bodies."""
+    try:
+        directory.lstat()
+    except FileNotFoundError:
+        return None
+    rows = []
+    for path in (directory, *sorted(directory.rglob("*"))):
+        info = path.lstat()
+        assert not stat.S_ISLNK(info.st_mode)
+        assert stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)
+        regular = stat.S_ISREG(info.st_mode)
+        rows.append(
+            (
+                str(path.relative_to(directory)),
+                info.st_dev,
+                info.st_ino,
+                stat.S_IMODE(info.st_mode),
+                info.st_uid,
+                info.st_nlink,
+                info.st_size if regular else None,
+                hashlib.sha256(path.read_bytes()).hexdigest() if regular else None,
+            )
+        )
+    return tuple(rows)
+
+
 @pytest.fixture
-def selected(tmp_path_factory):
+def selected(tmp_path_factory, request):
     reset_logging()
     root = tmp_path_factory.mktemp("selected-api")
     config = bootstrap(root)
@@ -84,17 +148,28 @@ def selected(tmp_path_factory):
         subject=record.subject,
         admin_capabilities=frozenset(AdminCapability),
     )
+    original_route, original_body, authentication = getattr(
+        request, "param", (OBSERVER_STOPS, {"expected": EXPECTED}, "basic")
+    )
+    assert authentication in {"basic", "bearer"}
+    original_principal = (
+        principal if authentication == "basic" else Principal(CredentialClass.REST_WRITER)
+    )
     with OperationStore(root / "legacy", archive_id=config.storage.archive_id) as store:
         original = store.admit(
-            principal,
+            original_principal,
             "original-observer-stop",
-            OBSERVER_STOPS,
-            {"expected": EXPECTED},
+            original_route,
+            original_body,
             installed.snapshot,
         ).receipt
     plan = plan.model_copy(update={"api_operations": str(root / "legacy")})
+    # Administrative fixture construction does not measure request latency.
+    setup_settings = ReadIndexConfig.model_validate(
+        settings(root).model_dump(mode="json") | {"query_timeout_ms": 10000}
+    )
     with ReadIndex(
-        settings(root), archive_root=installed.root, archive_id=installed.archive_id
+        setup_settings, archive_root=installed.root, archive_id=installed.archive_id
     ) as index:
         importer = AuthorityImport(index, config, guard(root))
         captured = importer.inventory(plan)
@@ -226,6 +301,104 @@ def test_selected_policy_edit_cannot_rewrite_or_re_admit_original_host_effect(se
     assert {
         path.name: (path.stat().st_ino, path.read_bytes()) for path in (root / "legacy").iterdir()
     } == before
+    assert not (root / "private/w.sock").exists()
+    assert not (root / "private/v.sock").exists()
+
+
+@pytest.mark.parametrize("authentication", ["basic", "bearer"])
+@pytest.mark.parametrize(("route", "body"), LEGACY_COMMAND_REQUESTS)
+def test_selected_legacy_new_key_never_touches_history_or_helper(
+    request, authentication, route, body
+):
+    # Resolve opaque credentials dynamically so a deliberate RED assertion never
+    # renders the selected fixture's credential-bearing return tuple as an arg.
+    root, server, installed, _original, basic_headers, token = request.getfixturevalue("selected")
+    before = tree_identity(root / "legacy")
+    archive_before = tree_identity(installed.root)
+    helper = RefusingHostSource(installed.archive_id)
+    observation = {}
+
+    async def exercise():
+        app = create_app(server, instance_lock_path=root / "api.lock", host_helper=helper)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client,
+        ):
+            assert app.state.runner is app.state.host_runner is app.state.verifier is None
+            headers = (
+                dict(basic_headers)
+                if authentication == "basic"
+                else {"Authorization": "Bearer " + token}
+            )
+            headers["Idempotency-Key"] = (
+                "selected-legacy-new-key-"
+                + hashlib.sha256((route + authentication + str(body)).encode()).hexdigest()
+            )
+            response = await client.post(route, json=body, headers=headers)
+            observation.update(
+                status=response.status_code,
+                code=response.json().get("code"),
+                closed_header="Hfcache-Intent" in response.headers,
+            )
+
+    asyncio.run(exercise())
+    assert tree_identity(root / "legacy") == before
+    assert tree_identity(installed.root) == archive_before
+    assert observation == {"status": 503, "code": "HFAPI009", "closed_header": False}
+    assert helper.status_calls == 0
+    assert helper.reads == []
+    assert not (root / "private/w.sock").exists()
+    assert not (root / "private/v.sock").exists()
+
+
+@pytest.mark.usefixtures("selected")
+@pytest.mark.parametrize(
+    "selected",
+    [
+        pytest.param(("/api/v1/syncs", {"selectors": []}, "basic"), id="basic"),
+        pytest.param(("/api/v1/syncs", {"selectors": []}, "bearer"), id="bearer"),
+    ],
+    indirect=True,
+)
+def test_selected_original_legacy_duplicate_and_conflict_preserve_history(request):
+    root, server, installed, original, basic_headers, token = request.getfixturevalue("selected")
+    authentication = request.node.callspec.params["selected"][2]
+    before = tree_identity(root / "legacy")
+    archive_before = tree_identity(installed.root)
+    helper = RefusingHostSource(installed.archive_id)
+
+    async def exercise():
+        app = create_app(server, instance_lock_path=root / "api.lock", host_helper=helper)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client,
+        ):
+            assert app.state.runner is app.state.host_runner is app.state.verifier is None
+            headers = (
+                dict(basic_headers)
+                if authentication == "basic"
+                else {"Authorization": "Bearer " + token}
+            )
+            headers["Idempotency-Key"] = "original-observer-stop"
+            duplicate = await client.post("/api/v1/syncs", json={"selectors": []}, headers=headers)
+            assert duplicate.status_code == 202
+            assert duplicate.json()["created"] is False
+            assert duplicate.json()["operation"]["operation_id"] == original.operation_id
+            conflict = await client.post(
+                "/api/v1/syncs",
+                json={"selectors": ["model:organization/changed-model"]},
+                headers=headers,
+            )
+            assert conflict.status_code == 409
+            assert conflict.json()["code"] == "HFAPI012"
+            assert "Hfcache-Intent" not in conflict.headers
+            assert app.state.operations.get(original.operation_id) == original
+
+    asyncio.run(exercise())
+    assert tree_identity(root / "legacy") == before
+    assert tree_identity(installed.root) == archive_before
+    assert helper.status_calls == 0
+    assert helper.reads == []
     assert not (root / "private/w.sock").exists()
     assert not (root / "private/v.sock").exists()
 

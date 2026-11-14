@@ -5,6 +5,11 @@ handles before changing services or storage. Recovery needs the applicable
 operator authority; it does not grant permission to change guards, mounts,
 credentials or schedules.
 
+For selected database authority, begin with [Reconcile a database-owned job](#reconcile-a-database-owned-job).
+Use the [fenced authority restore procedure](database-authority.md#restore-safely)
+for owned SQL state. The original-operation commands in the next section inspect
+retained legacy history.
+
 ## Establish execution state
 
 Use the [profile-specific API client](operations.md#choose-the-client-and-authority),

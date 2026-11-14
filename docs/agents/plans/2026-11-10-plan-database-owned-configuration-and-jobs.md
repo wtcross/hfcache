@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | active |
+| Status | completed |
 | Created | 2026-11-10 |
 | Authorization | Explicit 2026-11-11 stage-2 implementation and owned validation instruction |
 | Reviewed baseline | `2488e71025eba5e3e2c9015fa46676148e17dcf3`; revalidate the live checkout before activation |
@@ -224,3 +224,5 @@ separate operator actions, never as implicit implementation steps.
 - 2026-11-10: Drafted at the user's request; no implementation or deployment started.
 
 - 2026-11-11: Activated on clean `01f94de` after completed DBR-010; stages 3–5 remain draft.
+
+- 2026-11-14: Completed source/owned Stage2 acceptance in [DBJ-010](tasks/dbj-010-state-stage-acceptance.md) as this local commit; strict web/build and required owned checks passed, selector cleared, stages3–5 remain draft. Installed rollout, publication and schedule activation remain separately authorized.

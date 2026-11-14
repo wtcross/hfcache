@@ -96,7 +96,22 @@ For usable model files, continue with the independently verified
 
 ## 4. Jobs and reconnect
 
-A writer uses its distinct provisioned REST-writer source and the same client
+For a selected database-authority server, find and follow accepted work with
+reader-capable GETs:
+
+```bash
+H jobs list --limit 20
+H jobs show '<job-id>'
+H --wait-timeout 300 jobs watch '<job-id>'
+```
+
+Replace the placeholder with a returned public job ID. A fresh session reads the
+same server history without a local recovery registry; watch never submits work.
+Observation timeout does not cancel the job. See [durable job commands](cli.md#jobs)
+and [Save and Sync](web-ui/configuration-and-tags.md#save-and-sync-with-database-authority).
+
+For a legacy server, a writer uses its distinct provisioned
+REST-writer source and the same client
 contract. Follow [operations](operations.md#resolve-uncertain-work-before-starting-more)
 for authorized plan/sync/verification/maintenance work on the intended target.
 Writer capability does not bypass common locks, fresh scope/evidence checks,

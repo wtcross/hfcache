@@ -170,6 +170,26 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   host/credential/cohort/root-service/drain evidence. Schedules stay disabled.
   DBJ009 next; stage2 remains active, stages3–5 draft, local delivery only.
 
+- [x] DBJ-009 Prove authoritative state under faults and native write pressure
+  (2026-11-14, `cfba5bf` — [task](plans/tasks/dbj-009-authoritative-state-adversarial.md)).
+  Source12 strict script0 and independently reviewed disclosed build-path amendment
+  passed; original outer99 is preserved. Full-scale million-read/native-write,
+  one-owner/failure/compatibility evidence and every failed attempt remain in the
+  task. This retrospective progress entry preserves actual delivery attribution.
+
+- [x] DBJ-010 Close database-owned jobs and task-oriented documentation
+  (2026-11-14, this local commit — [task](plans/tasks/dbj-010-state-stage-acceptance.md)).
+  Final Source14 Gate16 strict0/outer0 passed all 28 phases: 13,766 backend,
+  5,010 unique combined web, 16 built-browser and 16 build cases; three wheel
+  profiles, zoom, five real API families and six storage-denied normal/reopen/
+  real-restore-held database UI profiles passed. Fresh owner drain, full source
+  capture and final reviewed acceptance checker passed. Exact commands, hashes,
+  documentation dispositions, failed attempts and delivery proof remain task-owned.
+  One writable authority, truthful legacy history, Save/Sync/reconnect, global
+  exclusion, consumer guarantees and fourteen read-only MCP tools are preserved.
+  Stage2 source/owned acceptance complete; selector cleared, local delivery only.
+  Installed rollout and schedules remain separately authorized; stages3–5 draft.
+
 ## Database-backed reads (2026-11-10)
 
 - [x] DBR-001 Establish baseline and indexed-read contracts
@@ -3352,6 +3372,19 @@ and a README, so publication and hashing are exercised over both profiles.
 item 1 for the separate production-list question that does need an operator.
 
 ## Operator handoff
+
+2026-11-14 source/owned Stage2 is accepted as this local commit. [DBJ010](plans/tasks/dbj-010-state-stage-acceptance.md)
+owns exact final evidence, failed attempts, human dispositions and rollout holds.
+Selection is empty; execution stops. Stages3–5 remain draft. Installed/production
+qualification is unperformed and requires separate authorization under
+[database authority](../database-authority.md), [database operations](../database-operations.md)
+and [deployment](../deployment-centos-stream-10.md). Keep protected bootstrap,
+credentials and host authority, original stores/locks/outcomes and fenced restore/
+controlled downgrade barriers. Migrated schedules stay disabled pending separately
+authorized old-scheduler drain and disablement. No push/publication, deployment,
+production-data access, NAS/mount/security changes or existing-archive initialization
+was performed. Mutable final delivery proof is `.scratch/dbj-010/current-handoff.json`.
+Earlier handoffs below remain historical and grant no new authority.
 
 2026-11-12 source-only DBJ008 is accepted as this local commit; exact source,
 checks, failures, artifact hashes and operator limitations are in

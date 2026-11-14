@@ -1121,8 +1121,13 @@ versioned indexed inventory/freshness contract. Duplicate or unknown query keys,
 SHA-qualified `after` and invalid limits refuse. Output keeps existing privacy and
 response-byte guards. Once the SQL owner is attached, legacy managed configuration
 reads/previews/installations refuse instead of presenting or installing stale TOML;
-original outcome GETs remain available. New generic archive/job admission through legacy routes is held until the
-same owner provides durable jobs; original operation observation remains available.
+original outcome GETs remain available. A validated fresh generic legacy command
+with no original admission or closed disposition refuses503/HFAPI009 before host
+helper authorization or legacy refusal bookkeeping, for both Basic and bearer
+requests. Selected authority never appends a legacy receipt, event or permanent
+refusal merely to reject that request. Exact original duplicate observation,
+request-binding conflicts and closed-disposition reads retain their existing
+namespaces; use the explicit durable jobs interface for new work.
 
 A credential-registry change between encoding and the worker handoff withholds
 the resource response with503/HFAPI009. A Save can already have committed when its

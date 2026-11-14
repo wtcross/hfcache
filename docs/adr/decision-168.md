@@ -285,6 +285,11 @@ to construct durable jobs. A known original may still be observed; a new legacy
 submission must use the explicit durable namespace. Product configuration comes
 from SQL after selection, including the read collector's configured observations.
 The protected bootstrap, credentials and host bindings remain independent.
+Fresh legacy command refusals cannot write new receipts, events or permanent
+`not_admitted` dispositions into retained history. Observe exact original
+admissions and closed dispositions first, then refuse fresh Basic and bearer
+requests before helper authorization or refusal bookkeeping. Existing duplicates
+remain observation and changed original bindings remain conflicts.
 
 The protected host-control lane retains diagnostics and exact original host outcome
 observation under its existing administrative and helper authority. All new legacy

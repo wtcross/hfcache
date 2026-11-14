@@ -2,12 +2,12 @@
 
 | Field | Value |
 | --- | --- |
-| State | active |
-| Active plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) |
-| Current task | [DBJ-009](tasks/dbj-009-authoritative-state-adversarial.md) |
-| Blocker | none; DBJ-009 accepted, local delivery in progress |
-| Last completed plan | [Stage 1: Database-backed reads](2026-11-10-plan-database-backed-reads.md) (completed 2026-11-11) |
-| Last completed task | [DBJ-008](tasks/dbj-008-simple-job-and-config-ui.md) |
+| State | none |
+| Active plan | None |
+| Current task | None |
+| Blocker | None |
+| Last completed plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) (completed 2026-11-14) |
+| Last completed task | [DBJ-010](tasks/dbj-010-state-stage-acceptance.md) (this local commit) |
 | Branch | main |
 | Updated | 2026-11-14 |
 
@@ -29,3 +29,8 @@ Stage2 activation reconciled clean main `01f94de` with completed DBR-010 and no
 active selection or competing changes. Stage1 schema has four checksummed migrations
 in `read_database.py`; its projection remains derived until explicit authority
 cutover. Source and owned fixtures only; retained installed evidence is historical.
+
+Stage2 source/owned acceptance completed in DBJ010 as this local commit. Selection
+is empty; execution stops. Stages3–5 remain draft. No publication, deployment,
+production-data, live-schedule, NAS/mount/security or existing-archive-initialization
+authority follows. Earlier activation/reconciliation history remains above.

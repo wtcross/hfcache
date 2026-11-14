@@ -5,6 +5,13 @@ authorized archive work. Select your installed profile and credential first.
 A held read-only guard denies archive jobs; a documented procedure does not
 grant permission to remove it, change schedules or start workloads.
 
+For an explicitly selected database authority, use [Save and Sync](web-ui/configuration-and-tags.md#save-and-sync-with-database-authority)
+and [server-owned Jobs](web-ui/operations.md). The CLI uses the
+[durable `jobs` commands](cli.md#jobs). Follow the
+[authority runbook](database-authority.md) for protected backup, restore and
+cutover. Legacy job submissions and original-handle procedures below apply to
+the legacy profile; selected database authority retains compatible original reads.
+
 ## Choose the client and authority
 
 For a provisioned rootless writer host, use its fixed wrapper and protected

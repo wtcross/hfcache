@@ -518,7 +518,11 @@ transition. Missing selected authoritative state fails closed. A derived-index
 rebuild must never replace authoritative state. Keep legacy source bytes and
 provenance, exact terminal results and unknown outcomes independently of runnable
 jobs. Advanced legacy history retains receipt/run/helper identities and the
-[original recovery requirements](job-recovery.md).
+[original recovery requirements](job-recovery.md). After selection, those stores
+are read-only historical sources. Observe original admissions and closed
+dispositions first; reject fresh Basic and bearer legacy commands before helper
+authorization or permanent-refusal bookkeeping. Exact duplicates and conflicting
+original bindings retain their existing observation and conflict semantics.
 
 Database-aware backups include intent, bindings, history and recovery metadata.
 Restore starts execution-paused under a new execution identity, preserving claim

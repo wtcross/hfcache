@@ -10,7 +10,12 @@ from hfcache.api.auth import AuthenticationMethod
 from hfcache.api.command_models import DiagnosticsSubmission
 from hfcache.api.intents import IntentRefusalError
 from hfcache.api.operations import request_digest
-from hfcache.errors import AuthorizationError, HfcacheError, HostAdministrationUnavailableError
+from hfcache.errors import (
+    AuthorizationError,
+    HfcacheError,
+    HostAdministrationUnavailableError,
+    OperationError,
+)
 from hfcache.host_models import HOST_ACTIONS, HostAction, HostBinding, HostProfile, HostStatus
 from hfcache.host_protocol import HostProtocolError
 
@@ -108,6 +113,16 @@ class ActionAuthorization:
         )
 
 
+def _require_legacy_admission(request: Request) -> None:
+    """Reject fresh commands before legacy refusal bookkeeping (INV-025)."""
+    if getattr(request.app.state, "library_state", None) is not None:
+        raise OperationError(
+            code="HFAPI009",
+            status_code=503,
+            message="Database authority is selected; submit a new explicit jobs-v1 intention",
+        )
+
+
 async def authorize_request(
     request: Request, actions: frozenset[HostAction] | None, *, body: CommandModel | None = None
 ) -> ActionAuthorization | None:
@@ -138,6 +153,7 @@ async def authorize_request(
 
             msg = "Original key is closed; reconcile original intent"
             raise unavailable(msg)
+        _require_legacy_admission(request)
     try:
         if request.state.principal.authentication_method is not AuthenticationMethod.BASIC:
             return None

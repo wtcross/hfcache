@@ -1,13 +1,15 @@
 # Job readiness and original-intent recovery
 
-This contract defines job readiness, permanent original-request closure and
+This contract defines legacy job readiness, permanent original-request closure and
 browser recovery for administrators and integrators. The server and browser
 implement this protocol; deployment requires the offline activation, executor
 drain and protected runtime bindings described below. Check the selected
 release's capabilities before using these surfaces.
 Existing operation receipts, domain journals and protected outcomes retain their
 independent meanings. [Decision 164](adr/decision-164.md) explains recovery;
-[decision 165](adr/decision-165.md) explains writer authority.
+[decision 165](adr/decision-165.md) explains writer authority. Selected database
+jobs use the separate [durable job contract](jobs.md); their ordinary workflow
+does not require importing a legacy original handle.
 
 ## Readiness and ordinary states
 
@@ -415,9 +417,9 @@ directories do not enable schedules, create a timer expression or grant effects.
 ## Database-owned jobs and retained legacy history
 
 This document continues to govern legacy original handles and protected effects.
-The [database job contract](jobs.md) specifies a future explicitly selected
-authority profile; it is not yet selectable. Its durable runnable commands do not
-make old receipts executable. Import preserves terminal report identities and
+The [database job contract](jobs.md) describes the separately selected database
+authority profile. Selection follows the qualified [authority transition](database-authority.md);
+its durable runnable commands do not make old receipts executable. Import preserves terminal report identities and
 unknown outcomes, compact bindings, permanent dispositions, private worker evidence
 and independent helper outcomes. No generic SQL retry, cancellation or history
 expiry may clear a protected-effect barrier.

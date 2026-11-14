@@ -39,6 +39,7 @@ run `hfcache archive init` — the archive exists.
 | Tags, supplemental metadata, or local discovery | `docs/discovery.md`, then the relevant configuration/schema/transport rows |
 | Indexed reads, local SQLite or read freshness | `docs/server.md` indexed-read profile, `docs/database-operations.md`, `docs/read-index-performance.md`; then the affected query/transport contracts and `INV-024` |
 | Configuration keys or validation | `docs/configuration.md` |
+| Database-owned Library, durable jobs, migration or restore | `docs/jobs.md`, `docs/database-authority.md`, `docs/database-operations.md`; then affected API/CLI/server/recovery contracts and `INV-025` |
 | Durable JSON formats | `docs/schemas.md`, and `docs/agents/release.md` on the drill a format change requires |
 | CLI surface, exit codes, error taxonomy | `docs/cli.md` |
 | REST server, authentication, operation receipts, or API-backed CLI | `docs/api.md`, `docs/server.md`, `docs/api-client.md`; then the affected contract rows below |
