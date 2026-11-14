@@ -14,7 +14,7 @@ helpers with separate privileges and dependencies.
 
 ## 1. What you mount
 
-One export, read-only, containing the archive's `published/` directory and
+One selected target export, read-only, containing that archive's `published/` directory and
 nothing else:
 
 ```bash
@@ -27,6 +27,12 @@ Read-only is enforced **by the server**, not by this mount option and not by fil
 modes (`docs/architecture.md` §5.2). Mounting read-write will not give you write
 access; it will give you errors from the server. That is the intended behaviour
 and must be demonstrated by the export acceptance checks.
+
+When multiple placements exist, obtain the exact target's published export and
+pair it with the publication locator. The relative `tree`/`manifest` paths below
+never select a target themselves. A name or default change cannot reinterpret an
+old locator; copies on other targets remain independent. The single mount example
+above represents one selected placement. See [target identity](storage-targets.md#identity-and-compatibility).
 
 What you will find under it:
 

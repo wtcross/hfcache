@@ -5,16 +5,16 @@ Provision storage with the filesystem and export semantics required by
 from the writer, against the real mount, before workloads depend on it.
 See the [deployment acceptance checklist](deployment-centos-stream-10.md#acceptance-checklist).
 
-The shape in one paragraph: one filesystem holds the whole archive; the writer
+The shape in one paragraph: one filesystem holds each target archive; the writer
 reaches it over a read/write NFS export that only the writer can use, with
 every client identity mapped to one writer-side identity; consumers reach only
 `published/` over a second, server-enforced read-only export mapped to a read
 identity. Read-only for consumers is a property of the **server**, never of
 file modes or client goodwill (`docs/architecture.md` §2.1).
 
-## 1. One filesystem
+## 1. One filesystem per target
 
-- The entire archive — download cache, staging, publications, manifests,
+- Each target's entire archive — download cache, staging, publications, manifests,
   references, audit records — lives on **one filesystem**, so `link(2)` and
   `rename(2)` work across all of it (`FS-04`). Publication is hardlinks plus
   atomic rename (`AD-11`, `AD-14`); a server that cannot hardlink within the
@@ -30,6 +30,12 @@ file modes or client goodwill (`docs/architecture.md` §2.1).
 - Snapshots, replication, and scrubs are the server's job, and worth having:
   the archive is designed to be restored from a snapshot
   (`docs/recovery.md` §7). See [data protection](#data-protection).
+
+For registration, testing, destination selection and drain/disable semantics, see
+[Storage targets](storage-targets.md). The packaged `/srv/hfcache` mount below is
+the original-target deployment example. Additional targets require approved
+provider bindings and independent validation; distinct exports need not provide
+independent physical capacity.
 
 ## 2. The writer export
 

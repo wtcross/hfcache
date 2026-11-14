@@ -2483,3 +2483,16 @@ source/native verification. Unknown complete/future marker JSON is never repaire
 as a known interruption. Restore and downgrade cannot clear this barrier to revive
 old writers. The golden examples are inert grammar fixtures, not qualified
 transition evidence.
+
+## Storage target compatibility boundary
+
+The [target resource contract](storage-targets.md#identity-and-compatibility) adds
+independent control-plane identity without widening archive JSON. Sentinel,
+manifest, ref, journal and report bytes retain their schema, UUID and target-local
+relative path bases. The original `default` target is adopted without rewriting
+them. Accepted SQL migrations and historic frozen-job digests remain unchanged;
+new target specs and placement authority require appended migrations and selected
+marker requalification. Legacy schema-1 intent is interpreted only at the original
+adopted target. New transport versions must bind exact target/spec and publication
+identity; unknown scopes refuse. SQL backup target references do not contain NFS
+payloads or grant host mount authority.

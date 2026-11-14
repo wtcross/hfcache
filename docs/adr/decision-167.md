@@ -332,3 +332,12 @@ still invalidates old in-memory signing authority as documented. Known credentia
 collisions continue to refuse; no skip, retry or new random-signing loop is added.
 The [deterministic cursor privacy regression](../../tests/unit/test_indexed_cursor_privacy.py)
 exercises service, real REST/client and MCP continuation plus legacy decoding.
+
+## Multiple-target design amendment (2026-11-14)
+
+[Decision 171](decision-171.md) retains schema-2 single-target compatibility pinned
+to the original archive and requires explicit target/cohort identity for new
+versioned multi-target reads, caches and cursors. Per-target health and generation
+selection cannot weaken coherent promotion, outage isolation or metadata trust.
+The original projection/schema history is preserved; activation requires matching
+implementation, clients and acceptance.

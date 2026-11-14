@@ -2,12 +2,12 @@
 
 | Field | Value |
 | --- | --- |
-| State | none |
-| Active plan | None |
-| Current task | None |
+| State | active |
+| Active plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) |
+| Current task | [STG-002](tasks/stg-002-target-state-and-placements.md) (next eligible; not started) |
 | Blocker | None |
 | Last completed plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) (completed 2026-11-14) |
-| Last completed task | [DBJ-010](tasks/dbj-010-state-stage-acceptance.md) (this local commit) |
+| Last completed task | [STG-001](tasks/stg-001-target-contracts.md) (this local commit) |
 | Branch | main |
 | Updated | 2026-11-14 |
 
@@ -34,3 +34,22 @@ Stage2 source/owned acceptance completed in DBJ010 as this local commit. Selecti
 is empty; execution stops. Stages3–5 remain draft. No publication, deployment,
 production-data, live-schedule, NAS/mount/security or existing-archive-initialization
 authority follows. Earlier activation/reconciliation history remains above.
+
+Stage3 activated 2026-11-14 by the current explicit user instruction against clean
+main `ca22614`, completed DBJ-010 and empty selection. Only this plan is active;
+stages4–5 remain draft. Reconcile schema12, SQL-owned intent, typed workers and
+backup boundaries before target implementation. Canonical status/evidence belongs
+to the selected task. Bounded constrained-provider operations on the two supplied
+development exports are authorized at dedicated managed test mountpoints, with
+owned fixture writes only. Production mounts/exports/data, NAS configuration,
+publication, deployment and schedule activation remain outside scope. Earlier
+stage-specific authority statements above are retained history.
+
+STG-001 contract/validator acceptance completed2026-11-14 on frozen1,245-input
+source9568dbf2, actual --with-build gate0 (13830backend/16build/3locked profiles),
+fresh source/outer-exit/251-scope drain proof67930375. Canonical evidence and
+exhaustive singleton migration dispositions remain in STG-001. No target-resource,
+provider, UI or actual NFS acceptance is inferred. STG-002 is next eligible after
+this green local delivery; read its task before implementation. Stage3 remains
+active, stages4–5 draft, and all deployment/publication/production/NAS/security/
+schedule boundaries remain unchanged.

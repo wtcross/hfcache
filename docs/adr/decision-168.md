@@ -363,3 +363,12 @@ No browser storage or original-handle import is a normal prerequisite. Missing
 responses, requested cancellation and uncertain external effects cannot become
 terminal success. Production-built UI acceptance uses actual selected SQL/worker
 processes as well as bounded, session-fenced store tests.
+
+## Target identity design amendment (2026-11-14)
+
+[Decision 171](decision-171.md) extends immutable intent with exact target/spec
+versions, desired-versus-actual placement and original-target legacy compatibility.
+Selected schema upgrades retain protected marker requalification and backup/restore
+lineage; no mutable default can change admitted work. [Decision 172](decision-172.md)
+adds separate constrained realization, preserving the global mutation slot and
+worker/SQL/credential boundaries. Activation requires implemented acceptance.

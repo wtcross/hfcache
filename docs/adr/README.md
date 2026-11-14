@@ -21,6 +21,7 @@ provide technical evidence, not a claim of installed-host acceptance.
 
 | Area | Start here | Related implementation decisions |
 | --- | --- | --- |
+| Storage targets | [Target identity and workflows](../storage-targets.md) | [Placement identity](decision-171.md), [Constrained realization](decision-172.md) |
 | Managed configuration | [Configuration read and preview](../api.md#managed-configuration-read-and-assessment-responses) | [Private bounded reconstruction from exact installed bytes](decision-153.md), [Guarded helper application](decision-141.md) |
 | Protected credential ACLs | [Server credential sources](../server.md#credentials-and-capabilities) | [Validate the exact read-only service ACL on a protected credential](decision-152.md) |
 | Complete snapshots and observations | [AD-01 — Archive complete snapshots at resolved immutable commits](ad-01.md), [AD-02 — Begin with the latest observed revision without backfill](ad-02.md), [AD-03 — Retain revisions observed by scheduled runs](ad-03.md) | [The repository-relative path grammar is published](decision-014.md), [Collision folding is deliberately stricter than any one filesystem](decision-015.md) |
@@ -231,3 +232,5 @@ status and current-contract links before applying a historical choice.
 | 168 | [Select one database authority for product intent and durable jobs](decision-168.md) |
 | 169 | [Separate credential registration stability from snapshot reads](decision-169.md) |
 | 170 | [Keep strict writer authorization stable across SQL units](decision-170.md) |
+| 171 | [Preserve target identity separately from desired and actual placement](decision-171.md) |
+| 172 | [Realize approved storage through a separate constrained provider](decision-172.md) |

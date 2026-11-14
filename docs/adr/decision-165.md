@@ -219,3 +219,10 @@ mounts, DAC, namespaces and API authentication retain the deployed upstream
 boundary. Keep independent MCS categories and constraints, archive exclusion,
 helper/observer payload neverallows and all role hardening unchanged. Actual
 Enforcing proxy/API acceptance remains separate from policy source tests.
+
+## Managed target design (2026-11-14)
+
+[Decision 172](decision-172.md) requires separate protected provider authority for
+managed targets, retaining this record's original guard, role mounts, protected
+mode and actual host/executor evidence. Adding targets cannot implicitly widen
+existing deployed profiles; new runtime bindings need independent qualification.

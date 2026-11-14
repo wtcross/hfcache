@@ -1738,3 +1738,16 @@ attribution preserve the stored original principal. Schedule CAS validates the
 current writer's three-part identity; historical resource reads retain their
 recorded author. The profile supplies local response binding, while the server
 independently authenticates and grants each request.
+
+## Approved storage target boundary
+
+The [target provider](storage-targets.md#provider-and-trust-boundary) is separate
+from unprivileged HTTP and the existing confined host-administration helper. Its
+protected server/export/option allowlist and deterministic mountpoints constrain
+closed typed requests. T-06 additionally requires exact registered NFS export/root
+binding, not merely filesystem type and a matching copied sentinel. Revalidate
+before mutations; refuse absent, wrong, aliased or overlapping roots without
+local fallback, implicit initialization or silent copy mode. Preserve native and
+rootless guards, credential separation and the original global mutation lock.
+Target selection supplies no tenant ACL: all targets remain in whole-Library
+metadata trust and MCP retains fourteen read-only tools.

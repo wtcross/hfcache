@@ -145,3 +145,9 @@ now supplies the closed immutable sibling/mode, original-inode offline activatio
 role/domain and preserving procedure source. The original rationale and unrelated
 requirements remain. Source/binary/current-boolean checks establish no installed
 Enforcing, actual NFS or unattended-boot acceptance; those scopes remain explicit.
+
+## Separate storage provider design (2026-11-14)
+
+[Decision 172](decision-172.md) defines a distinct constrained storage provider.
+The existing host helper retains its closed action set and lack of mount/archive
+authority. Target registration does not widen this helper or privilege HTTP.

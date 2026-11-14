@@ -38,7 +38,7 @@ Read only the affected areas:
 ## Identity and location
 
 - **`FS-01`, `FS-03`** — The versioned `.hfcache-root` sentinel identifies the
-  archive. Its UUID must equal `storage.archive_id`; a mismatch is fatal and
+  archive. Its UUID must equal the exact target spec (legacy `storage.archive_id`); a mismatch is fatal and
   must never be ignored, regenerated, or repaired automatically.
 - **`FS-02`** — Before mutation, prove that the archive root is an actual
   read/write NFS/NFSv4 mount distinct from its parent. A directory at the
@@ -1813,3 +1813,31 @@ rounding. Bounded coalescing cannot delay effect-bearing phase or outcome facts.
 Finite authenticated event observers retain no SQL/metadata lease across waits;
 retention or execution-epoch gaps require authoritative resnapshot, never replay.
 Prefix pruning preserves compact identities/outcomes and unexplained evidence.
+
+## Storage target identity and placement
+
+- **`INV-026` — Storage identity never follows desired placement.** Adopt the
+  original archive as stable target `default` without rewriting bytes, sentinel,
+  manifests or publication IDs. Controller ID, original archive compatibility
+  anchor, target ID/UUID, immutable spec/provider/capacity-policy versions,
+  resource version, desired/default state, actual placements and observed health
+  remain distinct. Admission and retry freeze exact target/spec and relevant
+  policy versions atomically with immutable intent. Names/default edits cannot
+  retarget accepted work or old locators. Legacy clients remain original-target
+  pinned; unsupported/ambiguous scope refuses. Desired destination changes never
+  move/delete existing copies. Referenced target identity survives retirement.
+  Registration is local SQL; separate typed bounded provider work proves approved
+  NFS source/root, sentinel and hardlink/rename semantics before realization and
+  mutation. Missing/aliased/overlapping/wrong bindings never fall back locally or
+  initialize from missing identity. Disable/retire/unmount requires drained work,
+  reconciled effects and proven stopped/fenced executors. Timeouts cannot prove
+  blocked NFS I/O ended. Preserve one global mutation slot, SQL authority,
+  consumer/whole-Library trust and fourteen read-only MCP tools. Distinct exports
+  do not prove independent capacity domains. Backups/restore retain exact target
+  references; unavailable evidence holds affected work, never substitutes a root.
+
+Contract: [Storage targets](storage-targets.md), decisions
+[171](adr/decision-171.md) and [172](adr/decision-172.md).
+Pure identity/lifecycle enforcement: [contracts](../src/hfcache/target_contract.py).
+Resource/provider/transport activation requires corresponding implementation and
+observed integration acceptance; pure values confer no host authority.

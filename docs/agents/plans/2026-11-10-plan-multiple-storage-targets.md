@@ -2,9 +2,9 @@
 
 | Field | Value |
 | --- | --- |
-| Status | draft |
+| Status | active |
 | Created | 2026-11-10 |
-| Authorization | Plan drafting only; implementation requires an instruction for this stage |
+| Authorization | Explicit stage-3 implementation instruction, 2026-11-14; bounded use of supplied development NFS exports only |
 | Reviewed baseline | `2488e71025eba5e3e2c9015fa46676148e17dcf3`; revalidate the live checkout before activation |
 | Selector | Existing [current plan](current.md), updated only during authorized activation |
 | Program context | [Bundle router](support/stateful-control-plane/README.md) |
@@ -208,3 +208,7 @@ separate operator actions, never as implicit implementation steps.
 ## Lifecycle
 
 - 2026-11-10: Drafted at the user's request; no implementation or deployment started.
+
+- 2026-11-14: Activated on clean `ca22614` after completed DBJ-010. STG-001 owns baseline reconciliation and compatibility inventory. Stages 4–5 remain draft.
+
+- 2026-11-14: STG-001 completed with explicit singleton inventory, contracts/pure validators and green source/owned gate. Task records retain exact evidence; STG-002 is next eligible. This is not stage acceptance or actual NFS validation.

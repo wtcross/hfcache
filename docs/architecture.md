@@ -238,6 +238,24 @@ publication effects. See [jobs](jobs.md#claimed-execution-and-worker-roles),
 [worker security](security.md#typed-worker-authority) and
 [decision 168](adr/decision-168.md).
 
+### 2.9 Storage target identity and placement
+
+The [target resource contract](storage-targets.md) extends database authority with
+stable storage identities and immutable admitted specs. The original archive is
+adopted as target `default`, preserving its sentinel, root, bytes and publication
+history. Controller identity and its original archive compatibility anchor do not
+follow the mutable default. One repository has versioned desired placement and
+separate target-qualified actual copies; Save cannot move or delete them.
+
+Each target keeps the complete §5 layout on its own filesystem. Existing `FS-01`
+through `FS-04`, `FS-19`, `FS-21` through `FS-23`, `AD-17` and all publication and
+consumer rules apply per target. One global mutation lock and workflow slot still
+serialize all targets. A separate constrained provider realizes approved bindings
+outside HTTP workers; the old host helper gains no mount authority. Legacy
+single-target protocols remain original-target pinned until explicit versioned
+multi-target activation. See decisions [171](adr/decision-171.md) and
+[172](adr/decision-172.md).
+
 ## 3. Architecture decisions
 
 These decisions govern current contracts. A change requires an explicit

@@ -776,3 +776,16 @@ queued edits are checked against the latest registry. A bounded privacy-scan wor
 refusal is503/HFAPI005. If later credential registration makes existing values
 unsafe to present, resource reads return503/HFAPI009 and preserve stored history;
 they do not rewrite the resource into redacted replacement intent.
+
+## Target resource extension
+
+[Storage targets](storage-targets.md) defines approved-share registration, exact
+spec versions and Library destinations under database authority. Existing
+`storage.archive_root`/`archive_id` remain the original adoption/bootstrap pair,
+including legacy client behavior. They are not rewritten when a default changes.
+New target specs reference approved provider bindings, never user-chosen host
+paths; privileged allowlists, managed mountpoint domain, Hub trust, credentials
+and database location remain protected deployment authority. Target-aware Save
+requires a versioned resource contract; schema-1 interchange stays original-target
+scoped and cannot silently discard placement intent. Registration and Save are
+SQL-only; realization, initialization and Sync remain distinct operations.
