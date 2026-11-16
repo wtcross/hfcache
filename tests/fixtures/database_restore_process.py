@@ -4,9 +4,14 @@ import argparse
 import os
 from pathlib import Path
 
+import hfcache.authority_import as authority_module
+import hfcache.database_backup as backup_module
+import hfcache.database_restore as restore_module
+import hfcache.read_database as database
 from hfcache.authority_models import identity_digest
 from hfcache.database_backup import DatabaseBackups, verify_backup
 from hfcache.database_restore import DatabaseRestore
+from hfcache.database_restore_schema import DATABASE_RESTORE_SCHEMA
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.read_database import ReadIndex
 from tests.fixtures.authority_import_process import bootstrap, guard, settings
@@ -18,6 +23,15 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("checkpoint")
     args = parser.parse_args()
+    # This process rehearses the accepted schema12 handoff, including its real
+    # migration boundary. Every current-schema consumer must use that same
+    # historical chain; production restore continues requiring its full chain.
+    chain = database.MIGRATIONS[:12]
+    if len(chain) != 12 or chain[-1].statements != DATABASE_RESTORE_SCHEMA:
+        message = "historical restore fixture requires the accepted schema12 prefix"
+        raise RuntimeError(message)
+    for module in (database, backup_module, authority_module, restore_module):
+        vars(module)["MIGRATIONS"] = chain
     config = bootstrap(args.root)
     if args.checkpoint == "lineage_before_commit":
         commits = 0

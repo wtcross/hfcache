@@ -63,6 +63,11 @@ production deployment or shared-Caddy UI availability.
 
 ## Routes and effects
 
+The legacy and indexed routes below retain their original-target scope. The
+separately enabled [storage resource profile](#storage-resource-profile) exposes
+versioned target registration and desired placement through `/api/v3`; those
+resources do not grant provider or target-aware execution capability.
+
 Paths in this canonical matrix are relative to `/api/v1`. R permits a REST reader
 or writer; W requires a writer. Synchronous calls return metadata/validation;
 keyed jobs require `Idempotency-Key` and return durable admission before execution.
@@ -1284,3 +1289,113 @@ explicit IANA timezone, gap skip, first fold, and skip/latest misfire policy.
 Create/edit/resume consume no past due interval. Imported source text/digest
 remains visible and disabled pending an authorized conversion and separate
 operator transition. See [schedule operation](operations.md#scheduling-and-capacity).
+
+## Storage resource profile
+
+Enable the protected [storage resource configuration](configuration.md#storage-resource-profile)
+only on a selected database-authority installation. The `/api/v3` resource
+namespace leaves existing v1 commands, v2 indexed reads and strict v2 Library/job
+bodies unchanged. An unavailable profile returns503; it is not an empty target
+registry. All paths retain the installation's public prefix and existing
+authentication, request-size, response-size and no-query-on-POST rules.
+
+Target and placement reads require Basic `config-read`; edits require Basic
+`config-write`. A bearer writer has no configuration-administration grant.
+Authorization for every recognized mutation, including target-specific edit/bind,
+precedes body reception. Matched storage mutation routes with noncanonical IDs or
+path aliases then refuse before receiving a body, including control-character
+aliases admitted by the framework's route matcher.
+`GET /api/v3/jobs/{job_id}/storage` instead requires ordinary REST READ, consistent
+with whole-Library job metadata trust. MCP retains
+exactly fourteen read-only tools and gains no target administration operation.
+
+These resources use the existing schema1 `ReadResponse` envelope with independently
+defined payloads. Its outer archive UUID remains the original compatibility
+anchor; a target payload names its own exact archive UUID. Consumers must not use
+the outer UUID, a friendly name or the mutable default to reinterpret a target.
+The profile payload has integer `schema_version=1`,
+`profile="storage-targets-v1"`, `controller_id`, `original_archive_id`, stable
+`original_target_id="default"`, `provider_policy_version` (nullable) and these
+explicit capability flags:
+
+| Flag | Meaning in this resource package |
+| --- | --- |
+| `registration_available` | A protected approved-binding policy was loaded at startup |
+| `library_destinations_available` | Versioned desired-placement resources are exposed |
+| `provider_operations_available` | `false`; registration performs no mount, validation or initialization |
+| `target_aware_execution_available` | `false`; nonoriginal job intake is not enabled |
+
+With no loaded approved policy, registration refuses503/HFAPI023 while existing
+SQL reads remain usable. With a policy loaded, an unknown binding refuses422/HFAPI006.
+Neither refusal commits a target or changes the allowlist.
+
+### Target resources
+
+| Method/path | Request/result |
+| --- | --- |
+| GET `/api/v3/storage-targets/profile` | Resource identity and capability flags above |
+| GET `/api/v3/storage-targets` | At most256 targets, current default ID/version and approved binding choices |
+| GET `/api/v3/storage-targets/{target_id}` | Current target version, spec version, lifecycle, safe binding metadata and observed health |
+| POST `/api/v3/storage-targets` | `name`, canonical `expected_archive_id` and approved `binding_id`; return the server-assigned target identity |
+| POST `/api/v3/storage-targets/{target_id}/edit` | `expected_version`, `name`, complete `desired_state` |
+| POST `/api/v3/storage-targets/{target_id}/bind` | `expected_version`, `expected_spec_version`, approved `binding_id`; bind only the unbound original target |
+| POST `/api/v3/storage-targets/default` | Default-selection `expected_version`, `target_id`, `expected_target_version`; return the updated default and targets |
+
+For example, with `archive-b` already approved by protected deployment policy,
+the complete registration body is:
+
+```json
+{
+  "name": "Development B",
+  "expected_archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+  "binding_id": "archive-b"
+}
+```
+
+Clients cannot submit server/export text, mount options, policy bodies, host paths,
+shell commands or Ready observations to these endpoints. Unknown fields refuse.
+Registration and destination Save are local SQL transactions: they neither open
+the target nor initialize it. A new or unbound target reports `unchecked`, with
+no invented successful observation. Fully specified approved binding metadata
+is distinct from an actually validated mount. Provider realization remains a
+separate capability and a missing sentinel never grants initialization authority.
+
+Resource and default versions are positive safe integers. A stale optimistic
+version refuses409 rather than overwriting another edit. Target IDs and archive
+UUIDs remain stable; rename/default changes preserve accepted work and locators.
+Binding the original target requires its exact protected original binding and
+drained work. A bound binding is immutable. Lifecycle is enabled, draining,
+disabled or retired. Drain closes new admission; disable/retire guards accepted
+or uncertain jobs and provider operations. Neither action deletes referenced
+identities, publications or old copies. No unmount endpoint exists in this
+resource package. See [Storage targets](storage-targets.md) for the complete
+lifecycle, provider and consumer boundary.
+
+### Desired Library destination
+
+| Method/path | Request/result |
+| --- | --- |
+| GET `/api/v3/library/entries` | Bounded placement-aware page; optional `limit`1..100 and `after` repository selector |
+| GET `/api/v3/library/entry?type=model&id=org/model` | One saved repository identity with desired destination and actual placements |
+| POST `/api/v3/library/entries/save` | `expected_version`, complete `repository`, `desired_target_id`, `expected_target_version` |
+| POST `/api/v3/library/entries/remove` | `expected_version`, `repository_type`, `repository_id`; retain a versioned tombstone and placement history |
+| GET `/api/v3/jobs/{job_id}/storage` | Exact sealed target/spec digest and provenance, without private host paths or policy bodies |
+
+Create uses Library `expected_version=0`; edits use the current entry version.
+The target version guards the selected enabled destination. Save commits the
+new immutable Library version and desired target together. Actual placements
+remain separate observations carrying target/archive identity, exact SHA and
+publication ID, manifest digest, membership, observation time and availability.
+Changing desired A to B preserves every actual A copy and its locator; it neither
+moves bytes nor invents a B publication. The repository remains one identity.
+
+Strict old Library bodies cannot represent nonoriginal desired placement. Legacy
+read/export/edit paths that would omit or reset that intent refuse409;
+clients must use the new resource contract. Legacy operations remain pinned to
+the original target rather than following a changed default. Existing-key job
+observation occurs before fresh placement capture: a matching original accepted
+request still returns its original job after a destination change. Its immutable
+intent JSON/digest and sealed target/spec scope remain unchanged. Fresh
+nonoriginal or mixed-destination job intake refuses422 until target-aware execution
+is explicitly available. The current built browser still uses v2 Library
+resources and does not expose destination selection.

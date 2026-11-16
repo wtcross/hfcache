@@ -45,3 +45,10 @@ Amends [167](decision-167.md) and [168](decision-168.md), retaining
 Contracts: [Storage targets](../storage-targets.md),
 [identity invariant](../invariants.md#storage-target-identity-and-placement).
 Pure enforcement: [target contracts](../../src/hfcache/target_contract.py).
+
+## Storage authority implementation design (2026-11-14)
+
+[Decision 173](decision-173.md) keeps new storage authority outside derived legacy
+projection tables and distinguishes unbound original adoption from bound execution
+snapshots. [Decision 174](decision-174.md) specifies protected selected-schema
+upgrade, retaining this record's immutable scope and compatibility requirements.

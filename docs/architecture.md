@@ -488,6 +488,19 @@ outside NFS. Deployment selection requires the migration/restore barriers in the
 [job contract](jobs.md#authority-selection-and-preservation); source components
 alone do not select it. Legacy operation evidence remains preserved.
 
+**Storage-authority amendment (2026-11-14, decisions173/174).** Stable storage
+resources, immutable binding/spec history, desired Library destinations and exact
+admitted job scopes are additional local SQL authority. They live beside the
+legacy derived target/projection tables and participate in complete authority
+backup/restore proofs. Desired placement does not establish an actual copy or
+authorize mount effects. Original-target adoption preserves the protected root,
+UUID and all archive/publication bytes; unsupported secondary legacy identities
+stop migration for explicit reconciliation. Selected schema upgrades retain a
+verified preimage and frozen external barrier, use the qualified service SQL
+owner for forward migration, and require independent stopped-live verification
+before selecting the new schema. See [storage resources](storage-targets.md),
+[decision173](adr/decision-173.md) and [decision174](adr/decision-174.md).
+
 ### AD-13 — Repair replaces a damaged instance without changing what the revision *is*
 
 **Decision.** `repair` re-downloads the same immutable SHA into an isolated,

@@ -28,6 +28,9 @@ from tests.unit.test_rest_security_gate import (
     ROUTES,
     SCHEDULE_MUTATIONS,
     SCHEDULE_READ_PATHS,
+    STORAGE_ADMIN_POST_PATHS,
+    STORAGE_ADMIN_READ_PATHS,
+    STORAGE_READ_PATHS,
     WRITER_POSTS,
     concrete,
     raw_request,
@@ -67,20 +70,29 @@ def assert_rest_role_outcome(method, path, token, outcome):
         writer_only = path in JOBS_WRITER_POST_PATHS or path.removeprefix("/api/v1") in WRITER_POSTS
         denied = (
             path in LIBRARY_POST_PATHS
+            or path in STORAGE_ADMIN_POST_PATHS
             or path.removeprefix("/api/v1") in ADMIN_POST_PATHS
             or (token == READER and writer_only)
         )
         assert status == (403 if denied else 422), (path, payload)
         assert received == (0 if denied else 1)
+        if path in STORAGE_ADMIN_POST_PATHS:
+            assert json.loads(payload)["code"] == "HFAPI002"
     elif (
         path in LIBRARY_READ_PATHS
         or path in SCHEDULE_READ_PATHS
+        or path in STORAGE_ADMIN_READ_PATHS
         or path.removeprefix("/api/v1") in ADMIN_READ_PATHS
     ):
         # Optional MCP cannot promote either REST role to the internal Basic
         # configuration/host grants or touch their IPC. GET framing stays unchanged.
         assert status == 403, (path, payload)
         assert json.loads(payload)["code"] == "HFAPI002"
+        assert received == 1
+    elif path in STORAGE_READ_PATHS:
+        assert method == "GET"
+        assert status == 503, (path, payload)
+        assert json.loads(payload)["code"] == "HFAPI009"
         assert received == 1
     else:
         assert status not in {401, 403, 405}, (path, payload)

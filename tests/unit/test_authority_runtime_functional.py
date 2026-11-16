@@ -21,6 +21,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 from hfcache.mcp_tools import TOOL_NAMES
+from hfcache.read_database import MIGRATIONS
 from tests.fixtures.authority_runtime_server import REPOSITORY, SHA, environment
 
 
@@ -250,7 +251,7 @@ def test_actual_parser_selected_save_sync_fresh_clients_mcp_and_reopen(  # noqa:
     root = tmp_path_factory.mktemp("authority-functional")
     with running(root, prefix) as fixture:
         assert fixture.ready["source_only"]
-        assert fixture.ready["schema_version"] == 12
+        assert fixture.ready["schema_version"] == len(MIGRATIONS)
         cutover = [json.loads(line) for line in (root / "cutover.jsonl").read_text().splitlines()]
         assert all(item["source_only"] for item in cutover)
         assert [item["data"]["phase"] for item in cutover] == [

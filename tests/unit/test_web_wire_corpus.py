@@ -46,6 +46,7 @@ def original_models():
         "hfcache.job_action_models",
         "hfcache.job_recovery_models",
         "hfcache.job_schedule_models",
+        "hfcache.storage_models",
         "hfcache.models",
         "hfcache.manifests",
         "hfcache.reporting",
@@ -63,10 +64,10 @@ def original_models():
 
 
 def test_original_serializer_corpus_covers_every_public_named_definition(corpus):
-    assert len(corpus) == 936
+    assert len(corpus) == 977
     assert len({entry["case_id"] for entry in corpus}) == len(corpus)
     names = {entry["definition"] for entry in corpus}
-    assert len(names) == 282
+    assert len(names) == 296
     assert names == build_contracts()["definitions"].keys()
     assert names.isdisjoint({"OperationReceipt", "ResultReference", "TransactionJournal"})
     for entry in corpus:
@@ -130,7 +131,7 @@ def test_every_serialized_example_still_validates_with_its_original_python_autho
 
 def test_mode_fixture_inventory_and_original_canonical_request_bodies_are_complete():
     modes = web_wire_corpus.covered_route_modes()
-    assert len(modes) == 112
+    assert len(modes) == 124
     assert modes == {(route.method, route.path, route.mode) for route in ROUTES}
     bodies = web_wire_corpus.request_samples()
     for name, model in request_authorities().items():
@@ -165,7 +166,7 @@ def test_factory_needs_no_network_or_archive_initialization_and_cleans_its_tree(
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
-    assert len(web_wire_corpus.serialized_corpus()) == 936
+    assert len(web_wire_corpus.serialized_corpus()) == 977
     assert len(created) == 1
     assert not any(tmp_path.iterdir())
 
@@ -272,3 +273,116 @@ def test_observation_semantic_negatives_survive_the_bounded_differential_corpus(
         "JobEventPage",
     ):
         assert any(row["definition"] == definition for row in entries), definition
+
+
+def test_storage_originals_cover_public_values_and_keep_host_authority_private(
+    corpus, original_models
+):
+    """INV-026: explicit original DTOs precede generated coverage measurement."""
+    names = {
+        "StorageBindingView",
+        "StorageHealthView",
+        "StorageTargetView",
+        "StorageTargetsView",
+        "StorageResourceProfileView",
+        "ActualStoragePlacement",
+        "PlacementLibraryEntryView",
+        "PlacementLibraryPage",
+        "JobStorageScopeView",
+        "RequestRegisterStorageTarget",
+        "RequestEditStorageTarget",
+        "RequestBindStorageTarget",
+        "RequestSelectDefaultStorageTarget",
+        "RequestSavePlacementLibraryEntry",
+    }
+    covered = {row["definition"] for row in corpus}
+    assert names <= covered
+    for name in names:
+        assert original_models[name].__module__ == "hfcache.storage_models"
+    assert covered.isdisjoint(
+        {
+            "StorageProviderPolicy",
+            "ApprovedStorageBinding",
+            "BoundStorageSpec",
+            "UnboundStorageSpec",
+            "TargetSnapshot",
+            "JobStorageScope",
+        }
+    )
+    entry = next(row["value"] for row in corpus if row["definition"] == "PlacementLibraryEntryView")
+    copies = entry["actual_placements"]
+    assert len(copies) == 2
+    assert {item["target_id"] for item in copies} == {"default", "second"}
+    assert len({item["commit_sha"] for item in copies}) == 1
+    assert len({item["publication_id"] for item in copies}) == 2
+    profile = next(
+        row["value"] for row in corpus if row["definition"] == "StorageResourceProfileView"
+    )
+    assert profile["provider_operations_available"] is False
+    assert profile["target_aware_execution_available"] is False
+
+
+@pytest.mark.parametrize(
+    ("definition", "field"),
+    [
+        ("StorageBindingView", "binding_id"),
+        ("StorageTargetView", "target_id"),
+        ("StorageTargetsView", "default_target_id"),
+        ("ActualStoragePlacement", "target_id"),
+        ("PlacementLibraryEntryView", "desired_target_id"),
+        ("JobStorageScopeView", "target_id"),
+        ("RequestRegisterStorageTarget", "binding_id"),
+        ("RequestBindStorageTarget", "binding_id"),
+        ("RequestSelectDefaultStorageTarget", "target_id"),
+        ("RequestSavePlacementLibraryEntry", "desired_target_id"),
+    ],
+)
+def test_original_storage_target_id_grammar_is_strict_and_complete(
+    corpus, original_models, definition, field
+):
+    value = next(row["value"] for row in corpus if row["definition"] == definition)
+    model = original_models[definition]
+    for accepted in ("0", "a", "target-1", "a" * 64):
+        decoded = model.model_validate(value | {field: accepted})
+        assert decoded.model_dump(mode="json")[field] == accepted
+    for invalid in (
+        "",
+        "-leading",
+        "Upper",
+        "a" * 65,
+        "target\n",
+        "target\r\n",
+        "target\x00",
+        "\uff54arget",
+        "target/path",
+        "..",
+        "a b",
+        1,
+        False,
+        None,
+    ):
+        with pytest.raises(ValueError, match="validation error"):
+            model.model_validate(value | {field: invalid})
+
+
+def test_storage_strict_end_unicode_and_length_refusals_reach_differential_corpus():
+    entries = web_wire_corpus.malformed_serialized_corpus()
+    for definition, field in (
+        ("StorageBindingView", "binding_id"),
+        ("StorageTargetView", "target_id"),
+        ("StorageTargetsView", "default_target_id"),
+        ("ActualStoragePlacement", "target_id"),
+        ("PlacementLibraryEntryView", "desired_target_id"),
+        ("JobStorageScopeView", "target_id"),
+        ("RequestRegisterStorageTarget", "binding_id"),
+        ("RequestBindStorageTarget", "binding_id"),
+        ("RequestSelectDefaultStorageTarget", "target_id"),
+        ("RequestSavePlacementLibraryEntry", "desired_target_id"),
+    ):
+        for invalid in ("target\n", "\uff41", "a" * 65):
+            assert any(
+                row["definition"] == definition
+                and isinstance(row["value"], dict)
+                and row["value"].get(field) == invalid
+                for row in entries
+            ), (definition, field, invalid)

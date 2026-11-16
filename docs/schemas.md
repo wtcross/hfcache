@@ -2496,3 +2496,74 @@ marker requalification. Legacy schema-1 intent is interpreted only at the origin
 adopted target. New transport versions must bind exact target/spec and publication
 identity; unknown scopes refuse. SQL backup target references do not contain NFS
 payloads or grant host mount authority.
+
+### Storage authority and placement resources
+
+The storage extension appends checksummed native SQL migrations after the accepted
+authority chain. Stable storage IDs, immutable specs, current target/default
+versions, desired Library placements, observations and job storage scopes are
+authority. They participate in complete database backup/restore comparison.
+Recorded health remains a time-qualified observation, never current byte proof or
+write permission.
+Existing `targets`, catalog placements and publication-evidence tables retain
+their derived compatibility role; preserving them alone is not a storage-authority
+backup. No migration rewrites accepted sentinel, manifest, reference, report,
+journal or historical job-specification JSON/digests.
+
+An adopted original spec explicitly records `kind="adopted-unbound"`, stable
+`target_id="default"`, its initial spec version, original archive UUID and
+validated protected bootstrap root. This is migration provenance, not an invented
+NFS source or ready mount. A fully bound spec has `kind="host-nfs-v1"`, an exact
+immutable target snapshot and approved binding ID. Only the original target
+retains its protected original root. The snapshot distinguishes target/spec,
+archive UUID, provider version, protected provider-policy version/digest,
+server/export/options and capacity-domain/policy version. Private roots and
+complete policy/spec bodies are not public target DTOs.
+
+A job storage scope records `job_id`, exact `spec`, `snapshot_digest`,
+`provenance` and `recorded_at`. Its digest uses the versioned storage-spec domain
+and canonical shared serializer. Provenance is `admitted` for atomic admission
+or `adopted-history` for truthfully attributed historical original scope; migration
+does not claim the old job observed an export that was unknown. New scope capture
+and its consistency seal commit with admission before acknowledgement and enter
+coalescing identity. Historical job intent remains unchanged. A later target
+rename, default selection or Library destination edit cannot update the scope.
+
+Desired destination belongs to the immutable Library version, independently of
+actual publication membership. A new entry, version, target reference and audit
+commit together or not at all. Actual copies retain target/archive UUID, SHA,
+publication ID and manifest digest with their own observed membership and
+availability. One repository can have two copies of the same revision without
+becoming two repository identities. Tombstones, retirement and default changes
+preserve historical references; they never cascade artifact deletion.
+
+The public [v3 resources](api.md#storage-resource-profile) keep the existing outer
+schema1 `ReadResponse`, while their payloads are selected through the explicit
+`storage-targets-v1` profile. Resource/spec/default versions are safe positive
+integers; Library creation alone accepts expected version0. Unknown fields or
+unsupported scopes refuse. Old schema1 interchange has no placement field, so
+legacy paths refuse rather than export away or reset nonoriginal intent. The
+original target remains the compatibility scope for v1 commands, v2 indexed
+reads, saved UUID pins and historical unqualified identities.
+
+The protected provider-policy JSON is an independently validated schema1 allowlist
+described in [configuration](configuration.md#protected-approved-binding-policy).
+Its canonical versioned digest identifies the policy frozen into a bound spec;
+neither possession of that digest nor a recorded health observation grants host
+authority. Complete SQL backups contain resource references and history, not NFS
+bytes, mounts, provider privileges or NAS configuration. A selected schema upgrade
+retains the protected drained transition and exact-checksum barrier in the
+[authority runbook](database-authority.md); opening a newer binary cannot bypass it.
+
+The private upgrade handoff adds two independently versioned schema1 JSON formats:
+[root proposal](../tests/fixtures/schemas/database-upgrade-root-proposal.json) and
+[service proposal](../tests/fixtures/schemas/database-upgrade-service-proposal.json).
+The root proposal binds the exact old selection, complete retained preimage,
+bootstrap, target migration-checksum suffix, protected output paths and current
+qualification digests. The service proposal binds that root proposal, the exact
+new schema selection and verified final-image digest. Neither artifact serializes
+permission to run: every phase requalifies live custody, fencing and stopped owners.
+Boolean, floating, omitted and unsupported format identities refuse. Preserve all
+original and partial proposals/images after interruption. Their golden examples,
+like the [provider policy](../tests/fixtures/schemas/storage-provider-policy.json),
+illustrate strict grammar only and grant no installed or storage capability.

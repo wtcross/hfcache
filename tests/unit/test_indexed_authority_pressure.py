@@ -89,7 +89,9 @@ def test_actual_ipc_progress_and_cas_share_read_owner_and_preserve_partial_truth
 def test_real_http_load_borrows_same_native_owner_and_keeps_source_denial(
     tmp_path, monkeypatch, benchmark
 ):
-    fixture = create_fixture(tmp_path / "corpus", CorpusSpec(8, 2))
+    workspace = benchmark.prepare_workspace(None)
+    (tmp_path / "benchmark-workspace.txt").write_text(str(workspace) + "\n")
+    fixture = create_fixture(workspace / "corpus", CorpusSpec(8, 2))
     original = type(fixture).settings
     monkeypatch.setattr(
         type(fixture),

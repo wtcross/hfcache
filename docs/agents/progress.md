@@ -33,6 +33,27 @@ The startup paragraph above is the build-out record, superseded by
 changes and plan implementations also review the affected invariants and ADRs
 using `docs/invariants.md` and `docs/adr/README.md` progressively.
 
+## Multiple storage targets (2026-11-14)
+
+- [x] STG-001 Define stable target identity, lifecycle and compatibility
+  (2026-11-14, `0336a90` — [task](plans/tasks/stg-001-target-contracts.md)).
+  Reconciles accepted Stage2 `ca22614`, actual schema/worker/backup boundaries
+  and singleton assumptions; defines immutable target/spec identity, original
+  adoption, desired/actual separation and legacy pins. Exact source/owned gate
+  and contract evidence remains task-owned; no provider/NFS acceptance inferred.
+
+- [x] STG-002 Persist storage authority and immutable placement intent
+  (2026-11-16, this local commit — [task](plans/tasks/stg-002-target-state-and-placements.md)).
+  Schema13/14 storage/spec/health/placement resources, original unbound adoption,
+  v3 SQL-only resources, frozen job scopes and protected selected upgrades retain
+  old bytes/identities/intent and full backup authority. Final7ad411/1270 strict
+  gate18654 native0/outer0 passes all28phases:13978backend,5051unique combined web,
+  16built-browser,actualzoom,3lockedprofiles,5API families/14profiles and16build
+  cases. Real-owner CAS races preserve queued/history intents and original target
+  across destination edits/renames/reopen. All failed attempts and57native artifact
+  proofs remain in the task. STG003 next eligible after local delivery; no actual
+  NFS/provider/execution/UI or stage acceptance follows. Stages4–5 stay draft.
+
 ## Database-owned configuration and jobs (2026-11-11)
 
 - [x] DBJ-001 Specify authority, lifecycle and preserved legacy evidence
@@ -3372,6 +3393,21 @@ and a README, so publication and hashing are exercised over both profiles.
 item 1 for the separate production-list question that does need an operator.
 
 ## Operator handoff
+
+2026-11-16 STG-002 source/owned acceptance completes in this local commit;
+[its task](plans/tasks/stg-002-target-state-and-placements.md) owns exact commands,
+source7ad411/1270, full strict28-phase gate0, CAS/reopen proofs, failed attempts
+and human-page dispositions. Stage3 remains active/unaccepted; STG003 is next
+eligible after local delivery. Protected policy/bindings, original archive UUID/
+paths/publication identities, historical intents, one SQL owner/global mutation
+slot, consumer guarantees and14read-only MCP tools remain. Migrated schedules
+stay disabled. Actual two-share NFS/provider, execution/qualified reads/Storage UI
+and integrated stage acceptance remain required. Only the supplied development
+exports have bounded future constrained-provider authorization; neither has been
+touched. Production mounts/data, NAS provisioning/configuration, deployment,
+publication/push and schedule activation remain separate operator actions. No
+stage completion or later-stage activation is inferred. Current mutable record
+is .scratch/stg-002/current-handoff.json. Older handoffs below remain historical.
 
 2026-11-14 source/owned Stage2 is accepted as this local commit. [DBJ010](plans/tasks/dbj-010-state-stage-acceptance.md)
 owns exact final evidence, failed attempts, human dispositions and rollout holds.

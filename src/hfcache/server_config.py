@@ -388,6 +388,19 @@ class AuthorityConfig(_Strict):
         return self
 
 
+class StorageTargetsConfig(_Strict):
+    """Restart-only storage resources; provider work remains separately unavailable."""
+
+    profile: Literal["disabled", "database"] = "disabled"
+    policy_file: AbsolutePath | None = None
+
+    @model_validator(mode="after")
+    def explicit_policy(self) -> Self:
+        if self.profile == "disabled" and self.policy_file is not None:
+            _invalid("disabled storage targets accept no inactive provider policy")
+        return self
+
+
 class ServerConfig(_Strict):
     schema_version: Annotated[Literal[1], BeforeValidator(_schema)]
     archive_config: AbsolutePath = Path("/etc/hfcache/config.toml")
@@ -398,6 +411,7 @@ class ServerConfig(_Strict):
     host_helper: HostHelperConfig = Field(default_factory=HostHelperConfig)
     read_index: ReadIndexConfig = Field(default_factory=ReadIndexConfig)
     authority: AuthorityConfig = Field(default_factory=AuthorityConfig)
+    storage_targets: StorageTargetsConfig = Field(default_factory=StorageTargetsConfig)
     listener: ListenerConfig = Field(default_factory=ListenerConfig)
     limits: ServerLimits = Field(default_factory=ServerLimits)
     verification: VerificationExecutorConfig = Field(default_factory=VerificationExecutorConfig)
@@ -411,6 +425,10 @@ class ServerConfig(_Strict):
         authority = self.authority
         if authority.profile == "database" and self.read_index.profile != "indexed":
             _invalid("database authority requires the explicit indexed controller profile")
+        if self.storage_targets.profile == "database" and (
+            authority.profile != "database" or self.read_index.profile != "indexed"
+        ):
+            _invalid("storage targets require selected database authority and indexed reads")
         roots = [self.state_directory]
         if self.read_index.directory is not None:
             roots.append(self.read_index.directory)

@@ -6,7 +6,6 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
-import hfcache.job_controller as controller_module
 import hfcache.job_state as state_module
 import hfcache.read_database as database
 from hfcache.identity import new_run_id
@@ -53,7 +52,6 @@ def test_existing_sealed_schema_eight_claim_survives_native_parent_rebuild(tmp_p
 
     monkeypatch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:8])
     monkeypatch.setattr(state_module, "_USAGE", _LEGACY_USAGE)
-    monkeypatch.setattr(controller_module, "_USAGE", _LEGACY_USAGE)
     companion = tmp_path / "companion"
     companion.touch(mode=0o600)
     with _open(tmp_path) as (_index, library, jobs):

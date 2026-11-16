@@ -38,6 +38,7 @@ from hfcache.api.basic import (
 from hfcache.api.credential_sources import read_protected_bytes
 from hfcache.api.job_streams import JobStreamLimits
 from hfcache.config import RepositoryConfig, load_config
+from hfcache.database_restore_schema import DATABASE_RESTORE_SCHEMA
 from hfcache.errors import HfcacheError
 from hfcache.job_controller import ControllerLimits, JobController
 from hfcache.job_ipc import JobServer
@@ -158,7 +159,9 @@ class RecoveryFixture(ObservationFixture):
             (self.runtime / "setup-failure.json").write_text(json.dumps(record, indent=2) + "\n")
 
     def _initialize(self, options):
-        if len(MIGRATIONS) != 12:
+        # Exercise the current complete chain, including appended migrations.
+        # Migration12 is a prerequisite; this is not a historical schema12 image.
+        if len(MIGRATIONS) < 12 or MIGRATIONS[11].statements != DATABASE_RESTORE_SCHEMA:
             message = "fixture requires the actual authority and restore migration chain through12"
             raise RuntimeError(message)
         self.workers = []

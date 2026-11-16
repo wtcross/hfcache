@@ -203,8 +203,10 @@ def test_admission_commits_one_complete_frozen_default_target_with_no_external_i
         if path.is_file():
             raw = path.read_bytes()
             assert b"raw-key-never-durable" not in raw
-            assert str(library.bootstrap.storage.archive_root).encode() not in raw
+            # Checked adoption now retains the protected original root in
+            # private SQL storage authority; public job JSON remains path-free.
             assert b"unavailable-test-credential" not in raw
+    assert str(library.bootstrap.storage.archive_root) not in detail.model_dump_json()
     assert not library.bootstrap.storage.archive_root.exists()
 
 

@@ -266,3 +266,87 @@ forward repair. There is no automatic rollback, deletion of unknown state or
 reactivation of old schedules. See [archive recovery](recovery.md),
 [database operations](database-operations.md) and
 [deployment rollback](deployment-centos-stream-10.md#rollback-compatibility).
+
+## Selected schema upgrade contract
+
+A newer binary cannot open an older selected authority as an ordinary controller.
+The [qualified upgrade design](adr/decision-174.md) uses a private root/service
+transition: freeze the original selection with fresh fencing, retain the verified
+preimage, migrate only through the service owner, seal the final image, verify the
+stopped live replica, then publish the exact new schema identity. Root never writes
+live service SQL. Historical image inspection accepts only validated supported
+checksum prefixes and grants no mutation/import/startup capability. Every owned
+forward migration requires current qualification, including upgrades after the
+initial owner-lineage migration.
+
+Preserve original controller/archive/bootstrap, owner-device/inode lineage, native
+selection/generation and verification identities. Failure leaves the frozen marker
+and both proposals/images for exact inspection, with no automatic rollback or
+old-writer fallback. Older binaries refuse new schemas. Ordinary restore retains
+its current-schema candidate requirement; inspecting an old backup is not permission
+to restore it silently. Use the matched release's private upgrade commands below;
+no upgrade route exists in REST, the browser, MCP or a worker message.
+
+### Upgrade a selected database
+
+Retain the exact predecessor binary, original cutover root proposal, selection
+marker and bootstrap. Establish the same protected custody, stopped cohorts and
+original interlocks described above. The new schema appends storage authority
+without reading, initializing or moving an archive. A dry run returns an intent
+digest and grants no authority; it is not a substitute for the live guard.
+
+The supported predecessor's legacy target registry contains only the original
+`default` target and its expected UUID. Additional legacy target IDs stop storage
+adoption transactionally, including disabled or unselected ones. Preserve their
+rows, publication evidence and the complete preimage for explicitly reviewed
+reconciliation; their absence from the shipped single-target workflow does not
+prove there are no physical copies. Do not delete those records to make migration
+pass. Unselected generations of the original target are normal retained history
+and are preserved without being inferred as current actual placements.
+
+Run the first phase as root. Use fresh absolute, disjoint output paths whose
+parents already have the required root/service custody:
+
+```sh
+python -m hfcache.database_admin --server-config /etc/hfcache/server.toml \
+  upgrade-freeze --transition-id 0123456789abcdef0123456789abcdef \
+  --cutover-proposal /protected/transitions/original-cutover.proposal.json \
+  --preimage /protected/transitions/upgrade-preimage \
+  --final-backup /var/lib/hfcache-transitions/upgrade-final \
+  --service-proposal /var/lib/hfcache-transitions/upgrade-service.json \
+  --workspace /protected/transitions/upgrade-inspection
+```
+
+Record the exact `root_proposal` path returned by this command. It retains a
+complete verified preimage before publishing the frozen marker. Run the service
+phase as the configured service UID, substituting that exact returned path:
+
+```sh
+python -m hfcache.database_admin --server-config /etc/hfcache/server.toml \
+  upgrade-prepare --root-proposal /protected/transitions/exact-upgrade.proposal.json \
+  --workspace /var/lib/hfcache-transitions/upgrade-inspection \
+  --verify-workspace /var/lib/hfcache-transitions/upgrade-final-inspection
+```
+
+The service validates the retained graph, migrates under its original SQL owner,
+seals a complete final backup and closes the owner before independent final
+inspection. Run publication as root with that same root proposal and the exact
+service proposal declared by it:
+
+```sh
+python -m hfcache.database_admin --server-config /etc/hfcache/server.toml \
+  upgrade-publish --root-proposal /protected/transitions/exact-upgrade.proposal.json \
+  --proposal /var/lib/hfcache-transitions/upgrade-service.json \
+  --workspace /protected/transitions/upgrade-final-inspection
+```
+
+On interruption, preserve all artifacts and the closed selector. If root retained
+its proposal before the freeze marker was published, root may finish that exact
+intent with `upgrade-repair-freeze --root-proposal EXACT --workspace NEW_ROOT_PATH`.
+An interrupted service step can repeat `upgrade-prepare` with the same proposal
+and fresh inspection paths; committed supported intermediate migrations are
+verified before applying the remaining suffix. A complete retained final image
+must still match the freshly stopped live graph. Changed bytes, missing evidence,
+failed qualification or an unrelated proposal keep the transition held. There is
+no automatic rollback or old-writer fallback. Publication changes only the schema
+selection identity and does not activate schedules or deploy/start services.

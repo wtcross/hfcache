@@ -161,7 +161,7 @@ def test_same_catalog_refresh_and_health_cannot_stamp_a_superseded_product_snaps
 
 def test_unstable_product_capture_is_bounded_and_preserves_edits(owned, monkeypatch):
     _, library, _, selected = owned
-    export = library.export
+    export = library.export_authority_projection
     count = 0
 
     def racing_export():
@@ -171,7 +171,7 @@ def test_unstable_product_capture_is_bounded_and_preserves_edits(owned, monkeypa
         _edit(library, revision=f"changed-{count}")
         return result
 
-    monkeypatch.setattr(library, "export", racing_export)
+    monkeypatch.setattr(library, "export_authority_projection", racing_export)
     with pytest.raises(OperationError, match="snapshot changed"):
         selected.snapshot()
     assert count == 3

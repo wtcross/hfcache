@@ -1,0 +1,23 @@
+"""Read-only schema seams for current storage authority and historical images."""
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from hfcache.read_database import ReadSnapshot
+
+STORAGE_AUTHORITY_VERSION = 13
+JOB_STORAGE_VERSION = 14
+
+
+def has_storage_authority(snapshot: ReadSnapshot) -> bool:
+    return bool(
+        snapshot.query(
+            "SELECT 1 FROM read_index_schema WHERE version=?", (STORAGE_AUTHORITY_VERSION,)
+        )
+    )
+
+
+def has_job_storage(snapshot: ReadSnapshot) -> bool:
+    return bool(
+        snapshot.query("SELECT 1 FROM read_index_schema WHERE version=?", (JOB_STORAGE_VERSION,))
+    )

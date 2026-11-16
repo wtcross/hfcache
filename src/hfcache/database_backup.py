@@ -42,6 +42,8 @@ _VERIFY_SECONDS = 900
 _MAX_LOGICAL_BYTES = 16 * 1024 * 1024 * 1024
 _MAX_ROW_BYTES = 128 * 1024 * 1024
 _OWNER_LINEAGE_VERSION = 12
+_STORAGE_AUTHORITY_VERSION = 13
+_JOB_STORAGE_VERSION = 14
 _PRIVATE_MODE = 0o600
 _DIRECTORY_MODE = 0o700
 _MAX_UID = 4294967294
@@ -300,6 +302,16 @@ def _owned_proofs(path: Path, bootstrap: ApplicationConfig, deadline: float) -> 
     from hfcache.library_state import LibraryState  # noqa: PLC0415
 
     image = _ImageIndex(path, deadline)
+    if image.runtime["schema_version"] >= _STORAGE_AUTHORITY_VERSION:
+        from hfcache.storage_state import validate_storage_authority  # noqa: PLC0415
+
+        # Validate even an unowned default-only adoption; inspection never
+        # installs a provider policy or grants realization permission.
+        validate_storage_authority(cast("ReadIndex", image), bootstrap=bootstrap)
+    if image.runtime["schema_version"] >= _JOB_STORAGE_VERSION:
+        from hfcache.storage_job_scope import validate_job_storage_scopes  # noqa: PLC0415
+
+        validate_job_storage_scopes(cast("ReadIndex", image))
     # This adapter supplies real read-only SQLite, never a simulated result/ACK.
     library = LibraryState(cast("ReadIndex", image), bootstrap)
     with image.snapshot() as view:
@@ -315,7 +327,7 @@ def _owned_proofs(path: Path, bootstrap: ApplicationConfig, deadline: float) -> 
         if has_jobs or has_events:
             raise unavailable()
         return
-    library.export()
+    library.export_authority_projection()
     state = JobState(library) if "jobs" in tables else None
     if state is not None:
         after = ""
@@ -353,7 +365,9 @@ def _selected_proof(
 
     image = _ImageIndex(path, deadline)
     authority = AuthorityImport(cast("ReadIndex", image), bootstrap)
-    if authority.identity() != selection or authority.status().phase not in {
+    if authority.identity(supported_prefix=True) != selection or authority.status(
+        supported_prefix=True
+    ).phase not in {
         "selected",
         "frozen",
         "restore_paused",
@@ -863,3 +877,120 @@ def verify_unselected_replica(
         replica.maintenance_digest,
         replica.proof_digest,
     )
+
+
+def seal_replica_backup(  # noqa: PLR0912, PLR0915 - one bounded image-copy/seal lifetime
+    replica: NativeReplica,
+    new_bundle: Path,
+    *,
+    selection: SelectionIdentity,
+    bootstrap: ApplicationConfig,
+    guard: TransitionGuard,
+) -> VerifiedBackup:
+    """Retain an already verified stopped image without opening original SQL.
+
+    Used before a selected schema upgrade. The caller still owns the live fence;
+    this creates an exclusive complete bundle, preserving every failed artifact.
+    """
+    proof = guard.validate()
+    try:
+        new_bundle.mkdir(mode=_DIRECTORY_MODE)
+        _private(new_bundle, directory=True)
+        source_info = _private(replica.image)
+        if source_info.st_size > MAX_BACKUP_BYTES:
+            raise unavailable()
+        deadline = time.monotonic() + _VERIFY_SECONDS
+        source = os.open(replica.image, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        destination = -1
+        image = new_bundle / _IMAGE
+        try:
+            if (os.fstat(source).st_dev, os.fstat(source).st_ino) != (
+                source_info.st_dev,
+                source_info.st_ino,
+            ):
+                raise unavailable()
+            destination = os.open(
+                image, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, _PRIVATE_MODE
+            )
+            copied = 0
+            digest = hashlib.sha256()
+            with os.fdopen(source, "rb", closefd=False) as stream:
+                while block := stream.read(1024 * 1024):
+                    copied += len(block)
+                    if copied > source_info.st_size or time.monotonic() >= deadline:
+                        raise unavailable()
+                    digest.update(block)
+                    view = memoryview(block)
+                    while view:
+                        written = os.write(destination, view)
+                        if written <= 0:
+                            raise unavailable()
+                        view = view[written:]
+            after = os.fstat(source)
+            if copied != source_info.st_size or any(
+                getattr(after, field) != getattr(source_info, field)
+                for field in ("st_dev", "st_ino", "st_size", "st_mtime_ns")
+            ):
+                raise unavailable()
+            os.fsync(destination)
+        finally:
+            os.close(source)
+            if destination >= 0:
+                os.close(destination)
+        if _image_hash(image) != digest.hexdigest():
+            raise unavailable()
+        metadata = _metadata(
+            image, fingerprint_bootstrap(bootstrap), deadline=time.monotonic() + _VERIFY_SECONDS
+        )
+        if metadata != replica.metadata:
+            raise unavailable()
+        _owned_proofs(image, bootstrap, time.monotonic() + _VERIFY_SECONDS)
+        _selected_proof(image, selection, bootstrap, time.monotonic() + _VERIFY_SECONDS)
+        manifest = BackupManifest(
+            schema_version=1,
+            backup_id=new_run_id(),
+            created_at=datetime.now(UTC),
+            identity=metadata.identity,
+            selection=selection,
+            generation=metadata.generation,
+            maintenance_digest=guard.digest,
+            execution_id=metadata.execution_id,
+            claim_epoch=metadata.claim_epoch,
+            image_name=_IMAGE,
+            image_sha256=_image_hash(image),
+            image_size_bytes=image.stat().st_size,
+            schema_digest=metadata.schema_digest,
+            logical_digest=metadata.logical_digest,
+            tables=metadata.tables,
+        )
+        proof = guard.validate()
+        raw = (
+            json.dumps(manifest.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+            + "\n"
+        ).encode()
+        if len(raw) > _MAX_MANIFEST_BYTES:
+            raise unavailable()
+        descriptor = os.open(
+            new_bundle / _MANIFEST,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            _PRIVATE_MODE,
+        )
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        directory = os.open(new_bundle, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        parent = os.open(new_bundle.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+        with guard.commit_guard(proof):
+            pass
+        return verify_backup(new_bundle, expected=selection, bootstrap=bootstrap)
+    except OSError, ValueError, sqlite3.Error:
+        raise unavailable() from None

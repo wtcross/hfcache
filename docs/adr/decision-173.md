@@ -1,0 +1,56 @@
+# Add storage authority beside the legacy target projection
+
+- Decision identity: 173.
+- Status: Accepted design; activation requires matching implementation and checks.
+- Date: 2026-11-14.
+
+## Context
+
+The first four SQL migrations define derived targets, placements and evidence.
+Whole-authority backup comparison deliberately excludes those projection tables.
+The old targets.enabled constraint also encodes original-only compatibility.
+Turning that table alone into editable storage authority would hide product state
+from authority proofs and confuse old single-target readers.
+
+## Decision and rationale
+
+Append normalized storage authority tables for stable identities, immutable specs,
+versioned lifecycle/name/default/placement intent, trusted observations and admitted
+job target scope. Keep existing target/evidence rows as compatibility projections;
+new authoritative rows and references participate in complete backup/restore proofs.
+Adopt the original target with its exact UUID and validated bootstrap root. If its
+client binding is unknown, retain a distinct unbound adoption anchor and unknown
+health. Never fabricate an NFS binding or Ready/writable permission. Fully bound
+execution snapshots remain separate from this honest migration provenance.
+
+Desired placement commits with its immutable Library version, independently of
+actual publication evidence. Legacy bodies cannot reset or export away a
+nonoriginal destination. Existing-key observation precedes fresh placement checks.
+New job target/spec scope must be part of atomic admission/seal/coalescing identity;
+historical intent JSON and digests are never rewritten. New nonoriginal execution
+requires a versioned target-aware job contract, not a default-labelled old intent.
+
+## Alternatives and consequences
+
+Rewriting accepted migrations, using only the derived targets table, inventing a
+binding from a pathname, widening old strict DTOs and appending target snapshots
+after acknowledgement were rejected. Separate authority/projection rows add explicit
+joins and consistency checks, but preserve backup boundaries and old identities.
+There is one SQL owner and no new execution lane. Saving registration/placement
+never performs storage effects; actual observation does not grant write authority.
+
+For metadata disable, native pending-work guards rely on the existing joined
+command/outcome proof: terminal attempts require the immutable original operation
+stop and result relationship. A still-running idle worker is not an active command;
+uncertain or blocked attempts remain references that prohibit disable. This does
+not qualify a host unmount or treat a timeout as stopped I/O. Provider unmount
+requires its separate fresh effecting-cohort/interlock proof.
+
+Storage adoption supports the predecessor's exact original legacy target only.
+Additional legacy IDs stop migration without rewriting their rows or evidence;
+they may refer to historical physical copies and require explicit reconciliation.
+Normal unselected generations of the original target remain preserved history.
+
+Amends [171](decision-171.md), retaining [168](decision-168.md)'s atomic intent and
+[167](decision-167.md)'s projection guarantees. Contracts: [Storage targets](../storage-targets.md),
+[configuration](../configuration.md), [private formats](../schemas.md).

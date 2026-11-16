@@ -1133,15 +1133,23 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
                 for path in (runtime / "sockets").iterdir():
                     info = path.lstat()
                     identities[str(path)] = (info.st_dev, info.st_ino, info.st_uid)
-                (runtime / "ready.json").write_text(
-                    json.dumps(
-                        {
-                            "url": f"http://127.0.0.1:{channel.getsockname()[1]}" + spec["prefix"],
-                            "binding": controller.binding.model_dump(mode="json"),
-                            "socket_identities": identities,
-                        }
-                    )
+                # The reader treats existence as ready; publish a complete closed file.
+                pending = runtime / "ready.json.pending"
+                descriptor = os.open(
+                    pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
                 )
+                with os.fdopen(descriptor, "w") as stream:
+                    stream.write(
+                        json.dumps(
+                            {
+                                "url": f"http://127.0.0.1:{channel.getsockname()[1]}"
+                                + spec["prefix"],
+                                "binding": controller.binding.model_dump(mode="json"),
+                                "socket_identities": identities,
+                            }
+                        )
+                    )
+                pending.replace(runtime / "ready.json")
                 while not (runtime / "stop").exists():
                     cancel_path = runtime / "controls" / "cancel-request.json"
                     accepted = runtime / "controls" / "cancel-accepted.json"

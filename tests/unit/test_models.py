@@ -31,6 +31,7 @@ from hfcache.catalog_storage import parse_record
 from hfcache.database_admin import RootProposal, ServiceProposal, SourceBackupManifest
 from hfcache.database_backup_models import BackupManifest
 from hfcache.database_restore_models import RestorePrepared
+from hfcache.database_upgrade_models import UpgradeRootProposal, UpgradeServiceProposal
 from hfcache.errors import ExitCode, HfcacheError, IntegrityError, SafetyError
 from hfcache.host_models import HostStatus
 from hfcache.job_contract import JobModel, SyncIntent
@@ -66,6 +67,7 @@ from hfcache.reporting import (
     VerificationCatalog,
     VerificationReport,
 )
+from hfcache.storage_models import StorageProviderPolicy
 from hfcache.ui_models import UiAssetManifest, UiBootstrap
 from tests.fixtures import examples
 from tests.fixtures.examples import EXAMPLES, at
@@ -73,6 +75,9 @@ from tests.fixtures.examples import EXAMPLES, at
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
+    "storage-provider-policy": StorageProviderPolicy,
+    "database-upgrade-root-proposal": UpgradeRootProposal,
+    "database-upgrade-service-proposal": UpgradeServiceProposal,
     "database-source-backup-manifest": SourceBackupManifest,
     "database-root-proposal": RootProposal,
     "database-service-proposal": ServiceProposal,
@@ -1073,7 +1078,16 @@ def test_timestamps_survive_a_round_trip_through_the_file():
     assert reloaded.published_at - reloaded.verified_at == timedelta(seconds=4, microseconds=539000)
 
 
-@pytest.mark.parametrize("name", ["library-metadata-snapshot", "job-report-ack"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "library-metadata-snapshot",
+        "job-report-ack",
+        "storage-provider-policy",
+        "database-upgrade-root-proposal",
+        "database-upgrade-service-proposal",
+    ],
+)
 @pytest.mark.parametrize("version", [None, True, 1.0, 2])
 def test_private_restart_json_never_defaults_or_coerces_explicit_format_identity(name, version):
     value = json.loads((FIXTURES / f"{name}.json").read_text())

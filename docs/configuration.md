@@ -789,3 +789,102 @@ and database location remain protected deployment authority. Target-aware Save
 requires a versioned resource contract; schema-1 interchange stays original-target
 scoped and cannot silently discard placement intent. Registration and Save are
 SQL-only; realization, initialization and Sync remain distinct operations.
+
+### Storage resource profile
+
+The restart-only server `[storage_targets]` section enables the versioned SQL
+resources in the [API reference](api.md#storage-resource-profile). It is separate
+from archive TOML, client settings and provider host authority. Normal parsed
+configuration requires `authority.profile="database"` and
+`read_index.profile="indexed"`; enabling these resources does not select SQL
+authority, upgrade a selected database, deploy a provider or start execution.
+Follow the separately authorized [authority transition](database-authority.md).
+
+```toml
+# Add to an already selected database server configuration.
+[storage_targets]
+profile = "database"
+policy_file = "/etc/hfcache/storage-policy.json"
+```
+
+| Setting | Default and contract |
+| --- | --- |
+| `profile` | `"disabled"`; accepts only `"disabled"` or `"database"` |
+| `policy_file` | Absent; optional absolute normalized protected JSON file, read only at startup |
+
+Disabled mode accepts no inactive policy path. With the database resource profile
+and no policy file, existing target/placement reads remain SQL-only and usable;
+registration is unavailable and approved binding choices are empty. A configured
+missing, unsafe or invalid policy refuses startup rather than silently discarding
+the requested authority. Policy changes require the normal authorized drain and
+restart; an HTTP registration cannot change the allowlist or load a new file.
+
+### Protected approved-binding policy
+
+Policy is deployment authority. Its file must be root-owned, ordinary and
+single-link, mode0640 or0440, with service-group read access and no service write
+authority. Every ancestor must be root-owned and deny group/world writes; no
+symlink ancestry or leaf is accepted. The file must be on an accepted local
+filesystem (ext4, XFS, Btrfs, ZFS, tmpfs or overlay), at most1MiB and nonempty.
+The loader checks descriptor/name/ancestor identity and stable metadata around
+the complete bounded read. Invalid JSON, duplicate keys, nonfinite constants,
+unknown fields and coerced versions refuse without returning secret-bearing
+input. Parsing a policy alone never proves NFS access or mount semantics.
+
+Provision this file through the authorized deployment process. The following
+synthetic example names client export paths; they are not NAS provisioning
+instructions or tested site bindings:
+
+```json
+{
+  "schema_version": 1,
+  "version": 1,
+  "managed_mount_base": "/var/lib/hfcache/storage-mounts",
+  "original_binding_id": "archive-a",
+  "bindings": [
+    {
+      "binding_id": "archive-a",
+      "name": "Approved A",
+      "nfs": {
+        "server": "nas.example.com",
+        "export": "/exports/archive-a",
+        "mount_options": ["hard", "nodev", "noexec", "nosuid", "rw", "vers=4.2"]
+      },
+      "capacity_domain": "shared-nas",
+      "capacity_policy_version": 1
+    },
+    {
+      "binding_id": "archive-b",
+      "name": "Approved B",
+      "nfs": {
+        "server": "nas.example.com",
+        "export": "/exports/archive-b",
+        "mount_options": ["hard", "nodev", "noexec", "nosuid", "rw", "vers=4.2"]
+      },
+      "capacity_domain": "shared-nas",
+      "capacity_policy_version": 1
+    }
+  ]
+}
+```
+
+`version` and capacity-policy versions are positive safe integers. Binding IDs
+and server/export pairs are unique; the nullable `original_binding_id`, when
+present, names one exact approved binding. The initial closed mount-option
+profile requires sorted unique `hard`, `nodev`, `noexec`, `nosuid`, `rw`; it may
+also contain `nconnect=4` and `vers=4.2`. No request can add another option.
+`managed_mount_base` declares the protected provider domain; it is never an HTTP
+field or permission to mount there. Actual native/rootless provider qualification
+is a separate requirement. The shared capacity domain in this example deliberately
+does not count the two exports as independent physical capacity.
+
+The original root/UUID remain the installed bootstrap pair. If its export binding
+is unknown, migration records unbound adoption and unchecked health. An explicit
+bind can save the approved original specification after drain; it does not rewrite
+the sentinel or prove storage ready. New target identity is server-assigned;
+the registration body selects an approved `binding_id`, expected archive UUID
+and friendly name. Names and mutable default changes cannot retarget saved
+entries, accepted jobs or retries. Old clients remain original-target pinned.
+The current resource profile advertises provider operations and target-aware
+execution as unavailable; registration and Save perform no filesystem, Hub,
+initialization, move or deletion effect.

@@ -55,6 +55,11 @@ from hfcache.api.maintenance import install_maintenance_routes
 from hfcache.api.models import ApiProblem, OperationView, PageQuery, ReadResponse
 from hfcache.api.operations import OperationLimits, OperationReceipt, OperationStore
 from hfcache.api.runner import OperationRunner
+from hfcache.api.storage_targets import (
+    install_storage_routes,
+    is_storage_mutation,
+    validate_storage_mutation_path,
+)
 from hfcache.api.ui_assets import capture_assets
 from hfcache.api.ui_serving import (
     STREAM_DEADLINE_SECONDS,
@@ -110,6 +115,7 @@ if TYPE_CHECKING:
     from hfcache.services.indexed_queries import IndexedQueries, IndexedResult
     from hfcache.services.mcp_queries import QueryPage
     from hfcache.services.queries import MetadataQueries
+    from hfcache.storage_models import StorageProviderPolicy
     from hfcache.verification_protocol import VerificationDelegate
 
 PREFIX = "/api/v1"
@@ -331,8 +337,8 @@ class Boundary:
 
         def interface(value: str) -> bool:
             return (
-                value in {PREFIX, "/api/v2"}
-                or value.startswith((PREFIX + "/", "/api/v2/"))
+                value in {PREFIX, "/api/v2", "/api/v3"}
+                or value.startswith((PREFIX + "/", "/api/v2/", "/api/v3/"))
                 or (value == "/mcp" or value.startswith("/mcp/"))
                 or (value == "/ui" or value.startswith("/ui/"))
             )
@@ -490,11 +496,19 @@ class Boundary:
     ) -> bytes | None:
         path, _ = self.project_path(scope)
         schedule_mutation = is_schedule_mutation(scope["method"], path)
-        command = schedule_mutation or (
-            scope["method"] == "POST" and path in getattr(self.owner.state, "command_routes", ())
+        storage_mutation = is_storage_mutation(scope["method"], path)
+        command = (
+            storage_mutation
+            or schedule_mutation
+            or (
+                scope["method"] == "POST"
+                and path in getattr(self.owner.state, "command_routes", ())
+            )
         )
-        if schedule_mutation:
+        if schedule_mutation or storage_mutation:
             require_admin_capability(principal, AdminCapability.CONFIG_WRITE)
+        if storage_mutation:
+            validate_storage_mutation_path(path)
         administration = {
             PREFIX + "/config/applications": AdminCapability.CONFIG_WRITE,
             **dict.fromkeys(LIBRARY_MUTATIONS, AdminCapability.CONFIG_WRITE),
@@ -818,6 +832,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     job_state: JobState | None = None,
     job_stream_limits: JobStreamLimits | None = None,
     authority_maintenance: Callable[[HeldInstanceLock], AuthorityMaintenanceGuard] | None = None,
+    _storage_provider_policy: StorageProviderPolicy | None = None,
 ) -> FastAPI:
     """Create routes only; lifespan owns all filesystem/startup effects."""
 
@@ -860,6 +875,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             application.state.read_index = None
             application.state.indexed_queries = None
             application.state.read_profile = None
+            application.state.storage_state = None
+            application.state.storage_provider_policy = None
             read_index = None
             owns_read_index = False
             selected_runtime = None
@@ -928,6 +945,37 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         message = "Library bootstrap differs from the pinned archive"
                         raise ConfigurationError.single(message, code="HFCFG005")
                     application.state.library_state = effective_library
+                if _storage_provider_policy is not None and library_state is None:
+                    message = "Trusted storage fixture policy requires an injected Library owner"
+                    raise ConfigurationError.single(message, code="HFCFG005")
+                if server.storage_targets.profile == "database":
+                    from hfcache.storage_policy import (  # noqa: PLC0415 - explicit startup opt-in
+                        load_storage_provider_policy,
+                    )
+                    from hfcache.storage_state import (  # noqa: PLC0415 - selected SQL only
+                        TargetState,
+                    )
+
+                    if effective_library is None:
+                        message = "Storage resources require the selected Library controller"
+                        raise ConfigurationError.single(message, code="HFCFG005")
+                    policy_file = server.storage_targets.policy_file
+                    storage_policy = (
+                        _storage_provider_policy
+                        if _storage_provider_policy is not None
+                        else load_storage_provider_policy(policy_file)
+                        if policy_file is not None
+                        else None
+                    )
+                    application.state.storage_provider_policy = storage_policy
+                    application.state.storage_state = TargetState(
+                        effective_library.index, effective_library.bootstrap, storage_policy
+                    )
+                elif _storage_provider_policy is not None:
+                    message = (
+                        "Trusted storage fixture policy requires the explicit resource profile"
+                    )
+                    raise ConfigurationError.single(message, code="HFCFG005")
                 if effective_jobs is not None:
                     if effective_library is None or effective_jobs.library is not effective_library:
                         message = "Jobs and Library must borrow the same controller authority"
@@ -1150,6 +1198,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                     application.state.read_index = None
                     application.state.indexed_queries = None
                     application.state.read_profile = None
+                    application.state.storage_state = None
+                    application.state.storage_provider_policy = None
                 finally:
                     try:
                         try:
@@ -1599,6 +1649,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     install_host_status_route(app, render)
     install_configuration_route(app, render, server)
     install_library_routes(app, render, server)
+    install_storage_routes(app, render, server)
     install_job_routes(app, render, server)
     install_schedule_routes(app, render, server)
     install_host_action_routes(app, render, server)

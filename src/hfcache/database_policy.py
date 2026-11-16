@@ -125,7 +125,7 @@ class DatabasePolicy:
                 message = "Protected database bootstrap changed; restart is required"
                 raise ConfigurationError.single(message, code="HFCFG005")
             before = self._witness()
-            interchange = self.library.export()
+            interchange = self.library.export_authority_projection()
             if self._witness() != before:
                 continue
             config = materialize_product(interchange, protected)

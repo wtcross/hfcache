@@ -6,12 +6,60 @@ on several targets. Changing the destination saves intent; it never moves or
 deletes a copy. A subsequent Sync populates the selected destination. Each target
 has its own coherent [archive layout and exports](storage-requirements.md).
 
-Implementation status: the contract and pure identity/lifecycle validators are
-present; target-resource, provider and UI operations described below are not yet
-exposed. The target-aware resource contract defines the multi-target extension.
+Implementation status: the opt-in database resource profile exposes versioned
+registration, lifecycle/default edits, Library destinations and exact job-storage
+observations under `/api/v3`. Registration records an approved binding and starts
+as Unchecked. Provider validation, new-target execution and browser selection are
+not available in this resource profile; its capability response reports that
+explicitly. The workflows below describe the complete target-aware contract.
 Installations exposing only schema-1 commands and schema-2 indexed reads support
 the original target only; they must refuse unsupported target-aware operations.
 Do not use a legacy root/configuration edit to emulate destination selection.
+
+The original archive is adopted automatically by the checked SQL migration, with
+its original root and UUID retained and no archive filesystem access. Its initial
+spec is **adopted-unbound**, not a guessed NFS binding or a Ready observation.
+An administrator may bind it once to the protected policy's original binding,
+after accepted work drains. That creates immutable spec2 while retaining spec1
+and historical job meaning. Other registered bindings are immutable.
+
+The supported predecessor has one legacy target, the original `default` identity.
+If its SQL target registry contains another ID, migration stops and retains the
+old graph for explicit reconciliation. Those rows may refer to real historical
+copies; they must not be discarded or silently omitted from the new registry.
+Ordinary unselected catalog generations belonging to the original target remain
+valid historical observations and are preserved. They are not current actual
+placements unless selected membership establishes that fact.
+
+## Use the database resource profile
+
+Enable `[storage_targets] profile = "database"` in the restart-only server
+configuration with selected database authority and indexed reads. Registration
+also requires an absolute `policy_file` naming the protected root-owned provider
+allowlist. The policy must approve client server/export, mount options, a fixed
+managed mount base and capacity-domain identity; ordinary HTTP administrators
+cannot edit those host authorities. See [configuration](configuration.md) and
+the [v3 resource reference](api.md). Enabling the profile does not grant HTTP
+workers mount authority.
+
+Read `GET /api/v3/storage-targets/profile`, then
+`GET /api/v3/storage-targets` for approved bindings, the current enabled default
+and optimistic versions. Register with `POST /api/v3/storage-targets` using
+`name`, `binding_id` and `expected_archive_id`; record the returned target ID.
+Use `POST /api/v3/storage-targets/{target_id}/edit` with `expected_version`,
+`name` and `desired_state` for a rename or lifecycle change. Select a default
+with `POST /api/v3/storage-targets/default` using the observed default version,
+target ID and exact target resource version. Conflicts require a fresh read and
+review; never silently overwrite a concurrent edit.
+
+Read or Save target-aware Library entries through `/api/v3/library`. Save carries
+both the entry's expected version and the selected target's expected resource
+version. Legacy `/api/v2/library` calls refuse entries whose destination they
+cannot represent. A new legacy v1 job stays original-target pinned, regardless
+of the selected default; current schema1 admission refuses nonoriginal or mixed
+destinations explicitly. Observe its exact immutable spec at
+`GET /api/v3/jobs/{job_id}/storage`. These resource requests work from local SQL
+while payload storage is unavailable and cause no mount or data movement.
 
 ## Register and test a destination
 
@@ -61,6 +109,13 @@ stopped. Retirement follows disable and is irreversible; it preserves the target
 identity and referenced records. No disable/retire operation deletes payloads,
 publications or consumer locators. Unmount is a separately checked provider
 operation, never permitted beneath an executor or uncertain accepted work.
+
+For this metadata transition, stopped accepted work means its command and sole
+producer returned/joined and the native terminal outcome retains that exact proof.
+An idle long-lived worker process can remain available for other work. Unknown,
+lost or blocked attempts remain pending and prevent disable. This SQL witness
+does not authorize an unmount: the provider must separately establish that its
+exact effecting cohort and companion lease have stopped.
 
 A timeout can report overdue work but cannot prove hard-mounted NFS I/O stopped.
 Do not force/lazy-unmount, steal ownership or reuse the execution slot on that

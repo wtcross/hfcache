@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import hfcache.read_database as database
 from hfcache.authority_guard import read_barrier
 from hfcache.authority_selection import decode_marker
 from hfcache.database_admin import _protected_parent
@@ -203,7 +204,7 @@ def test_actual_accepted_stage1_schema4_forward_cutover_preserves_read_rows_and_
                 )
                 == data["old_checksums"]
             )
-        assert index.runtime["schema_version"] == 12
+        assert index.runtime["schema_version"] == len(database.MIGRATIONS)
     assert (tmp_path / "database/.owner.lock").stat().st_ino == inode
     witness = read_barrier(data["marker"])
     assert witness is not None

@@ -724,7 +724,10 @@ def test_main_records_and_routes_both_complete_boundary_maps(tmp_path, benchmark
 def test_real_boundaries_keep_declared_mixed_counts_in_both_source_phases(
     tmp_path, monkeypatch, benchmark, boundary
 ):
-    fixture = create_fixture(tmp_path / "corpus", CorpusSpec(8, 2))
+    workspace = benchmark.prepare_workspace(None) if boundary == "http" else tmp_path
+    if boundary == "http":
+        (tmp_path / "benchmark-workspace.txt").write_text(str(workspace) + "\n")
+    fixture = create_fixture(workspace / "corpus", CorpusSpec(8, 2))
     original = type(fixture).settings
     monkeypatch.setattr(
         type(fixture),

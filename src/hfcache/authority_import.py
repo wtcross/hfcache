@@ -145,19 +145,22 @@ class AuthorityImport:
             raise _unsafe()
         return row
 
-    def _schema(self) -> tuple[int, tuple[str, ...]]:
+    def _schema(self, *, supported_prefix: bool = False) -> tuple[int, tuple[str, ...]]:
         with self.index.snapshot() as snapshot:
             versions = snapshot.query(
                 "SELECT version,checksum FROM read_index_schema ORDER BY version"
             )
-        checksums = tuple(migration.checksum for migration in MIGRATIONS)
+        version = self.index.runtime["schema_version"]
+        if type(version) is not int or not _AUTHORITY_VERSION <= version <= len(MIGRATIONS):
+            raise _unsafe()
+        if not supported_prefix and version != len(MIGRATIONS):
+            raise _unsafe()
+        checksums = tuple(migration.checksum for migration in MIGRATIONS[:version])
         # ReadIndex already binds actual PRAGMA identity at open and before each
         # capability. Read snapshots deliberately cannot execute PRAGMAs.
-        if self.index.runtime["schema_version"] != len(MIGRATIONS) or versions != tuple(
-            enumerate(checksums, 1)
-        ):
+        if versions != tuple(enumerate(checksums, 1)):
             raise _unsafe()
-        return len(MIGRATIONS), checksums
+        return version, checksums
 
     def _submit(
         self,
@@ -417,7 +420,7 @@ class AuthorityImport:
                 )
                 if (
                     seals != ((1,),)
-                    or canonical(self.library.export().model_dump(mode="json"))
+                    or canonical(self.library.export_authority_projection().model_dump(mode="json"))
                     != captured.configuration_json
                 ):
                     raise _unsafe()
@@ -621,7 +624,7 @@ class AuthorityImport:
             records = self._records(generation)
             if (
                 records != captured.records
-                or canonical(self.library.export().model_dump(mode="json"))
+                or canonical(self.library.export_authority_projection().model_dump(mode="json"))
                 != captured.configuration_json
             ):
                 raise _unsafe()
@@ -691,7 +694,7 @@ class AuthorityImport:
                 raise _unsafe()
             return identity
 
-    def identity(self) -> SelectionIdentity | None:
+    def identity(self, *, supported_prefix: bool = False) -> SelectionIdentity | None:
         row = self._state()
         if row is None or row[7] is None:
             return None
@@ -733,7 +736,7 @@ class AuthorityImport:
             or manifest.get("delegation") != declared
         ):
             raise _unsafe()
-        version, checksums = self._schema()
+        version, checksums = self._schema(supported_prefix=supported_prefix)
         prefix = manifest.get("checksums")
         if (
             not isinstance(prefix, list)
@@ -829,7 +832,7 @@ class AuthorityImport:
             raise _unsafe()
         return actual
 
-    def status(self) -> AuthorityStatus:
+    def status(self, *, supported_prefix: bool = False) -> AuthorityStatus:
         row = self._state()
         if row is None:
             message = "No private authority transition has begun"
@@ -848,7 +851,7 @@ class AuthorityImport:
             admission_frozen=bool(row[6]),
             sources_digest=None if not run else run[0][0],
             verification_digest=row[7],
-            selection=self.identity(),
+            selection=self.identity(supported_prefix=supported_prefix),
             state_version=row[8],
             transition_id=row[9],
             storage=self.storage_usage(),

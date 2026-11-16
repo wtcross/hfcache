@@ -1837,7 +1837,17 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   references; unavailable evidence holds affected work, never substitutes a root.
 
 Contract: [Storage targets](storage-targets.md), decisions
-[171](adr/decision-171.md) and [172](adr/decision-172.md).
+[171](adr/decision-171.md), [172](adr/decision-172.md),
+[173](adr/decision-173.md) and [174](adr/decision-174.md).
 Pure identity/lifecycle enforcement: [contracts](../src/hfcache/target_contract.py).
-Resource/provider/transport activation requires corresponding implementation and
-observed integration acceptance; pure values confer no host authority.
+SQL resources and immutable admission scope are enforced by
+[storage authority](../src/hfcache/storage_schema.py),
+[resource state](../src/hfcache/storage_state.py) and
+[job scope](../src/hfcache/storage_job_schema.py). Adoption rejects unsupported
+secondary legacy target identities/evidence without rewriting them; normal
+unselected original-target history remains preserved. For metadata disable, the
+stop witness is the joined accepted command and its exact native outcome, rather
+than exit of an idle worker process. Host unmount requires separate fresh cohort
+and companion-interlock proof. Each resource/provider/transport activation still
+requires corresponding implementation and observed integration acceptance; pure
+values and SQL records confer no host authority.

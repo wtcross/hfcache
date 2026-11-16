@@ -48,6 +48,7 @@ from hfcache.config_models import (
 )
 from hfcache.database_backup_models import BackupManifest, BackupTable, DatabaseIdentity
 from hfcache.database_restore_models import RestoreOriginal, RestorePrepared
+from hfcache.database_upgrade_models import UpgradeRootProposal, UpgradeServiceProposal
 from hfcache.job_contract import ItemState, JobState, LibraryVersion, ProductPolicy, SyncIntent
 from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot
 from hfcache.job_identity import JobCommand
@@ -120,6 +121,8 @@ from hfcache.reporting import (
     VerificationScope,
 )
 from hfcache.scheduled_client import ScheduledObservation
+from hfcache.storage_models import ApprovedStorageBinding, StorageProviderPolicy
+from hfcache.target_contract import NfsBinding
 from tests.fixtures.database_admin_examples import (
     database_root_proposal,
     database_service_proposal,
@@ -1246,6 +1249,88 @@ def database_backup_manifest() -> BackupManifest:
     )
 
 
+def storage_provider_policy() -> StorageProviderPolicy:
+    """Inert approved client bindings; two exports share one capacity domain."""
+    return StorageProviderPolicy(
+        schema_version=1,
+        version=1,
+        managed_mount_base="/var/lib/hfcache/storage-targets",
+        original_binding_id=None,
+        bindings=tuple(
+            ApprovedStorageBinding(
+                binding_id=f"test-{number}",
+                name=f"Development {number}",
+                nfs=NfsBinding(
+                    server="nas.example.test",
+                    export=f"/archive-test-{number}",
+                    mount_options=("hard", "nodev", "noexec", "nosuid", "rw"),
+                ),
+                capacity_domain="shared-nas",
+                capacity_policy_version=1,
+            )
+            for number in (1, 2)
+        ),
+    )
+
+
+def database_upgrade_root_proposal() -> UpgradeRootProposal:
+    """Inert grammar fixture; hashes are examples, not a qualified SQL image."""
+    selection = authority_marker().selection
+    assert selection is not None
+    checksums = tuple(f"{number:064x}" for number in range(1, 15))
+    preimage = database_backup_manifest().model_copy(
+        update={
+            "identity": DatabaseIdentity(
+                archive_id=selection.archive_id,
+                controller_id=selection.controller_id,
+                lock_inode=selection.lock_inode,
+                owner_device="1",
+                bootstrap_digest=selection.bootstrap_digest,
+                schema_version=12,
+                migration_checksums=checksums[:12],
+            ),
+            "selection": selection,
+            "generation": selection.generation,
+        }
+    )
+    preimage = BackupManifest.model_validate_json(preimage.model_dump_json())
+    return UpgradeRootProposal(
+        schema_version=1,
+        transition_id="e" * 32,
+        server_config_digest="1" * 64,
+        bootstrap_digest=selection.bootstrap_digest,
+        database_directory="/owned/service/database",
+        database_owner_uid=1000,
+        database_owner_gid=1000,
+        cutover_proposal="/owned/root/cutover.proposal.json",
+        cutover_proposal_digest="2" * 64,
+        initial_selection=selection,
+        preimage_bundle="/owned/root/preimage",
+        preimage_manifest=preimage,
+        preimage_manifest_digest="3" * 64,
+        target_checksums=checksums,
+        final_backup="/owned/service/upgraded-backup",
+        service_proposal="/owned/service/upgraded.proposal.json",
+        qualification_profile_digest="4" * 64,
+        root_guard_digest="5" * 64,
+    )
+
+
+def database_upgrade_service_proposal() -> UpgradeServiceProposal:
+    root = database_upgrade_root_proposal()
+    return UpgradeServiceProposal(
+        schema_version=1,
+        root_proposal="/owned/root/upgrade.proposal.json",
+        root_proposal_digest="6" * 64,
+        transition_id=root.transition_id,
+        publication_id="f" * 32,
+        selection=root.initial_selection.model_copy(update={"schema_version": 14}).revalidated(),
+        final_backup=root.final_backup,
+        final_manifest_digest="7" * 64,
+        service_guard_digest="8" * 64,
+    )
+
+
 def database_restore_prepared() -> RestorePrepared:
     return RestorePrepared(
         schema_version=1,
@@ -1268,6 +1353,9 @@ def database_restore_prepared() -> RestorePrepared:
 
 
 EXAMPLES = {
+    "storage-provider-policy": storage_provider_policy,
+    "database-upgrade-root-proposal": database_upgrade_root_proposal,
+    "database-upgrade-service-proposal": database_upgrade_service_proposal,
     "database-source-backup-manifest": database_source_backup_manifest,
     "database-root-proposal": database_root_proposal,
     "database-service-proposal": database_service_proposal,

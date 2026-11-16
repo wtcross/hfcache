@@ -9,11 +9,18 @@ import pytest
 
 from hfcache.job_identity import JobCommand
 from hfcache.job_schedules import JobSchedules
-from hfcache.job_state import _USAGE, JobState
+from hfcache.job_state import JobState, job_usage_sql
+from hfcache.storage_sql import has_job_storage
 from tests.unit.test_job_schedule_runner import scheduled
 from tests.unit.test_job_schedule_state import IDENTIFIER, NOW, save
 from tests.unit.test_job_state import WRITER
 from tests.unit.test_library_state import ADMIN, _edit, _rows
+
+
+def _usage(index):
+    with index.snapshot() as view:
+        expression = job_usage_sql(storage_owned=has_job_storage(view))
+        return view.query("SELECT " + expression)[0][0]
 
 
 def test_latest_fire_survives_observation_restart_and_exact_queued_intent_can_coalesce(tmp_path):
@@ -142,20 +149,22 @@ def test_complete_global_logical_charge_is_atomic_at_exact_byte_capacity(tmp_pat
     with scheduled(sample) as (index, _jobs, _controller, gate, state):
         state.save(IDENTIFIER, save(), ADMIN, now=NOW)
         state._qualify(gate.proof)
-        before = _rows(index, "SELECT " + _USAGE)[0][0]
+        before = _usage(index)
         assert len(state.run_due(now=NOW + timedelta(hours=3)).admitted) == 1
-        delta = _rows(index, "SELECT " + _USAGE)[0][0] - before
-    bounded = tmp_path / "bounded"
+        delta = _usage(index) - before
+    # The frozen target spec charges the protected root's serialized bytes too.
+    # Equal-length owned roots keep the two native admissions comparable.
+    bounded = tmp_path / "actual"
     bounded.mkdir()
     with scheduled(bounded) as (index, jobs, _controller, gate, state):
         state.save(IDENTIFIER, save(), ADMIN, now=NOW)
         state._qualify(gate.proof)
-        initial = _rows(index, "SELECT " + _USAGE)[0][0]
+        initial = _usage(index)
         ceiling = initial + delta + headroom
         limited = JobState(jobs.library, limits=replace(jobs.limits, max_bytes=ceiling))
         runner = JobSchedules(limited, gate=gate, authorize=lambda _principal, _command: True)
         turn = runner.run_due(now=NOW + timedelta(hours=3))
-        assert _rows(index, "SELECT " + _USAGE)[0][0] <= ceiling
+        assert _usage(index) <= ceiling
         assert len(turn.admitted) == int(headroom == 0)
         assert _rows(index, "SELECT count(*) FROM job_schedule_decisions") == (
             (int(headroom == 0),),

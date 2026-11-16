@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from hfcache.server_config import ReadIndexConfig
 
 _RESTORE_SECONDS = 900
+_JOB_STORAGE_VERSION = 14
 _MAX_EVIDENCE_BYTES = 256 * 1024
 _PREPARED = "prepared.json"
 
@@ -191,9 +192,11 @@ def _execute(connection: sqlite3.Connection, units: tuple[Statement, ...]) -> No
 
 
 def _operational_budget(connection: sqlite3.Connection, maximum: int) -> None:
-    from hfcache.job_state import _USAGE  # noqa: PLC0415 - same owned budget authority
+    from hfcache.job_state import job_usage_sql  # noqa: PLC0415 - same owned budget authority
 
-    if connection.execute("SELECT (" + _USAGE + ")<=?", (maximum,)).fetchone() != (1,):
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    usage = job_usage_sql(storage_owned=version >= _JOB_STORAGE_VERSION)
+    if connection.execute("SELECT (" + usage + ")<=?", (maximum,)).fetchone() != (1,):
         raise unavailable()
 
 
@@ -747,7 +750,7 @@ class DatabaseRestore:
                 observe(["journal", entry.path.name, hashlib.sha256(raw).hexdigest()])
                 journals += 1
             library = LibraryState(index, self.bootstrap)
-            for config in library.export().repositories:
+            for config in library.export_authority_projection().repositories:
                 repository = layout.repository(config.identity)
                 try:
                     reference, reference_digest = read_authority(
@@ -867,7 +870,10 @@ class DatabaseRestore:
             execution_id=status.execution_id,
             generation_id=self.selection.generation,
         )
+        from hfcache.storage_sql import has_job_storage  # noqa: PLC0415 - SQL-only schema witness
+
         with index.snapshot() as view:
+            storage_owned = has_job_storage(view)
             row = view.query(
                 "SELECT maintenance_digest,current_backup_digest,current_owned_digest,"
                 "snapshot_owned_digest,evidence_json FROM database_restores WHERE restore_id=?",
@@ -1048,11 +1054,12 @@ class DatabaseRestore:
             with barrier.commit_guard(closed), live.commit_guard(proof):
                 yield
 
-        from hfcache.job_state import _USAGE  # noqa: PLC0415 - one operational budget
+        from hfcache.job_state import job_usage_sql  # noqa: PLC0415 - one operational budget
 
+        usage = job_usage_sql(storage_owned=storage_owned)
         units.append(
             Statement(
-                "SELECT 1 WHERE (" + _USAGE + ")<=?", (self.limits.max_bytes,), require_rows=True
+                "SELECT 1 WHERE (" + usage + ")<=?", (self.limits.max_bytes,), require_rows=True
             )
         )
         index.submit(tuple(units), guard=commit).result()

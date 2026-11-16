@@ -63,11 +63,12 @@ from hfcache.job_recovery_models import (
     JobAggregateItem,
     JobAggregateOutcome,
 )
-from hfcache.job_state import _USAGE, _WORKER_ROW_BYTES
+from hfcache.job_state import _WORKER_ROW_BYTES, job_usage_sql
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
 from hfcache.redaction import register_secret
+from hfcache.storage_sql import has_job_storage
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -188,6 +189,10 @@ class JobController:
         ):
             raise JobProtocolError
         self.jobs, self.index = jobs, jobs.index
+        # The validated schema is fixed for this owner's lifetime; amounts are
+        # evaluated afresh inside each write transaction (INV-025/026).
+        with self.index.snapshot() as view:
+            self._usage_sql = job_usage_sql(storage_owned=has_job_storage(view))
         self.limits = limits if limits is not None else ControllerLimits()
         self._secret, self._authorize = worker_secret, authorize
         self._fencing, self._authorize_scheduled = fencing, authorize_scheduled
@@ -280,7 +285,7 @@ class JobController:
                     )
                     + where
                     + ") AND "
-                    + _USAGE
+                    + self._usage_sql
                     + "+1024<=?",
                     (
                         identity.instance_id,
@@ -758,7 +763,7 @@ class JobController:
                 )
                 + ("AND admission_sealed=1 AND cancellation_requested=0 AND history_expired=0 ")
                 + "AND intent_digest=? AND event_sequence=?) "
-                "AND " + _USAGE + "+?<=?",
+                "AND " + self._usage_sql + "+?<=?",
                 (
                     *attempt.values(),
                     execution_id,
@@ -908,7 +913,7 @@ class JobController:
                 "SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 "
                 "FROM execution_control WHERE execution_id=?) "
                 "AND (SELECT COUNT(*) FROM job_worker_messages WHERE attempt_id=?)<? AND "
-                + _USAGE
+                + self._usage_sql
                 + "+?<=?",
                 (
                     marker,
@@ -1187,7 +1192,7 @@ class JobController:
             if not isinstance(body, str):
                 raise JobProtocolError
             event = Statement(
-                event.sql + " AND " + _USAGE + "+?<=?",
+                event.sql + " AND " + self._usage_sql + "+?<=?",
                 (
                     *event.parameters,
                     len(body.encode()) + _WORKER_ROW_BYTES,
@@ -1606,7 +1611,7 @@ class JobController:
             Statement(
                 "INSERT INTO job_stop_evidence SELECT ?,?,?,?,?,?,1 "
                 "WHERE NOT EXISTS(SELECT 1 FROM job_stop_evidence WHERE attempt_id=?) "
-                "AND " + _USAGE + "+?<=?",
+                "AND " + self._usage_sql + "+?<=?",
                 (
                     attempt["attempt_id"],
                     attempt["worker_incarnation_id"],
@@ -1791,7 +1796,7 @@ class JobController:
                 "WHERE source.job_id=? AND source.attempt_id=? AND source.proof_kind=? "
                 "AND source.source_digest=? AND j.event_sequence=?) "
                 "AND NOT EXISTS(SELECT 1 FROM job_cancel_completions WHERE job_id=?) "
-                "AND " + _USAGE + "+?<=?",
+                "AND " + self._usage_sql + "+?<=?",
                 (
                     job_id,
                     attempt_id,
@@ -1997,7 +2002,7 @@ class JobController:
                         "job_attempts WHERE attempt_id=? AND state='uncertain' AND "
                         "last_sequence=?) AND "
                     )
-                    + _USAGE
+                    + self._usage_sql
                     + "+?<=?",
                     (
                         recovery_id,

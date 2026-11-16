@@ -105,6 +105,22 @@ LIBRARY_POST_PATHS = (
     "/api/v2/library/policy",
     "/api/v2/library/import",
 )
+STORAGE_ADMIN_READ_PATHS = (
+    "/api/v3/storage-targets/profile",
+    "/api/v3/storage-targets",
+    "/api/v3/storage-targets/{target_id}",
+    "/api/v3/library/entries",
+    "/api/v3/library/entry",
+)
+STORAGE_READ_PATHS = ("/api/v3/jobs/{job_id}/storage",)
+STORAGE_ADMIN_POST_PATHS = (
+    "/api/v3/storage-targets",
+    "/api/v3/storage-targets/{target_id}/edit",
+    "/api/v3/storage-targets/{target_id}/bind",
+    "/api/v3/storage-targets/default",
+    "/api/v3/library/entries/save",
+    "/api/v3/library/entries/remove",
+)
 JOBS_READ_PATHS = (
     "/api/v2/jobs",
     "/api/v2/jobs/lookup",
@@ -145,6 +161,8 @@ ROUTES = (
     + tuple(("POST", path) for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS))
     + tuple(("GET", path) for path in SCHEDULE_READ_PATHS)
     + SCHEDULE_MUTATIONS
+    + tuple(("GET", path) for path in (*STORAGE_ADMIN_READ_PATHS, *STORAGE_READ_PATHS))
+    + tuple(("POST", path) for path in STORAGE_ADMIN_POST_PATHS)
 )
 
 
@@ -193,6 +211,7 @@ def concrete(path):
         job_id="e" * 32,
         attempt_id="f" * 32,
         schedule_id="9" * 32,
+        target_id="default",
     )
 
 
@@ -251,7 +270,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (84 if docs_enabled else 83)
+    assert len(actual) == (96 if docs_enabled else 95)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -279,19 +298,38 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
     assert len(observations_documented) == 6
-    section = document.split("### Desired SQL schedules\n", 1)[1].split("\n### ", 1)[0]
+    section = document.split("### Desired SQL schedules\n", 1)[1].split("\n#", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("| ")]
     assert lines[0] == "| Method/path | Request/result |"
     schedules_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
     assert len(schedules_documented) == 5
+    section = document.split("### Target resources\n", 1)[1].split("\n### ", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("| ")]
+    assert lines[0] == "| Method/path | Request/result |"
+    targets_documented = {
+        tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
+    }
+    assert len(targets_documented) == 7
+    section = document.split("### Desired Library destination\n", 1)[1].split("\n### ", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("| ")]
+    assert lines[0] == "| Method/path | Request/result |"
+    placements_documented = {
+        (method, path.partition("?")[0])
+        for method, path in (
+            line.split("|")[1].strip().replace("`", "").split(" ", 1) for line in lines[2:]
+        )
+    }
+    assert len(placements_documented) == 5
     assert (
         documented
         | library_documented
         | jobs_documented
         | observations_documented
         | schedules_documented
+        | targets_documented
+        | placements_documented
     ) == actual
     assert not archive.exists()
     assert not lock.exists()
@@ -502,6 +540,7 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                     elif method == "POST":
                         refused = (
                             path in LIBRARY_POST_PATHS
+                            or path in STORAGE_ADMIN_POST_PATHS
                             or path.removeprefix(PREFIX) in ADMIN_POST_PATHS
                         ) or (
                             token == READER
@@ -512,13 +551,21 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                         )
                         assert status == (403 if refused else 422), (token, path, payload)
                         assert received == (0 if refused else 1), (token, path)
+                        if path in STORAGE_ADMIN_POST_PATHS:
+                            assert json.loads(payload)["code"] == "HFAPI002"
                     elif (
-                        path in (*LIBRARY_READ_PATHS, *SCHEDULE_READ_PATHS)
+                        path
+                        in (*LIBRARY_READ_PATHS, *SCHEDULE_READ_PATHS, *STORAGE_ADMIN_READ_PATHS)
                         or path.removeprefix(PREFIX) in ADMIN_READ_PATHS
                     ):
                         assert status == 403, (path, payload)
                         assert json.loads(payload)["code"] == "HFAPI002"
                         assert received == 1  # Existing GET framing validates an empty body.
+                    elif path in STORAGE_READ_PATHS:
+                        assert method == "GET"
+                        assert status == 503, (token, path, payload)
+                        assert json.loads(payload)["code"] == "HFAPI009"
+                        assert received == 1
                     else:
                         assert status not in {401, 403, 405}, (path, payload)
                     assert all(value not in payload for value in (WRITER, READER, MCP))
@@ -622,6 +669,78 @@ def test_library_post_inventory_has_independent_closed_request_models(configured
         )
         assert schema["components"]["schemas"][model]["additionalProperties"] is False
     assert "schema_version" in schema["components"]["schemas"]["LibraryInterchange"]["required"]
+    assert not archive.exists()
+    assert not lock.exists()
+
+
+def test_storage_posts_have_independent_closed_models_and_no_host_authority_fields(configured):
+    server, archive, lock = configured
+    assert server.storage_targets.profile == "disabled"
+    schema = create_app(server, instance_lock_path=lock).openapi()
+    models = {
+        "/api/v3/storage-targets": (
+            "RegisterStorageTarget",
+            {"name", "expected_archive_id", "binding_id"},
+        ),
+        "/api/v3/storage-targets/{target_id}/edit": (
+            "EditStorageTarget",
+            {"expected_version", "name", "desired_state"},
+        ),
+        "/api/v3/storage-targets/{target_id}/bind": (
+            "BindStorageTarget",
+            {"expected_version", "expected_spec_version", "binding_id"},
+        ),
+        "/api/v3/storage-targets/default": (
+            "SelectDefaultStorageTarget",
+            {"expected_version", "target_id", "expected_target_version"},
+        ),
+        "/api/v3/library/entries/save": (
+            "SavePlacementLibraryEntry",
+            {"expected_version", "repository", "desired_target_id", "expected_target_version"},
+        ),
+        "/api/v3/library/entries/remove": (
+            "RemoveLibraryEntry",
+            {"expected_version", "repository_type", "repository_id"},
+        ),
+    }
+    assert len(models) == 6
+    assert set(models) == set(STORAGE_ADMIN_POST_PATHS)
+    assert len(STORAGE_ADMIN_READ_PATHS) == 5
+    assert len(STORAGE_READ_PATHS) == 1
+    host_fields = {
+        "archive_id",
+        "archive_root",
+        "command",
+        "controller_id",
+        "credentials",
+        "export",
+        "health",
+        "host_path",
+        "managed_mount_base",
+        "mount_options",
+        "mount_point",
+        "mountpoint",
+        "path",
+        "policy",
+        "policy_file",
+        "provider",
+        "provider_policy_digest",
+        "provider_policy_version",
+        "server",
+        "shell",
+    }
+    for path, (model, fields) in models.items():
+        body = schema["paths"][path]["post"]["requestBody"]
+        assert (
+            body["content"]["application/json"]["schema"]["$ref"] == "#/components/schemas/" + model
+        )
+        request = schema["components"]["schemas"][model]
+        assert request["additionalProperties"] is False
+        assert set(request["properties"]) == set(request["required"]) == fields
+        assert fields.isdisjoint(host_fields)
+    repository = schema["components"]["schemas"]["RepositoryConfig"]
+    assert repository["additionalProperties"] is False
+    assert set(repository["properties"]).isdisjoint(host_fields)
     assert not archive.exists()
     assert not lock.exists()
 

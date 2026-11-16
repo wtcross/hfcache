@@ -182,6 +182,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
         "library",
         "durable_jobs",
         "job_schedules",
+        "storage_targets",
         "intent_routes",
     ):
         tree = ast.parse(Path(f"src/hfcache/api/{module}.py").read_text())
@@ -198,7 +199,9 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
                 "ROOT": {
                     "durable_jobs": "/api/v2/jobs",
                     "job_schedules": "/api/v2/schedules",
+                    "storage_targets": "/api/v3/storage-targets",
                 }.get(module, "/api/v2/library"),
+                "LIBRARY_ROOT": "/api/v3/library",
                 "SYNC": "/api/v2/jobs/syncs",
                 "PLAN": "/api/v2/jobs/plans",
                 "VERIFY": "/api/v2/jobs/verifications",

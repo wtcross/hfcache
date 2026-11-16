@@ -1,0 +1,19 @@
+{
+  "final_backup": "/owned/service/upgraded-backup",
+  "final_manifest_digest": "7777777777777777777777777777777777777777777777777777777777777777",
+  "publication_id": "ffffffffffffffffffffffffffffffff",
+  "root_proposal": "/owned/root/upgrade.proposal.json",
+  "root_proposal_digest": "6666666666666666666666666666666666666666666666666666666666666666",
+  "schema_version": 1,
+  "selection": {
+    "archive_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+    "bootstrap_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "controller_id": "ea85f73b-8abc-408d-9bb6-243453214001",
+    "generation": "cccccccccccccccccccccccccccccccc",
+    "lock_inode": "42",
+    "schema_version": 14,
+    "verification_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  "service_guard_digest": "8888888888888888888888888888888888888888888888888888888888888888",
+  "transition_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+}

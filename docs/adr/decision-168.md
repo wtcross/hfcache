@@ -372,3 +372,10 @@ Selected schema upgrades retain protected marker requalification and backup/rest
 lineage; no mutable default can change admitted work. [Decision 172](decision-172.md)
 adds separate constrained realization, preserving the global mutation slot and
 worker/SQL/credential boundaries. Activation requires implemented acceptance.
+
+## Selected schema upgrade design (2026-11-14)
+
+[Decision 174](decision-174.md) preserves exact startup selection while adding a
+private frozen upgrade transition and narrow old-image inspection. Every owned
+forward migration requires fresh qualification; ordinary requests/workers gain no
+upgrade or historical-schema capability.

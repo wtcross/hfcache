@@ -48,6 +48,7 @@ from hfcache.job_schedule_models import ScheduledAdmission
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
+from hfcache.storage_sql import has_job_storage
 
 if TYPE_CHECKING:
     from hfcache.api.auth import Principal
@@ -61,7 +62,7 @@ if TYPE_CHECKING:
     from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot
     from hfcache.job_recovery_models import JobAggregateOutcome
     from hfcache.library_state import LibraryState
-    from hfcache.read_database import ReadIndex, ReadSnapshot, SQLRow
+    from hfcache.read_database import ReadIndex, ReadSnapshot, SQLRow, SQLValue
 
 _MIB = 1024 * 1024
 _BINDING_BYTES = 1024
@@ -153,6 +154,20 @@ _COALESCE = """SELECT j.job_id FROM jobs j JOIN job_specifications s USING(job_i
             WHERE pinned.job_id=j.job_id AND pinned.commit_sha IS NOT NULL)
         AND s.schema_version=1 AND s.command=j.command AND s.intent_digest=j.intent_digest
         AND s.specification=? ORDER BY j.job_number LIMIT 1"""
+
+
+def job_usage_sql(*, storage_owned: bool) -> str:
+    """One fixed operational budget expression for current or historical SQL.
+
+    The caller obtains the schema witness from its existing validated owner or
+    snapshot. Historical schema12 images have no storage sidecar table.
+    """
+    if not storage_owned:
+        return _USAGE
+    return (
+        "(" + _USAGE + "+(SELECT COALESCE(SUM(1024+length(CAST(snapshot_json AS BLOB))),0) "
+        "FROM job_storage_scopes))"
+    )
 
 
 def _json(value: object) -> str:
@@ -546,7 +561,7 @@ class JobState:
             + _SUMMARY_BYTES
             + _HEADER_BYTES
         )
-        captured: tuple[str | int, ...] = (
+        captured: tuple[SQLValue, ...] = (
             intent.authority_digest,
             intent.policy_version,
             intent.archive_id,
@@ -572,7 +587,40 @@ class JobState:
             capture_sql, captured = retry_capture(
                 retry, principal, intent.authority_digest, intent.archive_id
             )
+        # Schema1 request/intent bytes stay original-target pinned. The native
+        # schema14 insertion trigger seals an exact immutable storage sidecar
+        # in this same transaction, before admission can be acknowledged.
+        with self.index.snapshot() as snapshot:
+            storage_owned = has_job_storage(snapshot)
+        storage_capture = None
+        coalesce_sql = _COALESCE
+        usage_sql = job_usage_sql(storage_owned=storage_owned)
+        if storage_owned:
+            from hfcache.storage_job_scope import (  # noqa: PLC0415 - historical schema12 seam
+                capture_job_storage_scope,
+            )
+
+            storage_capture = capture_job_storage_scope(
+                self.index, retry_source_job_id=None if retry is None else retry.source_job_id
+            )
+            if (
+                storage_capture.target_id != intent.target_id
+                or storage_capture.archive_id != intent.archive_id
+            ):
+                raise _unsafe()
+            capture_sql += " AND (" + storage_capture.guard_sql + ")"
+            captured += storage_capture.guard_parameters
+            extra_bytes += storage_capture.byte_count
+            coalesce_sql = _COALESCE.replace(
+                " ORDER BY j.job_number LIMIT 1",
+                " AND j.retry_source_job_id IS NULL "
+                "AND EXISTS(SELECT 1 FROM job_storage_scopes scope "
+                "WHERE scope.job_id=j.job_id AND scope.snapshot_digest=?) "
+                "ORDER BY j.job_number LIMIT 1",
+            )
         coalesce = (int(retry is None), *owner, command.value, intent_digest, specification)
+        if storage_capture is not None:
+            coalesce += (storage_capture.snapshot_digest,)
         binding = (*owner, digest)
         event = JobEvent(
             schema_version=1,
@@ -615,13 +663,13 @@ class JobState:
                 + " WHERE "
                 + missing_binding
                 + " AND NOT EXISTS("
-                + _COALESCE
+                + coalesce_sql
                 + ") AND "
                 + capture_sql
                 + f" AND (SELECT COUNT(*) FROM jobs WHERE state NOT IN {_TERMINAL})<?"
                 " AND (SELECT COUNT(*) FROM jobs)<? AND (SELECT COUNT(*) FROM job_bindings)<?"
                 + " AND "
-                + _USAGE
+                + usage_sql
                 + "+?+?+?+?<=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE job_id=?)"
                 + action_capacity
                 + " RETURNING 'created',job_id",
@@ -680,18 +728,18 @@ class JobState:
                 "key_digest,request_digest,command,job_id,created_at,namespace) "
                 "SELECT ?,?,?,?,?,?,COALESCE((SELECT job_id FROM jobs WHERE job_id=? "
                 "AND admission_sealed=0),("
-                + _COALESCE
+                + coalesce_sql
                 + ")),?,'jobs-v1' WHERE "
                 + missing_binding
                 + " AND "
                 + capture_sql
                 + " AND (SELECT COUNT(*) FROM job_bindings)<? AND "
-                + _USAGE
+                + usage_sql
                 + "+?<=?"
                 + " AND ("
                 + new_job
                 + " OR EXISTS("
-                + _COALESCE
+                + coalesce_sql
                 + ")) RETURNING 'bound',job_id",
                 (
                     *owner,
@@ -764,6 +812,7 @@ class JobState:
             request.model_dump(mode="json"),
             intent_body,
             event_body,
+            None if storage_capture is None else storage_capture.snapshot_json,
             [statement.parameters for statement in units],
         )
         rows = self.index.submit(units, guard=lambda: nonsecret_guard(payload)).result()

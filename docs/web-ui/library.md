@@ -6,6 +6,14 @@ for Hub access, cached metadata, inventory collection or a browser-storage
 record. Use the installation's public prefix when present. Check the
 [interface release and selected profile](README.md) before use.
 
+The current built browser uses the original-target v2 Library contract and has no
+Storage destination selector yet. The separately enabled
+[v3 storage resources](../api.md#storage-resource-profile) provide SQL target
+registration and desired placement for administrators; they do not enable provider
+operations or target-aware Sync. A newer resource's nonoriginal destination must
+not be edited through an old form that cannot represent it: the server refuses
+that scope instead of resetting it to the original target.
+
 ## Read saved repositories and choose work
 
 Each saved row shows its type/ID, saved version, requested revision, enabled
@@ -37,6 +45,42 @@ in **Jobs** at `/ui/jobs/<job-id>`; server history remains available after
 reconnect or from another authenticated browser. A **Checking server state**
 request retains its original identity; do not submit another request to find
 out what happened.
+
+## Understand destination and actual copies
+
+A repository has one identity and one saved desired destination. Actual stored
+copies are separate observations. Saving destination B does not move or delete
+an existing A copy, and a successful Save does not prove B is reachable or has
+any publication. The versioned REST placement read returns both facts; the
+current browser does not yet present this target-aware view. Follow
+[Storage targets](../storage-targets.md) for register/test/select/drain/disable
+semantics and [the API](../api.md#desired-library-destination) for available
+request fields and explicit capability limits.
+
+This synthetic example follows the same `model:org/model` throughout. The final
+row illustrates two observed copies of one revision, not a transfer performed by
+the current resource-only package:
+
+| State | Desired destination | Actual placements of this repository |
+| --- | --- | --- |
+| A already holds a publication | A | A's exact publication and consumer locator |
+| Save changes destination to B | B | The same A publication and locator remain; B is desired only |
+| Both destinations later have observed publications | B | Separate A and B target-qualified publications and locators |
+
+The final row still represents one repository, with independent publication
+identity, manifest evidence, observation time and availability for each placement.
+Retain each copy's target/export and relative locator base when following the
+[consumer verification procedure](../consumers.md). A name or default change cannot
+reinterpret an old locator. A stale or unavailable observation is not proof that
+its copy was deleted, and desired intent is not evidence that a new copy exists.
+
+Accepted jobs retain their admitted destination and exact spec versions. If job A
+was accepted before Save selects B, observing that original job or replaying its
+same key still observes A. Current legacy intake refuses fresh nonoriginal or
+mixed-target selections until the server advertises target-aware execution.
+Provider validation, new-empty initialization and Sync are distinct operations;
+registration and Save perform no storage or Hub I/O. The existing Add/Edit/Sync
+instructions above apply to the supported original-target browser scope.
 
 ## Inspect cached content
 

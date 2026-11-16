@@ -207,8 +207,10 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         // advertises that fixed read without consulting the helper or archive.
         // WEB013 registers strict repository presentation routes in the reviewed
         // server context; bootstrap JSON, permissions and decoder rules are unchanged.
+        // Storage v3 adds an opt-in SQL resource profile and early mutation
+        // authorization. Bootstrap payload and browser capabilities stay unchanged.
         "ui.bootstrap":
-            "944422a2487850ff2aba70add842d92d56611bc099170e8ff9908a8e8c86ed56",
+            "af850627f0ad2431ae04ac89750e93a49f0a383eb3bfe0dc76e390abd18e0d7e",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":

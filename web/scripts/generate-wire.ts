@@ -207,6 +207,7 @@ const auditedPatterns = new Set([
     "^[a-f0-9]{64}$",
     "^/api/v1/[a-z0-9_/-]{1,200}$",
     "^[a-z][a-z0-9_.-]{0,63}$",
+    "^[a-z0-9][a-z0-9-]{0,63}$",
     "^(?:0|[1-9][0-9]{0,19})$",
     "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
 ]);
@@ -410,7 +411,7 @@ const routes = array(ir.routes).map((entry) => {
     if (
         !["GET", "POST", "PUT", "DELETE"].includes(string(route.method)) ||
         !(
-            /^\/api\/v[12]\/[A-Za-z0-9_{}\/-]+$/u.test(string(route.path)) ||
+            /^\/api\/v[123]\/[A-Za-z0-9_{}\/-]+$/u.test(string(route.path)) ||
             (route.path === "/ui/bootstrap.json" &&
                 route.response_kind === "ui_bootstrap" &&
                 route.method === "GET")

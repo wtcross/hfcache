@@ -40,10 +40,11 @@ from hfcache.job_schedule_models import (
     ScheduleDecisionPage,
     ScheduleDefinition,
 )
-from hfcache.job_state import _USAGE, _capacity, _identifier, _unsafe
+from hfcache.job_state import _capacity, _identifier, _unsafe, job_usage_sql
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
+from hfcache.storage_sql import has_job_storage
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -199,6 +200,10 @@ class JobSchedules:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.jobs, self.index = jobs, jobs.index
+        # Schema is immutable while this controller owner is open. The selected
+        # expression still measures current rows in every write (INV-025/026).
+        with self.index.snapshot() as view:
+            self._usage_sql = job_usage_sql(storage_owned=has_job_storage(view))
         self.gate = gate or ClosedSchedulerGate()
         self.authorize = authorize or (lambda _principal, _command: False)
         self.clock = clock
@@ -344,7 +349,7 @@ class JobSchedules:
                     "AND (SELECT count(*) FROM job_schedule_heads)<?) OR EXISTS(SELECT 1 FROM "
                     "job_schedule_heads WHERE schedule_id=? AND current_version=?)) "
                     "AND (SELECT count(*) FROM job_schedule_versions)<? AND "
-                    + _USAGE
+                    + self._usage_sql
                     + "+?<=? RETURNING version",
                     (
                         schedule_id,

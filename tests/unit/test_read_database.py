@@ -4,13 +4,19 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import pytest
 from pydantic import ValidationError
 
 import hfcache.read_database as database
-from hfcache.read_database import Migration, ReadIndex, ReadIndexError, Statement
+from hfcache.read_database import (
+    Migration,
+    ReadIndex,
+    ReadIndexConstraintError,
+    ReadIndexError,
+    Statement,
+)
 from hfcache.server_config import ReadIndexConfig, validate_server_config_mapping
 from hfcache.storage import parse_mount_table
 
@@ -136,6 +142,7 @@ def test_required_result_rolls_back_prior_write_and_owner_remains_healthy(tmp_pa
                 )
             ).result(timeout=5)
         assert caught.value.problems[0].code == "HFAPI023"
+        assert not isinstance(caught.value, ReadIndexConstraintError)
         assert generation(index) == 0
         # A required condition observes the same transaction's writes, and a
         # refused unit does not poison the owner or change legacy empty reads.
@@ -731,3 +738,120 @@ def test_migration_sql_is_cancelled_within_separate_startup_budget(tmp_path, mon
         assert generation(index) == 3
         with index.snapshot() as snapshot:
             assert not snapshot.query("SELECT 1 FROM sqlite_schema WHERE name='costly'")
+
+
+@pytest.mark.parametrize("kind", ["unique", "trigger"])
+def test_native_integrity_rejection_marks_only_a_proven_rolled_back_unit(
+    tmp_path, monkeypatch, kind
+):
+    if kind == "trigger":
+        monkeypatch.setattr(
+            database,
+            "MIGRATIONS",
+            (
+                *database.MIGRATIONS,
+                Migration(
+                    (
+                        (
+                            "CREATE TRIGGER reject_reserved_generation BEFORE UPDATE "
+                            "OF projection_generation ON controller "
+                            "WHEN NEW.projection_generation=42 BEGIN "
+                            "SELECT RAISE(ABORT,'owned reserved generation'); END"
+                        ),
+                    )
+                ),
+            ),
+        )
+    reject = (
+        "INSERT INTO controller SELECT * FROM controller"
+        if kind == "unique"
+        else "UPDATE controller SET projection_generation=42"
+    )
+    with open_index(tmp_path) as index:
+        with pytest.raises(ReadIndexConstraintError) as caught:
+            index.submit(
+                (
+                    Statement("UPDATE controller SET projection_generation=5"),
+                    Statement(reject),
+                )
+            ).result(timeout=5)
+        assert caught.value.problems[0].code == "HFAPI023"
+        assert isinstance(caught.value, ReadIndexError)
+        assert generation(index) == 0
+        set_generation(index, 7)
+        assert generation(index) == 7
+    with open_index(tmp_path) as reopened:
+        assert generation(reopened) == 7
+
+
+@pytest.mark.parametrize("failure_kind", ["sqlite", "foreign-marker"])
+def test_post_commit_guard_integrity_error_never_claims_constraint_rollback(tmp_path, failure_kind):
+    @contextmanager
+    def uncertain_exit():
+        yield
+        message = "owned post-COMMIT guard failure"
+        if failure_kind == "sqlite":
+            raise sqlite3.IntegrityError(message)
+        raise ReadIndexConstraintError.single(message, code="HFAPI023")
+
+    with open_index(tmp_path) as index:
+        with pytest.raises(ReadIndexError) as caught:
+            index.submit(
+                (Statement("UPDATE controller SET projection_generation=8"),),
+                guard=uncertain_exit,
+            ).result(timeout=5)
+        assert not isinstance(caught.value, ReadIndexConstraintError)
+        assert caught.value.problems[0].code == "HFAPI023"
+        assert generation(index) == 8
+    with open_index(tmp_path) as reopened:
+        assert generation(reopened) == 8
+        set_generation(reopened, 9)
+        assert generation(reopened) == 9
+
+
+def test_failed_integrity_rollback_never_grants_known_constraint_classification(
+    tmp_path, monkeypatch
+):
+    with open_index(tmp_path) as index:
+        original = database._WriterControl.transaction
+
+        def fail_rollback(control, operation):
+            if operation == "ROLLBACK":
+                message = "owned rollback control failure"
+                raise sqlite3.OperationalError(message)
+            return original(control, operation)
+
+        monkeypatch.setattr(database._WriterControl, "transaction", fail_rollback)
+        with pytest.raises(ReadIndexError) as caught:
+            index.submit(
+                (
+                    Statement("UPDATE controller SET projection_generation=9"),
+                    Statement("UPDATE controller SET projection_generation=-1"),
+                )
+            ).result(timeout=5)
+        assert not isinstance(caught.value, ReadIndexConstraintError)
+        assert caught.value.problems[0].code == "HFAPI023"
+    monkeypatch.setattr(database._WriterControl, "transaction", original)
+    with open_index(tmp_path) as reopened:
+        assert generation(reopened) == 0
+
+
+def test_preunit_control_transaction_is_never_marked_as_a_unit_constraint(tmp_path, monkeypatch):
+    with open_index(tmp_path) as index:
+        original = database.ReadIndex._checkpoint
+
+        def fail_before_unit(_index, control):
+            control.transaction("BEGIN")
+            control.connection.execute("UPDATE controller SET projection_generation=9")
+            message = "owned pre-unit control failure"
+            raise sqlite3.IntegrityError(message)
+
+        monkeypatch.setattr(database.ReadIndex, "_checkpoint", fail_before_unit)
+        with pytest.raises(ReadIndexError) as caught:
+            set_generation(index, 3)
+        assert not isinstance(caught.value, ReadIndexConstraintError)
+        assert caught.value.problems[0].code == "HFAPI023"
+        assert generation(index) == 0
+        monkeypatch.setattr(database.ReadIndex, "_checkpoint", original)
+        set_generation(index, 7)
+        assert generation(index) == 7

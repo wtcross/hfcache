@@ -234,3 +234,5 @@ status and current-contract links before applying a historical choice.
 | 170 | [Keep strict writer authorization stable across SQL units](decision-170.md) |
 | 171 | [Preserve target identity separately from desired and actual placement](decision-171.md) |
 | 172 | [Realize approved storage through a separate constrained provider](decision-172.md) |
+| 173 | [Add storage authority beside the legacy target projection](decision-173.md) |
+| 174 | [Requalify selected schema upgrades through frozen authority transitions](decision-174.md) |

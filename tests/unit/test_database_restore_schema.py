@@ -8,6 +8,7 @@ import pytest
 
 import hfcache.authority_import as authority_module
 import hfcache.database_backup as backup_module
+import hfcache.database_restore as restore_module
 import hfcache.read_database as database
 from hfcache.authority_import import AuthorityImport
 from hfcache.authority_models import identity_digest
@@ -43,6 +44,7 @@ def actual_migrations(monkeypatch):
     monkeypatch.setattr(database, "MIGRATIONS", chain)
     monkeypatch.setattr(backup_module, "MIGRATIONS", chain)
     monkeypatch.setattr(authority_module, "MIGRATIONS", chain)
+    monkeypatch.setattr(restore_module, "MIGRATIONS", chain)
 
 
 @pytest.fixture

@@ -70,6 +70,7 @@ the certificate/key before accepting connections.
 | `web` | table, disabled by default | Matching immutable browser artifact; [settings below](#web-artifact-settings) |
 | `read_index` | table, `profile="legacy"` | Explicit local SQLite observation profile; [settings](#read-index-settings) |
 | `authority` | table, `profile="legacy"` | Explicit product/job owner; [protected selection settings](#database-authority-selection-contract) |
+| `storage_targets` | table, `profile="disabled"` | Restart-only SQL storage resource opt-in; [protected configuration](configuration.md#storage-resource-profile) |
 | `host_helper` | table, disabled by default | Fixed protected host helper opt-in; [settings below](#host-helper-settings) |
 | `listener` | table, defaults below | Unix/TCP/TLS and browser/proxy policy |
 | `limits` | table, defaults below | Bounded resource policy for metadata, command routes and runner |

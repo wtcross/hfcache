@@ -10,7 +10,7 @@ and passes their resolved paths; it does not install them.
 The wrapper builds the normal `web/src/main.tsx` application, copies its complete
 artifact and serves it through actual Caddy TLS and protected Basic credentials.
 It prepares a fresh archive fixture through the real root/service/root cutover
-before starting the selected schema-12 database authority. There is no test app
+before starting the current selected database authority. There is no test app
 entry, injected SQL service, public qualification switch, installed-package claim
 or access to an existing archive.
 

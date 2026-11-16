@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from hfcache.config import RepositoryConfig
 from hfcache.errors import OperationError, RequestError
-from hfcache.identity import parse_selector
+from hfcache.identity import RepositoryIdentity, parse_selector
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.job_contract import LibraryVersion, ProductPolicy
 from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot
@@ -35,6 +35,11 @@ from hfcache.library_models import (
 from hfcache.models import format_timestamp, serialize
 from hfcache.read_database import Statement
 from hfcache.redaction import contains_secret, stable_registry
+from hfcache.storage_models import (
+    PlacementLibraryEntryView,
+    SavePlacementLibraryEntry,
+)
+from hfcache.storage_sql import has_storage_authority
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -216,6 +221,47 @@ class LibraryState:
         payload = [unit.parameters for unit in units]
         return self.index.submit(units, guard=lambda: nonsecret_guard(payload)).result()
 
+    def _require_legacy_scope(
+        self,
+        snapshot: ReadSnapshot,
+        identity: RepositoryIdentity | None = None,
+        *,
+        modern: bool | None = None,
+    ) -> None:
+        if modern is False or (modern is None and not has_storage_authority(snapshot)):
+            return
+        predicate, parameters = "v.removed=0", ()
+        if identity is not None:
+            predicate, parameters = (
+                "r.repository_type=? AND r.repository_id=?",
+                (
+                    identity.type,
+                    identity.id,
+                ),
+            )
+        rows = snapshot.query(
+            "SELECT d.target_id FROM library_heads h "
+            "JOIN repositories r USING(repository_key) "
+            "JOIN library_versions v ON v.repository_key=h.repository_key "
+            "AND v.version=h.current_version LEFT JOIN library_destinations d "
+            "ON d.repository_key=h.repository_key AND d.library_version=h.current_version "
+            "WHERE (d.target_id IS NULL OR d.target_id<>'default') AND " + predicate + " LIMIT 1",
+            parameters,
+        )
+        if rows:
+            if rows[0][0] is None:
+                raise _unavailable()
+            raise RequestError(
+                code="HFAPI007",
+                status_code=409,
+                message="Use target-aware Library resources for nonoriginal destinations",
+            )
+
+    def require_legacy_scope(self, identity: RepositoryIdentity | None = None) -> None:
+        with self.index.snapshot() as snapshot:
+            self._identity(snapshot)
+            self._require_legacy_scope(snapshot, identity)
+
     def initialize(
         self, principal: Principal, interchange: LibraryInterchange | None = None
     ) -> None:
@@ -328,6 +374,24 @@ class LibraryState:
                 (actor, now, data, edit_id),
             ),
         ]
+        with self.index.snapshot() as snapshot:
+            modern = has_storage_authority(snapshot)
+        if modern:
+            # A Library head may never expose a version without its destination.
+            head_position = next(
+                ordinal
+                for ordinal, unit in enumerate(units)
+                if unit.sql.startswith("INSERT INTO library_heads")
+            )
+            units.insert(
+                head_position,
+                Statement(
+                    "INSERT INTO library_destinations(repository_key,library_version,target_id,"
+                    "provenance) SELECT repository_key,1,'default','legacy-default' "
+                    "FROM library_versions WHERE version=1 AND " + _GUARD,
+                    (edit_id,),
+                ),
+            )
         return InitialLibraryUnits(
             edit_id=edit_id,
             initialized_at=now,
@@ -339,6 +403,9 @@ class LibraryState:
     def get(self, repository_type: str, repository_id: str) -> LibraryEntryView:
         with self.index.snapshot() as snapshot:
             self._identity(snapshot)
+            self._require_legacy_scope(
+                snapshot, RepositoryIdentity.of(repository_type, repository_id)
+            )
             rows = snapshot.query(
                 _ENTRY + " WHERE r.repository_type=? AND r.repository_id=?",
                 (repository_type, repository_id),
@@ -356,6 +423,7 @@ class LibraryState:
             raise RequestError
         with self.index.snapshot() as snapshot:
             self._identity(snapshot)
+            self._require_legacy_scope(snapshot)
             where, parameters = " WHERE v.removed=0", ()
             if after is not None:
                 where += " AND (r.repository_type,r.repository_id)>(?,?)"
@@ -379,11 +447,155 @@ class LibraryState:
             removed=True,
         )
 
+    def _placement_views(
+        self, snapshot: ReadSnapshot, rows: tuple[SQLRow, ...]
+    ) -> tuple[PlacementLibraryEntryView, ...]:
+        from hfcache.storage_state import (  # noqa: PLC0415 - avoid authority service cycle
+            read_actual_placements,
+        )
+
+        if any(not isinstance(row[8], str) for row in rows):
+            raise _unavailable()
+        actual = {}
+        for offset in range(0, len(rows), MAX_CAPTURE_ENTRIES):
+            keys = tuple(row[9] for row in rows[offset : offset + MAX_CAPTURE_ENTRIES])
+            actual.update(read_actual_placements(snapshot, keys))
+        return tuple(
+            PlacementLibraryEntryView(
+                **_entry(row[:8]).model_dump(),
+                desired_target_id=row[8],
+                actual_placements=actual.get(row[9], ()),
+            )
+            for row in rows
+        )
+
+    def _placement_rows(
+        self, snapshot: ReadSnapshot, where: str, parameters: tuple[str | int, ...]
+    ) -> tuple[SQLRow, ...]:
+        if not has_storage_authority(snapshot):
+            raise _unavailable()
+        return snapshot.query(
+            "WITH selected(version,repository_type,repository_id,desired_revision,enabled,"
+            "removed,tags,dependencies) AS ("
+            + _ENTRY
+            + where
+            + ") SELECT s.*,d.target_id,r.repository_key FROM selected s "
+            "JOIN repositories r ON r.repository_type=s.repository_type "
+            "AND r.repository_id=s.repository_id LEFT JOIN library_destinations d "
+            "ON d.repository_key=r.repository_key AND d.library_version=s.version "
+            "ORDER BY s.repository_type,s.repository_id",
+            parameters,
+        )
+
+    def get_placement(self, repository_type: str, repository_id: str) -> PlacementLibraryEntryView:
+        with self.index.snapshot() as snapshot:
+            self._identity(snapshot)
+            rows = self._placement_rows(
+                snapshot,
+                " WHERE r.repository_type=? AND r.repository_id=?",
+                (repository_type, repository_id),
+            )
+            if not rows:
+                raise RequestError(
+                    code="HFAPI007", status_code=404, message="Library entry is absent"
+                )
+            return self._placement_views(snapshot, rows)[0]
+
+    def list_placements(
+        self, *, limit: int = 100, after: tuple[str, str] | None = None
+    ) -> tuple[PlacementLibraryEntryView, ...]:
+        if type(limit) is not int or not 1 <= limit <= MAX_LIBRARY_ENTRIES:
+            raise RequestError
+        where, parameters = " WHERE v.removed=0", ()
+        if after is not None:
+            where += " AND (r.repository_type,r.repository_id)>(?,?)"
+            parameters = after
+        with self.index.snapshot() as snapshot:
+            self._identity(snapshot)
+            rows = self._placement_rows(
+                snapshot,
+                where + " ORDER BY r.repository_type,r.repository_id LIMIT ?",
+                (*parameters, limit),
+            )
+            return self._placement_views(snapshot, rows)
+
+    def save_placement(
+        self, request: SavePlacementLibraryEntry, principal: Principal
+    ) -> PlacementLibraryEntryView:
+        entry = self._edit(
+            SaveLibraryEntry(
+                expected_version=request.expected_version, repository=request.repository
+            ),
+            principal,
+            removed=False,
+            desired_target_id=request.desired_target_id,
+            expected_target_version=request.expected_target_version,
+        )
+        from hfcache.storage_state import TargetState  # noqa: PLC0415 - no filesystem capability
+
+        return PlacementLibraryEntryView(
+            **entry.model_dump(),
+            desired_target_id=request.desired_target_id,
+            actual_placements=TargetState(self.index, self.bootstrap).actual_placements(
+                entry.repository.type, entry.repository.id
+            ),
+        )
+
+    def remove_placement(
+        self, request: RemoveLibraryEntry, principal: Principal
+    ) -> PlacementLibraryEntryView:
+        previous = self.get_placement(request.repository_type, request.repository_id)
+        entry = self._edit(
+            SaveLibraryEntry(
+                expected_version=request.expected_version, repository=previous.repository
+            ),
+            principal,
+            removed=True,
+            desired_target_id=previous.desired_target_id,
+        )
+        return PlacementLibraryEntryView(
+            **entry.model_dump(),
+            desired_target_id=previous.desired_target_id,
+            actual_placements=previous.actual_placements,
+        )
+
     def _edit(
-        self, request: SaveLibraryEntry, principal: Principal, *, removed: bool
+        self,
+        request: SaveLibraryEntry,
+        principal: Principal,
+        *,
+        removed: bool,
+        desired_target_id: str | None = None,
+        expected_target_version: int | None = None,
     ) -> LibraryEntryView:
         with self.index.snapshot() as snapshot:
             self._identity(snapshot)
+            modern = has_storage_authority(snapshot)
+            if desired_target_id is None:
+                self._require_legacy_scope(
+                    snapshot,
+                    RepositoryIdentity.of(request.repository.type, request.repository.id),
+                )
+            elif not modern:
+                raise _unavailable()
+            destination = desired_target_id or "default"
+            target_version = 0
+            if modern:
+                targets = snapshot.query(
+                    "SELECT current_version,desired_state FROM storage_target_heads "
+                    "WHERE target_id=?",
+                    (destination,),
+                )
+                if (
+                    len(targets) != 1
+                    or (not removed and targets[0][1] != "enabled")
+                    or (
+                        expected_target_version is not None
+                        and targets[0][0] != expected_target_version
+                    )
+                ):
+                    raise _conflict()
+                target_version = targets[0][0]
         repository, expected = request.repository, request.expected_version
         edit_id, now, actor = uuid4().hex, format_timestamp(datetime.now(UTC)), _actor(principal)
         identity = (repository.type, repository.id)
@@ -395,17 +607,27 @@ class LibraryState:
             + key
             + "),0)=?"
         )
+        target_guard, target_parameters = "", ()
+        if modern:
+            target_guard = (
+                " AND EXISTS(SELECT 1 FROM storage_target_heads WHERE target_id=? "
+                "AND current_version=? AND (?=1 OR desired_state='enabled'))"
+            )
+            target_parameters = (destination, target_version, int(removed))
         units = [
             Statement(
                 "INSERT INTO repositories(repository_type,repository_id,folded_id) "
-                "SELECT ?,?,? WHERE ?=0 ON CONFLICT(repository_type,repository_id) DO NOTHING",
-                (*identity, repository.id.casefold(), expected),
+                "SELECT ?,?,? WHERE ?=0"
+                + target_guard
+                + " ON CONFLICT(repository_type,repository_id) DO NOTHING",
+                (*identity, repository.id.casefold(), expected, *target_parameters),
             ),
             Statement(
                 "INSERT INTO configuration_audit SELECT ?,?,?,?,"
                 + key
                 + ",?,? WHERE "
                 + matches
+                + target_guard
                 + " RETURNING version",
                 (
                     edit_id,
@@ -417,6 +639,7 @@ class LibraryState:
                     expected + 1,
                     *identity,
                     expected,
+                    *target_parameters,
                 ),
             ),
             Statement(
@@ -468,6 +691,26 @@ class LibraryState:
                 (*identity, expected + 1, edit_id, *identity),
             ),
         ]
+        if modern:
+            head_position = next(
+                ordinal
+                for ordinal, unit in enumerate(units)
+                if unit.sql.startswith("UPDATE library_heads")
+            )
+            units.insert(
+                head_position,
+                Statement(
+                    "INSERT INTO library_destinations(repository_key,library_version,target_id,"
+                    "provenance) SELECT " + key + ",?,?,? WHERE " + _GUARD,
+                    (
+                        *identity,
+                        expected + 1,
+                        destination,
+                        "explicit" if desired_target_id is not None else "legacy-default",
+                        edit_id,
+                    ),
+                ),
+            )
         if not self._write(tuple(units)):
             raise _conflict()
         # Return this committed version, even if another caller edits immediately.
@@ -546,6 +789,35 @@ class LibraryState:
                 "JOIN repositories r USING(repository_key) WHERE v.removed=0 "
                 "ORDER BY r.repository_id)"
             )
+            if has_storage_authority(snapshot):
+                active = snapshot.query(
+                    "SELECT desired_state FROM storage_target_heads WHERE target_id='default'"
+                )
+                if active != (("enabled",),):
+                    raise RequestError(
+                        code="HFAPI007",
+                        status_code=409,
+                        message="Original storage target is draining or disabled",
+                    )
+                destinations = snapshot.query(
+                    "SELECT d.target_id FROM library_heads h "
+                    "JOIN repositories r USING(repository_key) "
+                    "JOIN library_versions v ON v.repository_key=h.repository_key "
+                    "AND v.version=h.current_version LEFT JOIN library_destinations d "
+                    "ON d.repository_key=h.repository_key AND d.library_version=h.current_version "
+                    "WHERE v.enabled=1 AND v.removed=0 AND (json_array_length(?)=0 OR EXISTS("
+                    "SELECT 1 FROM json_each(?) wanted WHERE wanted.value->>0=r.repository_type "
+                    "AND wanted.value->>1=r.repository_id)) LIMIT ?",
+                    (selection, selection, maximum + 1),
+                )
+                if any(row[0] != "default" for row in destinations):
+                    raise RequestError(
+                        code="HFAPI006",
+                        status_code=422,
+                        message=(
+                            "Legacy jobs are pinned to the original target; use target-aware intake"
+                        ),
+                    )
         if target != ((self.bootstrap.storage.archive_id, 1),):
             raise _unavailable()
         if len(rows) > maximum:
@@ -641,18 +913,32 @@ class LibraryState:
         return ProductPolicyView(version=expected + 1, policy=request.policy)
 
     def export(self) -> LibraryInterchange:
+        return self._export(require_legacy=True)
+
+    def export_authority_projection(self) -> LibraryInterchange:
+        """Internal content proof/collector projection; never a placement interchange.
+
+        Full authority proofs separately validate the storage graph. A public
+        schema1 export must use export(), which rejects unrepresentable scope.
+        """
+        return self._export(require_legacy=False)
+
+    def _export(self, *, require_legacy: bool) -> LibraryInterchange:
         # One snapshot and one policy/identity row leave room for the full10k interchange.
         with self.index.snapshot() as snapshot:
             policy_rows = snapshot.query(
                 "SELECT p.*,o.bootstrap_digest,(SELECT COUNT(*) FROM library_heads h "
                 "JOIN library_versions v ON v.repository_key=h.repository_key "
-                "AND v.version=h.current_version WHERE v.removed=0) "
+                "AND v.version=h.current_version WHERE v.removed=0),"
+                "EXISTS(SELECT 1 FROM read_index_schema WHERE version=13) "
                 "FROM product_policies p JOIN configuration_owner o "
                 "ON o.policy_version=p.version WHERE o.singleton=1"
             )
             policy = self._decode_policy(policy_rows).policy
             if policy_rows[0][9] > MAX_LIBRARY_ENTRIES:
                 raise RequestError(code="HFAPI006", status_code=413)
+            if require_legacy:
+                self._require_legacy_scope(snapshot, modern=bool(policy_rows[0][10]))
             rows = snapshot.query(
                 _ENTRY + " WHERE v.removed=0 ORDER BY v.configuration_order LIMIT ?",
                 (MAX_LIBRARY_ENTRIES + 1,),

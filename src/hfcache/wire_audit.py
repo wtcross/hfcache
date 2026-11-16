@@ -809,7 +809,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.api.auth", "eec8243c530fa132d93f6167ad72ab9b72b3433c7e7e9343690a67d07f8e8653"),
         (
             "hfcache.server_config",
-            "20b85a3301cd0d88d917d76da5367c581ef46288fbfba3930adbba9aecd30737",
+            "626b405fcb13f33025a451dd2c27e0156894111850a3db272bf6bca507bbfcdf",
         ),
         (
             "hfcache.api.ui_serving",
@@ -823,7 +823,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.ui_models", "f2ffbaf14d89e3cb7701490ab337a7f20c812b3f20d5523f52b9b76127ca8d0e"),
         (
             "hfcache.api.app",
-            "db86414b62ad5f4ae544a451e4eafb8c021caad104969b88b43450ade23f6c23",
+            "d0ab575ae6001a3b98b6485b968057f097d7244a2666b8733c3b2089a768b717",
         ),
         (
             "hfcache.api.catalog",

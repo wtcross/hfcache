@@ -125,6 +125,22 @@ from hfcache.services.commands import _planned
 from hfcache.services.context import ExecutionContext, ServiceResult
 from hfcache.services.indexed_queries import IndexedQueries
 from hfcache.services.queries import LocalQueries, PublicationQuery, RepositoryQuery
+from hfcache.storage_models import (
+    ActualStoragePlacement,
+    BindStorageTarget,
+    EditStorageTarget,
+    JobStorageScopeView,
+    PlacementLibraryEntryView,
+    PlacementLibraryPage,
+    RegisterStorageTarget,
+    SavePlacementLibraryEntry,
+    SelectDefaultStorageTarget,
+    StorageBindingView,
+    StorageHealthView,
+    StorageResourceProfileView,
+    StorageTargetsView,
+    StorageTargetView,
+)
 from hfcache.verification import VerificationEstimate
 from hfcache.wire_models import (
     IntentRetirement,
@@ -225,6 +241,32 @@ def request_samples() -> dict[str, dict[str, Any]]:
             "mode": "revision",
             "revision": selector + "@" + examples.SHA,
         },
+        "RegisterStorageTarget": {
+            "name": "Owned second target",
+            "expected_archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+            "binding_id": "archive-b",
+        },
+        "EditStorageTarget": {
+            "expected_version": 2,
+            "name": "Renamed target",
+            "desired_state": "draining",
+        },
+        "BindStorageTarget": {
+            "expected_version": 1,
+            "expected_spec_version": 1,
+            "binding_id": "archive-a",
+        },
+        "SelectDefaultStorageTarget": {
+            "expected_version": 1,
+            "target_id": "second",
+            "expected_target_version": 2,
+        },
+        "SavePlacementLibraryEntry": {
+            "expected_version": 2,
+            "repository": {"type": "model", "id": examples.REPOSITORY_ID},
+            "desired_target_id": "second",
+            "expected_target_version": 2,
+        },
     }
     bodies.update(recovery_request_bodies())
     result = {}
@@ -245,6 +287,11 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 JobCancellationSubmission,
                 JobRetrySubmission,
                 SaveSchedule,
+                RegisterStorageTarget,
+                EditStorageTarget,
+                BindStorageTarget,
+                SelectDefaultStorageTarget,
+                SavePlacementLibraryEntry,
             ),
         ):
             body = parsed.model_dump(mode="json")
@@ -313,6 +360,138 @@ def _library_samples() -> list[BaseModel]:
         LibraryPage(entries=(), next_cursor=None),
         ProductPolicyView(version=2, policy=policy),
         LibraryInterchange(schema_version=1, policy=policy, repositories=(repository,)),
+    ]
+
+
+def _storage_samples() -> list[BaseModel]:
+    """Hand-authored original DTOs; no provider, mount or observation is executed."""
+    archive_b = "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d"
+    binding_a = StorageBindingView(
+        binding_id="archive-a",
+        name="Approved A",
+        server="nas.example.com",
+        export="/exports/archive-a",
+        capacity_domain="shared-nas",
+    )
+    binding_b = StorageBindingView.model_validate(
+        binding_a.model_dump()
+        | {"binding_id": "archive-b", "name": "Approved B", "export": "/exports/archive-b"}
+    )
+    unchecked = StorageHealthView(
+        status="unchecked",
+        observed_at=None,
+        provider_operation_id=None,
+        error_code=None,
+        message=None,
+    )
+    original = StorageTargetView(
+        target_id="default",
+        archive_id=examples.ARCHIVE_ID,
+        version=1,
+        spec_version=1,
+        name="Original adopted archive",
+        desired_state="enabled",
+        original=True,
+        is_default=True,
+        bound=False,
+        binding=None,
+        provider_policy_version=None,
+        capacity_domain="original-unknown",
+        capacity_policy_version=1,
+        health=unchecked,
+    )
+    second = StorageTargetView.model_validate(
+        original.model_dump()
+        | {
+            "target_id": "second",
+            "archive_id": archive_b,
+            "version": 2,
+            "name": "Second target",
+            "original": False,
+            "is_default": False,
+            "bound": True,
+            "binding": binding_b,
+            "provider_policy_version": 1,
+            "capacity_domain": "shared-nas",
+        }
+    )
+    profile = StorageResourceProfileView(
+        schema_version=1,
+        profile="storage-targets-v1",
+        controller_id="4eb7f311-6d50-4a5a-a941-04d407d918ab",
+        original_archive_id=examples.ARCHIVE_ID,
+        original_target_id="default",
+        registration_available=True,
+        library_destinations_available=True,
+        provider_operations_available=False,
+        target_aware_execution_available=False,
+        provider_policy_version=1,
+    )
+    first_copy = ActualStoragePlacement(
+        target_id="default",
+        archive_id=examples.ARCHIVE_ID,
+        commit_sha=examples.SHA,
+        publication_id=examples.PUBLICATION,
+        manifest_digest=examples.FINGERPRINT,
+        membership="current",
+        observed_at=examples.at("2026-11-14T12:00:00Z"),
+        availability="last_observed",
+    )
+    second_copy = ActualStoragePlacement.model_validate(
+        first_copy.model_dump()
+        | {"target_id": "second", "archive_id": archive_b, "publication_id": "e" * 32}
+    )
+    entry = PlacementLibraryEntryView(
+        version=3,
+        repository=RepositoryConfig(type="model", id=examples.REPOSITORY_ID),
+        removed=False,
+        desired_target_id="second",
+        actual_placements=(first_copy, second_copy),
+    )
+    scope = JobStorageScopeView(
+        job_id=examples.RUN,
+        target_id="default",
+        archive_id=examples.ARCHIVE_ID,
+        spec_version=1,
+        snapshot_digest=examples.FINGERPRINT,
+        bound=False,
+        binding_id=None,
+        provider_policy_version=None,
+        capacity_domain="original-unknown",
+        capacity_policy_version=1,
+        provenance="adopted-history",
+        recorded_at=examples.at("2026-11-14T12:00:00Z"),
+    )
+    return [
+        StorageTargetsView(
+            targets=(original, second),
+            default_target_id="default",
+            default_version=1,
+            approved_bindings=(binding_a, binding_b),
+        ),
+        profile,
+        StorageResourceProfileView.model_validate(
+            profile.model_dump()
+            | {"registration_available": False, "provider_policy_version": None}
+        ),
+        PlacementLibraryPage(entries=(entry,), next_cursor=entry.repository.selector),
+        PlacementLibraryPage(entries=(), next_cursor=None),
+        PlacementLibraryEntryView.model_validate(entry.model_dump() | {"removed": True}),
+        scope,
+        JobStorageScopeView.model_validate(
+            scope.model_dump()
+            | {
+                "target_id": "second",
+                "archive_id": archive_b,
+                "bound": True,
+                "binding_id": "archive-b",
+                "provider_policy_version": 1,
+                "capacity_domain": "shared-nas",
+                "provenance": "admitted",
+            }
+        ),
+        StorageBindingView.model_validate(binding_b.model_dump() | {"binding_id": "0"}),
+        StorageBindingView.model_validate(binding_b.model_dump() | {"binding_id": "a" * 64}),
     ]
 
 
@@ -1053,6 +1232,8 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
         model(value)
     for value in _library_samples():
         model(value)
+    for value in _storage_samples():
+        model(value)
     durable_samples = _durable_job_samples()
     for value in durable_samples:
         model(value)
@@ -1395,6 +1576,18 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "schedules_save",
         "schedules_delete",
         "schedules_decisions",
+        "storage_profile",
+        "storage_targets",
+        "storage_register",
+        "storage_target",
+        "storage_edit",
+        "storage_bind",
+        "storage_default",
+        "placement_library_entries",
+        "placement_library_entry",
+        "placement_library_save",
+        "placement_library_remove",
+        "jobs_storage",
     }
     expected = {(name, "default") for name in defaults} | {
         ("operation_result", "by_original_operation"),
@@ -1457,6 +1650,7 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.job_action_models",
         "hfcache.job_recovery_models",
         "hfcache.job_schedule_models",
+        "hfcache.storage_models",
     ):
         for value in vars(import_module(module)).values():
             if isinstance(value, type) and issubclass(value, BaseModel):
@@ -1520,10 +1714,65 @@ def _library_malformed_candidates(name, value):
             yield value | {"entries": [value["entries"][0]] * 101}
 
 
+def _storage_malformed_candidates(name, value):
+    """Source-known strict storage identities and versions, without IR synthesis."""
+    if not isinstance(value, dict) or name.removeprefix("Request") not in {
+        "StorageBindingView",
+        "StorageHealthView",
+        "StorageTargetView",
+        "StorageTargetsView",
+        "StorageResourceProfileView",
+        "ActualStoragePlacement",
+        "PlacementLibraryEntryView",
+        "PlacementLibraryPage",
+        "JobStorageScopeView",
+        "RegisterStorageTarget",
+        "EditStorageTarget",
+        "BindStorageTarget",
+        "SelectDefaultStorageTarget",
+        "SavePlacementLibraryEntry",
+    }:
+        return
+    for field in (
+        "target_id",
+        "desired_target_id",
+        "binding_id",
+        "capacity_domain",
+        "default_target_id",
+    ):
+        if field in value and value[field] is not None:
+            for invalid in ("target\n", "\uff41", "a" * 65, "", "Upper", "../escape"):
+                yield value | {field: invalid}
+    if "schema_version" in value:
+        yield value | {"schema_version": 1.0}
+        yield value | {"schema_version": True}
+    if "original_target_id" in value:
+        yield value | {"original_target_id": "second"}
+    for field in (
+        "version",
+        "spec_version",
+        "default_version",
+        "expected_version",
+        "expected_spec_version",
+        "expected_target_version",
+        "capacity_policy_version",
+        "provider_policy_version",
+    ):
+        if field in value:
+            for invalid in (True, 1.0, 9_007_199_254_740_992, -1):
+                yield value | {field: invalid}
+    if value.get("targets"):
+        yield value | {"targets": [value["targets"][0]] * 257}
+    if value.get("actual_placements"):
+        yield value | {"actual_placements": [value["actual_placements"][0]] * 1025}
+    yield value | {"mountpoint": "/tmp/untrusted-host-path"}
+
+
 def _malformed_candidates(name, value):
     """Independent JSON type substitutions, without consulting the exported IR."""
     yield from _indexed_malformed_candidates(name, value)
     yield from _library_malformed_candidates(name, value)
+    yield from _storage_malformed_candidates(name, value)
     yield from _job_malformed_candidates(name, value)
     yield from malformed_recovery_candidates(name, value)
     if name == "ClientOperation" and isinstance(value, dict):

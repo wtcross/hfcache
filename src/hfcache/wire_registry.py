@@ -67,6 +67,14 @@ from hfcache.library_models import (
 )
 from hfcache.read_models import ReadProfile
 from hfcache.reporting import RunReport, VerificationReport
+from hfcache.storage_models import (
+    JobStorageScopeView,
+    PlacementLibraryEntryView,
+    PlacementLibraryPage,
+    StorageResourceProfileView,
+    StorageTargetsView,
+    StorageTargetView,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +137,12 @@ AUTHORITIES: dict[str, Any] = {
     "JobSchedule": JobSchedule,
     "JobSchedulePage": JobSchedulePage,
     "ScheduleDecisionPage": ScheduleDecisionPage,
+    "StorageTargetView": StorageTargetView,
+    "StorageTargetsView": StorageTargetsView,
+    "StorageResourceProfileView": StorageResourceProfileView,
+    "PlacementLibraryEntryView": PlacementLibraryEntryView,
+    "PlacementLibraryPage": PlacementLibraryPage,
+    "JobStorageScopeView": JobStorageScopeView,
 }
 AUTHORITIES.update(
     (name, value)
@@ -464,6 +478,16 @@ REQUEST_MODELS = (
     | {
         name: "hfcache.host_actions_models:" + name
         for name in ("ScheduleValidationRequest", "ScheduleChangeRequest", "ObserverStopRequest")
+    }
+    | {
+        name: "hfcache.storage_models:" + name
+        for name in (
+            "RegisterStorageTarget",
+            "EditStorageTarget",
+            "BindStorageTarget",
+            "SelectDefaultStorageTarget",
+            "SavePlacementLibraryEntry",
+        )
     }
 )
 
@@ -1128,12 +1152,138 @@ SCHEDULE_RESOURCE_ROUTES = (
 )
 
 
+STORAGE_RESOURCE_ROUTES = tuple(
+    Route(
+        name,
+        method,
+        path,
+        "default",
+        "read",
+        (command,),
+        model,
+        request_body=body,
+        query_group=query,
+    )
+    for name, method, path, command, model, body, query in (
+        (
+            "storage_profile",
+            "GET",
+            "/api/v3/storage-targets/profile",
+            "storage profile",
+            "StorageResourceProfileView",
+            None,
+            "none",
+        ),
+        (
+            "storage_targets",
+            "GET",
+            "/api/v3/storage-targets",
+            "storage targets",
+            "StorageTargetsView",
+            None,
+            "none",
+        ),
+        (
+            "storage_register",
+            "POST",
+            "/api/v3/storage-targets",
+            "storage register",
+            "StorageTargetView",
+            "RegisterStorageTarget",
+            "none",
+        ),
+        (
+            "storage_target",
+            "GET",
+            "/api/v3/storage-targets/{target_id}",
+            "storage target",
+            "StorageTargetView",
+            None,
+            "none",
+        ),
+        (
+            "storage_edit",
+            "POST",
+            "/api/v3/storage-targets/{target_id}/edit",
+            "storage edit",
+            "StorageTargetView",
+            "EditStorageTarget",
+            "none",
+        ),
+        (
+            "storage_bind",
+            "POST",
+            "/api/v3/storage-targets/{target_id}/bind",
+            "storage bind",
+            "StorageTargetView",
+            "BindStorageTarget",
+            "none",
+        ),
+        (
+            "storage_default",
+            "POST",
+            "/api/v3/storage-targets/default",
+            "storage default",
+            "StorageTargetsView",
+            "SelectDefaultStorageTarget",
+            "none",
+        ),
+        (
+            "placement_library_entries",
+            "GET",
+            "/api/v3/library/entries",
+            "placement library entries",
+            "PlacementLibraryPage",
+            None,
+            "library_entries",
+        ),
+        (
+            "placement_library_entry",
+            "GET",
+            "/api/v3/library/entry",
+            "placement library entry",
+            "PlacementLibraryEntryView",
+            None,
+            "library_entry",
+        ),
+        (
+            "placement_library_save",
+            "POST",
+            "/api/v3/library/entries/save",
+            "placement library save",
+            "PlacementLibraryEntryView",
+            "SavePlacementLibraryEntry",
+            "none",
+        ),
+        (
+            "placement_library_remove",
+            "POST",
+            "/api/v3/library/entries/remove",
+            "placement library remove",
+            "PlacementLibraryEntryView",
+            "RemoveLibraryEntry",
+            "none",
+        ),
+        (
+            "jobs_storage",
+            "GET",
+            "/api/v3/jobs/{job_id}/storage",
+            "jobs storage",
+            "JobStorageScopeView",
+            None,
+            "none",
+        ),
+    )
+)
+
+
 ROUTES = (
     READ_ROUTES
     + INDEXED_ROUTES
     + LIBRARY_RESOURCE_ROUTES
     + DURABLE_JOB_ROUTES
     + SCHEDULE_RESOURCE_ROUTES
+    + STORAGE_RESOURCE_ROUTES
     + job_routes()
     + (
         Route(

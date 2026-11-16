@@ -35,6 +35,8 @@ from hfcache.read_health_schema import HEALTH_SCHEMA
 from hfcache.read_ingest_schema import INGEST_SCHEMA
 from hfcache.read_projection_schema import PROJECTION_SCHEMA
 from hfcache.storage import read_mount_table
+from hfcache.storage_job_schema import JOB_STORAGE_SCHEMA, seed_job_storage_scopes
+from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -56,6 +58,8 @@ MAX_PARAMETERS = 1000
 MAX_BACKUP_BYTES = 8 * 1024 * 1024 * 1024
 MAX_BACKUP_SECONDS = 900
 _OWNER_LINEAGE_VERSION = 12
+_STORAGE_AUTHORITY_VERSION = 13
+_JOB_STORAGE_VERSION = 14
 _VISIBILITY_FUNCTIONS = (
     ("index_visible", 1),
     ("index_json_visible", 1),
@@ -93,6 +97,14 @@ class DatabaseImage:
 
 class ReadIndexError(SafetyError):
     """Storage uncertainty is retained and classified, never reinitialized."""
+
+
+class ReadIndexConstraintError(ReadIndexError):
+    """A native integrity rejection whose complete write unit was rolled back.
+
+    This private subtype grants no classification to generic HFAPI023 failures,
+    failed rollbacks or errors observed after the transaction already committed.
+    """
 
 
 def _failure(*, unavailable: bool = False, budget: bool = False) -> ReadIndexError:
@@ -178,6 +190,8 @@ MIGRATIONS = (
     Migration(JOB_SCHEDULE_SCHEMA),
     Migration(AUTHORITY_SCHEMA),
     Migration(DATABASE_RESTORE_SCHEMA),
+    Migration(STORAGE_SCHEMA),
+    Migration(JOB_STORAGE_SCHEMA),
 )
 
 
@@ -318,6 +332,7 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
     *,
     created: bool,
     archive_id: str,
+    archive_root: Path,
     lock_inode: str,
     owner_device: str,
     checkpoint: Callable[[str], None] | None,
@@ -336,6 +351,10 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
                     "VALUES(1,?,?,?)",
                     (str(uuid4()), archive_id, lock_inode),
                 )
+            if number == _STORAGE_AUTHORITY_VERSION:
+                seed_storage_adoption(connection, archive_root, archive_id)
+            if number == _JOB_STORAGE_VERSION:
+                seed_job_storage_scopes(connection)
             if number == _OWNER_LINEAGE_VERSION:
                 connection.execute(
                     "INSERT INTO database_owner_lineage VALUES(1,?,?)", (owner_device, lock_inode)
@@ -1059,7 +1078,7 @@ class ReadIndex:
                 (0, False) if created else self._validate_existing(archive_id, lock_inode, deadline)
             )
             proof = None
-            if version < _OWNER_LINEAGE_VERSION <= len(MIGRATIONS) and owned:
+            if version < len(MIGRATIONS) and owned:
                 proof = _migration_qualification(self._migration_guard)
             connection = sqlite3.connect(
                 self.path,
@@ -1087,6 +1106,7 @@ class ReadIndex:
                     connection,
                     created=created,
                     archive_id=archive_id,
+                    archive_root=self._archive_root,
                     lock_inode=lock_inode,
                     owner_device=str(os.fstat(self._lock).st_dev),
                     checkpoint=checkpoint,
@@ -1126,6 +1146,7 @@ class ReadIndex:
                 current_future = future
                 if not future.set_running_or_notify_cancel():
                     continue
+                unit_transaction = False
                 try:
                     if unit.deadline is not None and time.monotonic() >= unit.deadline:
                         raise _failure(budget=True)
@@ -1141,6 +1162,7 @@ class ReadIndex:
                     )
                     with unit.guard() if unit.guard is not None else nullcontext():
                         control.transaction("BEGIN")
+                        unit_transaction = True
                         result = ReadSnapshot(connection, self.config, deadline=deadline)
                         rows = []
                         for statement in unit.statements:
@@ -1153,16 +1175,36 @@ class ReadIndex:
                         if time.monotonic() >= deadline:
                             raise _failure(budget=True)
                         control.transaction("COMMIT")
+                        unit_transaction = False
                     future.set_result(tuple(rows))
                 except (sqlite3.Error, HfcacheError, OSError, ValueError, OverflowError) as error:
                     connection.set_progress_handler(None, 0)
+                    rolled_back = False
                     if connection.in_transaction:
                         control.transaction("ROLLBACK")
-                    future.set_exception(
-                        _sql_failure(error)
-                        if isinstance(error, sqlite3.Error)
-                        else (error if isinstance(error, HfcacheError) else _failure())
-                    )
+                        rolled_back = True
+                    if (
+                        unit_transaction
+                        and rolled_back
+                        and isinstance(error, sqlite3.IntegrityError)
+                    ):
+                        failure = ReadIndexConstraintError.single(
+                            "local read index write was rejected and rolled back", code="HFAPI023"
+                        )
+                    else:
+                        # A callback cannot carry another unit's rollback witness
+                        # across this unit's commit or ownership boundary.
+                        failure = (
+                            _sql_failure(error)
+                            if isinstance(error, sqlite3.Error)
+                            else (
+                                error
+                                if isinstance(error, HfcacheError)
+                                and not isinstance(error, ReadIndexConstraintError)
+                                else _failure()
+                            )
+                        )
+                    future.set_exception(failure)
                 finally:
                     connection.set_progress_handler(None, 0)
             self._validate_files()

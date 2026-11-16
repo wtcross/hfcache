@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal, Self, cast
 
 from pydantic import Field, model_validator
 
+from hfcache import read_database
 from hfcache.api.auth import AdminCapability, AuthenticationMethod, CredentialClass, Principal
 from hfcache.api.basic import ProtectedAdministratorRecord
 from hfcache.api.credential_sources import source_path
@@ -986,14 +987,19 @@ def _root_bootstrap(  # noqa: PLR0912, PLR0915 - ordered root drain/capture/publ
         }
 
 
-def _open_index(settings: _Settings, *, live: TransitionGuard, existing: bool = True) -> ReadIndex:
+def _open_index(
+    settings: _Settings, *, live: TransitionGuard, existing: bool = True, migrate: bool = False
+) -> ReadIndex:
+    """Only initial cutover and the explicit upgrade handler admit migrations."""
     settings.role(root=False)
     return ReadIndex(
         settings.server.read_index,
         archive_root=settings.bootstrap.storage.archive_root,
         archive_id=settings.bootstrap.storage.archive_id,
         require_existing=existing,
+        expected_schema_version=None if migrate else len(read_database.MIGRATIONS),
         migration_guard=live,
+        checkpoint=settings.checkpoint,
     )
 
 
@@ -1091,7 +1097,7 @@ def _prepare(  # noqa: PLR0912, PLR0915 - one service guard spans the complete i
         )
         directory = _path(proposal.database_directory)
         with _open_index(
-            settings, live=live, existing=proposal.initial_native_identity is not None
+            settings, live=live, existing=proposal.initial_native_identity is not None, migrate=True
         ) as index:
             checker = RootAttestedHostProjections(settings, proposal, live)
             service = AuthorityImport(
@@ -2078,7 +2084,7 @@ def _readonly_command(args: argparse.Namespace, settings: _Settings) -> dict:
         return result
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915 - one closed private command surface
     parser = argparse.ArgumentParser(
         description="Private fenced database authority maintenance; no host activation"
     )
@@ -2155,6 +2161,33 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--restore-workspace", type=Path, required=True)
         if name == "reconcile":
             command.add_argument("--restore-id", required=True)
+    command = commands.add_parser(
+        "upgrade-freeze", help="root: retain selected preimage and freeze for a schema upgrade"
+    )
+    command.add_argument("--transition-id", required=True)
+    command.add_argument("--cutover-proposal", type=Path, required=True)
+    for name in ("preimage", "final-backup", "service-proposal", "workspace"):
+        command.add_argument("--" + name, type=Path, required=True)
+    command.add_argument("--dry-run", action="store_true")
+    command = commands.add_parser(
+        "upgrade-repair-freeze", help="root: finish only the exact retained upgrade freeze intent"
+    )
+    command.add_argument("--root-proposal", type=Path, required=True)
+    command.add_argument("--workspace", type=Path, required=True)
+    command = commands.add_parser(
+        "upgrade-prepare", help="service: qualified forward migration and complete final image"
+    )
+    command.add_argument("--root-proposal", type=Path, required=True)
+    command.add_argument("--workspace", type=Path, required=True)
+    command.add_argument("--verify-workspace", type=Path, required=True)
+    command.add_argument("--dry-run", action="store_true")
+    command = commands.add_parser(
+        "upgrade-publish", help="root: freshly verify and select the upgraded schema"
+    )
+    command.add_argument("--root-proposal", type=Path, required=True)
+    command.add_argument("--proposal", type=Path, required=True)
+    command.add_argument("--workspace", type=Path, required=True)
+    command.add_argument("--dry-run", action="store_true")
     return parser
 
 
@@ -2168,7 +2201,13 @@ def main(
     args = _parser().parse_args(argv)
     try:
         settings = _load(args, guard_factory, authority_selection_file, checkpoint)
+        from hfcache import database_upgrade  # noqa: PLC0415 - private explicit maintenance only
+
         handlers = {
+            "upgrade-freeze": database_upgrade.freeze,
+            "upgrade-repair-freeze": database_upgrade.repair_freeze,
+            "upgrade-prepare": database_upgrade.prepare,
+            "upgrade-publish": database_upgrade.publish,
             "inventory": _inventory_command,
             "status": _readonly_command,
             "history": _readonly_command,

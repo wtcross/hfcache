@@ -26,7 +26,6 @@ from hfcache.job_state import (
     _BINDING_BYTES,
     _HEADER,
     _HEADER_WIDTH,
-    _USAGE,
     _capacity,
     _conflict,
     _header,
@@ -34,10 +33,12 @@ from hfcache.job_state import (
     _json,
     _missing,
     _unsafe,
+    job_usage_sql,
 )
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
+from hfcache.storage_sql import has_job_storage
 
 if TYPE_CHECKING:
     from hfcache.api.auth import Principal
@@ -76,6 +77,10 @@ def action_request_digest(action: Action, body: object) -> str:
 class JobActions:
     def __init__(self, jobs: JobState) -> None:
         self.jobs, self.index = jobs, jobs.index
+        # Cache schema choice, never current usage; the SQL owner cannot upgrade
+        # beneath a live service (INV-025/026).
+        with self.index.snapshot() as view:
+            self._usage_sql = job_usage_sql(storage_owned=has_job_storage(view))
 
     def _binding(self, action: Action, principal: Principal, digest: str) -> _Binding | None:
         with self.index.snapshot() as view:
@@ -372,7 +377,7 @@ class JobActions:
                 + ") AND NOT EXISTS(SELECT 1 FROM job_action_bindings WHERE "
                 + _ACTION_IDENTITY
                 + ") AND (SELECT count(*) FROM job_action_bindings)<? AND "
-                + _USAGE
+                + self._usage_sql
                 + "+?+?<=?",
                 (
                     action_id,
@@ -444,7 +449,7 @@ class JobActions:
                 "AND NOT (" + source + ")) UNION ALL SELECT 'capacity',NULL "
                 "WHERE EXISTS(SELECT 1 FROM jobs j WHERE " + source + ") "
                 "AND NOT " + accepted + " AND ((SELECT count(*) FROM job_action_bindings)>=? "
-                "OR " + _USAGE + "+?+?>?)",
+                "OR " + self._usage_sql + "+?+?>?)",
                 (
                     action_id,
                     job_id,

@@ -1,6 +1,6 @@
-/** Generated from source digest fdf38db7ae7de53cd10f2cee7cc1a941fde864e4add25995d6759dba0bc21d70. Run generate:wire; do not edit. */
+/** Generated from source digest a652f832b701ce1a819a01d8829b497278da540d06d5ad43aa7308914e3264dd. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "fdf38db7ae7de53cd10f2cee7cc1a941fde864e4add25995d6759dba0bc21d70";
+    "a652f832b701ce1a819a01d8829b497278da540d06d5ad43aa7308914e3264dd";
 import {
     wireObject,
     wireRequestObject,
@@ -29,6 +29,16 @@ export type Acceptance = {
     readonly ["operation"]: ClientOperation;
     readonly ["created"]: boolean;
     readonly ["links"]: ClientLinks;
+};
+export type ActualStoragePlacement = {
+    readonly ["target_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["commit_sha"]: string;
+    readonly ["publication_id"]: string;
+    readonly ["manifest_digest"]: string;
+    readonly ["membership"]: "current" | "retained" | "repair_grace";
+    readonly ["observed_at"]: string | null;
+    readonly ["availability"]: "unknown" | "last_observed" | "unavailable";
 };
 export type AdmissionEventData = {
     readonly ["command"]: JobCommand;
@@ -1145,6 +1155,20 @@ export type JobState =
     | "succeeded"
     | "failed"
     | "cancelled";
+export type JobStorageScopeView = {
+    readonly ["job_id"]: string;
+    readonly ["target_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["spec_version"]: number;
+    readonly ["snapshot_digest"]: string;
+    readonly ["bound"]: boolean;
+    readonly ["binding_id"]: string | null;
+    readonly ["provider_policy_version"]: number | null;
+    readonly ["capacity_domain"]: string;
+    readonly ["capacity_policy_version"]: number;
+    readonly ["provenance"]: "admitted" | "adopted-history";
+    readonly ["recorded_at"]: string;
+};
 export type JobStreamEnd = {
     readonly ["schema_version"]: 1;
     readonly ["job_id"]: string;
@@ -1310,6 +1334,17 @@ export type PhaseEventData = {
         | "needs_attention";
     readonly ["commit_sha"]: string | null;
     readonly ["publication_id"]: string | null;
+};
+export type PlacementLibraryEntryView = {
+    readonly ["version"]: number;
+    readonly ["repository"]: RepositoryConfig;
+    readonly ["removed"]: boolean;
+    readonly ["desired_target_id"]: string;
+    readonly ["actual_placements"]: readonly ActualStoragePlacement[];
+};
+export type PlacementLibraryPage = {
+    readonly ["entries"]: readonly PlacementLibraryEntryView[];
+    readonly ["next_cursor"]: string | null;
 };
 export type PlanPayload = {
     readonly ["repositories"]: readonly PlannedRepositoryPayload[];
@@ -1755,6 +1790,11 @@ export type RepositoryStatusPayload = {
     readonly ["upstream_state"]: "unknown";
     readonly ["verification_state"]: "verified" | "unverified" | "failed";
 };
+export type RequestBindStorageTarget = {
+    readonly ["expected_version"]: number;
+    readonly ["expected_spec_version"]: number;
+    readonly ["binding_id"]: string;
+};
 export type RequestCandidatePayload = { readonly ["candidate"]: string };
 export type RequestCatalogRefreshSubmission = {
     readonly ["selectors"]?: readonly string[];
@@ -1771,6 +1811,11 @@ export type RequestConfigPreviewReference = {
     readonly ["key"]: string;
 };
 export type RequestDiagnosticsSubmission = { readonly ["read_only"]: boolean };
+export type RequestEditStorageTarget = {
+    readonly ["expected_version"]: number;
+    readonly ["name"]: string;
+    readonly ["desired_state"]: "enabled" | "draining" | "disabled" | "retired";
+};
 export type RequestExpectedLibraryEntry = {
     readonly ["selector"]: string;
     readonly ["version"]: number;
@@ -1888,6 +1933,11 @@ export type RequestQuarantineSubmission = {
 };
 export type RequestReadOnlyDiagnostics = { readonly ["read_only"]: true };
 export type RequestRecoverySubmission = Readonly<Record<string, never>>;
+export type RequestRegisterStorageTarget = {
+    readonly ["name"]: string;
+    readonly ["expected_archive_id"]: string;
+    readonly ["binding_id"]: string;
+};
 export type RequestRemoveLibraryEntry = {
     readonly ["expected_version"]: number;
     readonly ["repository_type"]: "model" | "dataset";
@@ -1929,6 +1979,12 @@ export type RequestSaveLibraryEntry = {
     readonly ["expected_version"]: number;
     readonly ["repository"]: RequestRepositoryConfig;
 };
+export type RequestSavePlacementLibraryEntry = {
+    readonly ["expected_version"]: number;
+    readonly ["repository"]: RequestRepositoryConfig;
+    readonly ["desired_target_id"]: string;
+    readonly ["expected_target_version"]: number;
+};
 export type RequestSaveProductPolicy = {
     readonly ["expected_version"]: number;
     readonly ["policy"]: RequestProductPolicy;
@@ -1964,6 +2020,11 @@ export type RequestScheduleDefinition = {
 export type RequestScheduleValidationRequest = {
     readonly ["on_calendar"]: string;
     readonly ["randomized_delay_sec"]: string | null;
+};
+export type RequestSelectDefaultStorageTarget = {
+    readonly ["expected_version"]: number;
+    readonly ["target_id"]: string;
+    readonly ["expected_target_version"]: number;
 };
 export type RequestSettingsReplace = {
     readonly ["kind"]: "settings-replace";
@@ -2194,6 +2255,54 @@ export type SourceObservation = {
 export type StatusPayload = {
     readonly ["archive"]: ReachableArchivePayload | UnreachableArchivePayload;
     readonly ["repositories"]: readonly RepositoryStatusPayload[];
+};
+export type StorageBindingView = {
+    readonly ["binding_id"]: string;
+    readonly ["name"]: string;
+    readonly ["server"]: string;
+    readonly ["export"]: string;
+    readonly ["capacity_domain"]: string;
+};
+export type StorageHealthView = {
+    readonly ["status"]: "unchecked" | "checking" | "ready" | "unavailable";
+    readonly ["observed_at"]: string | null;
+    readonly ["provider_operation_id"]: string | null;
+    readonly ["error_code"]: string | null;
+    readonly ["message"]: string | null;
+};
+export type StorageResourceProfileView = {
+    readonly ["schema_version"]: 1;
+    readonly ["profile"]: "storage-targets-v1";
+    readonly ["controller_id"]: string;
+    readonly ["original_archive_id"]: string;
+    readonly ["original_target_id"]: "default";
+    readonly ["registration_available"]: boolean;
+    readonly ["library_destinations_available"]: boolean;
+    readonly ["provider_operations_available"]: boolean;
+    readonly ["target_aware_execution_available"]: boolean;
+    readonly ["provider_policy_version"]: number | null;
+};
+export type StorageTargetView = {
+    readonly ["target_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["version"]: number;
+    readonly ["spec_version"]: number;
+    readonly ["name"]: string;
+    readonly ["desired_state"]: "enabled" | "draining" | "disabled" | "retired";
+    readonly ["original"]: boolean;
+    readonly ["is_default"]: boolean;
+    readonly ["bound"]: boolean;
+    readonly ["binding"]: StorageBindingView | null;
+    readonly ["provider_policy_version"]: number | null;
+    readonly ["capacity_domain"]: string;
+    readonly ["capacity_policy_version"]: number;
+    readonly ["health"]: StorageHealthView;
+};
+export type StorageTargetsView = {
+    readonly ["targets"]: readonly StorageTargetView[];
+    readonly ["default_target_id"]: string;
+    readonly ["default_version"]: number;
+    readonly ["approved_bindings"]: readonly StorageBindingView[];
 };
 export type SyncConfig = {
     readonly ["max_workers"]: number;
@@ -2444,6 +2553,68 @@ export function decodeAcceptance(value: unknown): Acceptance {
         })(value),
         ["hfcache.client_models.Acceptance.identity"],
     );
+}
+export function decodeActualStoragePlacement(
+    value: unknown,
+): ActualStoragePlacement {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "target_id",
+            "archive_id",
+            "commit_sha",
+            "publication_id",
+            "manifest_digest",
+            "membership",
+            "observed_at",
+            "availability",
+        ]);
+        return Object.freeze({
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["archive_id"]: checked(
+                wireString(object["archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["commit_sha"]: checked(
+                wireString(object["commit_sha"], null, null, null),
+                ["hfcache.identity.parse_commit_sha"],
+            ),
+            ["publication_id"]: checked(
+                wireString(object["publication_id"], null, null, null),
+                ["hfcache.identity.parse_publication_id"],
+            ),
+            ["manifest_digest"]: checked(
+                wireString(object["manifest_digest"], null, null, null),
+                ["hfcache.models._parse_sha256"],
+            ),
+            ["membership"]: wireUnion<"current" | "retained" | "repair_grace">(
+                object["membership"],
+                [
+                    (member: unknown) => wireLiteral(member, "current"),
+                    (member: unknown) => wireLiteral(member, "retained"),
+                    (member: unknown) => wireLiteral(member, "repair_grace"),
+                ],
+            ),
+            ["observed_at"]: wireUnion<string | null>(object["observed_at"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["availability"]: wireUnion<
+                "unknown" | "last_observed" | "unavailable"
+            >(object["availability"], [
+                (member: unknown) => wireLiteral(member, "unknown"),
+                (member: unknown) => wireLiteral(member, "last_observed"),
+                (member: unknown) => wireLiteral(member, "unavailable"),
+            ]),
+        });
+    })(value);
 }
 export function decodeAdmissionEventData(value: unknown): AdmissionEventData {
     return checked(
@@ -7758,6 +7929,85 @@ export function decodeJobState(value: unknown): JobState {
         (member: unknown) => wireLiteral(member, "cancelled"),
     ]);
 }
+export function decodeJobStorageScopeView(value: unknown): JobStorageScopeView {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "job_id",
+            "target_id",
+            "archive_id",
+            "spec_version",
+            "snapshot_digest",
+            "bound",
+            "binding_id",
+            "provider_policy_version",
+            "capacity_domain",
+            "capacity_policy_version",
+            "provenance",
+            "recorded_at",
+        ]);
+        return Object.freeze({
+            ["job_id"]: checked(
+                wireString(object["job_id"], null, null, null),
+                ["hfcache.identity.parse_run_id"],
+            ),
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["archive_id"]: checked(
+                wireString(object["archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["spec_version"]: wireInteger(
+                object["spec_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["snapshot_digest"]: checked(
+                wireString(object["snapshot_digest"], null, null, null),
+                ["hfcache.models._parse_sha256"],
+            ),
+            ["bound"]: wireBoolean(object["bound"]),
+            ["binding_id"]: wireUnion<string | null>(object["binding_id"], [
+                (member: unknown) =>
+                    wireString(member, null, null, "^[a-z0-9][a-z0-9-]{0,63}$"),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["provider_policy_version"]: wireUnion<number | null>(
+                object["provider_policy_version"],
+                [
+                    (member: unknown) =>
+                        wireInteger(member, "1", "9007199254740991"),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["capacity_domain"]: wireString(
+                object["capacity_domain"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["capacity_policy_version"]: wireInteger(
+                object["capacity_policy_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["provenance"]: wireUnion<"admitted" | "adopted-history">(
+                object["provenance"],
+                [
+                    (member: unknown) => wireLiteral(member, "admitted"),
+                    (member: unknown) => wireLiteral(member, "adopted-history"),
+                ],
+            ),
+            ["recorded_at"]: checked(
+                wireString(object["recorded_at"], null, null, null),
+                ["timestamp.serialized"],
+            ),
+        });
+    })(value);
+}
 export function decodeJobStreamEnd(value: unknown): JobStreamEnd {
     return checked(
         ((input: unknown) => {
@@ -8593,6 +8843,59 @@ export function decodePhaseEventData(value: unknown): PhaseEventData {
                     (member: unknown) => wireNull(member),
                 ],
             ),
+        });
+    })(value);
+}
+export function decodePlacementLibraryEntryView(
+    value: unknown,
+): PlacementLibraryEntryView {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "version",
+            "repository",
+            "removed",
+            "desired_target_id",
+            "actual_placements",
+        ]);
+        return Object.freeze({
+            ["version"]: wireInteger(
+                object["version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["repository"]: decodeRepositoryConfig(object["repository"]),
+            ["removed"]: wireBoolean(object["removed"]),
+            ["desired_target_id"]: wireString(
+                object["desired_target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["actual_placements"]: wireArray(
+                object["actual_placements"],
+                (member: unknown) => decodeActualStoragePlacement(member),
+                null,
+                1024,
+            ),
+        });
+    })(value);
+}
+export function decodePlacementLibraryPage(
+    value: unknown,
+): PlacementLibraryPage {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["entries", "next_cursor"]);
+        return Object.freeze({
+            ["entries"]: wireArray(
+                object["entries"],
+                (member: unknown) => decodePlacementLibraryEntryView(member),
+                null,
+                100,
+            ),
+            ["next_cursor"]: wireUnion<string | null>(object["next_cursor"], [
+                (member: unknown) => wireString(member, null, 256, null),
+                (member: unknown) => wireNull(member),
+            ]),
         });
     })(value);
 }
@@ -10791,6 +11094,35 @@ export function decodeRepositoryStatusPayload(
         });
     })(value);
 }
+export function decodeRequestBindStorageTarget(
+    value: unknown,
+): RequestBindStorageTarget {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "expected_version",
+            "expected_spec_version",
+            "binding_id",
+        ]);
+        return Object.freeze({
+            ["expected_version"]: wireInteger(
+                object["expected_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["expected_spec_version"]: wireInteger(
+                object["expected_spec_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["binding_id"]: wireString(
+                object["binding_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+        });
+    })(value);
+}
 export function decodeRequestCandidatePayload(
     value: unknown,
 ): RequestCandidatePayload {
@@ -10884,6 +11216,33 @@ export function decodeRequestDiagnosticsSubmission(
         const object = wireObject(input, ["read_only"]);
         return Object.freeze({
             ["read_only"]: wireBoolean(object["read_only"]),
+        });
+    })(value);
+}
+export function decodeRequestEditStorageTarget(
+    value: unknown,
+): RequestEditStorageTarget {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "expected_version",
+            "name",
+            "desired_state",
+        ]);
+        return Object.freeze({
+            ["expected_version"]: wireInteger(
+                object["expected_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["name"]: wireString(object["name"], 1, 80, null),
+            ["desired_state"]: wireUnion<
+                "enabled" | "draining" | "disabled" | "retired"
+            >(object["desired_state"], [
+                (member: unknown) => wireLiteral(member, "enabled"),
+                (member: unknown) => wireLiteral(member, "draining"),
+                (member: unknown) => wireLiteral(member, "disabled"),
+                (member: unknown) => wireLiteral(member, "retired"),
+            ]),
         });
     })(value);
 }
@@ -11589,6 +11948,30 @@ export function decodeRequestRecoverySubmission(
         return Object.freeze({});
     })(value);
 }
+export function decodeRequestRegisterStorageTarget(
+    value: unknown,
+): RequestRegisterStorageTarget {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "name",
+            "expected_archive_id",
+            "binding_id",
+        ]);
+        return Object.freeze({
+            ["name"]: wireString(object["name"], 1, 80, null),
+            ["expected_archive_id"]: checked(
+                wireString(object["expected_archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["binding_id"]: wireString(
+                object["binding_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+        });
+    })(value);
+}
 export function decodeRequestRemoveLibraryEntry(
     value: unknown,
 ): RequestRemoveLibraryEntry {
@@ -11825,6 +12208,37 @@ export function decodeRequestSaveLibraryEntry(
         });
     })(value);
 }
+export function decodeRequestSavePlacementLibraryEntry(
+    value: unknown,
+): RequestSavePlacementLibraryEntry {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "expected_version",
+            "repository",
+            "desired_target_id",
+            "expected_target_version",
+        ]);
+        return Object.freeze({
+            ["expected_version"]: wireInteger(
+                object["expected_version"],
+                "0",
+                "9007199254740991",
+            ),
+            ["repository"]: decodeRequestRepositoryConfig(object["repository"]),
+            ["desired_target_id"]: wireString(
+                object["desired_target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["expected_target_version"]: wireInteger(
+                object["expected_target_version"],
+                "1",
+                "9007199254740991",
+            ),
+        });
+    })(value);
+}
 export function decodeRequestSaveProductPolicy(
     value: unknown,
 ): RequestSaveProductPolicy {
@@ -12025,6 +12439,35 @@ export function decodeRequestScheduleValidationRequest(
                         ]),
                     (member: unknown) => wireNull(member),
                 ],
+            ),
+        });
+    })(value);
+}
+export function decodeRequestSelectDefaultStorageTarget(
+    value: unknown,
+): RequestSelectDefaultStorageTarget {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "expected_version",
+            "target_id",
+            "expected_target_version",
+        ]);
+        return Object.freeze({
+            ["expected_version"]: wireInteger(
+                object["expected_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["expected_target_version"]: wireInteger(
+                object["expected_target_version"],
+                "1",
+                "9007199254740991",
             ),
         });
     })(value);
@@ -13504,6 +13947,253 @@ export function decodeStatusPayload(value: unknown): StatusPayload {
         });
     })(value);
 }
+export function decodeStorageBindingView(value: unknown): StorageBindingView {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "binding_id",
+            "name",
+            "server",
+            "export",
+            "capacity_domain",
+        ]);
+        return Object.freeze({
+            ["binding_id"]: wireString(
+                object["binding_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["name"]: wireString(object["name"], 1, 80, null),
+            ["server"]: wireString(object["server"], 1, 253, null),
+            ["export"]: wireString(object["export"], 2, 1024, null),
+            ["capacity_domain"]: wireString(
+                object["capacity_domain"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+        });
+    })(value);
+}
+export function decodeStorageHealthView(value: unknown): StorageHealthView {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "status",
+            "observed_at",
+            "provider_operation_id",
+            "error_code",
+            "message",
+        ]);
+        return Object.freeze({
+            ["status"]: wireUnion<
+                "unchecked" | "checking" | "ready" | "unavailable"
+            >(object["status"], [
+                (member: unknown) => wireLiteral(member, "unchecked"),
+                (member: unknown) => wireLiteral(member, "checking"),
+                (member: unknown) => wireLiteral(member, "ready"),
+                (member: unknown) => wireLiteral(member, "unavailable"),
+            ]),
+            ["observed_at"]: wireUnion<string | null>(object["observed_at"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["provider_operation_id"]: wireUnion<string | null>(
+                object["provider_operation_id"],
+                [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.identity.parse_run_id",
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["error_code"]: wireUnion<string | null>(object["error_code"], [
+                (member: unknown) => wireString(member, 1, 32, null),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["message"]: wireUnion<string | null>(object["message"], [
+                (member: unknown) => wireString(member, null, 1024, null),
+                (member: unknown) => wireNull(member),
+            ]),
+        });
+    })(value);
+}
+export function decodeStorageResourceProfileView(
+    value: unknown,
+): StorageResourceProfileView {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "schema_version",
+            "profile",
+            "controller_id",
+            "original_archive_id",
+            "original_target_id",
+            "registration_available",
+            "library_destinations_available",
+            "provider_operations_available",
+            "target_aware_execution_available",
+            "provider_policy_version",
+        ]);
+        return Object.freeze({
+            ["schema_version"]: checked(
+                wireLiteral(object["schema_version"], 1),
+                ["hfcache.config_models._one"],
+            ),
+            ["profile"]: wireLiteral(object["profile"], "storage-targets-v1"),
+            ["controller_id"]: checked(
+                wireString(object["controller_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["original_archive_id"]: checked(
+                wireString(object["original_archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["original_target_id"]: wireLiteral(
+                object["original_target_id"],
+                "default",
+            ),
+            ["registration_available"]: wireBoolean(
+                object["registration_available"],
+            ),
+            ["library_destinations_available"]: wireBoolean(
+                object["library_destinations_available"],
+            ),
+            ["provider_operations_available"]: wireBoolean(
+                object["provider_operations_available"],
+            ),
+            ["target_aware_execution_available"]: wireBoolean(
+                object["target_aware_execution_available"],
+            ),
+            ["provider_policy_version"]: wireUnion<number | null>(
+                object["provider_policy_version"],
+                [
+                    (member: unknown) =>
+                        wireInteger(member, "1", "9007199254740991"),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+        });
+    })(value);
+}
+export function decodeStorageTargetView(value: unknown): StorageTargetView {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "target_id",
+            "archive_id",
+            "version",
+            "spec_version",
+            "name",
+            "desired_state",
+            "original",
+            "is_default",
+            "bound",
+            "binding",
+            "provider_policy_version",
+            "capacity_domain",
+            "capacity_policy_version",
+            "health",
+        ]);
+        return Object.freeze({
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["archive_id"]: checked(
+                wireString(object["archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["version"]: wireInteger(
+                object["version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["spec_version"]: wireInteger(
+                object["spec_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["name"]: wireString(object["name"], 1, 80, null),
+            ["desired_state"]: wireUnion<
+                "enabled" | "draining" | "disabled" | "retired"
+            >(object["desired_state"], [
+                (member: unknown) => wireLiteral(member, "enabled"),
+                (member: unknown) => wireLiteral(member, "draining"),
+                (member: unknown) => wireLiteral(member, "disabled"),
+                (member: unknown) => wireLiteral(member, "retired"),
+            ]),
+            ["original"]: wireBoolean(object["original"]),
+            ["is_default"]: wireBoolean(object["is_default"]),
+            ["bound"]: wireBoolean(object["bound"]),
+            ["binding"]: wireUnion<StorageBindingView | null>(
+                object["binding"],
+                [
+                    (member: unknown) => decodeStorageBindingView(member),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["provider_policy_version"]: wireUnion<number | null>(
+                object["provider_policy_version"],
+                [
+                    (member: unknown) =>
+                        wireInteger(member, "1", "9007199254740991"),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["capacity_domain"]: wireString(
+                object["capacity_domain"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["capacity_policy_version"]: wireInteger(
+                object["capacity_policy_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["health"]: decodeStorageHealthView(object["health"]),
+        });
+    })(value);
+}
+export function decodeStorageTargetsView(value: unknown): StorageTargetsView {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "targets",
+            "default_target_id",
+            "default_version",
+            "approved_bindings",
+        ]);
+        return Object.freeze({
+            ["targets"]: wireArray(
+                object["targets"],
+                (member: unknown) => decodeStorageTargetView(member),
+                null,
+                256,
+            ),
+            ["default_target_id"]: wireString(
+                object["default_target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["default_version"]: wireInteger(
+                object["default_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["approved_bindings"]: wireArray(
+                object["approved_bindings"],
+                (member: unknown) => decodeStorageBindingView(member),
+                null,
+                256,
+            ),
+        });
+    })(value);
+}
 export function decodeSyncConfig(value: unknown): SyncConfig {
     return ((input: unknown) => {
         const object = wireObject(input, [
@@ -14514,6 +15204,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
     switch (name) {
         case "Acceptance":
             return decodeAcceptance(value);
+        case "ActualStoragePlacement":
+            return decodeActualStoragePlacement(value);
         case "AdmissionEventData":
             return decodeAdmissionEventData(value);
         case "ApiProblem":
@@ -14738,6 +15430,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeJobSchedulePage(value);
         case "JobState":
             return decodeJobState(value);
+        case "JobStorageScopeView":
+            return decodeJobStorageScopeView(value);
         case "JobStreamEnd":
             return decodeJobStreamEnd(value);
         case "JobSubmission":
@@ -14782,6 +15476,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeOutcomeEventData(value);
         case "PhaseEventData":
             return decodePhaseEventData(value);
+        case "PlacementLibraryEntryView":
+            return decodePlacementLibraryEntryView(value);
+        case "PlacementLibraryPage":
+            return decodePlacementLibraryPage(value);
         case "PlanPayload":
             return decodePlanPayload(value);
         case "PlanResultPayload":
@@ -14874,6 +15572,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRepositoryRunResult(value);
         case "RepositoryStatusPayload":
             return decodeRepositoryStatusPayload(value);
+        case "RequestBindStorageTarget":
+            return decodeRequestBindStorageTarget(value);
         case "RequestCandidatePayload":
             return decodeRequestCandidatePayload(value);
         case "RequestCatalogRefreshSubmission":
@@ -14884,6 +15584,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestConfigPreviewReference(value);
         case "RequestDiagnosticsSubmission":
             return decodeRequestDiagnosticsSubmission(value);
+        case "RequestEditStorageTarget":
+            return decodeRequestEditStorageTarget(value);
         case "RequestExpectedLibraryEntry":
             return decodeRequestExpectedLibraryEntry(value);
         case "RequestFullVerification":
@@ -14942,6 +15644,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestReadOnlyDiagnostics(value);
         case "RequestRecoverySubmission":
             return decodeRequestRecoverySubmission(value);
+        case "RequestRegisterStorageTarget":
+            return decodeRequestRegisterStorageTarget(value);
         case "RequestRemoveLibraryEntry":
             return decodeRequestRemoveLibraryEntry(value);
         case "RequestRepairConfig":
@@ -14960,6 +15664,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestRevisionVerification(value);
         case "RequestSaveLibraryEntry":
             return decodeRequestSaveLibraryEntry(value);
+        case "RequestSavePlacementLibraryEntry":
+            return decodeRequestSavePlacementLibraryEntry(value);
         case "RequestSaveProductPolicy":
             return decodeRequestSaveProductPolicy(value);
         case "RequestSaveSchedule":
@@ -14972,6 +15678,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestScheduleDefinition(value);
         case "RequestScheduleValidationRequest":
             return decodeRequestScheduleValidationRequest(value);
+        case "RequestSelectDefaultStorageTarget":
+            return decodeRequestSelectDefaultStorageTarget(value);
         case "RequestSettingsReplace":
             return decodeRequestSettingsReplace(value);
         case "RequestSettingsReplacement":
@@ -15026,6 +15734,16 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeSourceObservation(value);
         case "StatusPayload":
             return decodeStatusPayload(value);
+        case "StorageBindingView":
+            return decodeStorageBindingView(value);
+        case "StorageHealthView":
+            return decodeStorageHealthView(value);
+        case "StorageResourceProfileView":
+            return decodeStorageResourceProfileView(value);
+        case "StorageTargetView":
+            return decodeStorageTargetView(value);
+        case "StorageTargetsView":
+            return decodeStorageTargetsView(value);
         case "SyncConfig":
             return decodeSyncConfig(value);
         case "UiAdminPermission":
@@ -19611,6 +20329,361 @@ export const routeContracts = {
             })(value),
         repeated: [],
         decodeSuccess: decodeScheduleDecisionPage,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    storage_profile_default: {
+        method: "GET",
+        path: "/api/v3/storage-targets/profile",
+        commands: ["storage profile"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageResourceProfileView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    storage_targets_default: {
+        method: "GET",
+        path: "/api/v3/storage-targets",
+        commands: ["storage targets"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetsView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    storage_register_default: {
+        method: "POST",
+        path: "/api/v3/storage-targets",
+        commands: ["storage register"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestRegisterStorageTarget,
+    },
+    storage_target_default: {
+        method: "GET",
+        path: "/api/v3/storage-targets/{target_id}",
+        commands: ["storage target"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        256,
+                        null,
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    storage_edit_default: {
+        method: "POST",
+        path: "/api/v3/storage-targets/{target_id}/edit",
+        commands: ["storage edit"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        256,
+                        null,
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestEditStorageTarget,
+    },
+    storage_bind_default: {
+        method: "POST",
+        path: "/api/v3/storage-targets/{target_id}/bind",
+        commands: ["storage bind"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        256,
+                        null,
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestBindStorageTarget,
+    },
+    storage_default_default: {
+        method: "POST",
+        path: "/api/v3/storage-targets/default",
+        commands: ["storage default"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetsView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestSelectDefaultStorageTarget,
+    },
+    placement_library_entries_default: {
+        method: "GET",
+        path: "/api/v3/library/entries",
+        commands: ["placement library entries"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): { readonly ["limit"]?: number; readonly ["after"]?: string } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(input, [], ["limit", "after"]);
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "100",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "after")
+                        ? {
+                              ["after"]: wireUnion<string>(object["after"], [
+                                  (member: unknown) => wireLiteral(member, ""),
+                                  (member: unknown) =>
+                                      checked(
+                                          wireString(member, 1, 202, null),
+                                          [
+                                              "hfcache.config_models._whole_selector",
+                                          ],
+                                      ),
+                              ]),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodePlacementLibraryPage,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    placement_library_entry_default: {
+        method: "GET",
+        path: "/api/v3/library/entry",
+        commands: ["placement library entry"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(input, [], ["type", "id"]);
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "id")
+                        ? {
+                              ["id"]: checked(
+                                  wireString(object["id"], 1, 193, null),
+                                  ["hfcache.identity.parse_repository_id"],
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodePlacementLibraryEntryView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    placement_library_save_default: {
+        method: "POST",
+        path: "/api/v3/library/entries/save",
+        commands: ["placement library save"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodePlacementLibraryEntryView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestSavePlacementLibraryEntry,
+    },
+    placement_library_remove_default: {
+        method: "POST",
+        path: "/api/v3/library/entries/remove",
+        commands: ["placement library remove"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodePlacementLibraryEntryView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestRemoveLibraryEntry,
+    },
+    jobs_storage_default: {
+        method: "GET",
+        path: "/api/v3/jobs/{job_id}/storage",
+        commands: ["jobs storage"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["job_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["job_id"]);
+                return Object.freeze({
+                    ["job_id"]: checked(
+                        wireString(object["job_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeJobStorageScopeView,
         decodeFailure: (value: unknown): EmptyPayload =>
             wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
         decodeBody: wireNull,
@@ -24559,6 +25632,285 @@ export const routeDefinitions = [
         request_body: null,
         response_kind: "read",
         success: "ScheduleDecisionPage",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage profile"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_profile",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/storage-targets/profile",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "StorageResourceProfileView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage targets"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_targets",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/storage-targets",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "StorageTargetsView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage register"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_register",
+        method: "POST",
+        mode: "default",
+        path: "/api/v3/storage-targets",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestRegisterStorageTarget",
+        response_kind: "read",
+        success: "StorageTargetView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage target"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_target",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/storage-targets/{target_id}",
+        path_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "StorageTargetView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage edit"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_edit",
+        method: "POST",
+        mode: "default",
+        path: "/api/v3/storage-targets/{target_id}/edit",
+        path_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: "RequestEditStorageTarget",
+        response_kind: "read",
+        success: "StorageTargetView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage bind"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_bind",
+        method: "POST",
+        mode: "default",
+        path: "/api/v3/storage-targets/{target_id}/bind",
+        path_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: "RequestBindStorageTarget",
+        response_kind: "read",
+        success: "StorageTargetView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage default"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_default",
+        method: "POST",
+        mode: "default",
+        path: "/api/v3/storage-targets/default",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestSelectDefaultStorageTarget",
+        response_kind: "read",
+        success: "StorageTargetsView",
+    },
+    {
+        binding_ids: [],
+        commands: ["placement library entries"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "placement_library_entries",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/library/entries",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "100",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "after",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "" },
+                        {
+                            kind: "string",
+                            max_codepoints: 202,
+                            min_codepoints: 1,
+                            pattern: null,
+                            semantic_ids: [
+                                "hfcache.config_models._whole_selector",
+                            ],
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "read",
+        success: "PlacementLibraryPage",
+    },
+    {
+        binding_ids: [],
+        commands: ["placement library entry"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "placement_library_entry",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/library/entry",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 193,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_id"],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "read",
+        success: "PlacementLibraryEntryView",
+    },
+    {
+        binding_ids: [],
+        commands: ["placement library save"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "placement_library_save",
+        method: "POST",
+        mode: "default",
+        path: "/api/v3/library/entries/save",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestSavePlacementLibraryEntry",
+        response_kind: "read",
+        success: "PlacementLibraryEntryView",
+    },
+    {
+        binding_ids: [],
+        commands: ["placement library remove"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "placement_library_remove",
+        method: "POST",
+        mode: "default",
+        path: "/api/v3/library/entries/remove",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: "RequestRemoveLibraryEntry",
+        response_kind: "read",
+        success: "PlacementLibraryEntryView",
+    },
+    {
+        binding_ids: [],
+        commands: ["jobs storage"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "jobs_storage",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/jobs/{job_id}/storage",
+        path_parameters: [
+            {
+                name: "job_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "JobStorageScopeView",
     },
     {
         binding_ids: [],
