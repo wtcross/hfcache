@@ -24,13 +24,23 @@ from hfcache.models import dump, serialize
 from hfcache.paths import ArchiveLayout
 from hfcache.storage_provider_contract import StorageProviderRequest
 from hfcache.storage_provider_identity import StoragePhysicalIdentity
+from hfcache.storage_provider_inventory_codec import (
+    decode_identity_evidence,
+    encode_identity_evidence,
+)
 from hfcache.storage_provider_payload import (
     storage_validation_inventory_digest,
     storage_validation_policy_digest,
     validate_storage_provider,
     validation_storage_config,
 )
-from hfcache.storage_provider_protocol import MAX_EVIDENCE_BYTES, decode_reply, encode_reply
+from hfcache.storage_provider_protocol import (
+    MAX_EVIDENCE_BYTES,
+    decode_reply,
+    decode_request,
+    encode_reply,
+    encode_request,
+)
 from tests.fixtures import examples
 from tests.unit.test_preflight_sentinel_gate import _snapshot
 from tests.unit.test_storage_provider_contract import _request_payload
@@ -508,3 +518,30 @@ def test_bounded_payload_evidence_roundtrips_the_existing_native_receipt_codec(p
         json.loads(parsed.observation_bytes)["evidence_digest"]
         == result.observation.evidence_digest
     )
+    message = decode_request(
+        encode_request(
+            {
+                **{
+                    key: reply[key]
+                    for key in (
+                        "schema_version",
+                        "controller_id",
+                        "operation_id",
+                        "owner_id",
+                        "request_digest",
+                        "command",
+                    )
+                },
+                "request": request.model_dump(mode="json"),
+            }
+        )
+    )
+    body: dict[str, object] = {
+        "schema_version": 1,
+        "selection_digest": "a" * 64,
+        "epoch_digest": "b" * 64,
+        "boot_id": "22222222-2222-4222-8222-222222222222",
+        "receipt_json": parsed.canonical_bytes.decode(),
+    }
+    raw = encode_identity_evidence(body, message=message)
+    assert decode_identity_evidence(raw, message=message).receipt == parsed

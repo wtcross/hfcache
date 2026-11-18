@@ -16,12 +16,13 @@ from hfcache.storage_provider_broker import (
     _need,
 )
 from hfcache.storage_provider_helper_ordinary_unmount_executor import (
+    ORDINARY_UNMOUNT_POSSIBLE,
     _start_managed_unmount,
 )
 from hfcache.storage_provider_inventory_codec import _load
 from hfcache.storage_provider_journal import _require_unmount_events
 from hfcache.storage_provider_manager_ordinary import _bind_managed_mount, _managed_mount
-from hfcache.storage_provider_manager_ordinary_drain import _accept_managed_drain
+from hfcache.storage_provider_manager_ordinary_drain import _DRAIN_RETAINED, _accept_managed_drain
 from hfcache.storage_provider_protocol import MAX_EVIDENCE_BYTES, decode_reply, encode_reply
 from hfcache.storage_provider_stopped_outcome import (
     UNMOUNT_GATE_CLOSED,
@@ -327,6 +328,15 @@ def _begin_managed_unmount(
         and context.peer_binding == received.peer_binding
     )
     listener.require_registered_execution(received)
+    if any(
+        event.receipt.message in {_DRAIN_RETAINED, ORDINARY_UNMOUNT_POSSIBLE}
+        for event in record.events
+    ):
+        # A replay has no live claim to the earlier child's gate, lock or stop.
+        receiver._state(
+            item, CoordinatorState.REQUIRES_RECONCILIATION, "managed-unmount-prior-drain"
+        )
+        return
     actual = _managed_mount(receiver, item) if runtime is not None and program is not None else None
     if actual is None or runtime is None or program is None:
         receiver._state(

@@ -40,19 +40,25 @@ from hfcache.storage_provider_transport import (
     _PeerPin,
     _pins_known,
     _ProviderPeerSession,
+    _RegistrationWait,
     _stamp,
+    _timeout,
     _UnexpectedRights,
     _Work,
 )
 
 if TYPE_CHECKING:
+    from hfcache.host_helper_client import HostHelperClient
+    from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.storage_provider_protocol import ProviderMessage
     from hfcache.storage_provider_rootless_issuer import ProtectedRootlessIssuerService
 
 _MAX_PACKET_BYTES = 512
+_NATIVE_IO_SECONDS = 2
 _SOCKET_NAME = "owner-registration.sock"
 _FDINFO_BYTES = 16384
 _OWNER_RIGHTS = 2
+_ROOTLESS_EXCHANGE_SECONDS = 2
 _LOCK_MODE = 0o600
 _INSPECTION_KEY = object()
 _KIND = "storage-provider-owner-registration"
@@ -130,14 +136,33 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
         path: Path,
         *,
         timeout: float,
-        wait_for_listener: float = 0,
+        wait_for_listener: float | None = None,
         bind_socket_peer: bool = False,
+        _fixture: HeldNativeIssuerFixtureStartup | None = None,
     ) -> None:
         """Attach only once after a caller has retained the exact session."""
         _need(not hasattr(self, "_pid"))
         _need(path.name == _SOCKET_NAME)
         self._offered = False
+        self._projected_helper: HostHelperClient | None = None
         self._offered_packet: ProviderOwnerRegistration | None = None
+        self._stopping: threading.Event | None = None
+        seconds = _timeout(wait_for_listener) if wait_for_listener is not None else None
+        if _fixture is not None:
+            from hfcache.native_issuer_fixture import (  # noqa: PLC0415 - optional fixture role
+                HeldNativeIssuerFixtureStartup,
+            )
+
+            _need(type(_fixture) is HeldNativeIssuerFixtureStartup)
+            _need(
+                path == _fixture.registration_path
+                and type(timeout) is int
+                and timeout == _NATIVE_IO_SECONDS
+                and wait_for_listener is None
+                and bind_socket_peer is True
+            )
+            seconds, self._stopping = _fixture._registration_publication_budget(self)
+        wait = _RegistrationWait(time.monotonic() + seconds, self._stopping) if seconds else None
         self._prepare_connection(timeout)
         try:
             endpoint = _Endpoint(path, owner=0, gid=os.getegid(), _client=self._custody)
@@ -145,9 +170,29 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
                 endpoint,
                 server_uid=0,
                 socket_type=socket.SOCK_SEQPACKET,
-                wait_for_listener=wait_for_listener,
+                registration_wait=wait,
                 bind_socket_peer=bind_socket_peer,
             )
+        except BaseException:
+            self.close()
+            raise
+
+    def _connect_projected(self, helper: HostHelperClient) -> None:
+        """Open the separately approved, fixed read-only container projection once."""
+        from hfcache.host_helper_client import HostHelperClient  # noqa: PLC0415
+        from hfcache.storage_provider_rootless_donor import (  # noqa: PLC0415
+            connect_projected_registration,
+        )
+
+        _need(not hasattr(self, "_pid") and type(helper) is HostHelperClient)
+        _need(helper.binding.profile == "rootless")
+        self._offered = False
+        self._offered_packet = None
+        self._stopping = None
+        self._projected_helper = helper
+        self._prepare_connection(_ROOTLESS_EXCHANGE_SECONDS)
+        try:
+            connect_projected_registration(self)
         except BaseException:
             self.close()
             raise
@@ -156,9 +201,34 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
         """Offer once. Delivery or timeout supplies no Root registration result."""
         with self.borrow_server():
             _need(not self._offered)
+            _need(self._stopping is None or not self._stopping.is_set())
             self._offered = True
             self._offered_packet = packet
+            if self._projected_helper is None:
+                _send_registration(self._socket, packet, startup, sql, self._stopping)
+            else:
+                self._offer_projected(self._projected_helper, packet, startup, sql)
+
+    def _offer_projected(
+        self, helper: HostHelperClient, packet: ProviderOwnerRegistration, startup: int, sql: int
+    ) -> None:
+        from hfcache.storage_provider_rootless_donor import receive_projected_phase  # noqa: PLC0415
+        from hfcache.storage_provider_rootless_rendezvous import RegistrationPhase  # noqa: PLC0415
+
+        deadline = time.monotonic() + _ROOTLESS_EXCHANGE_SECONDS
+        attempt = receive_projected_phase(self, packet, RegistrationPhase.QUEUED, deadline=deadline)
+        status = helper._begin_registration_status(attempt, deadline=deadline)
+        receive_projected_phase(
+            self, packet, RegistrationPhase.QUALIFIED, deadline=deadline, expected_attempt=attempt
+        )
+        with self.borrow_server():
+            remaining = deadline - time.monotonic()
+            _need(remaining > 0 and not status.done())
+            self._socket.settimeout(remaining)
             _send_registration(self._socket, packet, startup, sql)
+        # The helper keeps the original exchange until the broker releases its
+        # bridge. Its ordinary response supplies no registration receipt. The
+        # existing bounded client owns this worker through its completion.
 
 
 def _native_readiness_message(
@@ -201,12 +271,17 @@ def _packet_socket(connection: socket.socket) -> None:
 
 
 def _send_registration(
-    connection: socket.socket, packet: ProviderOwnerRegistration, startup: int, sql: int
+    connection: socket.socket,
+    packet: ProviderOwnerRegistration,
+    startup: int,
+    sql: int,
+    stopping: threading.Event | None = None,
 ) -> None:
     """Send the exact loaned descriptors once on the separate registration socket."""
     _packet_socket(connection)
     raw = packet.encode()
     rights = array.array("i", (startup, sql))
+    _need(stopping is None or not stopping.is_set())
     _need(connection.sendmsg([raw], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)]) == len(raw))
 
 
@@ -473,7 +548,7 @@ class ProtectedProviderOwnerListener:
                     if type(issuer) is not ProtectedRootlessIssuerService:
                         raise ProviderOwnerRegistrationError
                     with issuer.registration_pin(
-                        self._endpoint, connection, deadline=time.monotonic() + 2
+                        self._endpoint, connection, self._packet, deadline=time.monotonic() + 2
                     ) as pin:
                         self._registration = _receive_pinned_owner_locks(
                             connection, pin, self._packet, self._paths, self._sql_inode

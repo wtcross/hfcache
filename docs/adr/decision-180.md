@@ -220,6 +220,26 @@ must still match the frozen physical identity and both current kernel views.
 The new acknowledgement retires only that operation's receipt custody. The
 issuer registration keeps its original registration locks.
 
+Captured first-realization failure history has a separate stopped-report
+kind. The journal can verify the original worker's unavailable
+observation with its scoped wrong-sentinel evidence,
+pre-release cleanup program digest and consecutive retained, dispatched and
+terminal absence events under the same immutable realization. Its v1 ACK
+binds that complete report. Before recording the original dispatch, the
+journal checks the complete suffix against its existing reserved event slots
+and per-file byte limits, including nested encoding of the frozen inventory.
+The ordinary transport and selected SQL outcome
+path reject this journal-only type. A separately qualified continuation must
+provide the live owner, actual fences, original archive exclusion and
+atomic SQL absence reconciliation.
+
+The ordinary unmount successor has a version-specific captured source and
+approval. Version 2 inventories its two backend-owned prefilter descriptors
+alongside the inherited set and retains the original pin on an ambiguous
+release. A new ordinary unmount owner requires this version. Preserve the
+version 1 source and decoder with historical operations. Any unresolved
+predecessor keeps its own fences and original claim for reconciliation.
+
 Ordinary unmount uses a separately selected pinned helper and the exact current
 SQL drain claim for a disabled managed target. It requires the live manager
 owner of its own earlier ordinary realization and the same global archive

@@ -326,3 +326,48 @@ The metadata upgrade changes neither archive content nor the provider's
 installed qualification. Schema15 backups retain the original checkpoint,
 full identity evidence and active or uncertain claims. After restore, prove
 native executor and mount state before resuming work.
+
+## Upgrade a selected schema15 owner
+
+Schema16 retains every schema15 migration checksum and adds a permanent
+absence record for a failed first storage-target realization. Use the
+protected selected-schema upgrade with the matching schema16 maintenance
+release. Freeze the active selection and retain the verified schema15
+preimage before preparing the successor with the service SQL owner.
+Publish the verified schema16 image and selector under the same protected
+proposal. A selected schema15 controller can run with its matching binary
+until freeze. The successor requires the newly published schema16 marker.
+
+After a preparation interruption, inspect the actual database version and
+retained images while the selection is frozen. A precommit rollback leaves
+the schema15 image available for the same guarded proposal. A committed
+successor requires the documented publish or repair procedure. Restore
+schema16 backups with schema16 maintenance. A populated restore preserves
+the original failure and its scoped absence evidence and enters restore
+hold. Reconcile the native journal and mounts before releasing restored
+work. Keep the predecessor binary and its verified preimage together for
+reviewed recovery.
+
+The structural check captures operation and proof rows inside one read
+snapshot and decodes their immutable bodies after returning the reader.
+Choose the selected service's result-byte, result-row and query-time
+settings for the actual retained history before upgrade. The maximum
+provider history can exceed the default 8 MiB result budget. A budget
+refusal holds startup or maintenance. Verify the same settings with an
+owned copy before publishing the selector.
+
+## Upgrade a selected schema16 owner
+
+Schema17 stores both unsigned halves of the NFSv4 server filesystem ID.
+Freeze the selected owner, retain the verified schema16 preimage and prepare
+the successor with schema17 maintenance. The migration checks each retained
+physical identity against its evidence and preserves the original row values,
+receipt bytes and migration checksums. A conflict rolls back preparation.
+Keep the verified preimage and its matching maintenance binary together.
+
+Publish the verified schema17 image and selector through the protected
+upgrade procedure. Use schema17 maintenance to verify or restore its backup.
+Restore stays on hold while the operator reconciles the native journal,
+executor drain and actual mounts. A retained VFS identity continues to use
+its original comparison method. Registering a destination or upgrading the
+database leaves existing archive copies at their recorded locations.

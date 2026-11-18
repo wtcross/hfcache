@@ -60,7 +60,7 @@ class RootlessProviderProjection:
 
 
 def _visible(name: PurePosixPath, raw: bytes, *, require_local_ancestry: bool) -> MountRecord:
-    records = parse_mountinfo(raw)
+    records = parse_mountinfo(raw, rootless_projected=not require_local_ancestry)
     ancestors = [row for row in records if name.is_relative_to(row.mount_point)]
     _need(ancestors and len(ancestors) == len({row.mount_point for row in ancestors}))
     allowed_ancestors = (

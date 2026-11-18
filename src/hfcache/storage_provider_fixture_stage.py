@@ -27,6 +27,8 @@ MAX_FIXTURE_LAUNCH_BYTES = 256 * 1024
 _UNMOUNT_VERSION = 2
 _RECONCILED_VERSION = 3
 _ARCHIVE_VERSION = 4
+_SELECTED_VERSION = 5
+_SELECTED_PLAN_VERSION = 3
 _ARCHIVE_MOUNTS = frozenset({"mount-archive", "unmount-archive"})
 _MAX_ADMISSION = 16 * 1024
 _MAX_FD = 1048575
@@ -392,9 +394,11 @@ def _unmount(
 ) -> dict[str, Any]:
     version = launch["schema_version"]
     archive = version == _ARCHIVE_VERSION
-    _need(version in {_UNMOUNT_VERSION, _RECONCILED_VERSION, _ARCHIVE_VERSION})
+    _need(version in {_UNMOUNT_VERSION, _RECONCILED_VERSION, _ARCHIVE_VERSION, _SELECTED_VERSION})
     captured = version == _UNMOUNT_VERSION or (
-        archive and type(value) is dict and "capture_sha256" in value
+        version in {_ARCHIVE_VERSION, _SELECTED_VERSION}
+        and type(value) is dict
+        and "capture_sha256" in value
     )
     provenance = {"capture_sha256"} if captured else {"resource_kind", "custody_sha256"}
     row = _object(value, {"scope", "prepared_ipv4", "mount", "root", "execution_id"} | provenance)
@@ -444,18 +448,19 @@ def _unmount(
     return row
 
 
-def decode_fixture_launch(raw: bytes) -> dict[str, Any]:
+def decode_fixture_launch(raw: bytes) -> dict[str, Any]:  # noqa: PLR0915 - closed versioned fields
     """Closed launch1/2/3/4 fields; input data carries no H grant."""
     try:
         _need(type(raw) is bytes and 0 < len(raw) <= MAX_FIXTURE_LAUNCH_BYTES)
         parsed = json.loads(raw, object_pairs_hook=_unique)
         _need(type(parsed) is dict)
-        version = _integer(parsed.get("schema_version"), 1, _ARCHIVE_VERSION)
+        version = _integer(parsed.get("schema_version"), 1, _SELECTED_VERSION)
         row = _object(
             parsed,
             _FIELDS
             | ({"unmount"} if version > 1 else set())
-            | ({"archive"} if version == _ARCHIVE_VERSION else set()),
+            | ({"archive"} if version == _ARCHIVE_VERSION else set())
+            | ({"selected_original"} if version == _SELECTED_VERSION else set()),
         )
         _need(_canonical(row) + b"\n" == raw)
         _need(row["kind"] == "operator-fixture-helper-launch")
@@ -498,6 +503,20 @@ def decode_fixture_launch(raw: bytes) -> dict[str, Any]:
             donor["pidfd"],
             row["target"]["fd"],
         ]
+        if version == _SELECTED_VERSION:
+            _need(row["phase"] in {"mount-export", "unmount-export"} and body["binding_index"] == 0)
+            pin = _object(
+                row["selected_original"],
+                {"pin_fd", "approval_sha256", "fdinfo_sha256", "endpoint", "filesystem_id"},
+            )
+            _digest(pin["approval_sha256"])
+            _digest(pin["fdinfo_sha256"])
+            _text(pin["filesystem_id"], r"nfs4:[0-9a-f]{16}:[0-9a-f]{16}", 38)
+            _need(
+                type(pin["endpoint"]) is str
+                and str(IPv4Address(pin["endpoint"])) == pin["endpoint"]
+            )
+            descriptors.append(pin["pin_fd"])
         for name in _HELPERS:
             source = _object(helpers[name], {"fd", "sha256"})
             _digest(source["sha256"])
@@ -541,6 +560,8 @@ def require_fixture_stage_descriptors(  # noqa: PLR0913 - exact independent inhe
     inherited = {decoded[key] for key in ("plan_fd", "program_fd", "stage_fd", "pin_fd")}
     inherited.update((decoded["donor"]["pidfd"], decoded["target"]["fd"]))
     inherited.update(row["fd"] for row in decoded["helpers"].values())
+    if decoded["schema_version"] == _SELECTED_VERSION:
+        inherited.add(decoded["selected_original"]["pin_fd"])
     _need(len(set(external)) == len(external) and not inherited.intersection(external))
 
 
@@ -663,7 +684,7 @@ def _plan(raw: bytes) -> dict[str, Any]:
     value = json.loads(raw, object_pairs_hook=_unique)
     _need(type(value) is dict)
     version = value.get("schema_version")
-    _need(type(version) is int and version in {1, 2})
+    _need(type(version) is int and version in {1, 2, _SELECTED_PLAN_VERSION})
     fields = {
         "schema_version",
         "plan_id",
@@ -677,9 +698,14 @@ def _plan(raw: bytes) -> dict[str, Any]:
     }
     if version == 2:  # noqa: PLR2004 - closed payload approval discriminator
         fields.add("payload_artifact_sha256")
+    elif version == _SELECTED_PLAN_VERSION:
+        fields.add("selected_original_sha256")
     row = _object(value, fields)
     if version == 2:  # noqa: PLR2004 - closed payload approval discriminator
         _digest(row["payload_artifact_sha256"])
+    elif version == _SELECTED_PLAN_VERSION:
+        _digest(row["selected_original_sha256"])
+        _need(type(row["bindings"]) is list and len(row["bindings"]) == 1)
     _text(row["plan_id"], r"[0-9a-f]{12}", 12)
     _text(row["boot_id"], _UUID, 36)
     _need(row["backend_profile"] == _PROFILE)
@@ -850,6 +876,10 @@ def _selected(
     _need(
         (body["lease"]["uid"], body["lease"]["gid"]) == (approval.service_uid, approval.service_gid)
     )
+    selected = approval.selected_original_sha256
+    _need((selected is not None) == (launch["schema_version"] == _SELECTED_VERSION))
+    if selected is not None:
+        _need(launch["selected_original"]["approval_sha256"] == selected)
     _entry_unmount(launch)  # Closed effect/launch-version pairing, never ordinary launch1 unmount.
     if launch["schema_version"] == _ARCHIVE_VERSION:
         _need(approval.payload_artifact_sha256 is not None)
@@ -863,10 +893,11 @@ def _entry_unmount(launch: dict[str, Any]) -> bool:
         _need(launch["phase"] in _ARCHIVE_MOUNTS)
         return launch["phase"] == "unmount-archive"
     if launch["phase"] == "mount-export":
-        _need(version in {1, _UNMOUNT_VERSION})
+        _need(version in {1, _UNMOUNT_VERSION, _SELECTED_VERSION})
         return False
     _need(
-        launch["phase"] == "unmount-export" and version in {_UNMOUNT_VERSION, _RECONCILED_VERSION}
+        launch["phase"] == "unmount-export"
+        and version in {_UNMOUNT_VERSION, _RECONCILED_VERSION, _SELECTED_VERSION}
     )
     return True
 
@@ -905,6 +936,33 @@ def _fixture_pin(
     _need(hashlib.sha256(donor_raw).hexdigest() == lease["fdinfo_sha256"])
     helper._same_pin(donor_raw, _read(Path(f"/proc/self/fdinfo/{pin}")), info, donor["pid"])
     return donor_raw, expected
+
+
+def _selected_pin(launch: dict[str, Any], modules: dict[str, types.ModuleType]) -> bytes:
+    pin = launch["selected_original"]
+    number, donor = pin["pin_fd"], launch["donor"]["pid"]
+    info = os.fstat(number)
+    private = os.fstat(launch["pin_fd"])
+    _need(not os.path.samestat(info, private))
+    saved = _read(Path(f"/proc/{donor}/fdinfo/{number}"))
+    _need(hashlib.sha256(saved).hexdigest() == pin["fdinfo_sha256"])
+    modules["storage_provider_helper_cgroup"]._same_pin(
+        saved, _read(Path(f"/proc/self/fdinfo/{number}")), info, donor
+    )
+    return saved
+
+
+def _selected_retained(
+    launch: dict[str, Any], modules: dict[str, types.ModuleType], saved: bytes | None
+) -> None:
+    if saved is not None:
+        number = launch["selected_original"]["pin_fd"]
+        modules["storage_provider_helper_cgroup"]._same_pin(
+            saved,
+            _read(Path(f"/proc/self/fdinfo/{number}")),
+            os.fstat(number),
+            launch["donor"]["pid"],
+        )
 
 
 def _mount_value(row: Any) -> tuple[object, ...]:  # noqa: ANN401 - captured MountRecord
@@ -1068,6 +1126,25 @@ def _fixture_unmount_target(launch: dict[str, Any], modules: dict[str, types.Mod
     legacy = modules["storage_provider_helper_stage"]
     target, facts = launch["target"], launch["target"]["facts"]
     snapshots = _unmount_geometry(launch, modules)
+    if (selected := launch.get("selected_original")) is not None:
+        mount = launch["unmount"]["mount"]
+        major, minor = mount["device"]
+        volumes = Path("/proc/self/net/nfsfs/volumes")
+        descriptor = os.open(volumes, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            info = os.fstat(descriptor)
+            _need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o222)
+            _need(info.st_dev == Path("/proc/self/mountinfo").stat().st_dev)
+            mounts = modules["storage_mounts"]
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                table = stream.read(mounts.MAX_NFS_VOLUME_BYTES + 1)
+            source = (
+                IPv4Address(selected["endpoint"]).packed.hex().encode("ascii"),
+                f"{major}:{minor}".encode("ascii"),
+            )
+            _need(mounts.nfs_volume_id(table, source) == selected["filesystem_id"])
+        finally:
+            os.close(descriptor)
     flags, mount_id, inode = _fdinfo(target["fd"])
     entry = facts["target"]
     _need(flags == entry["flags"] & ~os.O_CLOEXEC)
@@ -1217,7 +1294,7 @@ def _prepare_native(
     return address, calls
 
 
-def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - fixed explicit guarded phase sequence
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0912, PLR0915 - fixed explicit guarded phase sequence
     """Fixed mount/unmount entry; parent release requires its distinct actual grant."""
     if os.getresuid() != (0, 0, 0):
         return 70
@@ -1284,6 +1361,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - fixed explici
         namespaces = legacy._group(launch, modules)
         phase = b"P"
         pin = _fixture_pin(launch, modules)
+        selected = launch.get("selected_original")
+        saved_pin = _selected_pin(launch, modules) if selected is not None else None
         phase = b"T"
         target_guard = _fixture_unmount_target if unmount else _fixture_target
         target_guard(launch, modules)
@@ -1303,6 +1382,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - fixed explici
             *(launch["helpers"][name]["fd"] for name in _HELPERS),
             *calls.retained_descriptors,
         }
+        if selected is not None:
+            _need(address == selected["endpoint"])
+            expected.add(selected["pin_fd"])
         legacy._fd_inventory(expected)
         legacy._no_shared_writes()
         phase = b"V"
@@ -1316,9 +1398,11 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - fixed explici
             pin_fd=launch["pin_fd"],
             output_fds=tuple(sorted((args.ready_fd, args.result_fd))),
             effect="unmount" if unmount else "mount",
+            selected_pin_fd=None if selected is None else selected["pin_fd"],
         )
         phase = b"R"
         legacy._self_retained(launch, modules, namespaces, pin)
+        _selected_retained(launch, modules, saved_pin)
         if unmount:
             target_guard(launch, modules)  # Local-only restricted readiness observation.
         legacy._fd_inventory(expected)
@@ -1347,6 +1431,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - fixed explici
             legacy._self_retained(launch, modules, namespaces, pin)
             return 0
         legacy._self_retained(launch, modules, namespaces, pin)
+        _selected_retained(launch, modules, saved_pin)
         if unmount:
             target_guard(launch, modules)  # Local-only fresh binding after exact H, before syscall.
         phase = b"H"

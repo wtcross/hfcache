@@ -62,6 +62,19 @@ def _need(condition: object, reason: str = "invalid-request") -> None:
         raise ProviderProtocolError(reason)
 
 
+def valid_filesystem_id(value: object, *, canonical_legacy: bool = True) -> bool:
+    """Recognize retained VFS IDs and complete, fixed-width NFSv4 server IDs."""
+    if type(value) is not str:
+        return False
+    text = cast("str", value)
+    if re.fullmatch(r"nfs4:[0-9a-f]{16}:[0-9a-f]{16}", text):
+        return True
+    if not re.fullmatch(r"0x[0-9a-f]{1,16}", text):
+        return False
+    number = int(text, 16)
+    return number != 0 and (not canonical_legacy or hex(number) == text)
+
+
 def _object(
     value: object, required: frozenset[str], optional: frozenset[str] = frozenset()
 ) -> dict[str, object]:

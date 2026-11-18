@@ -119,6 +119,7 @@ class ProviderContextManifest:
     canonical_bytes: bytes
     digest: str
     mounted_id: int | None = None
+    original_probe: tuple[str, str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +193,8 @@ def decode_context_manifest(raw: bytes) -> ProviderContextManifest:
         fields = (
             _FIELDS | {"mounted_id"} if type(parsed) is dict and "mounted_id" in parsed else _FIELDS
         )
+        if type(parsed) is dict and "original_first_mkdir" in parsed:
+            fields = _FIELDS | {"original_first_mkdir"}
         value = _object(parsed, fields)
         _need(type(value["schema_version"]) is int and value["schema_version"] == _VERSION)
         _need(raw == _native(value))
@@ -218,12 +221,47 @@ def decode_context_manifest(raw: bytes) -> ProviderContextManifest:
         _metadata(value)
         phase, creation = _phase(value, intake)
         if "mounted_id" in value:
-            _need(
-                phase == "validate"
-                and request.target_id != "default"
-                and request.action == "realize"
-            )
+            _need(phase == "validate" and request.target_id != "default")
+            if request.action == "validate":
+                _need(
+                    any(
+                        owner.target_id == request.target_id
+                        and not owner.original
+                        and owner.possibly_realized
+                        and owner.identity is not None
+                        for owner in intake.context.owners
+                    )
+                )
             _number(value["mounted_id"], 1)
+        original_probe = None
+        if "original_first_mkdir" in value:
+            _need(
+                request.target_id == "default"
+                and request.original_root is not None
+                and request.action == "validate"
+                and phase == "validate"
+            )
+            _need(
+                any(
+                    owner.original
+                    and owner.target_id == "default"
+                    and owner.possibly_realized
+                    and owner.identity is not None
+                    for owner in intake.context.owners
+                )
+            )
+            probe = _object(
+                value["original_first_mkdir"],
+                frozenset({"archive_id", "sentinel_sha256", "approval_sha256"}),
+            )
+            _need(probe["archive_id"] == request.archive_id)
+            _need(
+                all(
+                    type(probe[k]) is str and re.fullmatch(_DIGEST, probe[k])
+                    for k in ("sentinel_sha256", "approval_sha256")
+                )
+            )
+            original_probe = probe["archive_id"], probe["sentinel_sha256"], probe["approval_sha256"]
         return ProviderContextManifest(
             intake,
             phase,
@@ -236,6 +274,7 @@ def decode_context_manifest(raw: bytes) -> ProviderContextManifest:
             raw,
             hashlib.sha256(_DOMAIN + raw).hexdigest(),
             value.get("mounted_id"),
+            original_probe,
         )
     except (ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
         raise ProviderContextManifestError from None

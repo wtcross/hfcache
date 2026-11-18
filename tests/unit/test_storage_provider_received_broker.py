@@ -1,11 +1,13 @@
 """Actual Unix peers+local journal with explicit Root/SQL qualification substitutes."""
 
 import base64
+import hashlib
 import json
 import os
 import select
 import subprocess
 import sys
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,11 +18,20 @@ import pytest
 from hfcache import storage_provider_broker as broker
 from hfcache import storage_provider_journal as journal
 from hfcache import storage_provider_transport as ipc
+from hfcache.models import serialize
+from hfcache.storage_provider_bootstrap import ProviderArchiveLease
 from hfcache.storage_provider_intake import encode_execution_intake
-from hfcache.storage_provider_inventory_codec import canonical
+from hfcache.storage_provider_inventory_codec import canonical, decode_execution_context
 from hfcache.storage_provider_journal import ProviderEffectJournal
+from hfcache.storage_provider_owner_registration import ProtectedProviderOwnerListener
+from hfcache.storage_provider_protocol import (
+    TrustedProviderScope,
+    authorize_provider_message,
+    decode_request,
+    encode_request,
+)
 from hfcache.storage_provider_stopped_ack import decode_stopped_ack
-from tests.unit.test_storage_provider_broker import wait_state
+from tests.unit.test_storage_provider_broker import message, wait_state
 from tests.unit.test_storage_provider_context_sidecar import fixture_inputs
 from tests.unit.test_storage_provider_transport import peer, reply
 
@@ -173,6 +184,96 @@ def test_actual_received_context_is_paired_retained_and_never_effect_authority(w
     assert not any(hasattr(h.coordinator, name) for name in ("finish_sql", "release_effect", "ack"))
     with pytest.raises(broker.ProviderCoordinatorError):
         h.coordinator.close()
+
+
+def anchored_original(intake):
+    base = message(original=True)
+    headers = json.loads(base.canonical_bytes)
+    headers["controller_id"] = intake.message.controller_id
+    original = decode_request(encode_request(headers))
+    request = original.request
+    assert request is not None
+    assert request.original_root is not None
+    body = json.loads(intake.context.canonical_bytes)
+    body.update(
+        operation_id=original.operation_id,
+        owner_id=original.owner_id,
+        request_digest=original.request_digest,
+    )
+    anchor = body["owners"][0]
+    anchor.update(
+        archive_id=request.archive_id,
+        spec_version=request.spec_version,
+        spec_digest=request.spec_digest,
+    )
+    physical = json.loads(intake.context.inventory_bytes)
+    physical[0]["archive_id"] = request.archive_id
+    body["inventory_digest"] = hashlib.sha256(
+        b"hfcache-storage-validation-inventory-v1\0" + serialize(physical).encode()
+    ).hexdigest()
+    context = decode_execution_context(canonical(body))
+    scope = TrustedProviderScope(
+        original.controller_id,
+        request.original_root,
+        request.archive_id,
+        ((request.provider_policy_version, request.provider_policy_digest),),
+    )
+    return original, context, scope
+
+
+@pytest.mark.parametrize("withdraw_at", [None, 1, 2])
+def test_later_original_validation_uses_the_registered_anchor_without_a_mount_grant(
+    wire, monkeypatch, withdraw_at
+):
+    h, _, process, loop, intake, owners = wire
+    original, context, scope = anchored_original(intake)
+    h.bootstrap.settings.scope = scope
+    monkeypatch.setattr(
+        h.bootstrap, "authorize", lambda packet: authorize_provider_message(packet, scope)
+    )
+    lease = object.__new__(ProviderArchiveLease)
+    lease._bootstrap = h.bootstrap
+    monkeypatch.setattr(lease, "_custody", object(), raising=False)
+    checks = []
+    monkeypatch.setattr(lease, "validate", lambda: checks.append("original-flock"))
+    monkeypatch.setattr(h.bootstrap, "mutation_lock", lambda: nullcontext(lease))
+    listener = object.__new__(ProtectedProviderOwnerListener)
+
+    def verify(actual):
+        assert actual is owners[0]
+        checks.append("registered")
+        if checks.count("registered") == withdraw_at:
+            raise broker.ProviderCoordinatorError
+
+    monkeypatch.setattr(listener, "require_registered_execution", verify)
+
+    def seal(qualified):
+        qualified.validate()
+        checks.append("sealed")
+        return qualified
+
+    monkeypatch.setattr(h.executor.store, "_seal_qualified_validation", seal, raising=False)
+
+    def launch(qualified):
+        assert qualified.intake.message == original
+        checks.append("payload")
+        # End at the launch boundary. This unit has no installed payload/cgroup owner.
+        raise broker.ProviderCoordinatorError
+
+    monkeypatch.setattr(h.executor, "_start_prepared", launch)
+    result = exchange(process, encode_execution_intake(original, context))
+    assert result == reply(original)
+    listener._inspection = None
+    monkeypatch.setattr(loop, "_original_listener", listener)
+    h.coordinator.start()
+    wait_state(h.coordinator, original.operation_id, broker.CoordinatorState.UNCERTAIN)
+    if withdraw_at is None:
+        assert checks[-1] == "payload"
+        assert "sealed" in checks
+        assert "original-flock" in checks
+    else:
+        assert checks == ["registered"] * withdraw_at
+    assert h.coordinator._ledger.work[original.operation_id].ordinary_mount is None
 
 
 def test_exact_received_replay_keeps_primary_and_charges_new_actual_alias(wire):

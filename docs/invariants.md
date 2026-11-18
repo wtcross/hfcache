@@ -1842,6 +1842,12 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   consumer/whole-Library trust and fourteen read-only MCP tools. Distinct exports
   do not prove independent capacity domains. Backups/restore retain exact target
   references; unavailable evidence holds affected work, never substitutes a root.
+  Fresh NFSv4 physical evidence preserves both server filesystem ID components.
+  Each mutation must reestablish the identity in the frozen inventory's scheme.
+  An explicitly approved native validator can retain a first-mkdir EROFS for
+  an already identified original only after rechecking its named, held ancestry,
+  sentinel and absent reserved name. The validation remains unavailable.
+  Server read-only qualification requires separate matching server policy.
 
 Contract: [Storage targets](storage-targets.md), decisions
 [171](adr/decision-171.md), [172](adr/decision-172.md),
@@ -1851,6 +1857,24 @@ Contract: [Storage targets](storage-targets.md), decisions
 [179](adr/decision-179.md) retains the authenticated manager epoch and atomic
 unit references without relaxing actual kernel/cgroup drain requirements.
 Both preserve the invariant's existing confinement and authority requirements.
+Rootless original-lock donation binds a single protected startup attempt to
+the selected boot, controller, selection and epoch. Each projected phase
+requires the kernel sender pidfd of the original broker even when both
+process IDs are hidden in the API namespace. The confined helper lends the
+original API peer only to its independently selected broker generation.
+Installed native issuer loader paths follow only the exact manifest pinned by
+protected approval. The July profile requires the named native test-unit approval
+and keeps eight fixed files, two exact aliases and the captured cache. Prior
+manifest and operator payload profiles retain their fixed paths and authority.
+The named test-unit approval also selects a fixed, cancellable pre-connect
+publication deadline. Every wait rechecks the protected named ancestry. Before
+connect, the first eligible socket inode stays pinned. The stop signal wakes
+publication waits and prevents the first descriptor offer if it has not started.
+Original owners survive until the joined registration worker has settled.
+The private Root fixture assembles one prospective runtime from the same
+protected bootstrap and named issuer listener. The original registration
+precedes receiver start. A drained receiver does not retire original registered
+locks or retained manager, store and kernel owners.
 The original archive's initial read-only checkpoint supplies a retained
 physical identity anchor. The complete context includes that anchor and
 preserves the original claim. The ordinary outcome still requires full

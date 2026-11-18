@@ -27,7 +27,13 @@ from hfcache.job_bootstrap import bootstrap_digest as fingerprint_bootstrap
 from hfcache.job_models import JobEvent
 from hfcache.read_database import APPLICATION_ID, MIGRATIONS, ReadIndex, ReadSnapshot
 from hfcache.server_config import ReadIndexConfig
-from hfcache.storage_sql import STORAGE_PROVIDER_VERSION
+from hfcache.storage_provider_absence_schema import has_absence_schema
+from hfcache.storage_provider_physical_schema import has_physical_id_schema
+from hfcache.storage_sql import (
+    PHYSICAL_ID_VERSION,
+    REALIZATION_ABSENCE_VERSION,
+    STORAGE_PROVIDER_VERSION,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -165,7 +171,12 @@ def _metadata(  # noqa: PLR0912, PLR0915 - bounded native lineage and every owne
         ):
             raise unavailable()
         version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if type(version) is not int or not 1 <= version <= len(MIGRATIONS):
+        if (
+            type(version) is not int
+            or not 1 <= version <= len(MIGRATIONS)
+            or (version >= REALIZATION_ABSENCE_VERSION and not has_absence_schema(connection))
+            or (version >= PHYSICAL_ID_VERSION and not has_physical_id_schema(connection))
+        ):
             raise unavailable()
         checksums = connection.execute(
             "SELECT version,checksum FROM read_index_schema ORDER BY version"
@@ -298,17 +309,19 @@ class _ImageIndex:
                 view._expire()  # noqa: SLF001 - this private owner expires its actual read capability
 
 
-def _structural_usage_sql(*, storage_owned: bool, provider_owned: bool) -> str:
+def _structural_usage_sql(
+    *, storage_owned: bool, provider_owned: bool, absences: bool = False
+) -> str:
     """ADR-176: bound qualified authority without imposing new limits on old history."""
     from hfcache.job_state import job_usage_sql  # noqa: PLC0415 - one operational accounting base
 
     usage = job_usage_sql(storage_owned=storage_owned, provider_owned=False)
     if provider_owned:
         from hfcache.storage_provider_schema import (  # noqa: PLC0415 - schema15-only tables
-            PROVIDER_QUALIFIED_USAGE_SQL,
+            provider_usage_sql,
         )
 
-        return "(" + usage + "+" + PROVIDER_QUALIFIED_USAGE_SQL + ")"
+        return "(" + usage + "+" + provider_usage_sql(qualified=True, absences=absences) + ")"
     return usage
 
 

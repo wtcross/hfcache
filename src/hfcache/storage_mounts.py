@@ -45,6 +45,7 @@ MountProofReason = Literal[
     "mount-options",
     "mount-overlap",
     "mount-alias",
+    "mount-volume",
 ]
 
 
@@ -107,6 +108,41 @@ class NfsMountProof:
     requested_options: tuple[str, ...]
 
 
+MAX_NFS_VOLUME_BYTES = 64 * 1024
+
+
+def nfs_volume_id(table: bytes, source: tuple[bytes, bytes]) -> str:
+    """Match the exact Linux NFSv4 volume, endpoint and device from local procfs."""
+    address, device = source
+    _need(
+        type(table) is bytes and 0 < len(table) <= MAX_NFS_VOLUME_BYTES and table.endswith(b"\n"),
+        "mount-volume",
+    )
+    lines = table.splitlines()
+    _need(lines[0].split() == [b"NV", b"SERVER", b"PORT", b"DEV", b"FSID", b"FSC"], "mount-volume")
+    result = None
+    for line in lines[1:]:
+        fields = line.split()
+        _need(len(fields) == 6, "mount-volume")  # noqa: PLR2004 - Linux volume row
+        version, server, port, observed, pair, _cache = fields
+        if observed != device:
+            continue
+        _need(
+            result is None
+            and version == b"v4"
+            and server.lower() == address
+            and port.lower() == b"801"
+            and re.fullmatch(rb"[0-9A-Fa-f]{1,16}:[0-9A-Fa-f]{1,16}", pair),
+            "mount-volume",
+        )
+        major, minor = (int(part, 16) for part in pair.split(b":"))
+        result = f"nfs4:{major:016x}:{minor:016x}"
+    if result is None:
+        reason = "mount-volume"
+        raise MountProofError(reason)
+    return result
+
+
 def _number(value: str, *, positive: bool = False) -> int:
     _need(re.fullmatch(r"0|[1-9][0-9]{0,9}", value) is not None)
     number = int(value)
@@ -148,8 +184,27 @@ def _path(value: str, reason: MountProofReason = "invalid-mountinfo") -> PurePos
     return path
 
 
-def _options(value: str) -> tuple[str, ...]:
-    options = tuple(_decode(value).split(","))
+_CONTAINER_MCS_CONTEXT = re.compile(
+    r'(?<![^,])context="system_u:object_r:container_file_t:s0:c[0-9]{1,4}'
+    r'(?:,c[0-9]{1,4}){1,15}"(?=,|$)'
+)
+
+
+def _options(value: str, *, container_mcs: bool = False) -> tuple[str, ...]:
+    decoded = _decode(value)
+    context = _CONTAINER_MCS_CONTEXT.search(decoded) if container_mcs else None
+    if context is None:
+        options = tuple(decoded.split(","))
+    else:
+        # The kernel quotes an MCS label that contains a comma. Preserve the
+        # whole option and continue checking every option on both sides.
+        before = decoded[: context.start()]
+        after = decoded[context.end() :]
+        options = (
+            *(before[:-1].split(",") if before else ()),
+            context[0],
+            *(after[1:].split(",") if after else ()),
+        )
     _need(0 < len(options) <= MAX_OPTIONS)
     keys = []
     for option in options:
@@ -180,7 +235,7 @@ def _optional(values: list[str]) -> tuple[str, ...]:
     return tuple(values)
 
 
-def _record(line: bytes) -> MountRecord:
+def _record(line: bytes, *, rootless_projected: bool = False) -> MountRecord:
     _need(len(line) <= MAX_MOUNTINFO_LINE_BYTES, "mountinfo-limit")
     try:
         fields = line.decode("utf-8", errors="strict").split(" ")
@@ -202,12 +257,12 @@ def _record(line: bytes) -> MountRecord:
         filesystem_type=fields[separator + 1],
         source=_decode(fields[separator + 2]),
         options=_options(fields[5]),
-        super_options=_options(fields[separator + 3]),
+        super_options=_options(fields[separator + 3], container_mcs=rootless_projected),
         optional_fields=_optional(fields[6:separator]),
     )
 
 
-def parse_mountinfo(data: bytes) -> tuple[MountRecord, ...]:
+def parse_mountinfo(data: bytes, *, rootless_projected: bool = False) -> tuple[MountRecord, ...]:
     """Reject malformed/truncated or over-budget tables rather than skip rows.
 
     The caller owns a bounded read of the correct host /proc view. Passing a
@@ -217,7 +272,9 @@ def parse_mountinfo(data: bytes) -> tuple[MountRecord, ...]:
     _need(len(data) <= MAX_MOUNTINFO_BYTES, "mountinfo-limit")
     _need(bool(data) and data.endswith(b"\n"))
     _need(data.count(b"\n") <= MAX_MOUNTINFO_ROWS, "mountinfo-limit")
-    records = tuple(_record(line) for line in data.split(b"\n")[:-1])
+    records = tuple(
+        _record(line, rootless_projected=rootless_projected) for line in data.split(b"\n")[:-1]
+    )
     _need(len({record.mount_id for record in records}) == len(records))
     return records
 

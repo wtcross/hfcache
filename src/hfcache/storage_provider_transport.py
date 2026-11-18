@@ -77,6 +77,7 @@ from hfcache.storage_provider_stopped_ack import (
 )
 from hfcache.storage_provider_stopped_outcome import (
     ProviderStoppedOutcome,
+    ProviderStoppedOutcomeError,
     decode_stopped_outcome,
     supports_stopped_outcome,
 )
@@ -86,6 +87,7 @@ if TYPE_CHECKING:
 
     from hfcache.storage_provider_broker import ProtectedProviderCoordinator
     from hfcache.storage_provider_broker import _Work as _CoordinatorWork
+    from hfcache.storage_provider_failed_realization_stopped import FailedRealizationStoppedOutcome
     from hfcache.storage_provider_inventory_codec import ProviderExecutionContext
     from hfcache.storage_provider_owner_registration import (
         ProtectedProviderOwnerListener,
@@ -134,6 +136,27 @@ def _need(value: object, reason: str = "transport-unverified") -> None:
 def _timeout(value: float) -> float:
     _need(type(value) in {float, int} and math.isfinite(value) and 0 < value <= MAX_IO_SECONDS)
     return float(value)
+
+
+@dataclass(frozen=True, slots=True)
+class _RegistrationWait:
+    deadline: float
+    stopping: threading.Event | None
+
+    def remaining(self) -> float:
+        _need(
+            self.stopping is None or not self.stopping.is_set(), "transport-registration-stopping"
+        )
+        remaining = self.deadline - time.monotonic()
+        _need(remaining > 0, "transport-registration-listener-unavailable")
+        return remaining
+
+    def pause(self) -> None:
+        seconds = min(self.remaining(), _REGISTRATION_POLL_SECONDS)
+        if self.stopping is None:
+            time.sleep(seconds)
+        else:
+            _need(not self.stopping.wait(seconds), "transport-registration-stopping")
 
 
 def _read_proc(path: Path, maximum: int = _MAX_PROC) -> bytes:
@@ -532,12 +555,28 @@ class _ClientPin:
 
     def open_registration_directory(self, name: str, *, parent: int | None = None) -> int:
         """Retain each actual client ancestry slot before inspecting it."""
+        return self._open_registration_path(name, parent=parent, flags=os.O_DIRECTORY, fields=5)
+
+    def pin_registration_name(self, name: str, parent: int, identity: tuple[int, ...]) -> int:
+        descriptor = self._open_registration_path(name, parent=parent, flags=0, fields=6)
+        actual = self._owned[descriptor]
+        if actual is None:
+            raise ProviderClientCustodyError(self)
+        # The held inode prevents recycling. The separately rechecked pathname
+        # still has to retain its complete type, access and link metadata.
+        self._owned[descriptor] = actual[:2]
+        _need(actual == identity, "transport-endpoint-replaced")
+        return descriptor
+
+    def _open_registration_path(
+        self, name: str, *, parent: int | None, flags: int, fields: int
+    ) -> int:
         self.require_known()
         if parent is not None:
             self._matches(parent)
         try:
             descriptor = os.open(
-                name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent
+                name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | flags, dir_fd=parent
             )
         except (FileNotFoundError, NotADirectoryError, PermissionError):
             raise  # Expected native refusals allocate no descriptor.
@@ -548,7 +587,7 @@ class _ClientPin:
         identity = self._owned[descriptor]
         if identity is None:
             raise ProviderClientCustodyError(self)
-        self._owned[descriptor] = identity[:5]  # Directory link counts can change independently.
+        self._owned[descriptor] = identity[:fields]
         if parent is not None:
             self._matches(parent)
         return descriptor
@@ -730,6 +769,7 @@ class _Endpoint:
         self.parent, self.ancestry = self._capture_parent()
         self.listener: socket.socket | None = None
         self.identity: tuple[int, ...] | None = None
+        self._identity_fd: int | None = None
 
     def _capture_parent(self) -> tuple[int, tuple[tuple[int, ...], ...]]:
         custody = self._client
@@ -742,7 +782,7 @@ class _Endpoint:
             and ".." not in path.parts
             and len(path.parts) <= _MAX_CLIENT_DIRECTORY_DEPTH
         )
-        _local(path)
+        self._check_client_mount(path)
         descriptor = custody.open_registration_directory("/")
         identities = []
         for name in (None, *path.parts[1:]):
@@ -759,11 +799,26 @@ class _Endpoint:
         _need(info[4] == self.gid and stat.S_IMODE(info[2]) in _ROOT_DIRECTORY_MODES)
         return descriptor, tuple(identities)
 
-    def validate(self) -> None:
+    def _check_client_mount(self, path: Path) -> None:
+        _local(path)
+
+    @contextmanager
+    def _named_parent(self) -> Generator[int]:
         _need(self.parent >= 0, "transport-expired")
+        if self._client is not None and self._identity_fd is not None:
+            self._client._matches(self._identity_fd)
         fresh, ancestry = self._capture_parent()
         try:
             _need(ancestry == self.ancestry and _stamp(os.fstat(self.parent))[:5] == ancestry[-1])
+            yield fresh
+        finally:
+            if self._client is None:
+                os.close(fresh)
+            else:
+                self._client._retire(fresh)
+
+    def validate(self) -> None:
+        with self._named_parent() as fresh:
             info = os.stat(self.path.name, dir_fd=fresh, follow_symlinks=False)
             _need(
                 stat.S_ISSOCK(info.st_mode)
@@ -775,11 +830,6 @@ class _Endpoint:
                 self.identity is None or _stamp(info) == self.identity,
                 "transport-endpoint-replaced",
             )
-        finally:
-            if self._client is None:
-                os.close(fresh)
-            else:
-                self._client._retire(fresh)
 
     def bind(self, socket_type: socket.SocketKind = socket.SOCK_STREAM) -> socket.socket:
         info = os.fstat(self.parent)
@@ -1486,7 +1536,7 @@ class _ProviderPeerSession:
         *,
         server_uid: int,
         socket_type: socket.SocketKind,
-        wait_for_listener: float = 0,
+        registration_wait: _RegistrationWait | None = None,
         bind_socket_peer: bool = False,
     ) -> None:
         self._endpoint = endpoint
@@ -1494,11 +1544,10 @@ class _ProviderPeerSession:
             self._custody._adopt(endpoint.parent)
         else:
             _need(endpoint._client is self._custody)
-        deadline = None
-        if wait_for_listener:
-            deadline = time.monotonic() + _timeout(wait_for_listener)
-            self._await_registration_name(endpoint, deadline)
-        endpoint.validate()
+        if registration_wait is None:
+            endpoint.validate()
+        else:
+            self._await_registration_name(endpoint, registration_wait)
         self._socket = self._custody.create_socket(socket_type)
         if endpoint.identity is None:
             endpoint.identity = _stamp(
@@ -1506,15 +1555,17 @@ class _ProviderPeerSession:
             )
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         self._socket.settimeout(self._timeout)
-        destination = (
-            str(endpoint.path)
-            if endpoint._client is None
-            else f"/proc/self/fd/{endpoint.parent}/{endpoint.path.name}"
-        )
-        if deadline is None:
+        if registration_wait is None:
+            destination = (
+                str(endpoint.path)
+                if endpoint._client is None
+                else f"/proc/self/fd/{endpoint.parent}/{endpoint.path.name}"
+            )
             self._socket.connect(destination)
         else:
-            self._connect_registration_listener(endpoint, destination, deadline)
+            _need(endpoint._identity_fd is not None)
+            destination = f"/proc/self/fd/{endpoint._identity_fd}"
+            self._connect_registration_listener(endpoint, destination, registration_wait)
             self._socket.settimeout(self._timeout)
         self._credentials = _credentials(self._socket)
         _need(self._credentials[1] == server_uid and self._credentials[0] > 1)
@@ -1529,42 +1580,42 @@ class _ProviderPeerSession:
         self._custody.live(self._peerfd)
         self._active = True
 
-    def _await_registration_name(self, endpoint: _Endpoint, deadline: float) -> None:
+    def _await_registration_name(self, endpoint: _Endpoint, wait: _RegistrationWait) -> None:
         """Observe only the fixed socket name while Root publishes its listener."""
         while True:
-            _need(time.monotonic() < deadline, "transport-registration-listener-unavailable")
+            wait.remaining()
             self._custody._matches(endpoint.parent)
-            try:
-                info = os.stat(endpoint.path.name, dir_fd=endpoint.parent, follow_symlinks=False)
-            except FileNotFoundError:
-                pass
-            else:
-                _need(stat.S_ISSOCK(info.st_mode) and info.st_uid == endpoint.owner)
-                _need(info.st_nlink == 1)
-                if info.st_gid == endpoint.gid and stat.S_IMODE(info.st_mode) == _SOCKET_MODE:
-                    endpoint.identity = _stamp(info)
-                    return
-            time.sleep(min(max(0.0, deadline - time.monotonic()), _REGISTRATION_POLL_SECONDS))
+            with endpoint._named_parent() as parent:
+                try:
+                    info = os.stat(endpoint.path.name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    _need(stat.S_ISSOCK(info.st_mode) and info.st_uid == endpoint.owner)
+                    _need(info.st_nlink == 1)
+                    if info.st_gid == endpoint.gid and stat.S_IMODE(info.st_mode) == _SOCKET_MODE:
+                        endpoint.identity = _stamp(info)
+                        endpoint._identity_fd = self._custody.pin_registration_name(
+                            endpoint.path.name, parent, endpoint.identity
+                        )
+                        return
+            wait.pause()
 
     def _connect_registration_listener(
-        self, endpoint: _Endpoint, destination: str, deadline: float
+        self, endpoint: _Endpoint, destination: str, wait: _RegistrationWait
     ) -> None:
         while True:
-            remaining = deadline - time.monotonic()
-            _need(remaining > 0, "transport-registration-listener-unavailable")
-            self._socket.settimeout(min(remaining, self._timeout))
+            endpoint.validate()
+            self._socket.settimeout(min(wait.remaining(), self._timeout))
+            wait.remaining()
             try:
                 self._socket.connect(destination)
             except OSError as error:
                 if error.errno != errno.ECONNREFUSED:
                     raise
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise
                 # This connect never established a peer. The retained name must
                 # still denote the exact same socket before attempting again.
-                time.sleep(min(remaining, _REGISTRATION_POLL_SECONDS))
-                endpoint.validate()
+                wait.pause()
             else:
                 return
 
@@ -1611,6 +1662,7 @@ class ProviderBrokerSession(_ProviderPeerSession):
         self._checkpoint_key = object()
         self._checkpoint_publication: OriginalCheckpointPublication | None = None
         self._outcome_key = object()
+        self._observed_compound: FailedRealizationStoppedOutcome | None = None
         self._outcome_publication: StoppedOutcomePublication | None = None
 
     def exchange(self, message: ProviderMessage) -> ProviderNativeReceipt:
@@ -1674,14 +1726,35 @@ class ProviderBrokerSession(_ProviderPeerSession):
             if reply.evidence_bytes is None:
                 reason = "transport-stopped-outcome-missing"
                 raise ProviderTransportError(reason)
-            outcome = decode_stopped_outcome(
-                reply.evidence_bytes, context=intake.context, message=message
-            )
             with self.borrow_server() as (credentials, _):
                 _need(credentials[1] == 0)
-                publication = StoppedOutcomePublication(
-                    self, intake, outcome, _key=self._outcome_key
-                )
+                evidence = reply.evidence_bytes
+                try:
+                    outcome = decode_stopped_outcome(
+                        evidence, context=intake.context, message=message
+                    )
+                except ProviderStoppedOutcomeError:
+                    from hfcache.storage_provider_failed_realization_stopped import (  # noqa: PLC0415
+                        decode_failed_realization_stopped_outcome,
+                    )
+
+                    compound = decode_failed_realization_stopped_outcome(
+                        evidence, context=intake.context, message=message
+                    )
+                    _need(
+                        reply.observation_bytes is None
+                        and reply.error_code is None
+                        and reply.message is None
+                    )
+                    self._observed_compound = compound
+                    outcome = compound
+                try:
+                    publication = StoppedOutcomePublication(
+                        self, intake, outcome, _key=self._outcome_key
+                    )
+                except BaseException:
+                    self._observed_compound = None
+                    raise
                 self._outcome_publication = publication
                 return publication
 
@@ -1792,7 +1865,11 @@ class StoppedOutcomePublication:
         _key: object,
     ) -> None:
         _need(type(session) is ProviderBrokerSession and session._outcome_key is _key)
-        _need(type(intake) is ProviderExecutionIntake and type(outcome) is ProviderStoppedOutcome)
+        _need(type(intake) is ProviderExecutionIntake)
+        _need(
+            type(outcome) is ProviderStoppedOutcome
+            or (outcome is not None and getattr(session, "_observed_compound", None) is outcome)
+        )
         self._session, self._pid, self._key = session, os.getpid(), _key
         self._intake, self._outcome = intake, outcome
         self._acknowledgement: bytes | None = None
@@ -1827,6 +1904,9 @@ class StoppedOutcomePublication:
         session._custody.require_known()
         _need(session._active and session._outcome_publication is self)
         _need(session._outcome_key is self._key)
+        observed = getattr(session, "_observed_compound", None)
+        if observed is not None or type(self._outcome) is not ProviderStoppedOutcome:
+            _need(observed is not None and observed is self._outcome)
 
     def _require_current(self) -> None:
         self._require_session()

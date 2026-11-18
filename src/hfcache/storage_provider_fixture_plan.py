@@ -66,6 +66,8 @@ _FIELDS = frozenset(
     }
 )
 _PAYLOAD_FIELD = "payload_artifact_sha256"
+_SELECTED_FIELD = "selected_original_sha256"
+_SELECTED_VERSION = 3
 
 
 class OperatorFixturePlanError(ValueError):
@@ -133,6 +135,7 @@ class OperatorFixtureApproval:
     bindings: tuple[OperatorFixtureBinding, ...]
     limits: OperatorFixtureLimits
     payload_artifact_sha256: str | None = None
+    selected_original_sha256: str | None = None
 
 
 def _binding(value: object) -> OperatorFixtureBinding:
@@ -177,8 +180,9 @@ def decode_operator_fixture_plan(raw: bytes) -> OperatorFixtureApproval:
         value = json.loads(raw, object_pairs_hook=_unique)
         _need(type(value) is dict)
         version = value.get("schema_version")
-        _need(type(version) is int and version in {1, 2})
-        row = _object(value, _FIELDS if version == 1 else _FIELDS | {_PAYLOAD_FIELD})
+        _need(type(version) is int and version in {1, 2, _SELECTED_VERSION})
+        extra = {1: frozenset(), 2: {_PAYLOAD_FIELD}, _SELECTED_VERSION: {_SELECTED_FIELD}}
+        row = _object(value, _FIELDS | extra[version])
         artifact_sha256 = None
         if version == 2:  # noqa: PLR2004 - closed protected payload format
             artifact_sha256 = _text(row[_PAYLOAD_FIELD], r"[0-9a-f]{64}", 64)
@@ -186,6 +190,10 @@ def decode_operator_fixture_plan(raw: bytes) -> OperatorFixtureApproval:
         bindings = row["bindings"]
         _need(type(bindings) is list and 1 <= len(bindings) <= 2)  # noqa: PLR2004 - two exports
         parsed = tuple(_binding(item) for item in cast("list[object]", bindings))
+        selected_digest = None
+        if version == _SELECTED_VERSION:
+            selected_digest = _text(row[_SELECTED_FIELD], r"[0-9a-f]{64}", 64)
+            _need(len(parsed) == 1)
         keys = tuple((item.server, item.export) for item in parsed)
         _need(keys == tuple(sorted(set(keys))))
         _need(len({(item.capacity_domain, item.capacity_policy_version) for item in parsed}) == 1)
@@ -219,6 +227,7 @@ def decode_operator_fixture_plan(raw: bytes) -> OperatorFixtureApproval:
                 _integer(limits["max_custody_bytes"], MAX_FIXTURE_CUSTODY_BYTES),
             ),
             artifact_sha256,
+            selected_digest,
         )
     except (UnicodeError, ValueError, TypeError, RecursionError):
         raise OperatorFixturePlanError from None

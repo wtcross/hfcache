@@ -31,6 +31,7 @@ from hfcache.storage_mounts import (
 )
 from hfcache.storage_provider_context_manifest import (
     OriginalCheckpointInput,
+    ProviderContextManifest,
     decode_context_manifest,
     decode_original_checkpoint_input,
 )
@@ -197,6 +198,7 @@ class _Manifest(_DonorIdentity):
     creation_evidence: bytes | None = None
     intake: ProviderExecutionIntake | None = None
     mounted_id: int | None = None
+    original_probe: tuple[str, str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,21 +214,22 @@ class InheritedProviderInputs:
     mounted_id: int | None = None
 
 
-def _body(raw: bytes) -> dict[str, Any]:
+def _body(raw: bytes) -> tuple[dict[str, Any], ProviderContextManifest | None]:
     _need(type(raw) is bytes and 0 < len(raw) <= MAX_MANIFEST_BYTES)
     value = json.loads(raw, object_pairs_hook=_unique)
     _need(type(value) is dict and type(value.get("schema_version")) is int)
     _need(value["schema_version"] in {1, 2, 3})
     if value["schema_version"] == _CONTEXT_VERSION:
-        decode_context_manifest(raw)  # Complete canonical data, never an issuer.
-        # The context decoder already enforces the exact closed field set.
-        return value
+        return value, decode_context_manifest(raw)
     keys = (
         "schema_version message_json validation_policy validation_policy_digest "
         "inventory_digest inventory parent child lock"
     )
-    return _object(
-        value, keys + (" phase creation" if value["schema_version"] == _PHASE_VERSION else "")
+    return (
+        _object(
+            value, keys + (" phase creation" if value["schema_version"] == _PHASE_VERSION else "")
+        ),
+        None,
     )
 
 
@@ -263,10 +266,10 @@ def _phase(body: dict[str, Any], message: ProviderMessage) -> tuple[str, bytes |
 
 
 def _inputs(raw: bytes) -> InheritedProviderInputs:
-    body = _body(raw)
+    body, context = _body(raw)
     intake = None
-    if body["schema_version"] == _CONTEXT_VERSION:
-        intake = decode_context_manifest(raw).intake
+    if context is not None:
+        intake = context.intake
         message = intake.message
         facts = json.loads(intake.context.inventory_bytes)
     else:
@@ -295,7 +298,13 @@ def _inputs(raw: bytes) -> InheritedProviderInputs:
             )
         )
     return InheritedProviderInputs(
-        message, policy, tuple(inventory), phase, creation, intake, body.get("mounted_id")
+        message,
+        policy,
+        tuple(inventory),
+        phase,
+        creation,
+        intake,
+        body.get("mounted_id"),
     )
 
 
@@ -307,7 +316,7 @@ def _decode_manifest(
     *,
     expected_intake: ProviderExecutionIntake | None = None,
 ) -> _Manifest:
-    body = _body(raw)
+    body, context = _body(raw)
     message = decode_request(encode_request(expected_request))
     _need(message.command == "execute" and message.request is not None)
     request = message.request
@@ -315,8 +324,8 @@ def _decode_manifest(
         raise _refuse()
     phase, creation = _phase(body, message)
     intake = None
-    if body["schema_version"] == _CONTEXT_VERSION:
-        intake = decode_context_manifest(raw).intake
+    if context is not None:
+        intake = context.intake
         _need(type(expected_intake) is ProviderExecutionIntake)
         if expected_intake is None:
             raise _refuse()
@@ -372,6 +381,7 @@ def _decode_manifest(
         creation,
         intake,
         body.get("mounted_id"),
+        context.original_probe if context is not None else None,
     )
 
 

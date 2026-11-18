@@ -6,8 +6,11 @@ import importlib
 import io
 import json
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,19 +18,27 @@ from hfcache import storage_mounts, storage_provider_context_manifest, storage_p
 from hfcache import storage_provider_child_guard as child_guard
 from hfcache import storage_provider_stage as stage
 from hfcache.errors import SafetyError
-from hfcache.storage_provider_intake import encode_execution_intake
+from hfcache.storage_provider_broker import QualifiedProviderExecutionContext
+from hfcache.storage_provider_intake import decode_execution_intake, encode_execution_intake
 from hfcache.storage_provider_inventory_codec import (
     decode_execution_context,
     encode_execution_context,
 )
+from hfcache.storage_provider_manifest import ProtectedProviderManifestStore
+from hfcache.storage_provider_state import _frozen_message
 from tests.fixtures.examples import storage_provider_launch
 from tests.unit.test_storage_provider_context_worker import context_case
+from tests.unit.test_storage_provider_inventory import SCOPE, commit_identity, publication
 from tests.unit.test_storage_provider_registered_execution import _ordinary_mount_input
+from tests.unit.test_storage_provider_state import admitted
 
 if TYPE_CHECKING:
     import types
 
-pytest_plugins = ["tests.unit.test_storage_provider_child_guard"]
+pytest_plugins = [
+    "tests.unit.test_storage_provider_child_guard",
+    "tests.unit.test_storage_provider_inventory",
+]
 
 _PHASES = ("validate", "initialize-parent", "initialize-archive", "initialize-validate")
 _HELPERS = (
@@ -356,3 +367,90 @@ def test_ordinary_scope_requires_current_mount_before_writable_rule_and_guard(
             stage._sandbox_inputs(launch, _modules())
         with pytest.raises((SafetyError, ValueError)):
             child_guard._require_managed_mount(bound, 20)
+
+
+def _retained_validation_intake(known_original):
+    state = known_original[-1]
+    realize = admitted(known_original, key="first-realization", action="realize")
+    request = state.request(realize.operation_id)
+    initial = state.claim_with_context(realize.operation_id, "2" * 32, request.digest, scope=SCOPE)
+    proof, stopped = publication(state, realize, "2" * 32, context=initial)
+    commit_identity(state, realize, proof, stopped)
+    validate = admitted(known_original, key="revalidate", action="validate")
+    request = state.request(validate.operation_id)
+    snapshot = state.claim_with_context(
+        validate.operation_id, "3" * 32, request.digest, scope=SCOPE
+    )
+    assert snapshot is not None
+    message = _frozen_message(request, "3" * 32, SCOPE)
+    intake = decode_execution_intake(encode_execution_intake(message, snapshot))
+
+    return intake, stopped
+
+
+def test_managed_revalidation_seals_prior_sql_identity_through_stage_and_worker(
+    known_original, scope, monkeypatch
+):
+    # Real selected SQL requests, context and codecs. Substitute only the live
+    # Root store, predecessor mount/lease and actual kernel mount tables.
+    intake, stopped = _retained_validation_intake(known_original)
+    message = intake.message
+    store = Mock()
+    store._mutex = nullcontext()
+    store._launch_metadata.return_value = {
+        name: scope[0][name] for name in ("parent", "child", "lock")
+    }
+    store._seal_prepared.side_effect = lambda _message, **fields: fields["raw"]
+    context = cast("Any", object.__new__(QualifiedProviderExecutionContext))
+    native = SimpleNamespace(view=SimpleNamespace(mount=SimpleNamespace(mount_id=20)))
+    context._receiver = SimpleNamespace(executor=SimpleNamespace(store=store))
+    context._received = SimpleNamespace(message=message, intake=intake)
+    context._ordinary, context._managed = None, object()
+    lease = context._lease = Mock()
+    lease.borrow_descriptor.return_value = nullcontext(12)
+    context.validate = Mock()
+    context._managed_guard = Mock(return_value=nullcontext((native, stopped)))
+    raw = cast("Any", ProtectedProviderManifestStore._seal_qualified_validation(store, context))
+    context._managed_guard.assert_called_once_with()
+    store._seal_prepared.assert_called_once_with(message, lease=lease, raw=raw, phase="validate")
+
+    inputs = child_guard._inputs(raw)
+    bound = child_guard._decode_manifest(
+        raw, message, inputs.validation_policy, inputs.inventory, expected_intake=intake
+    )
+    launch = _launch()
+    launch.update(json.loads(raw)["child"])
+    actual_request, phase, _donor, mount_id = stage._manifest_scope(raw, launch, _modules())
+    assert actual_request == message.request
+    assert phase == "validate"
+    assert mount_id == bound.mounted_id == inputs.mounted_id == 20
+    point = Path(actual_request.managed_mount_base) / actual_request.target_id
+    export = actual_request.parent_export
+    if actual_request.archive_subdirectory:
+        export += "/" + actual_request.archive_subdirectory
+    row = (
+        f"20 1 0:42 / {point} rw,nosuid,nodev,noexec - nfs4 {actual_request.server}:{export} "
+        "rw,vers=4.2,hard,proto=tcp,port=2049,sec=sys,addr=192.0.2.1\n"
+    ).encode()
+    observed = {"/proc/1/mountinfo": row, "/proc/self/mountinfo": row}
+    monkeypatch.setattr(stage, "_protected_bytes", lambda *_args: raw)
+    monkeypatch.setattr(
+        Path, "open", lambda path, *_args, **_kwargs: io.BytesIO(observed[str(path)])
+    )
+    monkeypatch.setattr(child_guard, "_read", lambda path, *_args: observed[str(path)])
+    assert stage._sandbox_inputs(launch, _modules())[2] == (point,)
+    child_guard._require_managed_mount(bound, 20)
+    observed["/proc/1/mountinfo"] = row.replace(b"20 1 ", b"21 1 ")
+    with pytest.raises(SafetyError):
+        child_guard._require_managed_mount(bound, 20)
+    observed["/proc/self/mountinfo"] = observed["/proc/1/mountinfo"]
+    with pytest.raises(stage.ProviderStageError):
+        stage._sandbox_inputs(launch, _modules())
+
+
+def test_unidentified_managed_validation_cannot_select_retained_mount(scope):
+    raw, _, _ = context_case(scope)
+    with pytest.raises(storage_provider_context_manifest.ProviderContextManifestError):
+        storage_provider_context_manifest.encode_context_manifest(
+            json.loads(raw) | {"mounted_id": 20}
+        )

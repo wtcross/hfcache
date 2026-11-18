@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from hfcache.storage_provider_descriptors import DescriptorCustody
+    from hfcache.storage_provider_failed_realization_drain import FailedRealizationDrain
     from hfcache.storage_provider_helper_effect_launch import ProtectedOrdinaryMountPreparation
     from hfcache.storage_provider_helper_executor import _OrdinaryPreparedExecution
     from hfcache.storage_provider_helper_manifest import FrozenHelperLaunch
@@ -71,6 +72,7 @@ class HelperPhase(StrEnum):
     MOUNT_CONTROL = "mount-control"
     UNMOUNT_CONTROL = "unmount-control"
     UNMOUNT_ARCHIVE = "unmount-archive"
+    UNMOUNT_FAILED_REALIZATION = "unmount-failed-realization"
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +218,7 @@ class ProviderHelperCgroup:
         self._gate_read, self._gate_write = -1, -1
         self._gate_custody: DescriptorCustody | None = None
         self._gate_launch: FrozenHelperLaunch | ProtectedOrdinaryMountPreparation | None = None
+        self._failed_realization: FailedRealizationDrain | None = None
         self._ordinary_release: _OrdinaryPreparedExecution | None = None
         self._uncertain_descriptors: tuple[int, ...] = ()
         self._gate_released, self._gate_aborted = False, False
@@ -318,6 +321,20 @@ class ProviderHelperCgroup:
                     raise ProviderCgroupError
                 _need(drain._parent_loan is not None)
                 drain._verify_group(self)
+            elif self.scope.phase is HelperPhase.UNMOUNT_FAILED_REALIZATION:
+                from hfcache.storage_provider_failed_realization_program import (  # noqa: PLC0415
+                    ProtectedFailedRealizationCleanupProgram,
+                )
+
+                failure = launch._failed_realization
+                if failure is None:
+                    raise ProviderCgroupError
+                _need(
+                    type(program) is ProtectedFailedRealizationCleanupProgram
+                    and program is failure._program
+                )
+                _need(failure is self._failed_realization and failure._parent_loan is not None)
+                failure._verify_group(self)
             else:
                 _need(type(program) is ProtectedHelperProgram and launch._managed_unmount is None)
             program._require_current_source_loan(launch._sources)
@@ -443,7 +460,7 @@ class ProviderHelperCgroup:
         self._owner()
         preparation = execution._preparation
         preparation._owner()
-        with self._parent._mutex:
+        with self._parent._mutex, preparation._initial_cleanup_guard():
             _need(self._ordinary_release is execution and self._gate_launch is preparation)
             _need(preparation._execution is execution and execution._owner._current is execution)
             _need(preparation._effect_mode and execution._dispatch_event is not None)

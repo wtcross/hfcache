@@ -67,6 +67,22 @@ def test_identity_data_binds_actual_private_native_body_not_public_health(ready)
     assert len(raw) < MAX_IDENTITY_BYTES
 
 
+def test_server_filesystem_id_preserves_both_limbs_and_rejects_mixed_provenance():
+    fsid = "nfs4:0000000000000000:ffffffffffffffff"
+    document, message = identity_document(physical=(fsid, "10"))
+    assert decode_identity_evidence(canonical(document), message=message).filesystem_id == fsid
+    owner = {
+        "target_id": "default",
+        "archive_id": "abababab-abab-4bab-8bab-abababababab",
+        "endpoint": "192.0.2.5",
+        "filesystem_id": "0x1",
+        "root_inode": "20",
+    }
+    document, message = identity_document(physical=(fsid, "10"), inventory=[owner])
+    with pytest.raises(ProviderInventoryError):
+        decode_identity_evidence(canonical(document), message=message)
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
@@ -94,6 +110,8 @@ def test_identity_closed_outer_grammar(field, value):
         ("root_inode", "18446744073709551616"),
         ("root_inode", "010"),
         ("filesystem_id", "0x00"),
+        ("filesystem_id", "nfs4:0:1"),
+        ("filesystem_id", "nfs4:0000000000000000:FFFFFFFFFFFFFFFF"),
         ("endpoint", "192.000.2.4"),
         ("source", "nas.invalid:/other"),
         ("mount_root", "/other"),

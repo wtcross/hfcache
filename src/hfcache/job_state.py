@@ -48,7 +48,7 @@ from hfcache.job_schedule_models import ScheduledAdmission
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
-from hfcache.storage_sql import has_job_storage, has_storage_provider
+from hfcache.storage_sql import has_job_storage, has_realization_absences, has_storage_provider
 
 if TYPE_CHECKING:
     from hfcache.api.auth import Principal
@@ -156,12 +156,15 @@ _COALESCE = """SELECT j.job_id FROM jobs j JOIN job_specifications s USING(job_i
         AND s.specification=? ORDER BY j.job_number LIMIT 1"""
 
 
-def job_usage_sql(*, storage_owned: bool, provider_owned: bool = False) -> str:
+def job_usage_sql(
+    *, storage_owned: bool, provider_owned: bool = False, absences: bool = False
+) -> str:
     """One fixed operational budget expression for current or historical SQL.
 
     The caller obtains the schema witness from its existing validated owner or
     snapshot. Historical schema12/14 expressions remain unchanged; schema15
     includes both actual provider bytes and accepted future evidence reservations.
+    Schema16 also charges the retained compound report and its fixed row overhead.
     """
     usage = _USAGE
     if storage_owned:
@@ -171,11 +174,20 @@ def job_usage_sql(*, storage_owned: bool, provider_owned: bool = False) -> str:
         )
     if provider_owned:
         from hfcache.storage_provider_schema import (  # noqa: PLC0415 - schema15-only budget
-            PROVIDER_USAGE_SQL,
+            provider_usage_sql,
         )
 
-        return "(" + usage + "+" + PROVIDER_USAGE_SQL + ")"
+        return "(" + usage + "+" + provider_usage_sql(qualified=False, absences=absences) + ")"
     return usage
+
+
+def selected_job_usage_sql(snapshot: ReadSnapshot) -> str:
+    """Choose the immutable accounting expression for this actual SQL owner."""
+    return job_usage_sql(
+        storage_owned=has_job_storage(snapshot),
+        provider_owned=has_storage_provider(snapshot),
+        absences=has_realization_absences(snapshot),
+    )
 
 
 def _json(value: object) -> str:
@@ -601,9 +613,12 @@ class JobState:
         with self.index.snapshot() as snapshot:
             storage_owned = has_job_storage(snapshot)
             provider_owned = has_storage_provider(snapshot)
+            absences = has_realization_absences(snapshot)
         storage_capture = None
         coalesce_sql = _COALESCE
-        usage_sql = job_usage_sql(storage_owned=storage_owned, provider_owned=provider_owned)
+        usage_sql = job_usage_sql(
+            storage_owned=storage_owned, provider_owned=provider_owned, absences=absences
+        )
         if storage_owned:
             from hfcache.storage_job_scope import (  # noqa: PLC0415 - historical schema12 seam
                 capture_job_storage_scope,

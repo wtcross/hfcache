@@ -119,6 +119,8 @@ class ProtectedOrdinaryMountPreparation:
         self._execution: HelperPreparedExecution | None = None
         self._manager_reservation: ManagerOrdinaryMountReservation | None = None
         self._approved_ipv4: str | None = None
+        self._cleanup_program = None
+        self._cleanup_program_digest: str | None = None
         self._lent = False
         self._owner()
         with receiver._condition:
@@ -126,6 +128,79 @@ class ProtectedOrdinaryMountPreparation:
             _need(item.ordinary_mount is None)
             item.ordinary_mount = self  # Retain even if a protected metadata check fails.
         self._inputs = self._validate_inputs()
+        cleanup = getattr(receiver, "_failed_realization_program", None)
+        if self._effect_mode and cleanup is not None and self._received is not None:
+            from hfcache.storage_provider_failed_realization_stopped import (  # noqa: PLC0415
+                _first_realization,
+            )
+
+            request = item.message.request
+            if request is not None and _first_realization(self._received.context, request):
+                with cleanup.borrow_sources() as sources:
+                    cleanup._require_current_source_loan(sources)
+                    self._cleanup_program_digest = sources.configuration_sha256
+                self._cleanup_program = cleanup
+
+    def _require_cleanup_approval(self) -> None:
+        program = self._cleanup_program
+        if program is None:
+            _need(self._cleanup_program_digest is None)
+            return
+        _need(program is self._receiver._failed_realization_program)
+        from hfcache.storage_provider_cgroup import _MAX_NAMES as _MAX_CGROUPS  # noqa: PLC0415
+        from hfcache.storage_provider_helper_stage import MAX_HELPER_LAUNCH_BYTES  # noqa: PLC0415
+        from hfcache.storage_provider_manifest import (  # noqa: PLC0415
+            _MAX_LAUNCH_BYTES,
+            _MAX_MANIFEST_BYTES,
+            _MAX_NAMES,
+        )
+
+        receiver, message = self._receiver, self._item.message
+        store, parent = receiver.executor.store, receiver.executor.parent
+        stem = f"{message.operation_id}-{message.owner_id}."
+        names = {
+            stem + suffix
+            for suffix in ("validation.json", "launch.json", "failed-realization.json")
+        }
+        cohorts = {
+            f"payload-{message.operation_id}-validate",
+            f"helper-{message.operation_id}-unmount-failed-realization",
+        }
+        with store._mutex, parent._mutex:
+            _need(
+                parent._active is self._group and len(parent._used) + len(cohorts) <= _MAX_CGROUPS
+            )
+            _need(cohorts.isdisjoint(parent._used))
+            _need(len(store._used) + len(store._reserved) + len(names) <= _MAX_NAMES)
+            _need(names.isdisjoint(store._used) and names.isdisjoint(store._reserved))
+            store._capacity(
+                _MAX_MANIFEST_BYTES + _MAX_LAUNCH_BYTES + MAX_HELPER_LAUNCH_BYTES, files=len(names)
+            )
+            for name in names:
+                try:
+                    os.stat(name, dir_fd=store._descriptor, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                raise OrdinaryMountPreparationError
+
+    @contextmanager
+    def _initial_cleanup_guard(self) -> Generator[None]:
+        """Requalify the approved continuation on both sides of original dispatch sync."""
+        program = self._cleanup_program
+        self._require_cleanup_approval()
+        if program is None:
+            yield
+            return
+        execution, saved = self._execution, self._inputs
+        if execution is None or saved is None or execution._launch is None:
+            raise OrdinaryMountPreparationError
+        with program.borrow_sources() as sources:
+            program._require_current_source_loan(sources)
+            _need(sources.configuration_sha256 == self._cleanup_program_digest)
+            self._program.validate()
+            execution._launch.validate_metadata()
+            _need(self._target.validate_before_effect() == saved[2])
+            yield
 
     @property
     def _effect_mode(self) -> bool:

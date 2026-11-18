@@ -2497,6 +2497,62 @@ adopted target. New transport versions must bind exact target/spec and publicati
 identity; unknown scopes refuse. SQL backup target references do not contain NFS
 payloads or grant host mount authority.
 
+### Native issuer artifact approval
+
+The protected `state/issuer-artifact.json` is canonical ASCII JSON with sorted
+keys, compact separators and a final newline, up to 16 KiB. Both versions
+require `kind="storage-provider-issuer-artifact-approval"`, `profile="native"`,
+`controller_id`, `selection_digest` and `artifact_sha256`. Integer
+`schema_version=1` requires exactly those fields and the version, and selects
+an empty supplementary group vector.
+
+Integer `schema_version=2` adds exactly one object named `systemd_principal`.
+It contains `supplementary_groups="primary-gid-only"`, integer `service_gid`
+from 1 through 4294967294, the exact `unit` matching
+`hfcache-api-test-<12 lowercase hex digits>.service`, and `epoch_sha256` of
+the retained selection marker bytes. The issuer requires a raw group list
+containing that GID exactly once. Selection and artifact digests and the
+epoch hash are lowercase SHA-256. The protected broker independently pins
+the selected live service, its manager invocation and its executed artifact.
+An older reader refuses schema 2. The format has no archive or SQL migration.
+The [schema-1](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-approval.json)
+and [systemd schema-2](../tests/fixtures/schemas/private/storage-provider-systemd-issuer-artifact-approval.json)
+fixtures use the same example artifact.
+
+### Native issuer artifact manifest
+
+The protected `issuer-artifacts/<artifact_sha256>/artifact.json` is canonical
+ASCII JSON with sorted keys, compact separators and a final newline, up to
+4 MiB. Both versions have exactly `schema_version`,
+`kind="storage-provider-issuer-artifact"`,
+`runtime_profile="cpython-3.14.6-cs10-x86_64-c-v1"`, `wheel_sha256`,
+`lock_sha256`, `entries` and `os_loader`. The loader object has exactly
+`profile`, `files`, `links` and `cache`. Its eight file roles and cache each
+declare exactly `bytes` and lowercase `sha256`. The fixed cache path is
+`/etc/ld.so.cache`. Both versions require `/etc/ld.so.preload` to be absent.
+
+Integer `schema_version=1` selects only `cs10-x86_64-c-v1`. Integer
+`schema_version=2` selects only `cs10-x86_64-c-20260724-v1` and requires a
+protected schema-2 native issuer approval. The separate operator payload fixture
+continues to require manifest schema 1. The two profiles name the following
+files and aliases.
+
+| Role | Fixed path or alias | Schema-specific values |
+| --- | --- | --- |
+| `libc`, `libm`, `librt`, `libutil`, `libdl`, `libpthread`, `loader` | `/usr/lib64/libc.so.6`, `/usr/lib64/libm.so.6`, `/usr/lib64/librt.so.1`, `/usr/lib64/libutil.so.1`, `/usr/lib64/libdl.so.2`, `/usr/lib64/libpthread.so.0`, `/usr/lib64/ld-linux-x86-64.so.2` | Same paths in both schemas |
+| `libgcc_s` | Regular file in `/usr/lib64/` | Schema 1 `libgcc_s-14-20260629.so.1`, schema 2 `libgcc_s-14-20260724.so.1` |
+| `lib64` alias | `/lib64` | Relative target `usr/lib64` in both schemas |
+| `libgcc_s` alias | `/usr/lib64/libgcc_s.so.1` | Relative target equal to the schema's `libgcc_s` basename |
+
+Approval pins the exact manifest bytes, including the loader profile, file
+digests, alias targets and cache digest. The capture compares those bytes to
+the approved digest before using the profile for OS file custody. Unsupported
+versions, mixed profiles and aliases, and captured byte mismatches refuse.
+The manifest has no archive or SQL migration. Private
+[schema-1](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-manifest.json)
+and [schema-2](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-manifest-v2.json)
+examples exercise both versions.
+
 ### Storage authority and placement resources
 
 The storage extension appends checksummed native SQL migrations after the accepted
@@ -2689,6 +2745,57 @@ its own source owner. Launch and gate composition remain separate
 requirements. The prepared/abort executor continues to take only its
 original program owner. The ordinary preparation child has a separate
 document and preparation-only filter.
+
+The [ordinary unmount source profile version 2](../tests/fixtures/schemas/private/storage-provider-ordinary-unmount-program-v2.json)
+uses integer `schema_version=2`, kind `storage-provider-ordinary-nfs4-unmount-program`
+and phase `unmount-archive`. Its stage basename is
+`storage_provider_helper_ordinary_unmount_stage_v2.py`. The approved configuration
+continues to bind the selection, controller, libc, backend and the exact same
+ordinary unmount helper roles. The immutable source digest and basename are
+version-specific. The original decoder continues to require integer version 1
+and its original source identity. Fresh execution and unmount readiness
+require a protected version 2 owner. Its launch and output keep the version 1
+wire forms, including the launch digest that commits the selected program's
+configuration. A historical journal event cannot select or instantiate a
+new owner.
+
+The [first-realization cleanup source profile](../tests/fixtures/schemas/private/storage-provider-failed-realization-cleanup-program.json)
+has kind `storage-provider-failed-realization-cleanup-program` and phase
+`unmount-failed-realization`. It uses the same version, canonical encoding,
+bootstrap selection, libc and source limits as the ordinary source profile.
+The stage is `storage_provider_failed_realization_stage.py`. The ten ordinary
+preparation dependencies are joined by the separately pinned
+`storage_provider_failed_realization_result`, `storage_provider_helper_effect_stage`
+and `storage_provider_helper_ordinary_unmount_stage` roles. The last two
+supply input and kernel geometry verifiers. The selected entry point remains
+the cleanup stage.
+
+The corresponding [private cleanup launch](../tests/fixtures/schemas/private/storage-provider-failed-realization-cleanup-launch.json)
+has version 1 and kind `storage-provider-failed-realization-cleanup-launch`.
+Its inner helper launch retains the canonical managed `execute/realize`
+message, dedicated phase and operation-named helper cgroup. Alongside the
+ordinary preparation fields it carries `context_digest`, `mount_dispatch_digest`,
+`validation_event_digest`, `validation_report_digest`, `retained_digest`,
+`retained_sequence`, `retained_json`, `underlay_geometry_digest`,
+`mounted`, `underlay`, `ancestry` and `approved_ipv4`. The child recomputes
+the compact journal event digest from the canonical running retention receipt,
+sequence and exact validation-event predecessor. The receipt ties the original
+request, program configuration, mount ID and both original underlay views
+to the failed validation. Only the owning parent can prove current custody,
+stop the validator and release the effect gate.
+
+The fixed descriptor pairs are launch, stage, loader, attachment, effect,
+ready, result and geometry. Attachment requires byte `1` and EOF. The child
+prepares the ordinary no-follow ABI for the authorized path and checks its
+complete descriptor inventory, including the libc and thread-status files.
+The 140-byte prepared frame starts with ASCII `FCP1`, followed by the raw
+32-byte request, admission, launch and retained-event SHA256 digests and the
+unsigned 64-bit big-endian mount ID. Only `H` followed by EOF grants one
+attempt. The 142-byte raw return has the same layout with ASCII `FCR1` and
+one additional unsigned 16-bit big-endian value. Zero records a successful
+return, 1–4095 a Linux errno, and 65535 an unknown outcome. The parent requires
+the exact scope, length and EOF on each corresponding owned pipe. Observation
+of either frame grants no SQL publication authority.
 
 The separate [privileged-helper launch document](../tests/fixtures/schemas/private/storage-provider-helper-launch.json) has integer `schema_version=1`
 and exactly `phase`, `message_json`, `bootstrap_path`, `bootstrap_sha256`,
@@ -3539,12 +3646,29 @@ UTF-8 JSON with one final newline and a 4 MiB limit. The intake string retains
 the exact canonical execution-intake2 payload, including its final newline,
 without the four-byte frame header. The intake supplies the request and the
 complete inventory. Schema3 has no separate message or inventory fields.
-An ordinary managed realization adds `mounted_id`, a positive integer that
-binds the root already owned by the current parent to the confined validate
-phase. The stage allows a writable target rule only when the approved binding's
+An ordinary managed realization or revalidation of its retained mount adds
+`mounted_id`, a positive integer that binds the root already owned by the
+current parent to the confined validate phase. For revalidation, the frozen
+inventory must contain the identified, previously realized managed target. The stage allows a writable target rule only when the approved binding's
 current native mount ID matches. The unprivileged worker checks the current
 host and execution views at every inherited validation guard. The existing
 adopted and initialization forms keep their exact field sets.
+
+An optional native payload program schema 3 retains the context program's
+seven captured sources and adds `original_first_mkdir` with `archive_id`
+and `sentinel_sha256`. Its selected default validation manifest adds those
+two fields and `approval_sha256` under `original_first_mkdir`. The protected
+launcher rechecks all three values against the original program capture.
+The scoped worker may emit private `storage-provider-first-mkdir-refusal`
+schema 1, bounded to 2 KiB, for a single reserved `mkdirat` returning
+`EROFS`. The receipt binds request, context, approval, retained filesystem
+and sentinel, mount and directory identities, reserved leaf, mode 0700 and
+kernel-confirmed absence on either side of that syscall. The existing
+ordinary stopped report and acknowledgement carry the observation. Its SQL
+result retains the unavailable observation with a null archive ID. The linked
+private examples preserve the [program](../tests/fixtures/schemas/private/storage-provider-original-probe-program.json),
+[manifest](../tests/fixtures/schemas/private/storage-provider-original-probe-manifest.json)
+and [refusal](../tests/fixtures/schemas/private/storage-provider-first-mkdir-refusal.json).
 
 The scoped ordinary stopped report preserves the existing stopped-outcome1
 fields and adds `ordinary`. It holds the exact possible-effect
@@ -3555,6 +3679,55 @@ ordinary dispatch event must be the one immediately preceding the stopped
 payload event recorded by the acknowledgement. The adopted stopped report
 form has no `ordinary` member. Reports and acknowledgement files preserve
 facts. Live release and closure still require their actual owners.
+
+The private [golden report](../tests/fixtures/schemas/private/storage-provider-failed-realization-stopped.json)
+illustrates the journal's captured first-realization failure history
+with kind `storage-provider-failed-realization-stopped-outcome` and version 1.
+The exact keys are `schema_version`, `kind`, `validation_json`, `cleanup`,
+`journal_sequence`, `journal_event_digest` and `receipt_json`.
+`validation_json` is the canonical ordinary stopped report for the original
+validator observation. The observed status is unavailable. Its original
+validation evidence must match the frozen policy and complete inventory,
+contain only `HFMNT007`, and record no identity, revalidation, checks or
+entry into writable probes. The worker supplies no outer error or message.
+Its selected context must retain this same target with
+no known identity or earlier unresolved effect. The terminal observed receipt retains the original observation bytes,
+including timestamp and evidence digest, with separate cleanup evidence.
+
+`cleanup` contains `mount_launch_digest`, `retained_digest`,
+`dispatch_digest`, `program_digest`, `launch_digest`,
+`underlay_geometry_digest`, `return_digest`, `fence_digest` and `helper`.
+The helper has the existing PID and start-tick fields and the exact
+`helper-…-unmount-failed-realization` cgroup. The mount helper, validation
+worker and cleanup helper must have distinct process identities within
+one provider service unit. Each differs from the retained journal receiver.
+
+The verifier requires the consecutive mount dispatch, validator observation,
+cleanup retention, cleanup dispatch and terminal absence events. The original
+dispatch reserves six remaining slots for its five native receipts and final
+ACK and the per-file byte budget for the frozen validation evidence. The
+report embeds that evidence through three JSON strings, and packing the
+journal ACK adds a fourth. The protected append verifies the resulting
+maximum sizes before publishing the dispatch, while the original mount
+gate is still closed. The dispatch includes its exact admission and launch digests and a
+`cleanup_program_digest` matching the later retained program. Cleanup
+retention joins the admission, selected context, mount dispatch, validator
+event, complete original stopped-report digest, captured mount ID, underlay and program. Cleanup dispatch joins the
+same admission, retention, mount ID, program, launch and helper. The terminal
+evidence uses `ordinary-failed-realization-absence` and joins the same mount
+ID, validator, retention and dispatch with an exact `returned-ok` projection
+and return and fence digests. A preceding accepted envelope can carry only
+inert history. Schema16 stores the compound stopped report with the original
+failed result in `storage_provider_realization_absences`. Its columns bind the operation,
+owner, request and execution-context digests, the compound-report digest,
+the validator and absence event digests, and the complete canonical report.
+The schema15 predecessor cannot acknowledge a compound result. The v1 ACK
+envelope binds the complete compound report using the separate domain
+`hfcache-storage-provider-failed-realization-stopped-outcome-v1\0`.
+Only a stopped report observed on the authenticated broker session qualifies
+for SQL publication. The selected writer reads back the result and complete
+absence row before returning its acknowledgement on that session. The native
+broker verifies the acknowledgement against its retained journal evidence.
 
 For ordinary managed unmount the stopped-outcome1 envelope uses `unmount`
 in place of `payload`. It holds exactly `mount_id`, `realization_operation_id`,
@@ -3656,6 +3829,16 @@ digest, the native custody digest and physical identity fields used by the
 inventory. Both the initial checkpoint and subsequent full validation must
 agree on physical identity. The backup and restore graph validates both row
 families and charges the checkpoint to the existing evidence reservation.
+
+New NFSv4 observations store the server's complete filesystem ID as
+`nfs4:<major>:<minor>`. Each unsigned 64-bit field uses exactly sixteen
+lowercase hexadecimal digits, including leading zeroes. The provider joins
+the mounted root descriptor's kernel mount ID and device to both mount views
+and the NFS client's network-namespace volume table. A retained `0x…` value
+continues to identify its original VFS observation. Later operations in that
+inventory use the same scheme. Combining the two schemes cannot prove
+disjoint roots and refuses before writable probes. The capacity domain
+comes from the frozen target specification regardless of the filesystem ID.
 
 The separate sealed input for this inspection uses schema version `1` and kind
 `storage-provider-original-checkpoint-input`. Its other six keys are

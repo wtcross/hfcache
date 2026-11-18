@@ -15,6 +15,7 @@ import stat
 from dataclasses import asdict
 from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import PurePosixPath
 from typing import Any
 
 from hfcache.api.auth import CredentialClass
@@ -1309,8 +1310,11 @@ def storage_provider_subdirectory_policy() -> StorageProviderPolicy:
     return StorageProviderPolicy.model_validate(value)
 
 
-def storage_provider_request(*, initialize: bool = False) -> StorageProviderRequest:
-    policy = storage_provider_subdirectory_policy() if initialize else storage_provider_policy()
+def storage_provider_request(
+    *, initialize: bool = False, policy: StorageProviderPolicy | None = None
+) -> StorageProviderRequest:
+    if policy is None:
+        policy = storage_provider_subdirectory_policy() if initialize else storage_provider_policy()
     binding = policy.bindings[0]
     spec = BoundStorageSpec(
         kind="host-nfs-v1",
@@ -1413,7 +1417,9 @@ def storage_provider_launch() -> dict[str, object]:
     }
 
 
-def storage_provider_helper_launch() -> dict[str, object]:
+def storage_provider_helper_launch(
+    *, policy: StorageProviderPolicy | None = None
+) -> dict[str, object]:
     """Private privileged launch grammar; descriptor facts confer no authority."""
     import json  # noqa: PLC0415 - private stdlib example only
 
@@ -1423,7 +1429,7 @@ def storage_provider_helper_launch() -> dict[str, object]:
         encode_request,
     )
 
-    request = storage_provider_request().model_copy(update={"action": "realize"})
+    request = storage_provider_request(policy=policy).model_copy(update={"action": "realize"})
     raw = dump(request)
     body = json.loads(raw)
     native = decode_provider_request(raw)
@@ -1659,6 +1665,286 @@ def storage_provider_context_document() -> tuple[dict[str, Any], ProviderMessage
             b"hfcache-storage-validation-inventory-v1\0" + serialize(facts).encode()
         ).hexdigest(),
     }, message
+
+
+def storage_provider_ordinary_unmount_program_v2() -> dict[str, Any]:
+    # Dependency digests in the example are synthetic approval inputs apart
+    # from the captured bootstrap verifier and the version-specific stage.
+    from hfcache import storage_provider_helper_effect_stage as verifier  # noqa: PLC0415
+    from hfcache import storage_provider_helper_ordinary_unmount_stage_v2 as stage  # noqa: PLC0415
+    from hfcache.storage_provider_helper_ordinary_unmount_program import (  # noqa: PLC0415
+        ORDINARY_UNMOUNT_EFFECT_STAGE_V2_SHA256,
+    )
+
+    names = (*verifier.ORDINARY_EFFECT_HELPERS, *stage._EFFECT_ONLY_ROLES, stage._VERIFIER_ROLE)
+    base = "/opt/hfcache/storage-provider/"
+    return {
+        "schema_version": 2,
+        "kind": stage.EFFECT_PROGRAM_KIND,
+        "phase": "unmount-archive",
+        "controller_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+        "selection_digest": "a" * 64,
+        "profile": "native",
+        "backend_profile": verifier.ORDINARY_EFFECT_BACKEND,
+        "libc_sha256": "b" * 64,
+        "stage": {
+            "path": base + stage.EFFECT_STAGE_FILENAME,
+            "sha256": ORDINARY_UNMOUNT_EFFECT_STAGE_V2_SHA256,
+        },
+        "helpers": {
+            name: {
+                "path": base + name + ".py",
+                "sha256": stage._VERIFIER_SHA256 if name == stage._VERIFIER_ROLE else "c" * 64,
+            }
+            for name in names
+        },
+    }
+
+
+def storage_provider_failed_realization_cleanup_program() -> dict[str, Any]:
+    """Example protected cleanup approval with synthetic dependency paths."""
+    from hfcache import storage_provider_failed_realization_stage as stage  # noqa: PLC0415
+    from hfcache import storage_provider_helper_effect_stage as verifier  # noqa: PLC0415
+    from hfcache.storage_provider_failed_realization_program import (  # noqa: PLC0415
+        FAILED_REALIZATION_CLEANUP_STAGE_SHA256,
+    )
+
+    names = (*verifier.ORDINARY_EFFECT_HELPERS, *stage._EFFECT_ONLY_ROLES, stage._VERIFIER_ROLE)
+    pinned = {
+        stage._RESULT_ROLE: stage._RESULT_SHA256,
+        stage._GEOMETRY_ROLE: stage._GEOMETRY_SHA256,
+        stage._VERIFIER_ROLE: stage._VERIFIER_SHA256,
+    }
+    base = "/opt/hfcache/storage-provider/"
+    return {
+        "schema_version": 1,
+        "kind": stage.EFFECT_PROGRAM_KIND,
+        "phase": stage.PHASE,
+        "controller_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+        "selection_digest": "a" * 64,
+        "profile": "native",
+        "backend_profile": verifier.ORDINARY_EFFECT_BACKEND,
+        "libc_sha256": "b" * 64,
+        "stage": {
+            "path": base + stage.EFFECT_STAGE_FILENAME,
+            "sha256": FAILED_REALIZATION_CLEANUP_STAGE_SHA256,
+        },
+        "helpers": {
+            name: {"path": base + name + ".py", "sha256": pinned.get(name, "c" * 64)}
+            for name in names
+        },
+    }
+
+
+def storage_provider_failed_realization_cleanup_launch() -> dict[str, Any]:
+    """Complete, inert first-realization cleanup launch under the original request."""
+    from hfcache import storage_provider_failed_realization_stage as stage  # noqa: PLC0415
+    from hfcache import storage_provider_helper_effect_stage as verifier  # noqa: PLC0415
+    from hfcache import storage_provider_journal as journal  # noqa: PLC0415
+    from hfcache import storage_provider_protocol as protocol  # noqa: PLC0415
+
+    profile = storage_provider_failed_realization_cleanup_program()
+    policy = storage_provider_policy().model_dump(mode="json")
+    policy["bindings"][0]["nfs"]["mount_options"].append("vers=4.2")
+    launch: dict[str, Any] = dict(
+        storage_provider_helper_launch(policy=StorageProviderPolicy.model_validate(policy))
+    )
+    msg = json.loads(launch["message_json"])
+    operation = msg["operation_id"]
+    launch.update(
+        phase=stage.PHASE,
+        cgroup=f"/system.slice/hfcache-storage-provider.service/helper-{operation}-{stage.PHASE}",
+        program_sha256=sha256(verifier._canonical(profile)).hexdigest(),
+        bootstrap_sha256=sha256(b"owned bootstrap example").hexdigest(),
+    )
+    for name, slot in launch["helpers"].items():
+        slot["sha256"] = profile["helpers"][name]["sha256"]
+    underlay = [[71, 1, [253, 1], "/", "/", "xfs", "/dev/example", ["rw"], ["rw"], []]]
+    underlay_digest = sha256(
+        b"hfcache-helper-target-geometry-v1\0"
+        + json.dumps([underlay, underlay], separators=(",", ":")).encode()
+    ).hexdigest()
+    retained = {
+        "schema_version": 1,
+        "kind": stage._RETAINED,
+        "admission_digest": "1" * 64,
+        "context_digest": "2" * 64,
+        "mount_dispatch_digest": "3" * 64,
+        "validation_event_digest": "4" * 64,
+        "validation_report_digest": "5" * 64,
+        "mount_id": 42,
+        "underlay_geometry_digest": underlay_digest,
+        "program_digest": launch["program_sha256"],
+    }
+    evidence = protocol._canonical(retained)
+    del msg["request"]
+    receipt = protocol.decode_reply(
+        protocol.encode_reply(
+            msg
+            | {
+                "phase": "running",
+                "observed_at": PROVIDER_INVENTORY_AT,
+                "message": stage._RETAINED,
+                "evidence_json": evidence.decode(),
+                "evidence_digest": sha256(evidence).hexdigest(),
+            }
+        )
+    )
+    event = {
+        "admission_digest": retained["admission_digest"],
+        "previous_digest": retained["validation_event_digest"],
+        "sequence": 3,
+        "receipt": json.loads(receipt.canonical_bytes),
+    }
+    extra = (*verifier._EXTRA_SOURCES, *stage._EFFECT_ONLY_ROLES, stage._VERIFIER_ROLE)
+    point = launch["target"]["path"]
+    request_data = json.loads(launch["message_json"])["request"]
+    binding = request_data["spec"]["snapshot"]["binding"]
+    local_path = PurePosixPath(point).parent
+    directories = ["/", *local_path.parts[1:]]
+    ancestry = [
+        [name, [2049, i, 0o40755, 0, 0], 71, 0o12600000] for i, name in enumerate(directories, 1)
+    ]
+    launch["target"].update(mount_id=71, parent_identity=ancestry[-1][1])
+    return {
+        "schema_version": 1,
+        "kind": stage.EFFECT_LAUNCH_KIND,
+        "launch": launch,
+        "extra_helpers": {
+            name: {"fd": i, "sha256": profile["helpers"][name]["sha256"]}
+            for i, name in enumerate(extra, 32)
+        },
+        "boot_id": "00000000-0000-4000-8000-000000000000",
+        "intake_digest": "6" * 64,
+        "epoch_digest": sha256(b"owned selected epoch").hexdigest(),
+        "mounted": [
+            42,
+            71,
+            [0, 42],
+            "/",
+            point,
+            "nfs4",
+            binding["server"] + ":" + binding["export"],
+            ["rw", "nosuid", "nodev", "noexec"],
+            ["rw", "hard", "vers=4.2", "proto=tcp", "sec=sys", "addr=192.0.2.1"],
+            [],
+        ],
+        "underlay": underlay,
+        "ancestry": ancestry,
+        "approved_ipv4": "192.0.2.1",
+        "retained_sequence": 3,
+        "retained_json": receipt.canonical_bytes.decode(),
+        "retained_digest": sha256(journal._canonical(event)).hexdigest(),
+        **{
+            field: retained[field]
+            for field in (
+                "admission_digest",
+                "context_digest",
+                "mount_dispatch_digest",
+                "validation_event_digest",
+                "validation_report_digest",
+                "underlay_geometry_digest",
+            )
+        },
+    }
+
+
+def storage_provider_failed_realization_stopped():
+    """Inert history for the managed target in the private inventory example."""
+    from hfcache.storage_provider_inventory_codec import (  # noqa: PLC0415
+        decode_execution_context,
+        encode_execution_context,
+    )
+
+    request = storage_provider_request().model_copy(update={"action": "realize"})
+    context_value, _ = storage_provider_context_document()
+    context_value["request_digest"] = request.digest
+    context = decode_execution_context(encode_execution_context(context_value))
+    result, message = storage_provider_identity_document(
+        request, inventory=json.loads(context.inventory_bytes)
+    )
+    receipt = json.loads(result["receipt_json"])
+    evidence = json.loads(receipt["evidence_json"])
+    del evidence["identity"]
+    evidence.update(
+        ready=False,
+        identity_current=False,
+        probe_scope_entered=False,
+        completed_revalidations=0,
+        checks=[],
+        error_codes=["HFMNT007"],
+    )
+    evidence_bytes = serialize(evidence).encode()
+    receipt["observation"].update(
+        status="unavailable",
+        archive_id=None,
+        evidence_digest=sha256(b"hfcache-storage-validation-v1\0" + evidence_bytes).hexdigest(),
+    )
+    receipt.update(
+        evidence_json=evidence_bytes.decode(), evidence_digest=sha256(evidence_bytes).hexdigest()
+    )
+    service = "/system.slice/hfcache-storage-provider.service"
+
+    def role(name: str, pid: int) -> dict[str, object]:
+        return {"cgroup": f"{service}/{name}", "pid": pid, "start_ticks": 40000 + pid}
+
+    mount_id = 42
+    validation = {
+        "schema_version": 1,
+        "kind": "storage-provider-stopped-outcome",
+        "boot_id": result["boot_id"],
+        "context_digest": context.digest,
+        "journal_sequence": 2,
+        "journal_event_digest": "2" * 64,
+        "receipt_json": serialize(receipt),
+        "payload": role(f"payload-{request.operation_id}-validate", 2049),
+        "ordinary": {
+            "mount_id": mount_id,
+            "dispatch_digest": "1" * 64,
+            "helper": role(f"helper-{request.operation_id}-mount-archive", 2048),
+        },
+    }
+    cleanup = {
+        "mount_launch_digest": "a" * 64,
+        "retained_digest": "3" * 64,
+        "dispatch_digest": "4" * 64,
+        "program_digest": "b" * 64,
+        "launch_digest": "c" * 64,
+        "underlay_geometry_digest": "d" * 64,
+        "return_digest": "e" * 64,
+        "fence_digest": "f" * 64,
+        "helper": role(f"helper-{request.operation_id}-unmount-failed-realization", 2050),
+    }
+    closure = serialize(
+        {
+            "schema_version": 1,
+            "kind": "ordinary-failed-realization-absence",
+            "mount_id": mount_id,
+            "validation_event_digest": validation["journal_event_digest"],
+            "result": "returned-ok",
+            **{
+                name: cleanup[name]
+                for name in ("retained_digest", "dispatch_digest", "return_digest", "fence_digest")
+            },
+        }
+    )
+    terminal = receipt | {
+        "evidence_json": closure,
+        "evidence_digest": sha256(closure.encode()).hexdigest(),
+    }
+    return (
+        {
+            "schema_version": 1,
+            "kind": "storage-provider-failed-realization-stopped-outcome",
+            "journal_sequence": 5,
+            "journal_event_digest": "5" * 64,
+            "validation_json": serialize(validation),
+            "cleanup": cleanup,
+            "receipt_json": serialize(terminal),
+        },
+        context,
+        message,
+    )
 
 
 def storage_provider_identity_evidence() -> dict[str, Any]:
@@ -2742,7 +3028,7 @@ def storage_provider_context_sidecar() -> dict[str, Any]:
         "bootstrap_digest": "b" * 64,
         "verification_digest": "c" * 64,
         "generation": "e" * 32,
-        "schema_version": 15,
+        "schema_version": 17,
     }
     selected = canonical(
         {
@@ -2972,6 +3258,29 @@ def storage_provider_issuer_artifact_approval() -> dict[str, Any]:
     }
 
 
+def storage_provider_issuer_artifact_manifest_v2() -> dict[str, Any]:
+    """The July schema example uses synthetic library and cache records."""
+    manifest = storage_provider_issuer_artifact_manifest()
+    manifest["schema_version"] = 2
+    loader = manifest["os_loader"]
+    loader["profile"] = "cs10-x86_64-c-20260724-v1"
+    loader["links"]["libgcc_s"] = "libgcc_s-14-20260724.so.1"
+    return manifest
+
+
+def storage_provider_systemd_issuer_artifact_approval() -> dict[str, Any]:
+    """Schema-2 issuer selection for one disposable native service."""
+    return storage_provider_issuer_artifact_approval() | {
+        "schema_version": 2,
+        "systemd_principal": {
+            "unit": "hfcache-api-test-123456789abc.service",
+            "service_gid": 981,
+            "supplementary_groups": "primary-gid-only",
+            "epoch_sha256": "a" * 64,
+        },
+    }
+
+
 def storage_provider_original_checkpoint_input() -> dict[str, Any]:
     """Inert original inspection input; no live issuer, lock or claim authority."""
     request = storage_provider_request()
@@ -2998,6 +3307,83 @@ def storage_provider_original_checkpoint_input() -> dict[str, Any]:
         "epoch_digest": identity["epoch_digest"],
         **{key: metadata[key] for key in ("parent", "child", "lock")},
     }
+
+
+def storage_provider_original_probe_formats() -> tuple[
+    dict[str, Any], dict[str, Any], dict[str, Any]
+]:
+    """Three linked private goldens on an inert adopted scope; no native custody."""
+    from hfcache.storage_provider_first_mkdir_evidence import reserved_leaf  # noqa: PLC0415
+    from hfcache.storage_provider_intake import encode_execution_intake  # noqa: PLC0415
+    from hfcache.storage_provider_inventory_codec import (  # noqa: PLC0415
+        canonical,
+        decode_execution_context,
+        encode_execution_context,
+    )
+
+    checkpoint = storage_provider_original_checkpoint_input()
+    wire = checkpoint["message_json"].encode()
+    message = decode_request(len(wire).to_bytes(4, "big") + wire)
+    request = message.request
+    assert request is not None
+    context, _ = storage_provider_context_document()
+    original = context["owners"][0]
+    original.update(
+        archive_id=request.archive_id,
+        spec_version=request.spec_version,
+        spec_digest=request.spec_digest,
+    )
+    physical = original["identity"]
+    core = {
+        "target_id": "default",
+        "archive_id": request.archive_id,
+        "endpoint": physical["endpoint"],
+        "filesystem_id": physical["filesystem_id"],
+        "root_inode": physical["root_inode"],
+    }
+    context.update(
+        request_digest=request.digest,
+        operation_id=message.operation_id,
+        owner_id=message.owner_id,
+        controller_id=message.controller_id,
+        owners=[original],
+        inventory_digest=sha256(
+            b"hfcache-storage-validation-inventory-v1\0" + serialize([core]).encode()
+        ).hexdigest(),
+    )
+    frozen = decode_execution_context(encode_execution_context(context))
+    grant = {"archive_id": request.archive_id, "sentinel_sha256": "3" * 64}
+    program = storage_provider_context_program() | {
+        "schema_version": 3,
+        "controller_id": message.controller_id,
+        "selection_digest": frozen.scope.selection_digest,
+        "original_first_mkdir": grant,
+    }
+    approval = sha256(canonical(program)).hexdigest()
+    manifest = storage_provider_context_manifest_document() | {
+        "intake_json": encode_execution_intake(message, frozen)[4:].decode(),
+        "original_first_mkdir": grant | {"approval_sha256": approval},
+    }
+    evidence = {
+        "schema_version": 1,
+        "kind": "storage-provider-first-mkdir-refusal",
+        "request_digest": request.digest,
+        "context_digest": frozen.digest,
+        "approval_digest": approval,
+        **core,
+        "sentinel_sha256": grant["sentinel_sha256"],
+        "mount_id": 41,
+        "device": [0, 42],
+        "store_inode": "10",
+        "health_inode": "11",
+        "name": reserved_leaf(request.digest, frozen.digest, approval),
+        "syscall": "mkdirat",
+        "mode": 0o700,
+        "errno": 30,
+        "absent_before": True,
+        "absent_after": True,
+    }
+    return program, manifest, evidence
 
 
 def storage_provider_original_checkpoint_launch() -> dict[str, Any]:

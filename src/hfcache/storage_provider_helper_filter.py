@@ -140,13 +140,13 @@ def _only(offset: int, values: tuple[int, ...]) -> list[_Instruction]:
     return result
 
 
-def _except_pin(offset: int, pin: int) -> list[_Instruction]:
-    return [
-        (_LOAD, 0, 0, offset),
-        (_EQUAL, 0, 1, pin),
-        (_RETURN, 0, 0, _DENY),
-        (_RETURN, 0, 0, _ALLOW),
-    ]
+def _except_pin(offset: int, pin: int, selected: int | None = None) -> list[_Instruction]:
+    pins = (pin,) if selected is None else (pin, selected)
+    result = [(_LOAD, 0, 0, offset)]
+    for descriptor in pins:
+        result.extend([(_EQUAL, 0, 1, descriptor), (_RETURN, 0, 0, _DENY)])
+    result.append((_RETURN, 0, 0, _ALLOW))
+    return result
 
 
 def _readonly_open(offset: int) -> list[_Instruction]:
@@ -158,12 +158,19 @@ def _readonly_open(offset: int) -> list[_Instruction]:
     ]
 
 
-def _instructions(pin: int, writers: tuple[int, ...], effect: str) -> tuple[_Instruction, ...]:
+def _instructions(
+    pin: int, writers: tuple[int, ...], effect: str, selected_pin: int | None = None
+) -> tuple[_Instruction, ...]:
     _fd(pin)
     _need(pin >= _MIN_CONTROL_FD and type(writers) is tuple and 0 < len(writers) <= _MAX_WRITERS)
+    pins = (pin,)
+    if selected_pin is not None:
+        _fd(selected_pin)
+        _need(selected_pin >= _MIN_CONTROL_FD and selected_pin != pin and effect != "prepare")
+        pins += (selected_pin,)
     for descriptor in writers:
         _fd(descriptor)
-        _need(descriptor > 0 and descriptor != pin)
+        _need(descriptor > 0 and descriptor not in pins)
     _need(
         writers == tuple(sorted(set(writers)))
         and type(effect) is str
@@ -189,7 +196,7 @@ def _instructions(pin: int, writers: tuple[int, ...], effect: str) -> tuple[_Ins
         case(number, _only(16, writers))
     case(2, _readonly_open(24))  # open flags, args[1].
     case(257, _readonly_open(32))  # openat flags, args[2]; openat2 remains denied.
-    case(3, _except_pin(16, pin))
+    case(3, _except_pin(16, pin, selected_pin))
     # No post-filter descriptor duplication: a writable pin alias must never
     # replace an approved output pipe. Readonly fcntl queries remain sufficient.
     case(72, _only(24, (fcntl.F_GETFD, fcntl.F_GETFL)))
@@ -224,7 +231,11 @@ def _instructions(pin: int, writers: tuple[int, ...], effect: str) -> tuple[_Ins
 
 
 def restrict_helper(
-    *, pin_fd: int, output_fds: tuple[int, ...], effect: Literal["mount", "unmount", "prepare"]
+    *,
+    pin_fd: int,
+    output_fds: tuple[int, ...],
+    effect: Literal["mount", "unmount", "prepare"],
+    selected_pin_fd: int | None = None,
 ) -> None:
     """Install mandatory restrictions after all captured code/setup is ready.
 
@@ -234,11 +245,12 @@ def restrict_helper(
     the protected launcher and cohort must establish those separate requirements.
     """
     _need(platform.system() == "Linux" and platform.machine() == "x86_64")
-    instructions = _instructions(pin_fd, output_fds, effect)
-    info = os.fstat(pin_fd)
-    _need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
-    _need(fcntl.fcntl(pin_fd, fcntl.F_GETFD) & fcntl.FD_CLOEXEC == 0)
-    _need(fcntl.fcntl(pin_fd, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDWR)
+    instructions = _instructions(pin_fd, output_fds, effect, selected_pin_fd)
+    for descriptor in (pin_fd,) if selected_pin_fd is None else (pin_fd, selected_pin_fd):
+        info = os.fstat(descriptor)
+        _need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        _need(fcntl.fcntl(descriptor, fcntl.F_GETFD) & fcntl.FD_CLOEXEC == 0)
+        _need(fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDWR)
     for descriptor in output_fds:
         _need(stat.S_ISFIFO(os.fstat(descriptor).st_mode))
         _need(fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_ACCMODE == os.O_WRONLY)

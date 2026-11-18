@@ -51,10 +51,10 @@ def rows(index, sql, parameters=()):
 
 
 @contextmanager
-def historical14(monkeypatch):
+def historical_prefix(monkeypatch, version):
     """Retain the exact accepted prefix only while creating old native fixtures."""
-    chain = database.MIGRATIONS[:14]
-    assert len(database.MIGRATIONS) == 15
+    chain = database.MIGRATIONS[:version]
+    assert len(database.MIGRATIONS) == 17
     with monkeypatch.context() as predecessor:
         predecessor.setattr(database, "MIGRATIONS", chain)
         predecessor.setattr(backup_module, "MIGRATIONS", chain)
@@ -62,10 +62,15 @@ def historical14(monkeypatch):
         yield chain
 
 
+@pytest.fixture(params=[15, 16, 17])
+def schema(request):
+    return request.param
+
+
 @pytest.fixture
-def provider_store(tmp_path):
-    assert len(database.MIGRATIONS) == 15
-    with _open(tmp_path) as (index, library, _jobs):
+def provider_store(tmp_path, monkeypatch, schema):
+    assert len(database.MIGRATIONS) == 17
+    with historical_prefix(monkeypatch, schema), _open(tmp_path) as (index, library, _jobs):
         targets = TargetState(index, library.bootstrap, policy())
         target = targets.create(
             RegisterStorageTarget(
@@ -107,7 +112,9 @@ def open_runtime(index, library, monkeypatch):
         verifier_uid=os.geteuid(),
     )
     server = SimpleNamespace(read_index=index.config, authority=SimpleNamespace(jobs=settings))
-    marker = SimpleNamespace(selection=SimpleNamespace(schema_version=15))
+    marker = SimpleNamespace(
+        selection=SimpleNamespace(schema_version=index.runtime["schema_version"])
+    )
     barrier = SimpleNamespace(validate=lambda: None)
     installed = SimpleNamespace(snapshot=lambda: SimpleNamespace(config=library.bootstrap))
     runtime = AuthorityRuntime(
@@ -178,7 +185,7 @@ def test_schema15_backup_roundtrip_preserves_qualified_request(provider_store, t
     verified = verify_backup(bundle, bootstrap=library.bootstrap)
     assert verified.manifest == manifest
     assert verify_backup(bundle).manifest == manifest
-    assert manifest.identity.schema_version == 15
+    assert manifest.identity.schema_version == index.runtime["schema_version"]
     assert {table.name for table in manifest.tables}.issuperset(
         {"storage_provider_requests", "storage_provider_claims", "storage_provider_results"}
     )
@@ -190,7 +197,7 @@ def test_schema15_backup_roundtrip_preserves_qualified_request(provider_store, t
 
 
 def test_schema14_backup_and_restore_budget_need_no_provider_tables(tmp_path, monkeypatch):
-    with historical14(monkeypatch), _open(tmp_path) as (index, library, jobs):
+    with historical_prefix(monkeypatch, 14), _open(tmp_path) as (index, library, jobs):
         accepted = _admit(jobs)
         assert index.runtime["schema_version"] == 14
         assert not rows(index, "SELECT 1 FROM sqlite_schema WHERE name='storage_provider_requests'")
@@ -249,12 +256,14 @@ def test_schema15_bootstrapless_backup_verify_rejects_qualified_graph(provider_s
     image = bundle / "database.sqlite"
     with closing(sqlite3.connect(image)) as connection:
         triggers = connection.execute(
-            "SELECT name FROM sqlite_schema WHERE type='trigger' "
+            "SELECT name,sql FROM sqlite_schema WHERE type='trigger' "
             "AND tbl_name='storage_provider_requests'"
         ).fetchall()
-        for (name,) in triggers:
+        for name, _sql in triggers:
             connection.execute('DROP TRIGGER "' + name.replace('"', '""') + '"')
         connection.execute("UPDATE storage_provider_requests SET request_digest=?", ("f" * 64,))
+        for _name, sql in triggers:
+            connection.execute(sql)
         connection.commit()
     # Recompute every native hash/metadata fact to isolate the missing SQL proof.
     metadata = backup_module._metadata(
@@ -278,7 +287,7 @@ def test_schema15_bootstrapless_backup_verify_rejects_qualified_graph(provider_s
 def test_legal_schema14_job_graph_above_default_admission_cap_survives_provider_upgrade(
     tmp_path, monkeypatch
 ):
-    with historical14(monkeypatch), _open(tmp_path) as (index, library, _jobs):
+    with historical_prefix(monkeypatch, 14), _open(tmp_path) as (index, library, _jobs):
         larger = replace(JobLimits(), max_pending=128, max_bytes=512 * 1024 * 1024)
         jobs = JobState(library, limits=larger)
         for number in range(65):
@@ -323,7 +332,7 @@ def test_oversized_legal_legacy_history_remains_backupable_and_structurally_rest
 ):
     # Legacy placeholders had no count/byte ceiling. Exceed the default shared
     # operational cap using small native rows, not a giant body or archive payload.
-    with historical14(monkeypatch), _open(tmp_path) as (index, library, _jobs):
+    with historical_prefix(monkeypatch, 14), _open(tmp_path) as (index, library, _jobs):
         image = tmp_path / "images" / "legacy.sqlite"
         index.backup(image)
         config, bootstrap_digest = library.bootstrap, library.bootstrap_digest

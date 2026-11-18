@@ -32,7 +32,10 @@ def owned_inputs(tmp_path, monkeypatch):
     plan._custody = custody
     plan._approval = cast(
         "Any",
-        SimpleNamespace(limits=SimpleNamespace(max_custody_bytes=16 * 1024 * 1024, max_files=1024)),
+        SimpleNamespace(
+            selected_original_sha256=None,
+            limits=SimpleNamespace(max_custody_bytes=16 * 1024 * 1024, max_files=1024),
+        ),
     )
     monkeypatch.setattr(plan, "validate", lambda: None)
     lease = object.__new__(OperatorFixtureLease)
@@ -156,3 +159,41 @@ def test_close_ambiguity_preserves_reused_slot_and_refuses_new_inputs(
     finally:
         if reused:
             native_close(reused[0])
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_fenced_capture_reopen_distinguishes_missing_from_uncertain_allocation(
+    owned_inputs, monkeypatch, missing
+):
+    owner = owned_inputs
+    label = name().replace(".launch", ".capture")
+    record = owner.publish(label, b"retained-capture", maximum=module.MAX_FIXTURE_CAPTURE_BYTES)
+    owner.close_record(record)
+    owner.validate_fenced_capture(record)
+    native = os.open
+    allocated = []
+
+    def fail_capture(path, flags, *args, **options):
+        if path == label:
+            if missing:
+                return native("absent-test-file", flags, *args, **options)
+            allocated.append(native(path, flags, *args, **options))
+            raise InterruptedError
+        return native(path, flags, *args, **options)
+
+    try:
+        with monkeypatch.context() as fault:
+            fault.setattr(os, "open", fail_capture)
+            with pytest.raises(FixtureManifestError) as caught:
+                owner.validate_fenced_capture(record)
+        assert caught.value.retained is owner
+        assert owner._opaque_uncertainty is (not missing)
+        if missing:
+            owner.validate_fenced_capture(record)
+        else:
+            with pytest.raises(FixtureManifestError):
+                owner.validate_fenced_capture(record)
+            assert os.pread(allocated[0], 16, 0) == b"retained-capture"
+    finally:
+        for descriptor in allocated:
+            os.close(descriptor)  # Only the test owns the unreturned slot.

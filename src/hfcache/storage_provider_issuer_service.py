@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import re
 from contextlib import contextmanager
@@ -55,6 +56,30 @@ def _service_name(cgroup: str) -> str:
     parent, separator, name = cgroup.rpartition("/")
     _need(parent == "/system.slice" and separator == "/" and _NATIVE_UNIT.fullmatch(name))
     return name
+
+
+def _require_principal(
+    bootstrap: ProtectedProviderBootstrap,
+    peer: ProtectedProviderPeer,
+    artifact: ProtectedProviderIssuerArtifact | None,
+) -> None:
+    _need(peer.profile == "native")
+    if artifact is None:
+        _need(peer.groups == ())
+        return
+    _need(type(artifact) is ProtectedProviderIssuerArtifact and artifact.bootstrap is bootstrap)
+    approval = artifact.approval
+    if (principal := approval.systemd_principal) is None:
+        _need(peer.groups == ())
+        return
+    _need(
+        (approval.controller_id, approval.selection_digest)
+        == (peer.controller_id, peer.selection_digest)
+    )
+    _need(principal.epoch_sha256 == hashlib.sha256(bootstrap.admission_epoch()).hexdigest())
+    _need(principal.unit == _service_name(peer.cgroup))
+    _need(principal.gid == bootstrap.settings.service_gid == peer.gid)
+    _need(peer.groups == (principal.gid,))
 
 
 def _unit_path(bus: ProtectedSystemManagerBus, unit: str) -> bytes:
@@ -161,13 +186,16 @@ class ProtectedNativeIssuerService:
         bootstrap: ProtectedProviderBootstrap,
         bus: ProtectedSystemManagerBus,
         peer: _PeerPin,
+        *,
+        artifact: ProtectedProviderIssuerArtifact | None = None,
     ) -> None:
         _need(os.getresuid() == (0, 0, 0) and type(bootstrap) is ProtectedProviderBootstrap)
         _need(type(bus) is ProtectedSystemManagerBus and bus.bootstrap is bootstrap)
         _need(type(peer) is _PeerPin)
         peer.require_known()
         settings, expected = bootstrap.settings, peer.expected
-        _need(settings.profile == expected.profile == "native")
+        _need(settings.profile == "native")
+        _require_principal(bootstrap, expected, artifact)
         _need(
             (expected.controller_id, expected.selection_digest, expected.uid, expected.gid)
             == (
@@ -194,11 +222,12 @@ class ProtectedNativeIssuerService:
     ) -> ProtectedNativeIssuerService:
         """Pin the independently selected service before opening registration."""
         _need(os.getresuid() == (0, 0, 0) and type(expected) is ProtectedProviderPeer)
-        _need(type(artifact) is ProtectedProviderIssuerArtifact and artifact.bootstrap is bootstrap)
+        _need(type(artifact) is ProtectedProviderIssuerArtifact)
+        _require_principal(bootstrap, expected, artifact)
         _service_name(expected.cgroup)
         pin = _PeerPin._allocate(expected, os.pidfd_open, expected.pid, 0)
         try:
-            result = cls(bootstrap, bus, pin)
+            result = cls(bootstrap, bus, pin, artifact=artifact)
             result.require_artifact_execution(artifact)
         except (OSError, ValueError):
             pin.require_known()
@@ -233,6 +262,8 @@ class ProtectedNativeIssuerService:
             _need(_property(bus, path, _UNIT, "ActiveState", "s") == "active")
             _need(_property(bus, path, _UNIT, "SubState", "s") == "running")
             _need(_property(bus, path, _SERVICE, "NoNewPrivileges", "b") is True)
+            _need(_property(bus, path, _SERVICE, "ProtectProc", "s") == "invisible")
+            _need(_property(bus, path, _SERVICE, "ProcSubset", "s") == "all")
             _need(_property(bus, path, _SERVICE, "ControlGroup", "s") == expected.cgroup)
             _need(_property(bus, path, _SERVICE, "MainPID", "u") == expected.pid)
             argv = _exec_start(bus, path, expected.pid)

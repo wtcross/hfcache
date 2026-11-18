@@ -48,6 +48,10 @@ from hfcache.storage_provider_protocol import ProviderMessage, decode_request, e
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from hfcache.storage_provider_failed_realization_drain import FailedRealizationDrain
+    from hfcache.storage_provider_failed_realization_program import (
+        ProtectedFailedRealizationCleanupProgram,
+    )
     from hfcache.storage_provider_helper_effect_launch import (
         OrdinaryMountPreparationLoan,
         ProtectedOrdinaryMountPreparation,
@@ -175,10 +179,16 @@ def _ordinary_unmount_document(
     pin: int,
     donor: int,
 ) -> bytes:
+    from hfcache import storage_provider_failed_realization_stage as cleanup_stage  # noqa: PLC0415
     from hfcache import storage_provider_helper_effect_stage as verifier  # noqa: PLC0415
     from hfcache import storage_provider_helper_ordinary_unmount_stage as unmount  # noqa: PLC0415
 
-    drain = launch._managed_unmount
+    cleanup = (
+        launch._failed_realization
+        if launch.phase is HelperPhase.UNMOUNT_FAILED_REALIZATION
+        else None
+    )
+    drain = cleanup or launch._managed_unmount
     if drain is None:
         raise HelperManifestError
     held = drain._mounted
@@ -186,15 +196,36 @@ def _ordinary_unmount_document(
     if record is None or record.context is None:
         raise HelperManifestError
     _need(
-        launch.phase is HelperPhase.UNMOUNT_ARCHIVE
-        and record.message == launch.message
+        record.message == launch.message
         and bool(record.events)
         and record.events[-1] == destination.event
         and destination.event is drain._event
         and destination.geometry is drain._geometry
     )
+    binding: dict[str, object]
+    if cleanup is None:
+        _need(launch.phase is HelperPhase.UNMOUNT_ARCHIVE)
+        stage = unmount
+        binding = {"drain_digest": destination.event.digest}
+    else:
+        stage = cleanup_stage
+
+        _need(launch.phase is HelperPhase.UNMOUNT_FAILED_REALIZATION)
+        validation = cleanup.validation
+        if validation.ordinary is None:
+            raise HelperManifestError
+        binding = {
+            "retained_digest": destination.event.digest,
+            "retained_sequence": destination.event.sequence,
+            "retained_json": destination.event.receipt.canonical_bytes.decode(),
+            "validation_event_digest": validation.event_digest,
+            "validation_report_digest": validation.digest,
+            "mount_dispatch_digest": validation.ordinary.dispatch_digest,
+            "context_digest": validation.context_digest,
+            "underlay_geometry_digest": destination.target.geometry_digest,
+        }
     helpers = _helper_rows(launch._sources)
-    names = (*verifier._EXTRA_SOURCES, *unmount._EFFECT_ONLY_ROLES, unmount._VERIFIER_ROLE)
+    names = (*verifier._EXTRA_SOURCES, *stage._EFFECT_ONLY_ROLES, stage._VERIFIER_ROLE)
     extra = {name: helpers.pop(name) for name in names}
     loan = HelperMountTargetLoan(destination.descriptor, destination.target)
     value = _launch_value(launch, loan, pin, donor, helpers)
@@ -204,19 +235,22 @@ def _ordinary_unmount_document(
     # In this phase the inherited directory is the containing local parent.
     # The covered leaf's earlier identity remains in the immutable launch.
     target["mount_id"] = destination.target.ancestry[-1].mount_id
-    encode_helper_launch(value)
+    if cleanup is None:
+        encode_helper_launch(value)
+    else:
+        cleanup_stage.encode_cleanup_inner_launch(value, verifier)
     geometry = destination.geometry
     raw = verifier._canonical(
         {
             "schema_version": 1,
-            "kind": unmount.EFFECT_LAUNCH_KIND,
+            "kind": stage.EFFECT_LAUNCH_KIND,
             "launch": value,
             "extra_helpers": extra,
             "boot_id": record.boot_id,
             "epoch_digest": hashlib.sha256(record.selected_epoch).hexdigest(),
             "intake_digest": record.context.intake_digest,
             "admission_digest": record.digest,
-            "drain_digest": destination.event.digest,
+            **binding,
             "mounted": _record_value(geometry.mounted),
             "underlay": tuple(_record_value(row) for row in geometry.underlay),
             "ancestry": tuple(
@@ -226,7 +260,10 @@ def _ordinary_unmount_document(
             "approved_ipv4": geometry.ipv4,
         }
     )
-    unmount.decode_unmount_effect_launch(raw, verifier)
+    if cleanup is None:
+        unmount.decode_unmount_effect_launch(raw, verifier)
+    else:
+        cleanup_stage.decode_cleanup_effect_launch(raw, verifier)
     return raw
 
 
@@ -456,6 +493,44 @@ class ProtectedHelperLaunchProducer:
             type(drain) is ManagedTargetDrain
             and type(program) is ProtectedOrdinaryUnmountEffectProgram
         )
+        with self._borrow_unmount_launch(drain, group, program) as loan:
+            yield loan
+
+    @contextmanager
+    def borrow_failed_realization_launch(
+        self,
+        drain: FailedRealizationDrain,
+        group: ProviderHelperCgroup,
+        program: ProtectedFailedRealizationCleanupProgram,
+    ) -> Generator[tuple[HelperLaunchLoan, int]]:
+        from hfcache.storage_provider_failed_realization_drain import (  # noqa: PLC0415
+            FailedRealizationDrain,
+        )
+        from hfcache.storage_provider_failed_realization_program import (  # noqa: PLC0415
+            ProtectedFailedRealizationCleanupProgram,
+        )
+
+        self._owner()
+        _need(
+            type(drain) is FailedRealizationDrain
+            and type(program) is ProtectedFailedRealizationCleanupProgram
+            and drain._program is program
+            and group._failed_realization is drain
+        )
+        with self._borrow_unmount_launch(drain, group, program) as loan:
+            yield loan
+
+    @contextmanager
+    def _borrow_unmount_launch(
+        self,
+        drain: ManagedTargetDrain | FailedRealizationDrain,
+        group: ProviderHelperCgroup,
+        program: ProtectedHelperProgram,
+    ) -> Generator[tuple[HelperLaunchLoan, int]]:
+        from hfcache.storage_provider_manager_ordinary_drain import (  # noqa: PLC0415
+            ManagedTargetDrain,
+        )
+
         held = drain._mounted
         receiver, item, lease = held._receiver, held._item, held._lease
         if lease is None:
@@ -477,13 +552,21 @@ class ProtectedHelperLaunchProducer:
                 lease.borrow_descriptor(bootstrap=self.bootstrap) as donor,
             ):
                 _need(pin != donor and fcntl.fcntl(pin, _F_DUPFD_QUERY, donor) == 1)
-                name = message.operation_id + "-" + message.owner_id + ".helper-unmount.json"
+                suffix = (
+                    "helper-unmount.json"
+                    if type(drain) is ManagedTargetDrain
+                    else "failed-realization.json"
+                )
+                name = message.operation_id + "-" + message.owner_id + "." + suffix
                 _need(name not in self.store._used and name not in self._retained)
                 _need(len(self.store._used) + len(self.store._reserved) + 1 <= _MAX_NAMES)
                 launch = FrozenHelperLaunch(
                     self, message, phase, group, lease, name, program=program, sources=sources
                 )
-                launch._managed_unmount = drain
+                if isinstance(drain, ManagedTargetDrain):
+                    launch._managed_unmount = drain
+                else:
+                    launch._failed_realization = drain
                 self._retained[name] = launch
                 self.store._manifests.append(launch)
                 launch._pidfd = self.store._custody.pidfd_open(os.getpid())
@@ -557,13 +640,14 @@ class FrozenHelperLaunch:
         self._uncertain: tuple[int, ...] = ()
         self._ordinary: ProtectedOrdinaryMountPreparation | None = None
         self._managed_unmount: ManagedTargetDrain | None = None
+        self._failed_realization: FailedRealizationDrain | None = None
 
     def _close_owned(self, attribute: str) -> None:
         descriptor = getattr(self, attribute)
         if descriptor >= 0:
             setattr(self, attribute, -1)
             try:
-                if self._ordinary is self._managed_unmount is None:
+                if self._ordinary is self._managed_unmount is self._failed_realization is None:
                     os.close(descriptor)
                 else:
                     self._producer.store._custody.close(descriptor)
@@ -601,7 +685,7 @@ class FrozenHelperLaunch:
         with store._mutex:
             self._producer.bootstrap.validate_protected_inputs()
             _need(self._descriptor >= 0 and self._pidfd >= 0 and self._writer < 0)
-            if self._ordinary is not None or self._managed_unmount is not None:
+            if self._ordinary or self._managed_unmount or self._failed_realization:
                 store.require_known()
                 store._custody.prove(store._descriptor)
                 store._custody.prove(self._descriptor)
@@ -613,7 +697,7 @@ class FrozenHelperLaunch:
                 == self._expected
             )
             _need(os.pread(self._descriptor, MAX_HELPER_LAUNCH_BYTES + 1, 0) == self._raw)
-            if self._ordinary is not None or self._managed_unmount is not None:
+            if self._ordinary or self._managed_unmount or self._failed_realization:
                 store._custody.prove(self._descriptor)
                 store._custody.prove(self._pidfd)
 
@@ -645,7 +729,7 @@ class FrozenHelperLaunch:
         )
         if self._ordinary is not None:
             _need(self._group._gate_launch is self._ordinary)
-        if self._managed_unmount is not None:
+        if self._managed_unmount is not None or self._failed_realization is not None:
             _need(self._group._gate_launch is self)
         with self._producer.store._mutex, self._lease.retained_metadata_guard():
             self.validate_metadata()

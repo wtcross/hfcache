@@ -27,15 +27,26 @@ from hfcache.storage_provider_contract import (
     StorageProviderRequest,
     storage_provider_mountpoint,
 )
+from hfcache.storage_provider_first_mkdir import (
+    FirstMkdirReadOnlyError,
+    FirstMkdirScope,
+    FirstMkdirUnknownError,
+    selected_first_writability,
+)
 from hfcache.storage_provider_identity import (
     StoragePhysicalIdentity,
     inspect_storage_identity,
+    legacy_identity_inventory,
     require_disjoint_target_identities,
 )
-from hfcache.storage_provider_protocol import MAX_EVIDENCE_BYTES
+from hfcache.storage_provider_protocol import MAX_EVIDENCE_BYTES, valid_filesystem_id
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from contextlib import AbstractContextManager
+
+    from hfcache.errors import Problem
+    from hfcache.storage_provider_identity import InspectedStorageIdentity
 
 _EVIDENCE_DOMAIN = b"hfcache-storage-validation-v1\0"
 _POLICY_DOMAIN = b"hfcache-storage-validation-policy-v1\0"
@@ -123,16 +134,13 @@ def _inventory(
             is None
             or not isinstance(identity.endpoint, str)
             or not 1 <= len(identity.endpoint) <= _MAX_ENDPOINT_LENGTH
-            or not isinstance(identity.filesystem_id, str)
-            or re.fullmatch(r"0x[0-9a-f]{1,16}", identity.filesystem_id) is None
+            or not valid_filesystem_id(identity.filesystem_id, canonical_legacy=False)
             or type(identity.root_inode) is not int
             or not 1 <= identity.root_inode < _MAX_INODE
         ):
             raise _refuse()
         try:
-            if str(ipaddress.ip_address(identity.endpoint)) != identity.endpoint or not int(
-                identity.filesystem_id, 16
-            ):
+            if str(ipaddress.ip_address(identity.endpoint)) != identity.endpoint:
                 raise _refuse()
         except ValueError:
             raise _refuse() from None
@@ -277,6 +285,73 @@ def _validation_action(request: StorageProviderRequest, guard: ProviderValidatio
         raise _refuse()
 
 
+def _selected_checks(  # noqa: PLR0913 - retained worker identity, guard and inventory
+    guard: ProviderValidationGuard,
+    request: StorageProviderRequest,
+    storage: StorageConfig,
+    *,
+    identity: InspectedStorageIdentity,
+    inventory: tuple[StoragePhysicalIdentity, ...],
+    fresh: Callable[[], None],
+) -> list[preflight.Check]:
+    from hfcache.storage_provider_child_guard import (  # noqa: PLC0415 - original live worker guard
+        InheritedProviderValidationGuard,
+    )
+
+    layout = ArchiveLayout(root=storage.archive_root)
+    if type(guard) is not InheritedProviderValidationGuard:
+        return preflight.storage_checks(layout, storage=storage, revalidate=fresh)
+    manifest = guard._manifest  # noqa: SLF001 - exact inherited owner
+    grant = manifest.original_probe
+    if grant is None:
+        return preflight.storage_checks(layout, storage=storage, revalidate=fresh)
+    intake = manifest.intake
+    if (
+        intake is None
+        or request.action != "validate"
+        or request.target_id != "default"
+        or grant[:2] != (identity.physical.archive_id, identity.sentinel_sha256)
+        or identity.physical not in inventory
+    ):
+        raise FirstMkdirUnknownError
+    scope = FirstMkdirScope(request.digest, intake.context.digest, grant[2])
+
+    def first_writability() -> list[Problem]:
+        return selected_first_writability(
+            scope, identity, mounted_id=identity.executor_mount.mount.mount_id, revalidate=fresh
+        )
+
+    try:
+        return preflight.storage_checks(
+            layout,
+            storage=storage,
+            revalidate=fresh,
+            first_writability=first_writability,
+        )
+    except (HfcacheError, OSError) as exc:
+        raise FirstMkdirUnknownError from exc
+
+
+def _first_probe_refusal(
+    refusal: FirstMkdirReadOnlyError, fresh: Callable[[], None]
+) -> ProviderValidationResult:
+    try:
+        fresh()
+    except (HfcacheError, OSError) as error:
+        raise FirstMkdirUnknownError from error
+    evidence = refusal.evidence
+    return ProviderValidationResult(
+        StorageProviderObservation(
+            observed_at=datetime.now(UTC),
+            status="unavailable",
+            archive_id=None,
+            evidence_digest=hashlib.sha256(_EVIDENCE_DOMAIN + evidence).hexdigest(),
+        ),
+        evidence,
+        None,
+    )
+
+
 def validate_storage_provider(
     request: StorageProviderRequest,
     *,
@@ -327,7 +402,9 @@ def validate_storage_provider(
     with guard.commit_guard():
         _guard(guard, request, policy_digest=policy_digest, inventory_digest=inventory_digest)
         try:
-            with inspect_storage_identity(request) as identity:
+            with inspect_storage_identity(
+                request, legacy=legacy_identity_inventory(other_identities)
+            ) as identity:
                 candidate = identity.physical
                 basis["identity"] = identity.evidence()
                 # Reserve space for the fixed eleven check projections before
@@ -359,11 +436,17 @@ def validate_storage_provider(
 
                 fresh()
                 basis["probe_scope_entered"] = True
-                checks = preflight.storage_checks(
-                    ArchiveLayout(root=storage.archive_root),
-                    storage=storage,
-                    revalidate=fresh,
-                )
+                try:
+                    checks = _selected_checks(
+                        guard,
+                        request,
+                        storage,
+                        identity=identity,
+                        inventory=other_identities,
+                        fresh=fresh,
+                    )
+                except FirstMkdirReadOnlyError as refusal:
+                    return _first_probe_refusal(refusal, fresh)
                 fresh()
                 current = True
         except HfcacheError as error:

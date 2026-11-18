@@ -3,7 +3,9 @@
 import os
 import subprocess
 import sys
+import threading
 from concurrent.futures import Future
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -69,6 +71,42 @@ def _program(directory, bootstrap):
     return ProtectedHelperEffectProgram(bootstrap, config)
 
 
+def _install_fixture_actor_join(receiver, monkeypatch):
+    """Join this fixture's polling thread while its held operation and OFD are intact."""
+    stopping = threading.Event()
+    poll, run = receiver._condition.wait, receiver._run
+
+    class FixturePollingEndedError(Exception):
+        pass
+
+    def wait(timeout=None):
+        # This condition wait is the idle boundary after _tick has returned.
+        # Its enclosing condition lock also serializes the teardown notification.
+        if threading.current_thread() is receiver._thread and stopping.is_set():
+            raise FixturePollingEndedError
+        result = poll(timeout)
+        if threading.current_thread() is receiver._thread and stopping.is_set():
+            raise FixturePollingEndedError
+        return result
+
+    def run_until_teardown():
+        with suppress(FixturePollingEndedError):
+            run()
+
+    def join():
+        with receiver._condition:
+            stopping.set()
+            receiver._condition.notify_all()
+            thread = receiver._thread
+        if thread is not None and thread.ident is not None:
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+
+    monkeypatch.setattr(receiver._condition, "wait", wait)
+    monkeypatch.setattr(receiver, "_run", run_until_teardown)
+    return join
+
+
 @pytest.fixture
 def ordinary_preparation(  # noqa: PLR0913 - combine independent protected role fixtures
     *, registered_wire, local_bootstrap, owned_inputs, owned, monkeypatch, tmp_path
@@ -81,8 +119,8 @@ def ordinary_preparation(  # noqa: PLR0913 - combine independent protected role 
     original_fixture, archive_lock = local_bootstrap
     bootstrap = w.harness.bootstrap
     receiver = w.harness.coordinator
-    message = received.message
-    request = message.request
+    w.join_fixture_actor = _install_fixture_actor_join(receiver, monkeypatch)
+    message, request = received.message, received.message.request
     assert request is not None
     assert Path(request.managed_mount_base) == owned.base
     original = next(owner for owner in received.context.owners if owner.original)
@@ -145,12 +183,58 @@ def ordinary_preparation(  # noqa: PLR0913 - combine independent protected role 
             group._prepare_effect_gate()
             yield w, program, target, group, manager, archive_lock
         finally:
+            w.join_fixture_actor()
             if not group._gate_released:
                 group.abort_effect()
             if group._pin >= 0:
                 os.close(group._pin)
             target.close()
     lease._require_known_close()
+
+
+@pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)
+def test_fixture_joins_polling_actor_before_closing_its_owned_lease(
+    ordinary_preparation, monkeypatch
+):
+    wire, _program, _target, _group, _manager, path = ordinary_preparation
+    receiver = wire.harness.coordinator
+    item = receiver._ledger.work[wire.received.message.operation_id]
+    lease = item.lease
+    assert lease is not None
+    entered, leave, requested = threading.Event(), threading.Event(), threading.Event()
+
+    def inspect(_item):
+        with lease.borrow_descriptor(bootstrap=receiver.bootstrap):
+            entered.set()
+            assert leave.wait(timeout=10)
+
+    notify = receiver._condition.notify_all
+
+    def wake():
+        if threading.current_thread() is teardown:
+            requested.set()
+        notify()
+
+    teardown = threading.Thread(target=wire.join_fixture_actor)
+    monkeypatch.setattr(receiver, "_begin", inspect)
+    monkeypatch.setattr(receiver._condition, "notify_all", wake)
+    receiver.start()
+    try:
+        assert entered.wait(timeout=5)
+        teardown.start()
+        assert requested.wait(timeout=5)
+        assert teardown.is_alive()
+        assert not contender(path)
+    finally:
+        leave.set()
+        if teardown.ident is not None:
+            teardown.join(timeout=10)
+    assert not teardown.is_alive()
+    assert receiver._thread is not None
+    assert not receiver._thread.is_alive()
+    assert receiver._active is item
+    assert item.lease is lease
+    assert not contender(path)
 
 
 _LOCAL_WAIT = """

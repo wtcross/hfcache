@@ -29,6 +29,7 @@ from hfcache.storage_provider_protocol import (
     decode_provider_request,
     decode_request,
     encode_request,
+    valid_filesystem_id,
 )
 
 _DOMAIN = b"hfcache-storage-created-child-v1\0"
@@ -193,7 +194,7 @@ def _facts(value: object) -> CreatedChildFacts:
     endpoint = cast("str", obj["endpoint"])
     _need(str(ipaddress.ip_address(endpoint)) == endpoint)
     fsid = cast("str", obj["filesystem_id"])
-    _need(re.fullmatch(r"0x[a-f0-9]{1,16}", fsid) and int(fsid, 16) > 0)
+    _need(valid_filesystem_id(fsid, canonical_legacy=False))
     return CreatedChildFacts(**cast("_CreatedChildFields", obj))
 
 

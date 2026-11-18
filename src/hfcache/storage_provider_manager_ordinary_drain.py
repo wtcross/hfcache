@@ -30,7 +30,7 @@ from hfcache.storage_provider_helper_target import (
 )
 from hfcache.storage_provider_manager import ManagerAdapterError, _need
 from hfcache.storage_provider_manager_mounted import _PROC_PATHS, _KernelReader
-from hfcache.storage_provider_manager_ordinary import RetainedManagedMount
+from hfcache.storage_provider_manager_ordinary import RetainedManagedMount, _RetainedUnmountScope
 from hfcache.storage_provider_nfs4_syscall import Nfs4BackendBinding
 from hfcache.storage_provider_protocol import (
     AuthorizedProviderOperation,
@@ -84,6 +84,15 @@ class _UnmountGeometry:
         self, records: tuple[MountRecord, ...], operation: AuthorizedProviderOperation
     ) -> None:
         """Prove complete exact NFS binding and original local ancestry without I/O."""
+        _need(
+            operation.message.request is not None and operation.message.request.action == "unmount",
+            "unapproved-scope",
+        )
+        self._require_mounted_view(records, operation)
+
+    def _require_mounted_view(
+        self, records: tuple[MountRecord, ...], operation: AuthorizedProviderOperation
+    ) -> None:
         _need(type(operation) is AuthorizedProviderOperation, "unapproved-scope")
         request = operation.message.request
         server, export = operation.server, operation.export
@@ -95,7 +104,6 @@ class _UnmountGeometry:
             frozen_export += "/" + request.archive_subdirectory
         _need(
             operation.message.command == "execute"
-            and request.action == "unmount"
             and request.target_id != "default"
             and operation.mountpoint == self.mountpoint
             and operation.server == request.server
@@ -131,11 +139,10 @@ class ManagedUnmountTargetLoan:
     event: JournalEvent
 
 
-class ManagedTargetDrain:
-    """Retain one accepted unmount request and its proven idle target geometry."""
+class _LocalUnmountParent[Scope: _RetainedUnmountScope]:
+    """Open and lend only the captured local containing directory."""
 
-    def __init__(self, mounted: RetainedManagedMount, *, _key: object) -> None:
-        _need(type(mounted) is RetainedManagedMount and _key is _DRAIN_KEY, "unapproved-scope")
+    def __init__(self, mounted: Scope) -> None:
         self._mounted = mounted
         self._event: JournalEvent | None = None
         self._geometry: _UnmountGeometry | None = None
@@ -143,6 +150,87 @@ class ManagedTargetDrain:
         self._loan_attempted = False
         self._unmount_execution: _OrdinaryUnmountExecution | None = None
         self._descriptors = DescriptorCustody(self)
+
+    def _verify_group(self, group: ProviderHelperCgroup) -> None:
+        raise NotImplementedError
+
+    def _refresh_before_launch(self, group: ProviderHelperCgroup | None = None) -> None:
+        raise NotImplementedError
+
+    def _prove_directory(self, descriptor: int, expected: HelperTargetDirectoryFacts) -> None:
+        custody = self._descriptors
+        custody.prove(descriptor)
+        _need(
+            _fdinfo(descriptor) == (_OPEN_FLAGS, expected.mount_id, expected.identity[1]),
+            "mount-binding-unproved",
+        )
+        info = custody.stat(descriptor)
+        _protected_directory(info)
+        _need(_identity(info) == expected.identity, "mount-binding-unproved")
+
+    def _open_parent(self, target: HelperMountTargetFacts) -> int:
+        """Open only the protected local path above the mounted leaf."""
+        custody = self._descriptors
+        names = ("/", *Path(target.managed_base).parts[1:])
+        _need(
+            tuple(directory.name for directory in target.ancestry) == names
+            and Path(target.mountpoint).parent == Path(target.managed_base),
+            "mount-binding-unproved",
+        )
+        try:
+            native = os.open("/", _OPEN_FLAGS)
+        except BaseException:
+            custody.opaque()
+            raise
+        descriptor = custody.adopt(native)
+        self._prove_directory(descriptor, target.ancestry[0])
+        for expected in target.ancestry[1:]:
+            child = custody.open(expected.name, _OPEN_FLAGS, directory=descriptor)
+            self._prove_directory(child, expected)
+            custody.close(descriptor)
+            descriptor = child
+        _need(
+            Path(f"/proc/self/fd/{descriptor}").readlink() == Path(target.managed_base),
+            "mount-binding-unproved",
+        )
+        return descriptor
+
+    @contextmanager
+    def _borrow_local_parent(
+        self, group: ProviderHelperCgroup
+    ) -> Generator[ManagedUnmountTargetLoan]:
+        """Retain the exact local parent through sealed source capture and gated spawn."""
+        self._verify_group(group)
+        self._refresh_before_launch(group)
+        saved = self._mounted._reservation._preparation._inputs
+        event, geometry = self._event, self._geometry
+        if saved is None or event is None or geometry is None:
+            reason = "unapproved-scope"
+            raise ManagerAdapterError(reason)
+        _need(not self._loan_attempted and self._parent_loan is None, "unresolved-scope")
+        self._loan_attempted = True
+        target, custody = saved[2], self._descriptors
+        try:
+            descriptor = self._open_parent(target)
+            self._refresh_before_launch(group)
+            loan = self._parent_loan = ManagedUnmountTargetLoan(descriptor, geometry, target, event)
+            try:
+                yield loan
+            finally:
+                self._verify_group(group)
+                self._refresh_before_launch(group)
+                self._prove_directory(descriptor, target.ancestry[-1])
+        finally:
+            custody.close_many(tuple(custody._slots))
+            self._parent_loan = None
+
+
+class ManagedTargetDrain(_LocalUnmountParent[RetainedManagedMount]):
+    """Retain one accepted unmount request and its proven idle target geometry."""
+
+    def __init__(self, mounted: RetainedManagedMount, *, _key: object) -> None:
+        _need(type(mounted) is RetainedManagedMount and _key is _DRAIN_KEY, "unapproved-scope")
+        super().__init__(mounted)
 
     def _require_idle(
         self,
@@ -224,73 +312,6 @@ class ManagedTargetDrain:
             "unapproved-scope",
         )
         group.validate()
-
-    def _prove_directory(self, descriptor: int, expected: HelperTargetDirectoryFacts) -> None:
-        custody = self._descriptors
-        custody.prove(descriptor)
-        _need(
-            _fdinfo(descriptor) == (_OPEN_FLAGS, expected.mount_id, expected.identity[1]),
-            "mount-binding-unproved",
-        )
-        info = custody.stat(descriptor)
-        _protected_directory(info)
-        _need(_identity(info) == expected.identity, "mount-binding-unproved")
-
-    def _open_parent(self, target: HelperMountTargetFacts) -> int:
-        """Open only the protected local path above the mounted leaf."""
-        custody = self._descriptors
-        names = ("/", *Path(target.managed_base).parts[1:])
-        _need(
-            tuple(directory.name for directory in target.ancestry) == names
-            and Path(target.mountpoint).parent == Path(target.managed_base),
-            "mount-binding-unproved",
-        )
-        try:
-            native = os.open("/", _OPEN_FLAGS)
-        except BaseException:
-            custody.opaque()
-            raise
-        descriptor = custody.adopt(native)
-        self._prove_directory(descriptor, target.ancestry[0])
-        for expected in target.ancestry[1:]:
-            child = custody.open(expected.name, _OPEN_FLAGS, directory=descriptor)
-            self._prove_directory(child, expected)
-            custody.close(descriptor)
-            descriptor = child
-        _need(
-            Path(f"/proc/self/fd/{descriptor}").readlink() == Path(target.managed_base),
-            "mount-binding-unproved",
-        )
-        return descriptor
-
-    @contextmanager
-    def _borrow_local_parent(
-        self, group: ProviderHelperCgroup
-    ) -> Generator[ManagedUnmountTargetLoan]:
-        """Retain the exact local parent through sealed source capture and gated spawn."""
-        self._verify_group(group)
-        self._refresh_before_launch(group)
-        saved = self._mounted._reservation._preparation._inputs
-        event, geometry = self._event, self._geometry
-        if saved is None or event is None or geometry is None:
-            reason = "unapproved-scope"
-            raise ManagerAdapterError(reason)
-        _need(not self._loan_attempted and self._parent_loan is None, "unresolved-scope")
-        self._loan_attempted = True
-        target, custody = saved[2], self._descriptors
-        try:
-            descriptor = self._open_parent(target)
-            self._refresh_before_launch(group)
-            loan = self._parent_loan = ManagedUnmountTargetLoan(descriptor, geometry, target, event)
-            try:
-                yield loan
-            finally:
-                self._verify_group(group)
-                self._refresh_before_launch(group)
-                self._prove_directory(descriptor, target.ancestry[-1])
-        finally:
-            custody.close_many(tuple(custody._slots))
-            self._parent_loan = None
 
     def _retain(self) -> None:
         held = self._mounted

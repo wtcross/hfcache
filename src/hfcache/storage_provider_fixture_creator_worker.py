@@ -179,7 +179,9 @@ def _run_fixture_creator(
                 os.close(fresh)
 
         _ATTEMPTED = True
-        with _create_empty_child(root, root, scope.admission.child_name, revalidate) as observed:
+        with _create_empty_child(
+            root, root, scope.admission.child_name, revalidate, scope.capture.mount_id
+        ) as observed:
             child = _named_child(scope, root, observed)
         return _creator_frame(scope, expected, child)
     finally:

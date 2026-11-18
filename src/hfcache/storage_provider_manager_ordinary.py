@@ -377,7 +377,23 @@ class ManagerOrdinaryMountReservation:
                 self._facts = after
 
 
-class RetainedManagedMount:
+class _RetainedUnmountScope:
+    """Original local owners needed to verify an unmount disposition."""
+
+    def __init__(
+        self,
+        reservation: ManagerOrdinaryMountReservation,
+        receiver: ProtectedProviderCoordinator,
+        item: _Work,
+    ) -> None:
+        self._reservation, self._receiver, self._item = reservation, receiver, item
+        self._lease, self._received = item.lease, item.received
+
+    def _scope(self, terminal: ProviderNativeReceipt | None) -> None:
+        raise NotImplementedError
+
+
+class RetainedManagedMount(_RetainedUnmountScope):
     """An actor-owned continuation of one already committed native mount."""
 
     def __init__(
@@ -389,8 +405,7 @@ class RetainedManagedMount:
         key: object,
     ) -> None:
         _need(key is _USE_KEY, "unapproved-scope")
-        self._reservation, self._receiver, self._item = reservation, receiver, item
-        self._lease, self._received = item.lease, item.received
+        super().__init__(reservation, receiver, item)
 
     def _scope(self, terminal: ProviderNativeReceipt | None) -> None:
         receiver, item, received = self._receiver, self._item, self._received

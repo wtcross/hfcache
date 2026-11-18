@@ -4,6 +4,8 @@ import os
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +22,16 @@ from hfcache.storage_provider_identity import (
 )
 from tests.fixtures import examples
 from tests.unit.test_storage_provider_contract import _request_payload
+
+
+def fixture_mount_id(root):
+    descriptor = os.open(root, os.O_DIRECTORY | os.O_PATH)
+    try:
+        lines = Path(f"/proc/self/fdinfo/{descriptor}").read_bytes().splitlines()
+        (value,) = [line.split()[1] for line in lines if line.startswith(b"mnt_id:")]
+        return int(value)
+    finally:
+        os.close(descriptor)
 
 
 @pytest.fixture
@@ -40,11 +52,15 @@ def target(tmp_path, monkeypatch):
     observed = root.stat()
     device = f"{os.major(observed.st_dev)}:{os.minor(observed.st_dev)}"
     row = (
-        f"10 1 {device} / {root} rw,nosuid,nodev,noexec - nfs4 "
+        f"{fixture_mount_id(root)} 1 {device} / {root} rw,nosuid,nodev,noexec - nfs4 "
         "nas.example.test:/approved rw,hard,addr=192.0.2.1,proto=tcp,vers=4.2,local_lock=none\n"
     )
     raw = "1 0 8:1 / / rw - xfs /dev/fixture rw\n" + row
     tables = {"/proc/1/mountinfo": raw.encode(), "/proc/self/mountinfo": raw.encode()}
+    monkeypatch.setattr(
+        "hfcache.storage_provider_identity._read_volume_table",
+        f"NV SERVER PORT DEV FSID FSC\nv4 c0000201 801 {device} a:2 no\n".encode,
+    )
     reads = []
 
     def mountinfo(path):
@@ -80,13 +96,77 @@ def test_identity_pins_owned_root_and_closes_descriptor_without_writes(target):
         assert os.fstat(descriptor).st_ino == root.stat().st_ino
         assert identity.physical.archive_id == request.spec.archive_id
         assert identity.physical.endpoint == "192.0.2.1"
-        assert identity.physical.filesystem_id == hex(os.fstatvfs(descriptor).f_fsid)
+        assert identity.physical.filesystem_id == "nfs4:000000000000000a:0000000000000002"
         assert len(identity.evidence_digest) == 64
         identity.revalidate(request)
     assert snapshot(root) == before
     with pytest.raises(OSError, match="Bad file descriptor"):
         os.fstat(descriptor)
     assert set(reads) == {"/proc/1/mountinfo", "/proc/self/mountinfo"}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        ["v4 c0000201 801 {dev} 10000000000000000:0 no"],
+        ["v4 c0000201 801 {dev} a no"],
+        ["v3 c0000201 801 {dev} a:2 no"],
+        ["v4 c0000202 801 {dev} a:2 no"],
+        ["v4 c0000201 802 {dev} a:2 no"],
+        ["v4 c0000201 801 {dev} a:2 no", "v4 c0000202 801 {dev} b:2 no"],
+        ["v4 c0000201 801 123:456 a:2 no"],
+    ],
+)
+def test_missing_or_ambiguous_kernel_volume_refuses_before_adoption(target, monkeypatch, rows):
+    root, request, _, _ = target
+    dev = root.stat().st_dev
+    data = ["NV SERVER PORT DEV FSID FSC", *rows, ""]
+    table = "\n".join(data).format(dev=f"{os.major(dev)}:{os.minor(dev)}")
+    monkeypatch.setattr("hfcache.storage_provider_identity._read_volume_table", table.encode)
+    before = snapshot(root)
+    with pytest.raises(SafetyError) as failure, inspect_storage_identity(request):
+        pytest.fail("ambiguous NFS volume was adopted")
+    assert failure.value.problems[0].code == "HFMNT016"
+    assert snapshot(root) == before
+
+
+def test_server_fsid_change_refuses_while_held_root_is_still_named(target, monkeypatch):
+    root, request, _, _ = target
+    dev = root.stat().st_dev
+    table = (
+        f"NV SERVER PORT DEV FSID FSC\nv4 c0000201 801 {os.major(dev)}:{os.minor(dev)}"
+        " ffffffffffffffff:ffffffffffffffff no\n"
+    )
+    with inspect_storage_identity(request) as identity:
+        monkeypatch.setattr("hfcache.storage_provider_identity._read_volume_table", table.encode)
+        with pytest.raises(SafetyError):
+            identity.revalidate(request)
+    with inspect_storage_identity(request) as changed:
+        assert changed.physical.filesystem_id == "nfs4:ffffffffffffffff:ffffffffffffffff"
+
+
+def test_same_inode_and_device_on_wrong_executor_mount_refuses_before_sentinel(target, monkeypatch):
+    root, request, tables, _ = target
+    original = fixture_mount_id(root)
+    tables["/proc/self/mountinfo"] = tables["/proc/self/mountinfo"].replace(
+        f"{original} 1 ".encode(), f"{original + 1} 1 ".encode()
+    )
+    monkeypatch.setattr(
+        "hfcache.storage_provider_identity._sentinel",
+        lambda *_: pytest.fail("opened a sentinel on a different executor mount"),
+    )
+    with pytest.raises(SafetyError) as failure, inspect_storage_identity(request):
+        pytest.fail("accepted another mount of the same device")
+    assert failure.value.problems[0].code == "HFMNT016"
+
+
+def test_legacy_scope_never_substitutes_a_new_volume_id_after_a_missing_vfs_id(target, monkeypatch):
+    _, request, _, _ = target
+    with inspect_storage_identity(request, legacy=True) as old:
+        assert old.physical.filesystem_id == hex(os.fstatvfs(old.descriptor).f_fsid)
+        monkeypatch.setattr(os, "fstatvfs", lambda _fd: SimpleNamespace(f_fsid=0))
+        with pytest.raises(SafetyError):
+            old.revalidate(request)
 
 
 @pytest.mark.parametrize(
@@ -251,7 +331,7 @@ def test_replacement_mount_or_sentinel_is_refused_by_retained_identity(target):
     with inspect_storage_identity(request) as identity:
         saved = dict(tables)
         for name, raw in tables.items():
-            tables[name] = raw.replace(b"10 1 ", b"11 1 ")
+            tables[name] = raw.replace(f"{fixture_mount_id(root)} 1 ".encode(), b"11 1 ")
         with pytest.raises(SafetyError):
             identity.revalidate(request)
         tables.update(saved)
@@ -300,4 +380,13 @@ def test_aliases_refuse_even_with_different_names_endpoints_and_root_inodes(fiel
     other = replace(other, **{field: getattr(current, field)})
     with pytest.raises(SafetyError) as failure:
         require_disjoint_target_identities(current, [other])
+    assert failure.value.problems[0].code == "HFMNT017"
+
+
+@pytest.mark.parametrize("other_fsid", ["0x01", "nfs4:0000000000000001:0000000000000000", "zz"])
+def test_retained_spelling_or_different_scheme_never_proves_disjointness(other_fsid):
+    first = StoragePhysicalIdentity("one", "archive-one", "192.0.2.1", "0x1", 5)
+    other = StoragePhysicalIdentity("two", "archive-two", "192.0.2.2", other_fsid, 7)
+    with pytest.raises(SafetyError) as failure:
+        require_disjoint_target_identities(first, (other,))
     assert failure.value.problems[0].code == "HFMNT017"

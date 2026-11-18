@@ -43,6 +43,7 @@ _RUNNING = frozenset(
         CoordinatorState.EXECUTING,
         CoordinatorState.ORDINARY_EFFECT,
         CoordinatorState.ORDINARY_UNMOUNT,
+        CoordinatorState.FAILED_REALIZATION_CLEANUP,
         CoordinatorState.AWAITING_SQL,
         CoordinatorState.FINALIZING,
     }
@@ -256,6 +257,13 @@ class ProtectedNativeProviderReceiver:
 
     def drain(self, *, timeout: float = 5.0) -> None:
         """Drain new intake and the idle receiver while preserving original registration."""
+        self._drain(timeout, defer_busy=False)
+
+    def poll_drain(self, *, timeout: float = 5.0) -> bool:
+        """Hold new admission and leave accepted work available for observation and ACK."""
+        return self._drain(timeout, defer_busy=True)
+
+    def _drain(self, timeout: float, *, defer_busy: bool) -> bool:
         self._owner()
         _need(
             type(timeout) in {int, float}
@@ -265,12 +273,20 @@ class ProtectedNativeProviderReceiver:
         with self._mutex:
             _need(not self._failed)
             if self._drained:
-                return
+                return True
             self._draining = True
             server = self._server
             if server is not None:
                 server.stop_admission(timeout=timeout)
             self._coordinator.stop_accepting()
+            if defer_busy:
+                self._coordinator._known_metadata()
+                if server is not None:
+                    _need(server._loop._failure is None)
+                    server._loop._custody_known()
+                with self._coordinator._condition:
+                    if not self._coordinator._idle_for_close():
+                        return False
             self._coordinator.close(timeout=timeout)
             if server is not None:
                 loop = server._loop
@@ -280,3 +296,4 @@ class ProtectedNativeProviderReceiver:
                 server.close(timeout=timeout)
             self._listener.close()
             self._drained = True
+            return True

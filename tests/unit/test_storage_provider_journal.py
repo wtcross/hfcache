@@ -71,18 +71,19 @@ def test_native_fixture_journal_uses_its_own_leaf_and_preserves_prior_state(tmp_
     monkeypatch.setattr(bootstrap, "settings", settings, raising=False)
     monkeypatch.setattr(bootstrap, "validate", lambda: None)
     monkeypatch.setattr(module.os, "getresuid", lambda: (0, 0, 0))
-    native_capture, native_store = module._capture_directory, module._JournalStore
+    native_capture = module._capture_directory
+    native_store_init = module._JournalStore.__init__
 
     def owned_capture(path, owner_uid, **options):
         assert owner_uid in {0, os.getuid()}
         return native_capture(path, os.getuid(), **options)
 
-    def owned_store(path, *, owner_uid):
+    def owned_store(owner, path, *, owner_uid):
         assert owner_uid == 0
-        return native_store(path, owner_uid=os.getuid())
+        native_store_init(owner, path, owner_uid=os.getuid())
 
     monkeypatch.setattr(module, "_capture_directory", owned_capture)
-    monkeypatch.setattr(module, "_JournalStore", owned_store)
+    monkeypatch.setattr(module._JournalStore, "__init__", owned_store)
     journal = ProviderEffectJournal.for_native_fixture(bootstrap)
     try:
         monkeypatch.setattr(bootstrap, "validate_protected_inputs", lambda: None)
@@ -109,7 +110,7 @@ def message(number=1, *, owner=None, action="validate"):
     return decode_request(encode_request(value))
 
 
-def epoch(value, generation="e" * 32):
+def epoch(value, generation="e" * 32, *, schema=16):
     selection = {
         "controller_id": value.controller_id,
         "archive_id": value.controller_id,
@@ -117,7 +118,7 @@ def epoch(value, generation="e" * 32):
         "bootstrap_digest": "b" * 64,
         "verification_digest": "c" * 64,
         "generation": generation,
-        "schema_version": 15,
+        "schema_version": schema,
     }
     raw = json.dumps(
         {
@@ -130,6 +131,21 @@ def epoch(value, generation="e" * 32):
         }
     ).encode()
     return raw, hashlib.sha256(module._canonical(selection)).hexdigest()
+
+
+@pytest.mark.parametrize("schema", [15, 16, 17])
+def test_historical_epoch_accepts_supported_frozen_schema(schema):
+    value = message()
+    raw, digest = epoch(value, schema=schema)
+    module._epoch(raw, value, digest, BOOT)
+
+
+@pytest.mark.parametrize("schema", [14, 18, True, "17", 17.0, None])
+def test_historical_epoch_rejects_unknown_or_malformed_schema(schema):
+    value = message()
+    raw, digest = epoch(value, schema=schema)
+    with pytest.raises(ProviderJournalError):
+        module._epoch(raw, value, digest, BOOT)
 
 
 def admit(store, value=None):
@@ -548,9 +564,8 @@ def test_metadata_under_freeze_uses_protected_inputs_without_new_admission(store
 
 
 def test_journal_runtime_imports_are_only_stdlib_and_captured_bootstrap_codec():
-    source = Path(module.__file__).read_text()
-    tree = ast.parse(source, feature_version=(3, 12))
-    local = {
+    journal = Path(module.__file__)
+    journal_imports = {
         "hfcache.storage_provider_bootstrap",
         "hfcache.storage_provider_protocol",
         "hfcache.storage_provider_context_sidecar",
@@ -559,9 +574,23 @@ def test_journal_runtime_imports_are_only_stdlib_and_captured_bootstrap_codec():
         "hfcache.storage_provider_broker",
         "hfcache.storage_provider_stopped_ack",
         "hfcache.storage_provider_stopped_outcome",
+        "hfcache.storage_provider_failed_realization_stopped",
     }
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            assert all(not item.name.startswith("hfcache") for item in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("hfcache"):
-            assert node.module in local
+    compound_imports = {
+        "hfcache.storage_provider_inventory_codec",
+        "hfcache.storage_provider_journal",
+        "hfcache.storage_provider_protocol",
+        "hfcache.storage_provider_stopped_outcome",
+    }
+    for path, local in (
+        (journal, journal_imports),
+        (journal.with_name("storage_provider_failed_realization_stopped.py"), compound_imports),
+    ):
+        tree = ast.parse(path.read_text(), feature_version=(3, 12))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert all(not item.name.startswith("hfcache") for item in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                dependency = node.module
+                if dependency is not None and dependency.startswith("hfcache"):
+                    assert dependency in local

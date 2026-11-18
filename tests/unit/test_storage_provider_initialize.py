@@ -28,6 +28,7 @@ from hfcache.storage_provider_initialize import (
 )
 from tests.unit.test_preflight_sentinel_gate import _snapshot
 from tests.unit.test_storage_provider_contract import _policy, _request_payload
+from tests.unit.test_storage_provider_identity import fixture_mount_id
 from tests.unit.test_storage_provider_payload import bound_guard
 
 
@@ -111,7 +112,7 @@ def scope(tmp_path, monkeypatch):
             observed = point.stat()
             device = f"{os.major(observed.st_dev)}:{os.minor(observed.st_dev)}"
             row = (
-                f"10 1 {device} / {point} rw,nosuid,nodev,noexec - nfs4 "
+                f"{fixture_mount_id(point)} 1 {device} / {point} rw,nosuid,nodev,noexec - nfs4 "
                 f"nas.example.test:{export} rw,hard,addr=192.0.2.1,proto=tcp,local_lock=none\n"
             )
             if keep_control:
@@ -127,6 +128,11 @@ def scope(tmp_path, monkeypatch):
             return tables[str(path)]
 
         monkeypatch.setattr("hfcache.storage_provider_identity._mountinfo", mountinfo)
+        device = f"{os.major(control.stat().st_dev)}:{os.minor(control.stat().st_dev)}"
+        monkeypatch.setattr(
+            "hfcache.storage_provider_identity._read_volume_table",
+            f"NV SERVER PORT DEV FSID FSC\nv4 c0000201 801 {device} f:9 no\n".encode,
+        )
         monkeypatch.setattr(
             storage,
             "read_mount_table",
@@ -517,7 +523,12 @@ def test_changed_parent_mount_after_creation_is_retained_and_never_reported_as_o
     def changed(descriptor):
         actual(descriptor)
         calls.append(descriptor)
-        tables.update({name: raw.replace(b"10 1 ", b"20 1 ") for name, raw in tables.items()})
+        tables.update(
+            {
+                name: raw.replace(f"{fixture_mount_id(control)} 1 ".encode(), b"20 1 ")
+                for name, raw in tables.items()
+            }
+        )
 
     monkeypatch.setattr(initialize.os, "fsync", changed)
     with pytest.raises(SafetyError):

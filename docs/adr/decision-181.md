@@ -135,6 +135,32 @@ history, not a reconstructed adoption or stopped capability. Ordinary selected
 controller qualification, original identity and complete inventory remain
 required before normal provider effects.
 
+## Prepare acquisition of an existing disposable original after selection
+
+A native disposable Library may already name an original UUID whose previous
+operator fixture has completed. A separate Root-local acquisition preparation
+can reserve that selected deployment's existing ordinary archive flock before
+an original mount is present. Its immutable approval is the fixed
+`selected-original-acquisition.json` sibling of the protected bootstrap.
+It binds the current boot, controller, selection, original UUID, complete
+approved policy, prior fixture plan and validation digests, and sentinel
+digest. Its volume record binds the full prior NFSv4 server identifier to
+the exact source, measured IPv4 endpoint and port, capture digest and
+independent comparison digest. Its fixed local root is
+`/run/hfcache-stage3-original-<fixture-plan-id>/archive`. Its approved original
+source ends in the child component allocated under that same fixture plan.
+
+An unspent reservation closes through its actual original OFD owner after
+all active borrows return. The owner can then pin the already provisioned,
+empty local mountpoint and its Root-owned no-follow ancestry. Before a
+prospective helper can borrow it, both current mount tables must establish
+the same local underlay, with matching kernel mount IDs and directory inodes.
+The local underlay pins retire before the ordinary archive flock.
+Mount dispatch requires a separately qualified captured helper, durable
+pre-effect publication and current underlay and program custody. Parked mount
+ownership and subsequent withdrawal also need independent qualification.
+The startup, HTTP and managed-target grants retain their existing scope.
+
 ## Consequences and alternatives
 
 This explicitly extends [180](decision-180.md)'s archive-lease, selected-authority
@@ -469,3 +495,28 @@ mount with no captured root is represented as success with unavailable custody,
 never a manufactured syscall failure or stopped/absent resource. See their
 [codec tests](../../tests/unit/test_storage_provider_fixture_outcome.py) and
 [metadata tests](../../tests/unit/test_storage_provider_fixture_mounted.py).
+
+The selected native disposable-original profile acquires one previously verified
+owned NFS child at the fresh control plan's first managed leaf. The selected
+bootstrap names that leaf as its adopted original. Its Root-owned approval
+binds the selected epoch, policy, historical fixture and sentinel receipts,
+server endpoint and full filesystem ID to a distinct active plan ID. Control
+plan version 3 pins that approval digest and admits a single binding. Launch
+version 5 requires both the fixture's private bookkeeping lock and the original
+selected application's archive flock inside the actual mount or ordinary
+unmount helper. The restriction filter preserves both descriptions until exit.
+A fresh selected lease, prepared endpoint and matching live peer descriptors
+are required at the effect gate.
+
+After the mounted root is captured and acknowledged, the original helper exits
+and its native cohort is fenced. The same controller retains the O_PATH root,
+private fixture lease and original journal. It releases the application flock
+for selected Library operations after comparing the root's fdinfo, both mount
+views, fixed network namespace and NFS client volume against the approved
+source. Read-only parked observation uses local kernel metadata. Withdrawal
+reacquires the selected flock, repeats these comparisons, drains the actual
+root and uses the fixture's existing bounded ordinary-unmount and absence
+proofs. Preserve actual ownership on uncertain capture, exit, cleanup or
+descriptor close. Adopt the original through the selected provider's normal
+validator and SQL history. The Root controller never reads an archive sentinel
+or performs a remote write probe.

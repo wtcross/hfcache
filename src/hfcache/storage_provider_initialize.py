@@ -37,6 +37,7 @@ from hfcache.storage_provider_contract import (
 from hfcache.storage_provider_identity import (
     StoragePhysicalIdentity,
     inspect_storage_identity,
+    legacy_identity_inventory,
     require_disjoint_target_identities,
 )
 from hfcache.storage_provider_payload import (
@@ -44,7 +45,7 @@ from hfcache.storage_provider_payload import (
     storage_validation_inventory_digest,
     storage_validation_policy_digest,
 )
-from hfcache.storage_provider_protocol import MAX_EVIDENCE_BYTES
+from hfcache.storage_provider_protocol import MAX_EVIDENCE_BYTES, valid_filesystem_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -137,8 +138,7 @@ class CreatedArchiveChild:
                     re.fullmatch(r"[0-9a-f]{64}", value[k]) is None
                     for k in ("request_digest", "creation_nonce")
                 )
-                or re.fullmatch(r"0x[0-9a-f]{1,16}", value["filesystem_id"]) is None
-                or not int(value["filesystem_id"], 16)
+                or not valid_filesystem_id(value["filesystem_id"], canonical_legacy=False)
                 or str(ipaddress.ip_address(value["endpoint"])) != value["endpoint"]
                 or _canonical(value) != raw
             ):
@@ -275,6 +275,7 @@ def _root(path: Path, proof: NfsMountProof) -> Generator[int]:
     # occurs only after both kernel views proved the exact binding (INV-026).
     descriptor = identity_io._open_root(path)
     try:
+        identity_io._require_descriptor_mount(descriptor, proof.mount.mount_id)
         observed = os.fstat(descriptor)
         if (os.major(observed.st_dev), os.minor(observed.st_dev)) != proof.mount.device:
             raise _refuse()
@@ -284,16 +285,17 @@ def _root(path: Path, proof: NfsMountProof) -> Generator[int]:
 
 
 def _physical(
-    request: StorageProviderRequest, descriptor: int, proof: NfsMountProof
+    request: StorageProviderRequest,
+    descriptor: int,
+    proofs: tuple[NfsMountProof, NfsMountProof],
+    *,
+    legacy: bool,
 ) -> StoragePhysicalIdentity:
-    fsid = os.fstatvfs(descriptor).f_fsid
-    if not fsid:
-        raise _refuse()
     return StoragePhysicalIdentity(
         request.target_id,
         request.spec.archive_id,
-        identity_io._endpoint(proof),
-        hex(fsid),
+        identity_io._endpoint(proofs[0]),
+        identity_io._filesystem_id(descriptor, proofs, legacy=legacy),
         os.fstat(descriptor).st_ino,
     )
 
@@ -309,17 +311,18 @@ def _same_root(  # noqa: PLR0913 - exact frozen scope, retained inode and both m
 ) -> None:
     if (
         _views(request, control=control) != proofs
-        or _physical(request, descriptor, proofs[0]) != physical
+        or _physical(request, descriptor, proofs, legacy=physical.filesystem_id.startswith("0x"))
+        != physical
     ):
         raise _refuse()
-    with _root(path, proofs[0]) as named:
+    with _root(path, proofs[1]) as named:
         retained, fresh = os.fstat(descriptor), os.fstat(named)
         if (retained.st_dev, retained.st_ino) != (fresh.st_dev, fresh.st_ino):
             raise _refuse()
 
 
 @contextmanager
-def _parent(descriptor: int, relative: str) -> Generator[tuple[int, str]]:
+def _parent(descriptor: int, relative: str, executor: NfsMountProof) -> Generator[tuple[int, str]]:
     opened = []
     original = os.fstat(descriptor)
     try:
@@ -330,6 +333,7 @@ def _parent(descriptor: int, relative: str) -> Generator[tuple[int, str]]:
                 dir_fd=descriptor,
             )
             opened.append(descriptor)
+            identity_io._require_descriptor_mount(descriptor, executor.mount.mount_id)
             if os.fstat(descriptor).st_dev != original.st_dev:
                 raise _refuse()
         yield descriptor, PurePosixPath(relative).name
@@ -344,8 +348,8 @@ def _empty(descriptor: int) -> None:
             raise _refuse(code="HFMNT014")
 
 
-def _same_parent(root: int, relative: str, retained: int) -> None:
-    with _parent(root, relative) as (fresh, _):
+def _same_parent(root: int, relative: str, retained: int, executor: NfsMountProof) -> None:
+    with _parent(root, relative, executor) as (fresh, _):
         before, current = os.fstat(retained), os.fstat(fresh)
         if (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino):
             raise _refuse()
@@ -353,7 +357,7 @@ def _same_parent(root: int, relative: str, retained: int) -> None:
 
 @contextmanager
 def _create_empty_child(
-    root: int, parent: int, name: str, revalidate: Callable[[], None]
+    root: int, parent: int, name: str, revalidate: Callable[[], None], mount_id: int
 ) -> Generator[os.stat_result]:
     """Create exactly one empty directory in an already qualified control mount."""
     if not name or name in {".", ".."} or PurePosixPath(name).name != name:
@@ -367,6 +371,7 @@ def _create_empty_child(
         )
         try:
             revalidate()
+            identity_io._require_descriptor_mount(child, mount_id)
             observed = os.fstat(child)
             if observed.st_dev != os.fstat(root).st_dev:
                 raise _refuse()
@@ -402,16 +407,23 @@ def create_storage_archive_child(
         with guard.commit_guard():
             _guard(request, guard, other_identities)
             proofs = _views(request, control=True)
-            with _root(path, proofs[0]) as root, _parent(root, relative) as (parent, name):
-                physical = _physical(request, root, proofs[0])
+            with (
+                _root(path, proofs[1]) as root,
+                _parent(root, relative, proofs[1]) as (parent, name),
+            ):
+                physical = _physical(
+                    request, root, proofs, legacy=legacy_identity_inventory(other_identities)
+                )
                 require_disjoint_target_identities(physical, other_identities)
 
                 def revalidate() -> None:
                     _same_root(request, root, path, proofs, physical, control=True)
-                    _same_parent(root, relative, parent)
+                    _same_parent(root, relative, parent, proofs[1])
                     _guard(request, guard, other_identities)
 
-                with _create_empty_child(root, parent, name, revalidate) as observed:
+                with _create_empty_child(
+                    root, parent, name, revalidate, proofs[1].mount.mount_id
+                ) as observed:
                     result = CreatedArchiveChild(
                         request.operation_id,
                         request.digest,
@@ -498,8 +510,9 @@ def initialize_storage_provider(
             _guard(request, guard, other_identities)
             _same_custody(request, creation_custody, created)
             proofs = _views(request, control=False)
-            with _root(path, proofs[0]) as root:
-                physical = _physical(request, root, proofs[0])
+            with _root(path, proofs[1]) as root:
+                legacy = created.filesystem_id.startswith("0x")
+                physical = _physical(request, root, proofs, legacy=legacy)
                 observed = os.fstat(root)
                 if (
                     physical.endpoint != created.endpoint
@@ -526,7 +539,7 @@ def initialize_storage_provider(
                     _same_root(request, root, path, proofs, physical, control=False)
                     _guard(request, guard, other_identities)
                     _same_custody(request, creation_custody, created)
-                with inspect_storage_identity(request) as identity:
+                with inspect_storage_identity(request, legacy=legacy) as identity:
                     if identity.physical != physical:
                         raise _refuse()
                     evidence = _canonical(

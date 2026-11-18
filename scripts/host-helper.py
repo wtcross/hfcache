@@ -443,9 +443,11 @@ def notify_ready():
 class RootlessCustodyListener:
     """Private helper-owned bridge. Unknown ownership preserves the exact name."""
 
-    def __init__(self, protocol, expected):
-        refuse(type(expected) is protocol.RootlessCustodyPeer and expected.pid != os.getpid())
-        refuse(expected.security_label != _STARTUP_SELINUX_CONTEXT)
+    def __init__(self, protocol, launch):
+        refuse(type(launch) is protocol.RootlessCustodyLaunch)
+        launch.__post_init__()
+        expected = launch.broker
+        refuse(expected.pid != os.getpid() and expected.security_label == _PROVIDER_BROKER_CONTEXT)
         expected.__post_init__()
         self.protocol, self.expected = protocol, expected
         self.pid = os.getpid()
@@ -455,6 +457,8 @@ class RootlessCustodyListener:
         self.identity = None
         self.mutex = threading.Lock()
         self.held = False
+        self.spent = False
+        self.status_request = protocol.HostRequest(launch.attempt_id.hex(), "status")
         try:
             self._open()
         except BaseException:
@@ -510,11 +514,14 @@ class RootlessCustodyListener:
     def transfer(self, daemon, exchange, snapshot, first_peer):
         """Consume at most one ready connection in the existing authenticated worker."""
         refuse(os.getpid() == self.pid)
+        if exchange.request != self.status_request:
+            return
         if not self.mutex.acquire(blocking=False):
             return
         try:
-            if self.held or daemon.stop.is_set():
+            if self.held or self.spent or daemon.stop.is_set():
                 return
+            self.spent = True
             try:
                 connection, _ = self.listener.accept()
             except BlockingIOError:
@@ -562,6 +569,7 @@ class RootlessCustodyListener:
 
 _CUSTODY_SOCKET_MODE = 0o600
 _CUSTODY_SOCKET_CONTEXT = b"system_u:object_r:hfcache_host_helper_provider_custody_t:s0"
+_PROVIDER_BROKER_CONTEXT = b"system_u:system_r:hfcache_storage_provider_broker_t:s0"
 _CUSTODY_LOCAL_FILESYSTEMS = frozenset(
     {b"btrfs", b"ext2", b"ext3", b"ext4", b"overlay", b"tmpfs", b"xfs"}
 )
@@ -852,20 +860,20 @@ class HostDaemon:
             snapshot, observation_deadline_ns=snapshot.budget.deadline_ns
         )
 
-    def _start_provider_custody(self, startup, peer):
-        if peer is None:
+    def _start_provider_custody(self, startup, launch):
+        if launch is None:
             return
         refuse(
             startup.profile == "rootless"
             and startup.deployment["profile_evidence"]["archive_mode"] == "manual-writer"
         )
-        self.provider_custody = RootlessCustodyListener(self.protocol, peer)
+        self.provider_custody = RootlessCustodyListener(self.protocol, launch)
 
     def _close_provider_custody(self):
         if self.provider_custody is not None:
             self.provider_custody.close()
 
-    def serve(self, *, provider_peer=None):
+    def serve(self, *, provider_launch=None):
         refuse(os.getuid() == os.geteuid() == 0 and os.getgid() == os.getegid() == 0)
         startup = self.policy.inspect_authority(host_labels=self.labels)
         verify_bootstrap(startup, self.hashes)
@@ -875,7 +883,7 @@ class HostDaemon:
         parent = os.fstat(self.parent)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            self._start_provider_custody(startup, provider_peer)
+            self._start_provider_custody(startup, provider_launch)
             self.protocol.configure_listener(listener)
             original_gid = os.getegid()
             try:

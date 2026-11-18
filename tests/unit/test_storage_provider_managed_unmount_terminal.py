@@ -510,6 +510,29 @@ def test_registered_actor_drains_exact_current_claim_before_reserving_worker(
     assert contender(lock)
 
 
+def test_restarted_unmount_with_durable_drain_preserves_history_before_new_owner(
+    selected_drain, request, monkeypatch
+):
+    held, store, _context, _target, _tables = selected_drain
+    _h, _store, _process, loop, _default, _owners = request.getfixturevalue("wire")
+    receiver, item = held._receiver, held._item
+    assert item.received is not None
+    _fixture_registration(loop, item.received, monkeypatch)
+    original = actor._accept_managed_drain(held)._event
+    item.managed_mount = None
+
+    def another_dispatch(*_args):
+        pytest.fail("A new owner cannot reissue the retained ordinary drain")
+
+    monkeypatch.setattr(actor, "_managed_mount", another_dispatch)
+    monkeypatch.setattr(actor, "_start_managed_unmount", another_dispatch)
+    receiver._begin(item)
+    assert item.state is CoordinatorState.REQUIRES_RECONCILIATION
+    assert item.managed_unmount is None
+    assert item.lease is None
+    assert store.lookup(item.message.operation_id).events == (original,)
+
+
 def test_managed_unmount_actor_loads_with_platform_python_and_closed_dependencies():
     code = (
         "import sys\n"

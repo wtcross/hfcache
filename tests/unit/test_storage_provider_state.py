@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 
 def apply_provider_schema(owner):
     # Thin actual-SQLite predecessor12/13/14 fixture; use registered15 exactly.
-    assert len(MIGRATIONS) == 15
+    assert len(MIGRATIONS) >= 15
     migration = MIGRATIONS[14]
     owner.connection.execute("BEGIN")
     try:

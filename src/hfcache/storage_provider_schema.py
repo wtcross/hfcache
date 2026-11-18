@@ -58,9 +58,9 @@ PROVIDER_EVIDENCE_RESERVATION = (
 )
 
 
-def provider_future_bytes_sql(operation: str) -> str:
+def provider_future_bytes_sql(operation: str, *, absences: bool = False) -> str:
     """Fixed-source operation expression only, never an external SQL value."""
-    return (
+    existing = (
         f"((SELECT COUNT(*)*{PROVIDER_CLAIM_BYTES} FROM storage_provider_claims "
         f"WHERE operation_id={operation})"
         "+(SELECT COALESCE(SUM(length(CAST(observation_json AS BLOB))+"
@@ -79,6 +79,13 @@ def provider_future_bytes_sql(operation: str) -> str:
         f"+(SELECT COALESCE(SUM({PROVIDER_PRIVATE_ROW_BYTES}+length(CAST(record_json AS BLOB))),0) "
         f"FROM storage_provider_original_checkpoints WHERE operation_id={operation}))"
     )
+    if absences:
+        return (
+            f"({existing}+(SELECT COALESCE(SUM({PROVIDER_PRIVATE_ROW_BYTES}"
+            "+length(CAST(report_json AS BLOB))),0) FROM storage_provider_realization_absences "
+            f"WHERE operation_id={operation}))"
+        )
+    return existing
 
 
 def _actual_usage_sql(*, qualified: bool) -> str:
@@ -142,6 +149,18 @@ PROVIDER_QUALIFIED_USAGE_SQL = (
 )
 
 
+def provider_usage_sql(*, qualified: bool, absences: bool) -> str:
+    """Use the reserved identity allowance during execution, then charge retained report bytes."""
+    existing = PROVIDER_QUALIFIED_USAGE_SQL if qualified else PROVIDER_USAGE_SQL
+    if absences:
+        return (
+            f"({existing}+(SELECT COALESCE(SUM({PROVIDER_PRIVATE_ROW_BYTES}"
+            "+length(CAST(report_json AS BLOB))),0) FROM storage_provider_realization_absences "
+            "JOIN storage_provider_operations USING(operation_id) WHERE state='failed'))"
+        )
+    return existing
+
+
 def product_policy_json_sql(product: str) -> str:
     """Fixed-source table alias only; complete immutable row, without head lookup."""
     return (
@@ -192,8 +211,15 @@ def _physical_rows_sql() -> str:
     )
 
 
-def provider_owner_rows_sql(operation: str) -> str:
+def provider_owner_rows_sql(operation: str, *, absences: bool = False) -> str:
     """Complete retained-owner basis; fixed source expression, no external SQL."""
+    claim = "claim.operation_id IS NOT NULL"
+    if absences:
+        claim = (
+            "(" + claim + " AND NOT EXISTS(SELECT 1 FROM storage_provider_realization_absences a "
+            "WHERE a.operation_id=claim.operation_id AND a.owner_id=claim.owner_id "
+            "AND a.request_digest=claim.request_digest))"
+        )
     physical = _physical_rows_sql()
     return (
         "SELECT t.target_id,t.archive_id,t.original,h.spec_version,s.snapshot_digest,"
@@ -202,7 +228,7 @@ def provider_owner_rows_sql(operation: str) -> str:
         "LEFT JOIN storage_provider_claims claim USING(operation_id) "
         "LEFT JOIN storage_provider_legacy_operations legacy USING(operation_id) "
         "WHERE prior.target_id=t.target_id AND prior.operation_id<>" + operation + " "
-        "AND (claim.operation_id IS NOT NULL OR legacy.operation_id IS NOT NULL)) "
+        f"AND ({claim} OR legacy.operation_id IS NOT NULL)) "
         "OR EXISTS(SELECT 1 FROM catalog_generations g WHERE g.target_id=t.target_id) "
         "THEN 1 ELSE 0 END AS possibly_realized,physical.endpoint,"
         "physical.filesystem_id,physical.root_inode,"
@@ -226,9 +252,10 @@ def provider_context_rows_sql(context: str) -> str:
     )
 
 
-def provider_inventory_matches_sql(operation: str, context: str) -> str:
+def provider_inventory_matches_sql(operation: str, context: str, *, absences: bool = False) -> str:
     """Bidirectional complete fact-set equality, never a count/MAX surrogate."""
-    actual, proposed = provider_owner_rows_sql(operation), provider_context_rows_sql(context)
+    actual = provider_owner_rows_sql(operation, absences=absences)
+    proposed = provider_context_rows_sql(context)
     return (
         "NOT EXISTS("
         + actual
@@ -240,6 +267,43 @@ def provider_inventory_matches_sql(operation: str, context: str) -> str:
         + actual
         + ")"
     )
+
+
+def provider_context_scope_trigger(*, absences: bool) -> str:
+    inventory = provider_inventory_matches_sql(
+        "NEW.operation_id", "NEW.context_json", absences=absences
+    )
+    usage = provider_usage_sql(qualified=False, absences=absences)
+    future = provider_future_bytes_sql("NEW.operation_id", absences=absences)
+    return f"""CREATE TRIGGER storage_provider_context_scope BEFORE INSERT
+        ON storage_provider_execution_contexts WHEN NOT ({PROVIDER_WRITABLE_SQL})
+        OR NOT EXISTS(SELECT 1 FROM storage_provider_claims claim
+            JOIN storage_provider_operations operation USING(operation_id)
+            JOIN controller current ON current.singleton=1
+            WHERE operation.operation_id=NEW.operation_id AND operation.state='running'
+                AND claim.owner_id=NEW.owner_id AND claim.request_digest=NEW.request_digest
+                AND current.controller_id=NEW.controller_id AND NEW.created_at>=claim.claimed_at
+                AND json_type(NEW.context_json,'$.schema_version')='integer'
+                AND NEW.context_json->>'$.schema_version'=1
+                AND NEW.context_json->>'$.operation_id'=NEW.operation_id
+                AND NEW.context_json->>'$.owner_id'=NEW.owner_id
+                AND NEW.context_json->>'$.request_digest'=NEW.request_digest
+                AND NEW.context_json->>'$.controller_id'=NEW.controller_id
+                AND NEW.context_json->>'$.selection_digest'=NEW.selection_digest
+                AND NEW.context_json->>'$.epoch_digest'=NEW.epoch_digest
+                AND json_type(NEW.context_json,'$.owners')='array'
+                AND json_array_length(NEW.context_json,'$.owners')=
+                    (SELECT COUNT(*) FROM storage_targets))
+        OR EXISTS(SELECT 1 FROM json_each(NEW.context_json,'$.owners')
+            WHERE (value->>'$.original'=1 OR value->>'$.possibly_realized'=1)
+                AND json_type(value,'$.identity')='null')
+        OR ({LEGACY_PROVIDER_HOLD_SQL})
+        OR NOT ({inventory})
+        OR ({usage})>{MAX_PROVIDER_BYTES}
+        OR {future}
+            +length(CAST(NEW.context_json AS BLOB))+{PROVIDER_PRIVATE_ROW_BYTES}
+                >{PROVIDER_EVIDENCE_RESERVATION}
+        BEGIN SELECT RAISE(ABORT,'context differs from complete claimed SQL inventory'); END"""
 
 
 STORAGE_PROVIDER_SCHEMA = (
@@ -506,35 +570,7 @@ STORAGE_PROVIDER_SCHEMA = (
                 >{PROVIDER_EVIDENCE_RESERVATION}
         BEGIN SELECT RAISE(ABORT,
             'original checkpoint requires exact retained readonly custody'); END""",
-    f"""CREATE TRIGGER storage_provider_context_scope BEFORE INSERT
-        ON storage_provider_execution_contexts WHEN NOT ({PROVIDER_WRITABLE_SQL})
-        OR NOT EXISTS(SELECT 1 FROM storage_provider_claims claim
-            JOIN storage_provider_operations operation USING(operation_id)
-            JOIN controller current ON current.singleton=1
-            WHERE operation.operation_id=NEW.operation_id AND operation.state='running'
-                AND claim.owner_id=NEW.owner_id AND claim.request_digest=NEW.request_digest
-                AND current.controller_id=NEW.controller_id AND NEW.created_at>=claim.claimed_at
-                AND json_type(NEW.context_json,'$.schema_version')='integer'
-                AND NEW.context_json->>'$.schema_version'=1
-                AND NEW.context_json->>'$.operation_id'=NEW.operation_id
-                AND NEW.context_json->>'$.owner_id'=NEW.owner_id
-                AND NEW.context_json->>'$.request_digest'=NEW.request_digest
-                AND NEW.context_json->>'$.controller_id'=NEW.controller_id
-                AND NEW.context_json->>'$.selection_digest'=NEW.selection_digest
-                AND NEW.context_json->>'$.epoch_digest'=NEW.epoch_digest
-                AND json_type(NEW.context_json,'$.owners')='array'
-                AND json_array_length(NEW.context_json,'$.owners')=
-                    (SELECT COUNT(*) FROM storage_targets))
-        OR EXISTS(SELECT 1 FROM json_each(NEW.context_json,'$.owners')
-            WHERE (value->>'$.original'=1 OR value->>'$.possibly_realized'=1)
-                AND json_type(value,'$.identity')='null')
-        OR ({LEGACY_PROVIDER_HOLD_SQL})
-        OR NOT ({provider_inventory_matches_sql("NEW.operation_id", "NEW.context_json")})
-        OR ({PROVIDER_USAGE_SQL})>{MAX_PROVIDER_BYTES}
-        OR {provider_future_bytes_sql("NEW.operation_id")}
-            +length(CAST(NEW.context_json AS BLOB))+{PROVIDER_PRIVATE_ROW_BYTES}
-                >{PROVIDER_EVIDENCE_RESERVATION}
-        BEGIN SELECT RAISE(ABORT,'context differs from complete claimed SQL inventory'); END""",
+    provider_context_scope_trigger(absences=False),
     """CREATE TRIGGER storage_provider_qualified_identity BEFORE INSERT ON storage_provider_results
         WHEN NEW.state='succeeded' AND EXISTS(SELECT 1 FROM storage_provider_execution_contexts
             WHERE operation_id=NEW.operation_id)

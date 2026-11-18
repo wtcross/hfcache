@@ -81,6 +81,7 @@ def prepared_archive(  # noqa: PLR0913 - owned source/profile/prefix/budget fixt
     prefix="",
     profile="indexed",
     response_bytes=8 * 1024 * 1024,
+    query_timeout_ms=None,
 ):
     """Construct and activate only private fixture stores and their explicit locks."""
     source = tmp_path / "source"
@@ -123,6 +124,8 @@ def prepared_archive(  # noqa: PLR0913 - owned source/profile/prefix/budget fixt
     }
     if profile == "indexed":
         data["read_index"] = {"profile": "indexed", "directory": str(tmp_path / "index")}
+        if query_timeout_ms is not None:
+            data["read_index"]["query_timeout_ms"] = query_timeout_ms
     server = validate_server_config_mapping(data)
     catalog = ingest._collect(policy)
     legacy = LocalQueries(catalog.policy.config)
@@ -584,9 +587,11 @@ def test_rest_credential_rotation_and_restart_reject_previous_auth_and_continuat
 
 @pytest.mark.parametrize("registered_kind", ["archive", "case_variant"])
 def test_secret_registration_after_worker_completion_refuses_before_rest_rendering(
-    indexed_archive, monkeypatch, registered_kind
+    tmp_path, monkeypatch, registered_kind
 ):
-    fixture = indexed_archive
+    # This test needs a completed page before it can exercise the rendering guard.
+    fixture = prepared_archive(tmp_path, monkeypatch, query_timeout_ms=10_000)
+    finished = []
     original = MetadataLease.finished
     newly_registered = (
         fixture.policy.archive_id if registered_kind == "archive" else READER.swapcase()
@@ -595,8 +600,12 @@ def test_secret_registration_after_worker_completion_refuses_before_rest_renderi
     def finish_and_register(lease):
         # The worker's wrapper is complete. This loop callback runs before the
         # awaiting adapter resumes, so response rendering sees the new registry.
-        register_secret(newly_registered)
-        original(lease)
+        finished.append(lease)
+        try:
+            if not lease.worker.cancelled() and lease.worker.exception() is None:
+                register_secret(newly_registered)
+        finally:
+            original(lease)
 
     async def action():
         async with (
@@ -610,6 +619,11 @@ def test_secret_registration_after_worker_completion_refuses_before_rest_renderi
         ):
             monkeypatch.setattr(MetadataLease, "finished", finish_and_register)
             response = await client.get("/api/v2/repositories")
+            (lease,) = finished
+            prepared = lease.worker.result()
+            assert isinstance(prepared.payload, IndexedRead)
+            assert prepared.payload.envelope.data["repositories"]
+            assert lease.released
             assert response.status_code == 503
             assert response.json()["code"] == "HFAPI009"
             assert fixture.policy.archive_id not in response.text

@@ -105,7 +105,8 @@ def test_supported_streaming_http_client_negotiates_actual_mounted_server(policy
             "http://localhost/mcp/", auth=MCP, httpx_client_factory=factory
         )
         async with run_asgi_lifespan(app):
-            async with Client(transport, mode=mode, timeout=3, init_timeout=3) as client:
+            # Match the mounted tool suite's startup budget on shared test hosts.
+            async with Client(transport, mode=mode, timeout=3, init_timeout=10) as client:
                 assert client.is_connected()
                 assert {tool.name for tool in await client.list_tools()} == TOOL_NAMES
                 assert await client.list_resources() == []

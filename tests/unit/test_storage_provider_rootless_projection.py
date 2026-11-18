@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 
 import pytest
 
-from hfcache.storage_mounts import MountProofError
+from hfcache.storage_mounts import MountProofError, parse_mountinfo
 from hfcache.storage_provider_rootless_projection import (
     ROOTLESS_PROVIDER_PARENT,
     ROOTLESS_PROVIDER_SOCKET,
@@ -23,6 +23,29 @@ from hfcache.storage_provider_rootless_projection import (
 
 _HOST_PARENT = PurePosixPath("/var/tmp/owned-provider/api")
 _HOST_GID = 1234
+
+
+@pytest.mark.parametrize("filesystem", [b"tmpfs", b"overlay", b"devpts"])
+def test_projected_filesystem_preserves_quoted_kernel_mcs_as_one_option(filesystem):
+    label = b'context="system_u:object_r:container_file_t:s0:c594,c613"'
+    row = (
+        b"20 11 0:62 / /dev/shm rw - "
+        + filesystem
+        + b" shm rw,"
+        + label
+        + b",size=64000k,inode64\n"
+    )
+    (record,) = parse_mountinfo(row, rootless_projected=True)
+    assert record.super_options == ("rw", label.decode(), "size=64000k", "inode64")
+    with pytest.raises(MountProofError):
+        parse_mountinfo(row)
+    for raw in (
+        row.replace(b"c613", b"rw"),
+        row.replace(b",size", b",,size"),
+        row.replace(b",size", b"," + label + b",size"),
+    ):
+        with pytest.raises(MountProofError):
+            parse_mountinfo(raw, rootless_projected=True)
 
 
 def translated(info, *, uid=None, gid=None, inode=None, links=None, ctime_ns=None):  # noqa: PLR0913 - independent observed stat fields

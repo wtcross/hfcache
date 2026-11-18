@@ -41,7 +41,13 @@ def owned_execution(monkeypatch):
     executor._closed, executor._current = False, None
     events, publications = [], []
     role = SimpleNamespace(validate=lambda: None, validate_retained=lambda: None)
-    executor.plan = cast("Any", SimpleNamespace(proof=SimpleNamespace(namespaces=())))
+    executor.plan = cast(
+        "Any",
+        SimpleNamespace(
+            proof=SimpleNamespace(namespaces=()),
+            approval=SimpleNamespace(selected_original_sha256=None),
+        ),
+    )
     executor.lease = cast("Any", role)
     executor.journal = cast(
         "Any",

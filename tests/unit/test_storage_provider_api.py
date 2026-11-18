@@ -25,7 +25,7 @@ def _select_fixture_provider(app, library, jobs, monkeypatch):
     # Exercise REST admission with the real SQL owner and admission guard.
     # Installed provider readiness is substituted, with no execution pump.
     with library.index.snapshot() as snapshot:
-        assert snapshot.query("SELECT MAX(version) FROM read_index_schema") == ((15,),)
+        assert snapshot.query("SELECT MAX(version) FROM read_index_schema") == ((17,),)
     state = StorageProviderState(app.state.storage_state, job_limits=jobs.limits)
     driver = object.__new__(SelectedStorageProviderDriver)
     driver._storage = state

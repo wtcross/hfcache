@@ -22,7 +22,7 @@ import struct
 import subprocess
 import threading
 import time
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -94,6 +94,7 @@ if TYPE_CHECKING:
         FixtureResourceDrained,
         OperatorFixtureMountResource,
     )
+    from hfcache.storage_provider_selected_original import ProtectedSelectedOriginalAcquisition
 
 _MAX_OBSERVATION_SECONDS = 60
 _READY_BYTES = 3
@@ -508,13 +509,15 @@ class _FixtureArchiveGrant:
 class ProtectedOperatorFixtureExecutor:
     """One exact actual plan/lease/journal/parent/program and process slot."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - independent concrete physical owners
         self,
         plan: ProtectedOperatorFixturePlan,
         lease: OperatorFixtureLease,
         journal: ProtectedOperatorFixtureJournal,
         parent: ProtectedOperatorFixtureCgroupParent,
         program: ProtectedOperatorFixtureProgram,
+        *,
+        selected_original: ProtectedSelectedOriginalAcquisition | None = None,
     ) -> None:
         _need(type(plan) is ProtectedOperatorFixturePlan and type(lease) is OperatorFixtureLease)
         _need(type(journal) is ProtectedOperatorFixtureJournal)
@@ -539,7 +542,20 @@ class ProtectedOperatorFixtureExecutor:
         self._completed_owner: CompletedFixtureOwner | None = None
         self._executions: list[OperatorFixtureExecution] = []
         self._closed = False
-        self.producer = ProtectedOperatorFixtureLaunchProducer(plan, lease, journal, program)
+        _need(
+            (plan.approval.selected_original_sha256 is not None) == (selected_original is not None)
+        )
+        self._selected_original = selected_original
+        if selected_original is not None:
+            from hfcache.storage_provider_selected_original import (  # noqa: PLC0415
+                ProtectedSelectedOriginalAcquisition,
+            )
+
+            _need(type(selected_original) is ProtectedSelectedOriginalAcquisition)
+        with selected_original._attach(self) if selected_original is not None else nullcontext():
+            self.producer = ProtectedOperatorFixtureLaunchProducer(
+                plan, lease, journal, program, selected_original=selected_original
+            )
 
     def _owner(self) -> None:
         _need(os.getpid() == self._pid and not self._closed and os.getresuid() == (0, 0, 0))
@@ -586,6 +602,12 @@ class ProtectedOperatorFixtureExecutor:
             type(admission) is CurrentFixtureAdmission
             and type(target) is ProtectedOperatorFixtureTarget
         )
+        if self.plan.approval.selected_original_sha256 is not None:
+            _need(
+                self._selected_original is not None
+                and not self._executions
+                and admission.record.binding_index == 0
+            )
         _need(
             type(observation_seconds) in {int, float}
             and 0 < observation_seconds <= _MAX_OBSERVATION_SECONDS
@@ -2013,7 +2035,7 @@ class OperatorFixtureExecution:
         dispatch._validate(self)
         return dispatch
 
-    def _selected_before_effect(self) -> None:
+    def _selected_before_effect(self) -> None:  # noqa: PLR0915 - recheck every owned gate input
         self._owner()
         self._fresh_metadata()
         _need(self._resource is not None and not self._failure and not self._aborted)
@@ -2031,6 +2053,31 @@ class OperatorFixtureExecution:
             raise FixtureExecutorError(self)
         _need(type(process) is subprocess.Popen and process.poll() is None)
         _need(prepared.scope == self.scope)
+        if self.plan.approval.selected_original_sha256 is not None:
+            from hfcache.storage_provider_helper_cgroup import _same_pin  # noqa: PLC0415
+
+            selected = self._executor._selected_original
+            _need(selected is not None and selected._executor is self._executor)
+            if selected is None:
+                raise FixtureExecutorError(self)
+            selected._namespaces(process.pid)
+            if self._cleanup is not None:
+                self._cleanup._validate()
+                selected._require_volume(resource, self._cleanup._ticket.projection.mount)
+            selected._namespaces(process.pid)
+            with selected._selected_pin(self.plan) as fields:
+                launch = decode_fixture_launch(self._launch.raw)
+                _need(
+                    launch["selected_original"] == fields
+                    and prepared.prepared_ipv4 == fields["endpoint"]
+                )
+                number = cast("int", fields["pin_fd"])
+                _same_pin(
+                    self._proc(Path(f"/proc/self/fdinfo/{number}")),
+                    self._proc(Path(f"/proc/{process.pid}/fdinfo/{number}")),
+                    os.fstat(number),
+                    os.getpid(),
+                )
         if self._archive is not None:
             launch = decode_fixture_launch(self._launch.raw)
             _need(launch["phase"] == self.phase.value)

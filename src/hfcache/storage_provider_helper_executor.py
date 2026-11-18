@@ -842,8 +842,11 @@ class _OrdinaryPreparedExecution(HelperPreparedExecution):
         current = preparation._checked_record()
         _need(self._dispatch_event is None and current == preparation._inputs[0])
         scope = self._effect_scope(launch)
+        with preparation._initial_cleanup_guard():
+            cleanup = preparation._cleanup_program_digest
         evidence = _canonical(
             {
+                **({"cleanup_program_digest": cleanup} if cleanup is not None else {}),
                 "kind": ORDINARY_EFFECT_POSSIBLE,
                 "schema_version": 1,
                 "admission_digest": scope.admission_digest,

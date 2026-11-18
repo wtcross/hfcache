@@ -40,11 +40,10 @@ from hfcache.job_schedule_models import (
     ScheduleDecisionPage,
     ScheduleDefinition,
 )
-from hfcache.job_state import _capacity, _identifier, _unsafe, job_usage_sql
+from hfcache.job_state import _capacity, _identifier, _unsafe, selected_job_usage_sql
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
-from hfcache.storage_sql import has_job_storage, has_storage_provider
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -203,9 +202,7 @@ class JobSchedules:
         # Schema is immutable while this controller owner is open. The selected
         # expression still measures current rows in every write (INV-025/026).
         with self.index.snapshot() as view:
-            self._usage_sql = job_usage_sql(
-                storage_owned=has_job_storage(view), provider_owned=has_storage_provider(view)
-            )
+            self._usage_sql = selected_job_usage_sql(view)
         self.gate = gate or ClosedSchedulerGate()
         self.authorize = authorize or (lambda _principal, _command: False)
         self.clock = clock

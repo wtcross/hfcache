@@ -54,6 +54,19 @@ Root; decoded facts provide no live permission. Private manifest2 carries phase
 and creation context, while legacy manifest1 remains validation-only. Unknown or
 partial effects and missing manager/cgroup provenance refuse new mutation.
 
+### Linux NFSv4 filesystem identity
+
+The native NFS client can return zero for `fstatvfs().f_fsid` while exposing
+the server's complete NFSv4 filesystem ID in the calling network namespace.
+Use both 64-bit components for fresh ownership. Match the held root's device
+to a unique kernel volume entry and verify the actual TCP endpoint in both
+mount views. Retain a single representation throughout an existing inventory.
+An unavailable legacy witness, mixed representations or a duplicate server
+filesystem ID leaves physical disjointness unproved. Existing recorded bytes,
+digests and job scopes retain their original meaning. See the [Linux NFS
+volume table](https://github.com/torvalds/linux/blob/v6.12/fs/nfs/client.c)
+and the [NFSv4.1 filesystem attributes](https://www.rfc-editor.org/rfc/rfc8881.html#section-5.8.1.9).
+
 ## Alternatives and consequences
 
 Initializing an export root because its sentinel is missing was rejected: it

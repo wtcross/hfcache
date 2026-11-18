@@ -13,10 +13,12 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import replace
 from functools import cache
 from pathlib import Path
 from threading import Event, Thread
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -25,13 +27,16 @@ from httpx import ASGITransport, AsyncClient
 from hfcache import authority_runtime as authority_runtime_module
 from hfcache import native_issuer_fixture as fixture
 from hfcache import server
+from hfcache import storage_policy as storage_policy_module
 from hfcache import storage_provider_owner_registration as registration
 from hfcache import storage_provider_transport as transport
 from hfcache.api import app as application_module
 from hfcache.api import lifecycle
 from hfcache.api.app import create_app
 from hfcache.api.auth import CredentialClass, Principal
+from hfcache.api.basic import create_administrator_record
 from hfcache.api.operations import OperationStore
+from hfcache.api.storage_targets import ROOT as STORAGE_TARGETS
 from hfcache.authority_guard import read_barrier
 from hfcache.authority_models import SelectionIdentity, identity_digest
 from hfcache.authority_runtime import AuthorityRuntime
@@ -43,6 +48,7 @@ from hfcache.storage_provider_bootstrap import (
     decode_bootstrap,
 )
 from hfcache.storage_provider_issuer_artifact import MAX_MANIFEST_BYTES, OS_PROFILE, RUNTIME_PROFILE
+from tests.fixtures.examples import storage_provider_policy
 from tests.unit.test_authority_import import completed, opened
 
 
@@ -58,7 +64,7 @@ def prepared_database(tmp_path_factory, monkeypatch):
         yield from _startup_scope(Path(path), monkeypatch, selected_database=True)
 
 
-def _startup_scope(tmp_path, monkeypatch, *, selected_database):
+def _startup_scope(tmp_path, monkeypatch, *, selected_database, configure=None):
     state = tmp_path / "state"
     runtime = state / "issuer-fixture/runtime"
     control = tmp_path / "state-issuer-control"
@@ -84,7 +90,8 @@ def _startup_scope(tmp_path, monkeypatch, *, selected_database):
             "lock_inode": "1",
             "bootstrap_digest": "b" * 64,
             "generation": "c" * 32,
-            "schema_version": 15,
+            # Retained approval without a current selected database.
+            "schema_version": 16,
             "verification_digest": "d" * 64,
         }
     )
@@ -140,6 +147,8 @@ instance_lock_directory="{runtime / "instances"}"
 writer_uid={os.geteuid()}
 verifier_uid={os.geteuid()}
 """)
+    if configure is not None:
+        configure(base, configuration)
     configuration.chmod(0o400)
     # ONLY installed Root/layout qualification is substituted. Open/read/fstat,
     # metadata custody, existing original flock, inode and byte checks are real.
@@ -162,6 +171,163 @@ verifier_uid={os.geteuid()}
         yield scope
     finally:
         scope.close()
+
+
+_FIXTURE_ORIGIN = "https://issuer.example.test"
+
+
+def _configure_administrator(base, configuration, *, record_source=None, storage=True):
+    if record_source is None:
+        record_source = f'{{file="{base / "credentials/administrator.json"}"}}'
+    raw = configuration.read_text().replace(
+        "tcp_enabled=false",
+        f'tcp_enabled=false\nallowed_hosts=["issuer.example.test"]\n'
+        f'allowed_origins=["{_FIXTURE_ORIGIN}"]',
+    )
+    if storage:
+        policy_file = base / "storage-provider-policy.json"
+        policy_file.write_text(storage_provider_policy().model_dump_json())
+        policy_file.chmod(0o440)
+        raw += f'\n[storage_targets]\nprofile="database"\npolicy_file="{policy_file}"\n'
+    configuration.write_text(
+        raw + f'\n[basic]\norigin="{_FIXTURE_ORIGIN}"\nadministrator={record_source}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid", ["outside", "systemd", "disabled", "writer", "reader", "mcp", "worker"]
+)
+def test_fixture_administrator_source_and_storage_profile_are_fixed(tmp_path, monkeypatch, invalid):
+    def configure(base, configuration):
+        administrator = base / "credentials/administrator.json"
+        specified = {
+            "outside": f'{{file="{tmp_path / "administrator.json"}"}}',
+            "systemd": '{systemd_name="administrator.json"}',
+        }.get(invalid)
+        _configure_administrator(
+            base, configuration, record_source=specified, storage=invalid != "disabled"
+        )
+        raw = configuration.read_text()
+        match invalid:
+            case "writer":
+                raw = raw.replace(str(base / "credentials/writer.token"), str(administrator))
+            case "worker":
+                raw = raw.replace(str(base / "credentials/worker.token"), str(administrator))
+            case "reader" | "mcp":
+                role = "reader" if invalid == "reader" else "mcp_reader"
+                raw += f'\n[credentials.{role}]\nfile="{administrator}"\n'
+        configuration.write_text(raw)
+
+    with pytest.raises(fixture.NativeIssuerFixtureError):
+        next(_startup_scope(tmp_path, monkeypatch, selected_database=False, configure=configure))
+
+
+@pytest.mark.parametrize("role", ["writer", "worker", "reader", "mcp_reader"])
+@pytest.mark.parametrize("link", ["hardlink", "symlink"])
+def test_fixture_administrator_refuses_filesystem_alias(tmp_path, monkeypatch, role, link):
+    def configure(base, configuration):
+        _configure_administrator(base, configuration)
+        credentials = base / "credentials"
+        credentials.mkdir(mode=0o700)
+        for name in {"writer", "worker", role}:
+            token = credentials / f"{name}.token"
+            token.write_text(secrets.token_urlsafe(48))
+            token.chmod(0o600)
+        original = credentials / f"{role}.token"
+        alias = base / "credentials/administrator.json"
+        if link == "hardlink":
+            alias.hardlink_to(original)
+        else:
+            alias.symlink_to(original)
+        if role in {"reader", "mcp_reader"}:
+            with configuration.open("a") as opened:
+                opened.write(f'\n[credentials.{role}]\nfile="{original}"\n')
+
+    async def exercise(scope):
+        application = create_app(scope.policy, _native_issuer_fixture_startup=scope)
+        with pytest.raises(HfcacheError) as error:
+            async with application.router.lifespan_context(application):
+                pytest.fail("aliased administrator reached fixture readiness")
+        assert error.value.problems[0].code == "HFAPI003"
+
+    for scope in _startup_scope(
+        tmp_path, monkeypatch, selected_database=False, configure=configure
+    ):
+        with scope.acquire_original():
+            asyncio.run(exercise(scope))
+
+
+def test_fixture_basic_administrator_registers_storage_in_real_sql(tmp_path_factory, monkeypatch):
+    password = secrets.token_urlsafe(32)
+
+    def configure(base, configuration):
+        _configure_administrator(base, configuration)
+        administrator = base / "credentials/administrator.json"
+        record = create_administrator_record("fixture-admin", "administrator", password.encode())
+        administrator.write_text(record.model_dump_json())
+        administrator.chmod(0o600)
+
+    async def exercise(scope):
+        # Substitute only the separately Root-qualified policy read with the
+        # already captured local bytes. The policy decoder and SQL are real.
+        monkeypatch.setattr(storage_policy_module, "_read", lambda path: scope._files[path][2])
+        application = create_app(scope.policy, _native_issuer_fixture_startup=scope)
+        async with application.router.lifespan_context(application):
+            runtime = application.state.authority_runtime
+            assert runtime.server.authority.execution_mode == "paused"
+            assert runtime.storage_provider_lane is None
+            request = {
+                "name": "Owned fixture storage",
+                "binding_id": "test-1",
+                "expected_archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+            }
+            async with AsyncClient(
+                transport=ASGITransport(app=application),
+                base_url="http://issuer.example.test",
+                headers={"Origin": _FIXTURE_ORIGIN},
+            ) as client:
+                auth = ("administrator", password)
+                bearer = (scope.fixture / "credentials/writer.token").read_text()
+                intent = {"X-HFCache-Request": "1"}
+                denied = await client.post(STORAGE_TARGETS, json=request, auth=auth)
+                assert denied.status_code == 403
+                denied = await client.post(
+                    STORAGE_TARGETS, json=request, auth=auth, headers=intent | {"Host": "bad.test"}
+                )
+                assert denied.status_code == 400
+                denied = await client.post(
+                    STORAGE_TARGETS,
+                    json=request,
+                    auth=auth,
+                    headers=intent | {"Origin": "https://bad.test"},
+                )
+                assert denied.status_code == 403
+                denied = await client.post(
+                    STORAGE_TARGETS,
+                    json=request,
+                    headers=intent | {"Authorization": "Bearer " + bearer},
+                )
+                assert denied.status_code == 403
+                with runtime.index.snapshot() as snapshot:
+                    assert (
+                        snapshot.query("SELECT archive_id FROM targets WHERE target_id!='default'")
+                        == ()
+                    )
+                accepted = await client.post(
+                    STORAGE_TARGETS, json=request, auth=auth, headers=intent
+                )
+                assert accepted.status_code == 200, accepted.text
+                with runtime.index.snapshot() as snapshot:
+                    assert snapshot.query(
+                        "SELECT archive_id FROM targets WHERE target_id!='default'"
+                    ) == ((request["expected_archive_id"],),)
+
+    with tempfile.TemporaryDirectory(prefix="issuer-", dir=tmp_path_factory.getbasetemp()) as path:
+        for scope in _startup_scope(
+            Path(path), monkeypatch, selected_database=True, configure=configure
+        ):
+            with scope.acquire_original():
+                asyncio.run(exercise(scope))
 
 
 def _canonical(value):
@@ -221,7 +387,7 @@ def _seed_local_selection(base):
         _, identity = completed(service, base)
         assert service.select(identity) == identity
         assert identity.lock_inode == str((base / "database/.owner.lock").stat().st_ino)
-        assert index.runtime["schema_version"] == 15
+        assert index.runtime["schema_version"] == 17
     (base / "database").rename(base / "index")
     (base / "legacy.toml").rename(base / "archive.toml")
     (base / "runtime/companion.lock").touch(mode=0o600)
@@ -307,6 +473,46 @@ def _receive_actual_offer(listener, runtime, rights):
     assert packet.scope.controller_id == runtime.index.runtime["controller_id"]
 
 
+def _set_named_test_approval(prepared, monkeypatch, *, groups=(981,), epoch_matches=True):
+    approval = prepared.state / "issuer-artifact.json"
+    data = json.loads(approval.read_bytes()) | {
+        "schema_version": 2,
+        "systemd_principal": {
+            "unit": "hfcache-api-test-123456789abc.service",
+            "service_gid": 981,
+            "supplementary_groups": "primary-gid-only",
+            "epoch_sha256": prepared.selection.digest if epoch_matches else "a" * 64,
+        },
+    }
+    approval.chmod(0o600)
+    approval.write_bytes(_canonical(data))
+    approval.chmod(0o400)
+    monkeypatch.setattr(os, "getresgid", lambda: (981, 981, 981))
+    monkeypatch.setattr(os, "getgroups", lambda: list(groups))
+
+
+@pytest.mark.parametrize(
+    ("groups", "epoch_matches", "accepted"),
+    [
+        ([981], True, True),
+        ([], True, False),
+        ([981, 982], True, False),
+        ([981], False, False),
+    ],
+)
+def test_systemd_approval_requires_the_exact_raw_local_groups_and_epoch(
+    prepared, monkeypatch, groups, epoch_matches, accepted
+):
+    _set_named_test_approval(prepared, monkeypatch, groups=groups, epoch_matches=epoch_matches)
+    if accepted:
+        with prepared.acquire_original():
+            prepared.require_acquired()
+    else:
+        with pytest.raises(fixture.NativeIssuerFixtureError), prepared.acquire_original():
+            pytest.fail("unqualified local groups or epoch reached original lock")
+        assert prepared._original is None
+
+
 @pytest.mark.parametrize(
     "mode", ["missing", "delivered", "ambiguous-send", "late-name", "late-listen"]
 )
@@ -336,6 +542,7 @@ def test_selected_lifespan_offers_exact_originals_and_preserves_reads(  # noqa: 
         monkeypatch.setattr(registration, "_send_registration", send_then_error)
     path = scope.registration_path
     published = Event()
+    publication_cancelled = Event()
     listener_ready = Event()
     listener = None
     thread = None
@@ -355,9 +562,11 @@ def test_selected_lifespan_offers_exact_originals_and_preserves_reads(  # noqa: 
         )
 
         def appear():
-            if published.wait(3):
-                listeners.append(_local_registration_listener(path))
-                listener_ready.set()
+            published.wait()
+            if publication_cancelled.is_set():
+                return
+            listeners.append(_local_registration_listener(path))
+            listener_ready.set()
 
         thread = Thread(target=appear)
         thread.start()
@@ -368,7 +577,10 @@ def test_selected_lifespan_offers_exact_originals_and_preserves_reads(  # noqa: 
             connect = socket.socket.connect
 
             def observe_refusal(channel, destination):
-                if not str(destination).endswith("/owner-registration.sock"):
+                if (
+                    not str(destination).startswith("/proc/self/fd/")
+                    or Path(destination).readlink() != path
+                ):
                     connect(channel, destination)
                     return
                 try:
@@ -428,6 +640,8 @@ def test_selected_lifespan_offers_exact_originals_and_preserves_reads(  # noqa: 
             assert b"FLOCK" in (Path("/proc/self/fdinfo") / str(descriptor)).read_bytes()
     finally:
         if thread is not None:
+            publication_cancelled.set()
+            published.set()
             thread.join(3)
         for additional in listeners:
             additional.close()
@@ -445,6 +659,170 @@ def _join_bootstrap(runtime: AuthorityRuntime) -> None:
     worker.join(5)
     assert not worker.is_alive()
     assert runtime._provider_bootstrap_error is None
+
+
+@pytest.mark.parametrize(
+    ("named", "elapsed", "delivered"),
+    [(False, 45.0, False), (True, 45.0, True), (True, 301.0, False)],
+)
+def test_native_registration_deadline_is_selected_by_captured_approval(
+    prepared_database, monkeypatch, elapsed, *, named, delivered
+):
+    scope = prepared_database
+    if named:
+        _set_named_test_approval(scope, monkeypatch)
+    _qualify_local_peer(monkeypatch)
+    path = scope.registration_path
+    path.parent.mkdir(mode=0o750)
+    waiting = Event()
+    offset = 0.0
+    deadlines = []
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + offset, sleep=time.sleep)
+    monkeypatch.setattr(transport, "time", clock)
+    monkeypatch.setattr(registration, "time", clock)
+    visit = transport._ProviderPeerSession._await_registration_name
+
+    def capture_wait(session, endpoint, wait):
+        deadlines.append(wait.deadline - clock.monotonic())
+        waiting.set()
+        return visit(session, endpoint, wait)
+
+    monkeypatch.setattr(transport._ProviderPeerSession, "_await_registration_name", capture_wait)
+    rights = []
+
+    async def exercise():
+        nonlocal offset
+        application = create_app(scope.policy, _native_issuer_fixture_startup=scope)
+        async with application.router.lifespan_context(application):
+            runtime = application.state.authority_runtime
+            assert await asyncio.to_thread(waiting.wait, 3)
+            budget = 300 if named else 30
+            assert len(deadlines) == 1
+            assert budget - 1 <= deadlines[0] <= budget
+            offset = elapsed
+            if not delivered:
+                await asyncio.to_thread(_join_bootstrap, runtime)
+            with _local_registration_listener(path) as listener:
+                await asyncio.to_thread(_join_bootstrap, runtime)
+                if delivered:
+                    assert scope._registration_delivery == "delivered"
+                    assert scope._registration._socket.gettimeout() == 2
+                    _receive_actual_offer(listener, runtime, rights)
+                else:
+                    assert scope._registration_delivery == "unavailable"
+                    listener.settimeout(0.1)
+                    with pytest.raises(TimeoutError):
+                        listener.accept()
+
+    try:
+        with scope.acquire_original():
+            asyncio.run(exercise())
+    finally:
+        for descriptor in rights:
+            os.close(descriptor)
+
+
+def _check_original_locks_held(scope):
+    for path in (scope.lock_path, scope.fixture / "index/.owner.lock"):
+        with path.open("rb") as stream, pytest.raises(BlockingIOError):
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize("phase", ["name", "refused", "before-connect", "before-offer"])
+def test_named_registration_stop_wakes_wait_without_releasing_original_locks(  # noqa: PLR0915 - the same real locks and phased socket lifecycle
+    prepared_database, monkeypatch, phase
+):
+    scope = prepared_database
+    _set_named_test_approval(scope, monkeypatch)
+    _qualify_local_peer(monkeypatch)
+    path = scope.registration_path
+    path.parent.mkdir(mode=0o750)
+    listener = (
+        None if phase == "name" else _local_registration_listener(path, listen=phase != "refused")
+    )
+    reached = Event()
+    calls = []
+    connect = socket.socket.connect
+    pause = transport._RegistrationWait.pause
+    find = transport._ProviderPeerSession._await_registration_name
+    offer = registration.ProviderOwnerRegistrationSession.offer
+
+    def record_connect(channel, destination):
+        calls.append(destination)
+        return connect(channel, destination)
+
+    def wait_with_signal(wait):
+        if phase in {"name", "refused"}:
+            reached.set()
+        return pause(wait)
+
+    def find_with_signal(session, endpoint, wait):
+        find(session, endpoint, wait)
+        if phase == "before-connect":
+            reached.set()
+            assert wait.stopping.wait(3)
+
+    def offer_with_signal(session, *args):
+        if phase == "before-offer":
+            reached.set()
+            assert session._stopping.wait(3)
+        return offer(session, *args)
+
+    monkeypatch.setattr(socket.socket, "connect", record_connect)
+    monkeypatch.setattr(transport, "_REGISTRATION_POLL_SECONDS", 30)
+    monkeypatch.setattr(transport._RegistrationWait, "pause", wait_with_signal)
+    monkeypatch.setattr(
+        transport._ProviderPeerSession, "_await_registration_name", find_with_signal
+    )
+    monkeypatch.setattr(registration.ProviderOwnerRegistrationSession, "offer", offer_with_signal)
+
+    async def exercise():
+        application = create_app(scope.policy, _native_issuer_fixture_startup=scope)
+        async with application.router.lifespan_context(application):
+            runtime = application.state.authority_runtime
+            assert await asyncio.to_thread(reached.wait, 3)
+            _check_original_locks_held(scope)
+            runtime.stop_admission()
+            await asyncio.wait_for(asyncio.to_thread(_join_bootstrap, runtime), timeout=2)
+            _check_original_locks_held(scope)
+            assert not scope._registration._offered
+            assert scope._registration_delivery == "unavailable"
+        assert runtime._closed
+        assert scope._registration_runtime is None
+
+    try:
+        with scope.acquire_original():
+            asyncio.run(exercise())
+            assert scope._original is not None
+        assert len(calls) == int(phase in {"refused", "before-offer"})
+        if listener is not None and phase == "before-offer":
+            with listener.accept()[0] as peer:
+                peer.settimeout(2)
+                assert peer.recv(1) == b""
+        elif listener is not None:
+            listener.listen(1)
+            listener.settimeout(0.1)
+            with pytest.raises(TimeoutError):
+                listener.accept()
+    finally:
+        if listener is not None:
+            listener.close()
+
+
+@pytest.mark.parametrize("extra_wait", [0, 0.0, 30.0, 300, True, float("nan")])
+def test_caller_cannot_supply_named_registration_window(prepared, extra_wait):
+    session = registration.ProviderOwnerRegistrationSession.__new__(
+        registration.ProviderOwnerRegistrationSession
+    )
+    with pytest.raises(transport.ProviderTransportError):
+        session._connect_registration(
+            prepared.registration_path,
+            timeout=2,
+            bind_socket_peer=True,
+            wait_for_listener=extra_wait,
+            _fixture=prepared,
+        )
+    assert not hasattr(session, "_pid")
 
 
 def test_pending_provider_registration_keeps_rest_and_sql_usable(prepared_database, monkeypatch):
@@ -554,7 +932,7 @@ def test_shutdown_before_provider_connect_closes_untouched_registration(
     assert scope._original is None
 
 
-@pytest.mark.parametrize("mode", ["absent", "wrong-kind", "replaced"])
+@pytest.mark.parametrize("mode", ["absent", "wrong-kind", "replaced", "replaced-parent"])
 def test_registration_rendezvous_does_not_connect_to_substitute(prepared, monkeypatch, mode):
     _qualify_local_peer(monkeypatch)
     path = prepared.registration_path
@@ -567,6 +945,15 @@ def test_registration_rendezvous_does_not_connect_to_substitute(prepared, monkey
 
     connect = socket.socket.connect
     attempts = []
+
+    def replace_parent(_wait):
+        assert mode == "replaced-parent"
+        path.parent.rename(path.parent.with_name("previous-root-parent"))
+        path.parent.mkdir(mode=0o750)
+        listeners.append(_local_registration_listener(path))
+
+    if mode == "replaced-parent":
+        monkeypatch.setattr(transport._RegistrationWait, "pause", replace_parent)
 
     def replace_after_refusal(channel, destination):
         attempts.append(destination)
@@ -589,7 +976,7 @@ def test_registration_rendezvous_does_not_connect_to_substitute(prepared, monkey
         assert len(attempts) == (1 if mode == "replaced" else 0)
         assert not session._offered
         assert not session._active
-        if mode == "replaced":
+        if mode in {"replaced", "replaced-parent"}:
             listeners[-1].settimeout(0.05)
             with pytest.raises(TimeoutError):
                 listeners[-1].accept()
@@ -941,7 +1328,7 @@ def test_typed_fixture_entry_opens_real_sqlite_and_unix_listeners_after_proof(
                     await asyncio.to_thread(_join_bootstrap, runtime)
                     assert runtime.barrier == scope.selection
                     assert runtime.index is not None
-                    assert runtime.index.runtime["schema_version"] == 15
+                    assert runtime.index.runtime["schema_version"] == 17
                     assert runtime.server.authority.execution_mode == "paused"
                     assert runtime.server.storage_targets.profile == "disabled"
                     assert scope._files[manifest][1][6] == manifest.stat().st_size

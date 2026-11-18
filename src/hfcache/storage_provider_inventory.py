@@ -14,9 +14,11 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from hfcache.read_database import Statement
+from hfcache.storage_provider_absence_history import absence_history_count, verify_absence_values
 from hfcache.storage_provider_inventory_codec import (
     ProviderExecutionContext,
     ProviderIdentityEvidence,
@@ -245,7 +247,11 @@ def _owners(rows: tuple[SQLRow, ...]) -> list[dict[str, object]]:
 
 
 def build_provider_context(
-    snapshot: ReadSnapshot, message: ProviderMessage, scope: ProviderInventoryScope
+    snapshot: ReadSnapshot,
+    message: ProviderMessage,
+    scope: ProviderInventoryScope,
+    *,
+    absences: bool = False,
 ) -> ProviderExecutionContext:
     """Enumerate every retained owner; unknown original/effects never become empty."""
     _need(type(scope) is ProviderInventoryScope and message.request is not None)
@@ -271,7 +277,8 @@ def build_provider_context(
         )
     )
     rows = snapshot.query(
-        provider_owner_rows_sql("?") + " ORDER BY t.target_id", (message.operation_id,)
+        provider_owner_rows_sql("?", absences=absences) + " ORDER BY t.target_id",
+        (message.operation_id,),
     )
     owners = _owners(rows)
     inventory = [
@@ -309,12 +316,12 @@ def build_provider_context(
     return context
 
 
-def inventory_cas(context: ProviderExecutionContext) -> Statement:
+def inventory_cas(context: ProviderExecutionContext, *, absences: bool = False) -> Statement:
     """Same transaction as claim/context; bidirectional full fact-set equality."""
     _need(type(context) is ProviderExecutionContext)
     _need(decode_execution_context(context.canonical_bytes) == context)
     return Statement(
-        "SELECT 1 WHERE " + provider_inventory_matches_sql("?1", "?2"),
+        "SELECT 1 WHERE " + provider_inventory_matches_sql("?1", "?2", absences=absences),
         (context.operation_id, context.canonical_bytes.decode()),
         require_rows=True,
     )
@@ -341,8 +348,9 @@ def context_insert(context: ProviderExecutionContext, created_at: str) -> Statem
     )
 
 
-def _validate_inventory_budget(snapshot: ReadSnapshot) -> None:
+def _validate_inventory_budget(snapshot: ReadSnapshot) -> dict[str, int]:
     totals = 0
+    counts = {}
     for table, column, maximum in (
         (_IDENTITIES, "record_json", MAX_PROVIDER_IDENTITY_BYTES),
         (_CONTEXTS, "context_json", MAX_PROVIDER_CONTEXT_BYTES),
@@ -355,8 +363,10 @@ def _validate_inventory_budget(snapshot: ReadSnapshot) -> None:
         _need(count < _MAX_ROWS and largest <= maximum)
         if table == _CHECKPOINTS:
             _need(count <= 1)
+        counts[table] = count
         totals += size
     _need(totals <= MAX_PROVIDER_BYTES)
+    return counts
 
 
 def _validated_checkpoints(
@@ -411,122 +421,161 @@ def _validated_checkpoints(
     return tuple(result)
 
 
-def validate_provider_inventory(snapshot: ReadSnapshot) -> None:
-    """Bounded structural/history validation reused by startup/backup/restore."""
-    _validate_inventory_budget(snapshot)
-    identity_rows = snapshot.query(
-        "SELECT * FROM " + _IDENTITIES + " ORDER BY operation_id LIMIT " + str(_MAX_ROWS)
+# Widths of the immutable schema15 context and identity rows, plus the ordinary
+# stopped result. The same fixed projections feed the canonical row comparators.
+_CONTEXT_FIELDS = 9
+_IDENTITY_FIELDS = 19
+_RESULT_FIELDS = 9
+
+
+def _proof_rows(snapshot: ReadSnapshot, *, absences: bool) -> tuple[SQLRow, ...]:
+    # One row per operation, including a historical identity without a context.
+    # No large request, context or report body is charged twice to the snapshot.
+    return snapshot.query(
+        "SELECT r.operation_id,k.owner_id,k.request_digest,c.*,i.*,result.*"
+        + (",a.*" if absences else "")
+        + " FROM storage_provider_requests r "
+        "LEFT JOIN storage_provider_claims k USING(operation_id) "
+        "LEFT JOIN storage_provider_execution_contexts c USING(operation_id) "
+        "LEFT JOIN storage_provider_identity_evidence i USING(operation_id) "
+        "LEFT JOIN storage_provider_results result USING(operation_id) "
+        + (
+            "LEFT JOIN storage_provider_realization_absences a USING(operation_id) "
+            if absences
+            else ""
+        )
+        + "WHERE c.operation_id IS NOT NULL OR i.operation_id IS NOT NULL "
+        + ("OR a.operation_id IS NOT NULL " if absences else "")
+        + "ORDER BY r.operation_id LIMIT "
+        + str(_MAX_ROWS)
     )
-    contexts = snapshot.query(
-        "SELECT * FROM " + _CONTEXTS + " ORDER BY operation_id LIMIT " + str(_MAX_ROWS)
+
+
+def _history_message(raw: str, operation: str, claim: SQLRow, controller: str) -> ProviderMessage:
+    return decode_request(
+        encode_request(
+            {
+                "schema_version": 1,
+                "controller_id": controller,
+                "operation_id": operation,
+                "owner_id": claim[0],
+                "request_digest": claim[1],
+                "command": "execute",
+                "request": json.loads(raw),
+            }
+        )
     )
+
+
+def _validate_owner_specs(snapshot: ReadSnapshot) -> None:
+    # Check every frozen owner against its historical spec without one SQL query
+    # per owner. The native context decoder below independently checks the JSON.
+    _need(
+        not snapshot.query(
+            "SELECT 1 FROM storage_provider_execution_contexts c "
+            "JOIN json_each(c.context_json,'$.owners') owner "
+            "LEFT JOIN storage_targets t ON t.target_id=owner.value->>'$.target_id' "
+            "LEFT JOIN storage_target_specs s ON s.target_id=t.target_id "
+            "AND s.spec_version=owner.value->>'$.spec_version' "
+            "WHERE t.archive_id IS NOT owner.value->>'$.archive_id' "
+            "OR s.snapshot_digest IS NOT owner.value->>'$.spec_digest' LIMIT 1"
+        )
+    )
+
+
+def _record_history_identity(
+    row: SQLRow,
+    message: ProviderMessage,
+    request_raw: str,
+    cores: dict[str, tuple[str, str, str, str]],
+) -> ProviderIdentityEvidence:
+    evidence = decode_identity_evidence(row[11].encode(), message=message)
+    _need(identity_values(evidence, row[12]) == row)
+    request = message.request
+    if request is None:
+        raise ProviderInventoryError
+    _need(json.loads(request_raw) == json.loads(request.canonical_bytes))
+    if request.target_id in cores:
+        _need(cores[request.target_id] == evidence.physical_core)
+    cores[request.target_id] = evidence.physical_core
+    return evidence
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderHistorySnapshot:
+    controller: str
+    checkpoints: tuple[OriginalCheckpointEvidence, ...]
+    rows: tuple[SQLRow, ...]
+    identity_count: int
+    context_count: int
+    absence_count: int
+
+
+def read_provider_history(snapshot: ReadSnapshot, *, absences: bool) -> ProviderHistorySnapshot:
+    """Capture a complete graph while the selected SQL reader holds its one snapshot."""
+    counts = _validate_inventory_budget(snapshot)
+    absence_count = absence_history_count(snapshot) if absences else 0
+    rows = _proof_rows(snapshot, absences=absences)
+    _need(len(rows) < _MAX_ROWS)
     checkpoint_rows = snapshot.query(
         "SELECT * FROM " + _CHECKPOINTS + " ORDER BY target_id LIMIT 2"
     )
-    _need(
-        len(identity_rows) < _MAX_ROWS and len(contexts) < _MAX_ROWS and len(checkpoint_rows) <= 1
+    _need(len(checkpoint_rows) == counts[_CHECKPOINTS])
+    ((controller,),) = snapshot.query("SELECT controller_id FROM controller WHERE singleton=1")
+    checkpoints = _validated_checkpoints(snapshot, checkpoint_rows, controller)
+    _validate_owner_specs(snapshot)
+    return ProviderHistorySnapshot(
+        controller, checkpoints, rows, counts[_IDENTITIES], counts[_CONTEXTS], absence_count
     )
+
+
+def validate_provider_inventory(history: ProviderHistorySnapshot, requests: dict[str, str]) -> None:
+    """Decode the captured history after the caller returns its pooled reader."""
     cores: dict[str, tuple[str, str, str, str]] = {}
     evidence_by_digest: dict[str, ProviderIdentityEvidence | OriginalCheckpointEvidence] = {}
-    controller = snapshot.query("SELECT controller_id FROM controller WHERE singleton=1")
-    _need(len(controller) == 1)
-    for checkpoint in _validated_checkpoints(snapshot, checkpoint_rows, controller[0][0]):
-        # The closed readonly checkpoint grammar is exclusively the adopted default ID.
+    for checkpoint in history.checkpoints:
         cores["default"] = checkpoint.physical_core
         evidence_by_digest[checkpoint.digest] = checkpoint
-    for row in identity_rows:
-        stored = snapshot.query(
-            "SELECT request_json FROM storage_provider_requests WHERE operation_id=?", (row[0],)
+
+    contexts: list[ProviderExecutionContext] = []
+    seen_identities = seen_absences = 0
+    for joined in history.rows:
+        operation, owner, digest, *fields = joined
+        _need(operation in requests)
+        message = _history_message(
+            requests[operation], operation, (owner, digest), history.controller
         )
-        _need(len(stored) == 1)
-        message = decode_request(
-            encode_request(
-                {
-                    "schema_version": 1,
-                    "controller_id": row[14],
-                    "operation_id": row[0],
-                    "owner_id": row[1],
-                    "request_digest": row[2],
-                    "command": "execute",
-                    "request": json.loads(stored[0][0]),
-                }
-            )
-        )
-        evidence = decode_identity_evidence(row[11].encode(), message=message)
-        _need(evidence.scope.controller_id == controller[0][0])
-        _need(identity_values(evidence, row[12]) == row)
-        message, request = evidence.message, evidence.message.request
-        _need(request is not None)
-        if request is None:
-            raise ProviderInventoryError
-        _need(
-            snapshot.query(
-                "SELECT owner_id,request_digest FROM storage_provider_claims WHERE operation_id=?",
-                (message.operation_id,),
-            )
-            == ((message.owner_id, message.request_digest),)
-        )
-        stored = snapshot.query(
-            "SELECT request_json FROM storage_provider_requests WHERE operation_id=?",
-            (message.operation_id,),
-        )
-        _need(len(stored) == 1 and json.loads(stored[0][0]) == json.loads(request.canonical_bytes))
-        if request.target_id in cores:
-            _need(cores[request.target_id] == evidence.physical_core)
-        cores[request.target_id] = evidence.physical_core
-        evidence_by_digest[evidence.digest] = evidence
-    # Equal FSIDs remain conservative unproved-disjointness refusal, not capacity proof.
+        context_row = tuple(fields[:_CONTEXT_FIELDS])
+        rest = fields[_CONTEXT_FIELDS:]
+        identity = tuple(rest[:_IDENTITY_FIELDS])
+        result = tuple(rest[_IDENTITY_FIELDS : _IDENTITY_FIELDS + _RESULT_FIELDS])
+        absence = tuple(rest[_IDENTITY_FIELDS + _RESULT_FIELDS :])
+        if identity[0] is not None:
+            evidence = _record_history_identity(identity, message, requests[operation], cores)
+            evidence_by_digest[evidence.digest] = evidence
+            seen_identities += 1
+        if context_row[0] is not None:
+            context = decode_execution_context(context_row[6].encode())
+            _need(context_values(context, context_row[8]) == context_row)
+            _need(context.scope.controller_id == history.controller)
+            require_context_message(context, message)
+            contexts.append(context)
+            if absence and absence[0] is not None:
+                _need(identity[0] is None)
+                verify_absence_values(absence, context, message, result)
+                seen_absences += 1
+    _need(
+        seen_identities == history.identity_count
+        and len(contexts) == history.context_count
+        and seen_absences == history.absence_count
+    )
     _need(len({core[2] for core in cores.values()}) == len(cores))
     _need(len({core[0] for core in cores.values()}) == len(cores))
-    for row in contexts:
-        context = decode_execution_context(row[6].encode())
-        _need(context.scope.controller_id == controller[0][0])
-        _need(context_values(context, row[8]) == row)
-        _need(
-            snapshot.query(
-                "SELECT owner_id,request_digest FROM storage_provider_claims WHERE operation_id=?",
-                (context.operation_id,),
-            )
-            == ((context.owner_id, context.request_digest),)
-        )
-        candidate = snapshot.query(
-            "SELECT request_json FROM storage_provider_requests WHERE operation_id=?",
-            (context.operation_id,),
-        )
-        _need(len(candidate) == 1)
-        message = decode_request(
-            encode_request(
-                {
-                    "schema_version": 1,
-                    "controller_id": context.scope.controller_id,
-                    "operation_id": context.operation_id,
-                    "owner_id": context.owner_id,
-                    "request_digest": context.request_digest,
-                    "command": "execute",
-                    "request": json.loads(candidate[0][0]),
-                }
-            )
-        )
-        require_context_message(context, message)
-        for owner in context.owners:
-            _need(
-                snapshot.query(
-                    "SELECT archive_id FROM storage_targets WHERE target_id=?", (owner.target_id,)
-                )
-                == ((owner.archive_id,),)
-            )
-            _need(
-                snapshot.query(
-                    "SELECT snapshot_digest FROM storage_target_specs "
-                    "WHERE target_id=? AND spec_version=?",
-                    (owner.target_id, owner.spec_version),
-                )
-                == ((owner.spec_digest,),)
-            )
-            if owner.identity is not None:
-                evidence = evidence_by_digest.get(owner.identity[3])
-                _need(evidence is not None and evidence.message.request is not None)
-                if evidence is None or evidence.message.request is None:
+    for context in contexts:
+        for item in context.owners:
+            if item.identity is not None:
+                known = evidence_by_digest.get(item.identity[3])
+                if known is None or known.message.request is None:
                     raise ProviderInventoryError
-                _need(evidence.message.request.target_id == owner.target_id)
-                _need(evidence.physical_core == (owner.archive_id, *owner.identity[:3]))
+                _need(known.message.request.target_id == item.target_id)
+                _need(known.physical_core == (item.archive_id, *item.identity[:3]))

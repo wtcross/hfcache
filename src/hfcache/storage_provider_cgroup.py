@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from hfcache.storage_provider_broker import QualifiedProviderExecutionContext
+    from hfcache.storage_provider_failed_realization_drain import FailedRealizationDrain
     from hfcache.storage_provider_helper_cgroup import HelperPhase, ProviderHelperCgroup
     from hfcache.storage_provider_protocol import ProviderMessage
 
@@ -556,7 +557,12 @@ class ProtectedProviderCgroupParent:
             self._kernel.retire(descriptor)
 
     def prepare_helper(
-        self, message: ProviderMessage, *, phase: HelperPhase, lease: ProviderArchiveLease
+        self,
+        message: ProviderMessage,
+        *,
+        phase: HelperPhase,
+        lease: ProviderArchiveLease,
+        failed_realization: FailedRealizationDrain | None = None,
     ) -> ProviderHelperCgroup:
         """One positively gated privileged role in the existing payload lane."""
         _need(os.getpid() == self._pid)
@@ -580,7 +586,24 @@ class ProtectedProviderCgroupParent:
             if request is None:
                 raise ProviderCgroupError
             _need(request.target_id != "default")
-            if phase in {HelperPhase.MOUNT_CONTROL, HelperPhase.UNMOUNT_CONTROL}:
+            if phase is HelperPhase.UNMOUNT_FAILED_REALIZATION:
+                from hfcache.storage_provider_failed_realization_drain import (  # noqa: PLC0415
+                    FailedRealizationDrain,
+                )
+
+                if type(failed_realization) is not FailedRealizationDrain:
+                    raise ProviderCgroupError
+                held = failed_realization._mounted
+                _need(
+                    held._receiver.executor.parent is self
+                    and held._item.message == message
+                    and held._lease is lease
+                    and request.action == "realize"
+                )
+                failed_realization._refresh_before_launch()
+            elif failed_realization is not None:
+                raise ProviderCgroupError
+            elif phase in {HelperPhase.MOUNT_CONTROL, HelperPhase.UNMOUNT_CONTROL}:
                 _need(request.action == "initialize")
                 self.bootstrap.authorize_control(message)
             else:
@@ -599,6 +622,7 @@ class ProtectedProviderCgroupParent:
             name = "helper-" + message.operation_id + "-" + phase.value
             _need(name not in self._used, "provider-cohort-replay")
             group = ProviderHelperCgroup(self, message, phase, name, lease)
+            group._failed_realization = failed_realization
             # Register before duplicating the original OFD or creating a kernel
             # artifact. Any partial preparation keeps this actual shared slot.
             self._active = group

@@ -41,6 +41,12 @@ MAX_OS_BYTES = 8 * 1024 * 1024
 MAX_CACHE_BYTES = 256 * 1024
 RUNTIME_PROFILE = "cpython-3.14.6-cs10-x86_64-c-v1"
 OS_PROFILE = "cs10-x86_64-c-v1"
+JULY_OS_PROFILE = "cs10-x86_64-c-20260724-v1"
+_LEGACY_LIBGCC = "libgcc_s-14-20260629.so.1"
+_LOADER_PROFILES = {
+    1: (OS_PROFILE, _LEGACY_LIBGCC),
+    2: (JULY_OS_PROFILE, "libgcc_s-14-20260724.so.1"),
+}
 _ROOT_UID = 0
 _CHUNK = 65536
 _LOCAL = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
@@ -52,7 +58,7 @@ _OS_PATHS = {
     "libutil": Path("/usr/lib64/libutil.so.1"),
     "libdl": Path("/usr/lib64/libdl.so.2"),
     "libpthread": Path("/usr/lib64/libpthread.so.0"),
-    "libgcc_s": Path("/usr/lib64/libgcc_s-14-20260629.so.1"),
+    "libgcc_s": Path("/usr/lib64") / _LEGACY_LIBGCC,
     "loader": Path("/usr/lib64/ld-linux-x86-64.so.2"),
 }
 _SONAMES = {
@@ -67,7 +73,7 @@ _SONAMES = {
 }
 _LINKS = {
     "lib64": (Path("/lib64"), "usr/lib64"),
-    "libgcc_s": (Path("/usr/lib64/libgcc_s.so.1"), "libgcc_s-14-20260629.so.1"),
+    "libgcc_s": (Path("/usr/lib64/libgcc_s.so.1"), _LEGACY_LIBGCC),
 }
 _CACHE = Path("/etc/ld.so.cache")
 _PRELOAD = Path("/etc/ld.so.preload")
@@ -128,6 +134,15 @@ def _json(raw: bytes, maximum: int) -> object:
 
 
 @dataclass(frozen=True, slots=True)
+class SystemdIssuerPrincipal:
+    """The schema-2 test unit and raw primary-only group vector at one selection epoch."""
+
+    unit: str
+    gid: int
+    epoch_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class IssuerArtifactApproval:
     """Inert closed selection data; no file or process authority."""
 
@@ -135,22 +150,29 @@ class IssuerArtifactApproval:
     selection_digest: str
     artifact_sha256: str
     body: bytes
+    systemd_principal: SystemdIssuerPrincipal | None = None
+
+    def require_manifest(self, manifest: IssuerArtifactManifest) -> None:
+        """Join the exact approved bytes and the selected principal profile."""
+        _need(manifest.digest == self.artifact_sha256)
+        _need(manifest.schema_version == 1 or self.systemd_principal is not None)
 
 
 def decode_issuer_artifact_approval(raw: bytes) -> IssuerArtifactApproval:
     try:
-        row = _object(
-            _json(raw, MAX_APPROVAL_BYTES),
-            {
-                "schema_version",
-                "kind",
-                "controller_id",
-                "selection_digest",
-                "profile",
-                "artifact_sha256",
-            },
-        )
-        _need(type(row["schema_version"]) is int and row["schema_version"] == 1)
+        value = _json(raw, MAX_APPROVAL_BYTES)
+        if type(value) is not dict:
+            raise ProviderIssuerArtifactError
+        version = _integer(value.get("schema_version"), 1, 2)
+        keys = {
+            "schema_version",
+            "kind",
+            "controller_id",
+            "selection_digest",
+            "profile",
+            "artifact_sha256",
+        }
+        row = _object(value, keys | {"systemd_principal"} if version == 2 else keys)
         _need(
             row["kind"] == "storage-provider-issuer-artifact-approval"
             and row["profile"] == "native"
@@ -160,11 +182,28 @@ def decode_issuer_artifact_approval(raw: bytes) -> IssuerArtifactApproval:
             type(controller) is str
             and re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", controller)
         )
+        principal = None
+        if version == 2:
+            profile = _object(
+                row["systemd_principal"],
+                {"unit", "service_gid", "supplementary_groups", "epoch_sha256"},
+            )
+            unit = profile["unit"]
+            _need(
+                type(unit) is str and re.fullmatch(r"hfcache-api-test-[a-f0-9]{12}\.service", unit)
+            )
+            _need(profile["supplementary_groups"] == "primary-gid-only")
+            principal = SystemdIssuerPrincipal(
+                cast("str", unit),
+                _integer(profile["service_gid"], 1, 2**32 - 2),
+                _digest(profile["epoch_sha256"]),
+            )
         return IssuerArtifactApproval(
             cast("str", controller),
             _digest(row["selection_digest"]),
             _digest(row["artifact_sha256"]),
             raw,
+            principal,
         )
     except (ValueError, TypeError, UnicodeError, RecursionError):
         raise ProviderIssuerArtifactError from None
@@ -193,6 +232,7 @@ class IssuerArtifactOSFile:
 class IssuerArtifactManifest:
     """Complete bounded declarations, still inert even after canonical decoding."""
 
+    schema_version: int
     wheel_sha256: str
     lock_sha256: str
     entries: tuple[IssuerArtifactEntry, ...]
@@ -250,6 +290,14 @@ def _entry(value: object) -> IssuerArtifactEntry:
     )
 
 
+def _loader_paths(libgcc_name: str) -> dict[str, Path]:
+    return _OS_PATHS | {"libgcc_s": _OS_PATHS["libgcc_s"].with_name(libgcc_name)}
+
+
+def _loader_links(libgcc_name: str) -> dict[str, tuple[Path, str]]:
+    return _LINKS | {"libgcc_s": (_LINKS["libgcc_s"][0], libgcc_name)}
+
+
 def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
     try:
         row = _object(
@@ -264,7 +312,8 @@ def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
                 "os_loader",
             },
         )
-        _need(type(row["schema_version"]) is int and row["schema_version"] == 1)
+        version = _integer(row["schema_version"], 1, 2)
+        profile, libgcc_name = _LOADER_PROFILES[version]
         _need(
             row["kind"] == "storage-provider-issuer-artifact"
             and row["runtime_profile"] == RUNTIME_PROFILE
@@ -287,20 +336,22 @@ def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
             and executable.bytes > 0
         )
         loader = _object(row["os_loader"], {"profile", "files", "links", "cache"})
-        _need(loader["profile"] == OS_PROFILE)
-        files = _object(loader["files"], set(_OS_PATHS))
+        _need(loader["profile"] == profile)
+        files = _object(loader["files"], set(_SONAMES.values()))
         parsed = []
-        for role in sorted(_OS_PATHS):
+        for role in sorted(files):
             file = _object(files[role], {"bytes", "sha256"})
             parsed.append(
                 IssuerArtifactOSFile(
                     role, _integer(file["bytes"], 1, MAX_OS_BYTES), _digest(file["sha256"])
                 )
             )
-        links = _object(loader["links"], set(_LINKS))
-        _need(all(links[role] == target for role, (_, target) in _LINKS.items()))
+        expected_links = _loader_links(libgcc_name)
+        links = _object(loader["links"], set(expected_links))
+        _need(all(links[role] == target for role, (_, target) in expected_links.items()))
         cache = _object(loader["cache"], {"bytes", "sha256"})
         manifest = IssuerArtifactManifest(
+            version,
             _digest(row["wheel_sha256"]),
             _digest(row["lock_sha256"]),
             entries,
@@ -448,7 +499,7 @@ def _elf(read: Callable[[int, int], bytes], size: int, name: str) -> IssuerArtif
 
 
 def _elf_closure(rows: dict[str, IssuerArtifactELF]) -> None:
-    _need(_EXECUTABLE in rows and all("@" + role in rows for role in _OS_PATHS))
+    _need(_EXECUTABLE in rows and all("@" + role in rows for role in _SONAMES.values()))
     for name, record in rows.items():
         if name.startswith("@"):
             _need(
@@ -961,14 +1012,14 @@ class ProtectedProviderIssuerArtifact:
 
     def _artifact_location(
         self, mounts: tuple[MountRecord, ...], *, initial: bool
-    ) -> tuple[Path, str, list[IssuerArtifactFile]]:
+    ) -> tuple[Path, list[IssuerArtifactFile]]:
         if self._fixture_plan is not None:
             from hfcache.storage_provider_fixture_plan import (  # noqa: PLC0415 - separate role
                 _payload_artifact_root,
             )
 
             root = _payload_artifact_root(self._fixture_plan.approval)
-            return root, root.name, []
+            return root, []
 
         settings = self.bootstrap.settings
         approval_path = settings.state_directory / "issuer-artifact.json"
@@ -980,6 +1031,13 @@ class ProtectedProviderIssuerArtifact:
             approval.controller_id == settings.scope.controller_id
             and approval.selection_digest == settings.selection_digest
         )
+        principal = approval.systemd_principal
+        if principal is not None:
+            _need(principal.gid == settings.service_gid)
+            _need(
+                principal.epoch_sha256
+                == hashlib.sha256(self.bootstrap.admission_epoch()).hexdigest()
+            )
         facts = [
             IssuerArtifactFile(
                 fact.name, fact.identity, fact.mount_id, hashlib.sha256(raw).hexdigest()
@@ -991,20 +1049,23 @@ class ProtectedProviderIssuerArtifact:
         else:
             _need(approval == self.approval)
         root = settings.state_directory / "issuer-artifacts" / approval.artifact_sha256
-        return root, approval.artifact_sha256, facts
+        return root, facts
 
     def _capture(self, *, initial: bool) -> tuple[IssuerArtifactFile, ...]:  # noqa: PLR0912, PLR0915
         self._selected()
         mounts = self._mounts()
         self._ancestry = {}
-        root, digest, facts = self._artifact_location(mounts, initial=initial)
+        root, facts = self._artifact_location(mounts, initial=initial)
         self.root = root
         manifest_path = root / "artifact.json"
         descriptor, fact = self._file(manifest_path, mounts, mode=None, maximum=MAX_MANIFEST_BYTES)
         _need(stat.S_IMODE(fact.identity[2]) in {0o400, 0o440, 0o444})
         raw = self._read(descriptor, MAX_MANIFEST_BYTES + 1)
         manifest = decode_issuer_artifact_manifest(raw)
-        _need(manifest.digest == digest)
+        if self._fixture_plan is None:
+            self.approval.require_manifest(manifest)
+        else:
+            _need(manifest.schema_version == 1 and manifest.digest == root.name)
         if initial:
             self.manifest = manifest
         else:
@@ -1093,9 +1154,11 @@ class ProtectedProviderIssuerArtifact:
             persistent.append(("root", root_fd))
         else:
             self._retire(root_fd)
+        _, libgcc_name = _LOADER_PROFILES[manifest.schema_version]
+        os_paths = _loader_paths(libgcc_name)
         for file in manifest.os_files:
             descriptor, fact = self._file(
-                _OS_PATHS[file.role], mounts, mode=None, maximum=file.bytes
+                os_paths[file.role], mounts, mode=None, maximum=file.bytes
             )
             _need(fact.identity[6] == file.bytes)
             digest = self._hash(descriptor, file.bytes)
@@ -1109,7 +1172,7 @@ class ProtectedProviderIssuerArtifact:
             else:
                 self._retire(descriptor)
         _elf_closure(elf_rows)
-        for path, target in _LINKS.values():
+        for path, target in _loader_links(libgcc_name).values():
             parent = self._directory(path.parent, mounts)
             try:
                 before = self._named_stat(parent, path.name)

@@ -37,8 +37,11 @@ from hfcache.read_ingest_schema import INGEST_SCHEMA
 from hfcache.read_projection_schema import PROJECTION_SCHEMA
 from hfcache.storage import read_mount_table
 from hfcache.storage_job_schema import JOB_STORAGE_SCHEMA, seed_job_storage_scopes
+from hfcache.storage_provider_absence_schema import REALIZATION_ABSENCE_SCHEMA, has_absence_schema
+from hfcache.storage_provider_physical_schema import PHYSICAL_ID_SCHEMA, has_physical_id_schema
 from hfcache.storage_provider_schema import STORAGE_PROVIDER_SCHEMA
 from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
+from hfcache.storage_sql import PHYSICAL_ID_VERSION, REALIZATION_ABSENCE_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -200,6 +203,8 @@ MIGRATIONS = (
     Migration(STORAGE_SCHEMA),
     Migration(JOB_STORAGE_SCHEMA),
     Migration(STORAGE_PROVIDER_SCHEMA),
+    Migration(REALIZATION_ABSENCE_SCHEMA),
+    Migration(PHYSICAL_ID_SCHEMA),
 )
 
 
@@ -299,7 +304,12 @@ def _schema_identity(
         if application or version or table is not None:
             raise _failure()
         return 0
-    if application != APPLICATION_ID or not 1 <= version <= len(MIGRATIONS):
+    if (
+        application != APPLICATION_ID
+        or not 1 <= version <= len(MIGRATIONS)
+        or (version >= REALIZATION_ABSENCE_VERSION and not has_absence_schema(connection))
+        or (version >= PHYSICAL_ID_VERSION and not has_physical_id_schema(connection))
+    ):
         raise _failure()
     held = connection.execute("SELECT version,checksum FROM read_index_schema ORDER BY version")
     if held.fetchmany(len(MIGRATIONS) + 1) != [
@@ -367,6 +377,11 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
                 connection.execute(
                     "INSERT INTO database_owner_lineage VALUES(1,?,?)", (owner_device, lock_inode)
                 )
+            if number == PHYSICAL_ID_VERSION and (
+                not has_physical_id_schema(connection)
+                or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
+            ):
+                raise _failure()  # noqa: TRY301 - validate within this transactional migration
             connection.execute(
                 "INSERT INTO read_index_schema VALUES(?,?)", (number, migration.checksum)
             )

@@ -12,6 +12,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "packaging/selinux/hfcache-host-helper.cil"
 SUBJECT = "hfcache_host_helper_t"
+PROVIDER_BROKER = "hfcache_storage_provider_broker_t"
+PROVIDER_EXEC = "hfcache_storage_provider_broker_exec_t"
+REGISTRATION_DIR = "hfcache_storage_provider_registration_dir_t"
+REGISTRATION_SOCKET = "hfcache_storage_provider_registration_sock_t"
+CUSTODY_SOCKET = "hfcache_host_helper_provider_custody_t"
 
 
 def forms():
@@ -53,6 +58,7 @@ def test_policy_has_no_optional_global_or_permissive_escape():
         "init_t",
         "container_t",
         "container_runtime_t",
+        PROVIDER_BROKER,
         "hfcache_sync_observer_t",
         "hfcache_archive_writer_t",
     }
@@ -75,7 +81,8 @@ def test_policy_has_no_optional_global_or_permissive_escape():
 def test_only_explicit_system_manager_enters_domain_and_no_child_leaves():
     transitions = [form for form in forms() if form[0] == "typetransition" and form[3] == "process"]
     assert transitions == [
-        ["typetransition", "init_t", "hfcache_host_helper_exec_t", "process", SUBJECT]
+        ["typetransition", "init_t", "hfcache_host_helper_exec_t", "process", SUBJECT],
+        ["typetransition", "init_t", PROVIDER_EXEC, "process", PROVIDER_BROKER],
     ]
     assert ("init_t", SUBJECT, "process", frozenset({"transition"})) in access_rules("allow")
     assert ("init_t", SUBJECT, "process2", frozenset({"nnp_transition"})) in access_rules("allow")
@@ -90,6 +97,66 @@ def test_only_explicit_system_manager_enters_domain_and_no_child_leaves():
     assert not any(
         form[1] in {"unconfined_domain_type", "unconfined_service_type"} for form in attributes
     )
+
+
+def test_provider_broker_and_api_have_separate_registration_and_private_custody_rights():
+    rules = access_rules("allow")
+    writer = "hfcache_archive_writer_t"
+    endpoints = {CUSTODY_SOCKET, REGISTRATION_DIR, REGISTRATION_SOCKET}
+    assert {rule for rule in rules if rule[1] in endpoints} == {
+        (SUBJECT, CUSTODY_SOCKET, "sock_file", frozenset({"create", "getattr", "unlink"})),
+        (PROVIDER_BROKER, CUSTODY_SOCKET, "sock_file", frozenset({"getattr", "write"})),
+        ("init_t", REGISTRATION_DIR, "dir", frozenset({"mounton"})),
+        (
+            PROVIDER_BROKER,
+            REGISTRATION_DIR,
+            "dir",
+            frozenset({"getattr", "search", "open", "read", "write", "add_name", "remove_name"}),
+        ),
+        (
+            PROVIDER_BROKER,
+            REGISTRATION_SOCKET,
+            "sock_file",
+            frozenset({"create", "getattr", "setattr", "unlink"}),
+        ),
+        (writer, REGISTRATION_DIR, "dir", frozenset({"getattr", "search", "open", "read"})),
+        (writer, REGISTRATION_SOCKET, "sock_file", frozenset({"getattr", "write"})),
+    }
+    assert {rule for rule in rules if rule[1] == PROVIDER_BROKER and rule[0] != "init_t"} == {
+        (writer, PROVIDER_BROKER, "unix_stream_socket", frozenset({"connectto"})),
+    }
+    assert {
+        (target, cls, rights)
+        for source, target, cls, rights in rules
+        if source == PROVIDER_BROKER
+        and cls
+        in {
+            "process",
+            "process2",
+            "capability",
+            "capability2",
+            "cap_userns",
+            "cap2_userns",
+            "security",
+            "fd",
+        }
+    } == {("init_t", "fd", frozenset({"use"}))}
+    forbidden = frozenset({"open", "read", "write", "create", "unlink", "setattr"})
+    denials = access_rules("neverallow")
+    for client in ("container_t", writer):
+        assert (client, CUSTODY_SOCKET, "sock_file", forbidden) in denials
+    assert (
+        writer,
+        REGISTRATION_DIR,
+        "dir",
+        frozenset({"write", "add_name", "remove_name"}),
+    ) in denials
+    assert (
+        writer,
+        REGISTRATION_SOCKET,
+        "sock_file",
+        frozenset({"create", "unlink", "setattr"}),
+    ) in denials
 
 
 def test_host_and_namespace_capabilities_are_distinct_and_closed():
@@ -699,6 +766,10 @@ def test_trusted_manager_explicit_rights_are_closed_and_do_not_expand_helper_acc
             frozenset({"getattr", "search", "open", "read", "setattr", "mounton"}),
         ),
         ("hfcache_sync_observer_state_t", "file", frozenset({"getattr", "setattr"})),
+        (PROVIDER_BROKER, "process", frozenset({"transition"})),
+        (PROVIDER_BROKER, "process2", frozenset({"nnp_transition"})),
+        (PROVIDER_EXEC, "file", frozenset({"getattr", "open", "read", "execute"})),
+        (REGISTRATION_DIR, "dir", frozenset({"mounton"})),
     ]
     for target in ("hfcache_host_helper_secret_t", "hfcache_host_helper_hub_state_t"):
         assert not any(source == SUBJECT and found == target for source, found, _, _ in rules)
@@ -723,6 +794,7 @@ def test_manager_mask_mounton_never_becomes_helper_mount_or_payload_authority():
             "hfcache_archive_t",
             "hfcache_host_helper_runtime_t",
             "hfcache_host_helper_configuration_dir_t",
+            REGISTRATION_DIR,
         )
     } | {
         (
@@ -870,6 +942,20 @@ def test_configuration_creation_transitions_and_writes_are_closed():
             "hfcache_sync_observer_state_t",
             "file",
             "hfcache_sync_observer_state_t",
+        ],
+        [
+            SUBJECT,
+            "hfcache_host_helper_runtime_t",
+            "sock_file",
+            '"provider-custody.sock"',
+            CUSTODY_SOCKET,
+        ],
+        [
+            PROVIDER_BROKER,
+            REGISTRATION_DIR,
+            "sock_file",
+            '"owner-registration.sock"',
+            REGISTRATION_SOCKET,
         ],
     ]
     rules = access_rules("allow")

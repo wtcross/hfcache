@@ -22,6 +22,7 @@ from hfcache.storage_provider_protocol import (
     decode_request,
     encode_request,
     require_reply_scope,
+    valid_filesystem_id,
 )
 
 # Canonical receipt text has escaped its own control characters already. Quoting
@@ -184,9 +185,8 @@ def _endpoint(value: object) -> str:
 
 
 def _fsid(value: object) -> str:
-    text = _text(value, r"0x[a-f0-9]{1,16}")
-    _need(int(text, 16) > 0 and hex(int(text, 16)) == text)
-    return text
+    _need(valid_filesystem_id(value))
+    return cast("str", value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,7 +309,7 @@ def _checks(value: object, publication_mode: str) -> tuple[bool, set[str]]:
             errors.add(blocking)
         errors.update(problems)
         if "capacity_detail" in row:
-            _need(expected == "free_space" and row["outcome"] == "fail")
+            _need(expected == "free_space" and row["outcome"] in {"pass", "fail"})
             _need(
                 type(row["capacity_detail"]) is str
                 and len(row["capacity_detail"].encode()) <= _MAX_CAPACITY_DETAIL
@@ -357,7 +357,16 @@ def _validation(message: ProviderMessage, receipt: ProviderNativeReceipt) -> dic
         body["validation_policy_digest"]
         == hashlib.sha256(_POLICY_DOMAIN + _native(policy)).hexdigest()
     )
-    _need(body["inventory"] == _physical_rows(body["inventory"]))
+    inventory = _physical_rows(body["inventory"])
+    _need(body["inventory"] == inventory)
+    identity = _identity(body["identity"], message)
+    for owner in inventory:
+        _need(owner["filesystem_id"].startswith("0x") == identity["filesystem_id"].startswith("0x"))
+        if owner["target_id"] == request.target_id:
+            _need(all(owner[key] == identity[key] for key in owner))
+        else:
+            _need(owner["archive_id"] != request.archive_id)
+            _need(owner["filesystem_id"] != identity["filesystem_id"])
     _need(
         body["inventory_digest"]
         == hashlib.sha256(_INVENTORY_DOMAIN + _native(body["inventory"])).hexdigest()
@@ -380,7 +389,7 @@ def _validation(message: ProviderMessage, receipt: ProviderNativeReceipt) -> dic
         observation["evidence_digest"]
         == hashlib.sha256(_VALIDATION_DOMAIN + receipt.evidence_bytes).hexdigest()
     )
-    return _identity(body["identity"], message)
+    return identity
 
 
 def decode_identity_evidence(raw: bytes, *, message: ProviderMessage) -> ProviderIdentityEvidence:
@@ -552,6 +561,7 @@ def decode_execution_context(raw: bytes) -> ProviderExecutionContext:
         _need(len({row.archive_id for row in owners}) == len(owners))
         fsids = [row.identity[1] for row in owners if row.identity is not None]
         _need(len(set(fsids)) == len(fsids))
+        _need(len({fsid.startswith("nfs4:") for fsid in fsids}) <= 1)
         facts = [
             {
                 "target_id": row.target_id,

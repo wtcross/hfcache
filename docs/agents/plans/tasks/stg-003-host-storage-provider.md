@@ -6,6 +6,7 @@
 | Plan | [Stage 3: Multiple storage targets](../2026-11-10-plan-multiple-storage-targets.md) |
 | Depends on | [STG-002](stg-002-target-state-and-placements.md) |
 | Owner | Codex |
+| Remaining execution | `gpt-6.2-astra` with `ultra` reasoning for architecture, review and critical work, including protected authority, recovery and acceptance. `gpt-6.2-sol` may handle routine implementation and validation. |
 
 ## Outcome
 
@@ -77,16 +78,94 @@ Preserve failed attempts. Required missing checks leave the task blocked with a
 concrete prerequisite; do not invent success or call them not-applicable to bypass
 acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scope.
 
+The later frozen native issuer run `1b641c10dee0` finished on November 18
+with 17,993 passing tests and one teardown error. A fixture closed its original
+archive lease while its coordinator thread was still observing a held mount.
+The test fixture now joins that thread before releasing any borrowed inputs.
+All 26 affected tests passed, including a forced contention case. The earlier
+successful source checkpoint and this later failure have separate receipts.
+
 ### Blocked live checks
 
-- **Installed native provider and administrator journey** require an independently
-  approved non-production service with the exact UID and GID, empty supplementary
-  groups, enforcing process and socket labels, and the measured direct launcher
-  and selected policy. The owned operator fixture evidence covers a separate role.
-- **Installed rootless provider** requires an approved disposable rootless
-  generation, its enforcing labels and independently pinned broker identity.
-  The startup donor must join the verified projection and authenticated helper
-  exchange, and the operation-time proof must retain the original lock custody.
+The operator authorized choosing the disposable native and rootless profiles
+and using both existing writable test exports. A fresh offline CentOS Stream
+10 guest ran the native system service with a dedicated account, no added
+memberships, zero capabilities and the required proc settings. The kernel
+reported its primary GID 61185 in the supplementary group vector. The
+original schema-1 issuer approval refuses that vector. The resumed source
+adds a schema-2 approval for the exact test unit, primary GID and selection
+epoch. The prerequisite probe ran as `unconfined_service_t`.
+An unassigned numeric UID failed at systemd's USER step (217). The guest
+stopped both units and exited. The guest receipt digest is
+`aaba76627be931c887b870f7f83216510ce3381373918461c376f1687d0b2022`.
+
+A fresh enforcing guest installed the 7,101-entry capsule on its local disk,
+selected a new schema 15 SQLite database at the original lock inode and
+verified the Root bootstrap epoch. The protected artifact reader refused the
+writer-built capsule. The guest's eight OS library roles and loader cache
+differ from its manifest. A separate boot matched the guest's library bytes
+to its RPM database, including the newer libgcc basename. The capture receipt
+is `883e4add6af6aa0bdfa08b1763feb85687abd09fb998e00ae9e6248f16454f1b`.
+Both boots used owned overlays and disconnected network interfaces.
+
+In a separate enforcing guest, rootless Podman ran the keep-id writer at
+981:981 as PID 1 with a read-only provider projection. The repository SELinux
+module supplied the writer and helper domains. Its policy rejected the
+required `hfcache_host_helper_provider_custody_t` socket context with
+`EINVAL`. The guest closed both prerequisite containers and exited. The
+receipt digest is
+`09373c600d8c576d7f671b64953877b074b798ed4ab59282985e4d6f18a9f136`.
+Neither guest launched the product issuer or accessed NFS. Commands, guest
+inputs, serial logs and results are under
+`.scratch/stg-003/{native,rootless}-installed-guest-20261118/`.
+
+- **Installed native administration** passed on disconnected CentOS Stream 10
+  with the July artifact and its independently measured loader closure. The
+  enforcing system service ran as 61185:61185 with zero capabilities. Its Unix
+  HTTP endpoint registered the two approved fixture bindings, refused an
+  incorrect host, origin, credential role and missing mutation intent, and
+  preserved both target/spec version 1 rows in SQLite. Readback after stop
+  confirmed the original archive remained absent, the unit cgroup was gone
+  and all three fixture locks were free. The provider was disconnected in
+  that administration test. The successful guest receipt is
+  `da598fe2c909e97033109246be13d6d54584809485bda0a4c42e972cf3464542`.
+  An earlier fixture under `/var/lib` failed at systemd's EXEC step (203).
+- **Installed native lock registration and retirement** passed in a separate
+  enforcing schema-16 guest. The earlier schema-15 receiver published its
+  socket 152 seconds after the service qualified and missed the issuer's
+  30-second discovery window. The named successor received both original
+  lock descriptors. It retained them until the exact pidfd signaled exit,
+  systemd reported the service inactive and its cgroup disappeared. An
+  independent lock acquisition then succeeded. The guest receipt is
+  `2cb64f40361aef7a792e1d99b97eed0d1391bcc2addedc583c4faf13b6b92471`.
+  Another disconnected guest assembled all five approved programs in the
+  installed provider service, started its single idle coordinator and drained
+  it. Its receipt is
+  `7d89e5c41f22d3b175ea0355ae3701e25b010af5b435c7a7ee34b4919d3f953b`.
+- **Joined native provider readiness and administration** passed in an enforcing,
+  disconnected schema-16 guest. The selected writer offered its two original
+  locks to the provider. Its authenticated Unix API then advertised provider
+  operations, registered both fixture specifications at version 1 and enforced
+  the four HTTP denial cases. After the provider drained, the supervisor
+  stopped the exact writer via its pidfd and the provider verified exit and
+  cgroup removal before releasing the locks. Independent readback found both
+  targets, zero admitted provider operations, both units inactive and all
+  three locks free. The guest receipt is
+  `df3244d85cf84512133678ceebe557af493be902f8f2ef40e49acb9223ffba6d`.
+  An earlier guest refused the registration socket's group ownership. The
+  passing guest used the writer's primary group for the disposable broker and
+  retained the same capability bounds.
+- **Installed rootless broker identity** passed for the original peer pidfd
+  and both messages in an enforcing Podman keep-id container. The independent
+  broker and helper used their protected socket and stopped cleanly. The
+  broker's independent reads of the writer's process root and namespaces
+  returned a permission error. Original lock transfer and operation-time
+  confinement remain open. The guest receipt is
+  `b670c8d4c6edb41fecb0ec74735ff35575c0f31292e6c6d4870cc892c73a221b`.
+  A subsequent capless witness read seven process files through descriptors
+  preopened by systemd, verified the intended writer's process birth and
+  observed its pidfd signal exit. Its receipt is
+  `a03eaf36828fd9fa8812bb58bfe9eb917f4b94d40a07171af1e21a412d95b02c`.
 - **Server-read-only refusal** requires an existing authorized client-visible
   export and owned archive UUID, effective server policy for the actual client
   and mapped identity, and the confined typed probe and stopped receipt. The
@@ -94,6 +173,14 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 - **Live outage isolation with both targets mounted** requires the installed
   selected provider's exact managed mount and drain custody. The operator
   fixture runs each authorized export to physical closure before the next one.
+  A second control-only run observed each owned child on the same NFSv4.2
+  server at `192.168.10.4:2049`. The two full filesystem ID pairs were
+  `(1230591950892639777, 0)` and `(12764946079948592686, 0)` in export
+  order. Linux reused mount ID 850 and device `0:114` after ordinary unmount.
+  The independent postcheck matched both captured mounts, found no remaining
+  fixture mount and acquired the original fixture lock. This serial check
+  performed zero archive writes. The receipt digest is
+  `95646f1ccb517e70b351b273ec839129c83ae370a5c4793308c50977dbd4ae6e`.
 
 ## Execution notes and interruption handoff
 
@@ -3593,11 +3680,72 @@ fixture families. Complete log digest
 `82207f0c5e082d6f16968817dfc0a1a41956d529ddc02679990cb2e73515a57b` and
 terminal receipt digest
 `91c61e39e10000f1803c57c4638d2427ffca7e02073aa198130261e54e3a46e3`
-are retained in the interruption handoff. Current executable and human
-contract inputs match the frozen source. The selector and task notes record
-later evidence and were checked separately. A fresh host mount table showed
-both approved test exports absent, and the last owned native fixture unit
-was inactive with no running process.
+are retained in the interruption handoff. The executable and human contract
+inputs matched the frozen source at that checkpoint. The selector and task
+notes recorded later evidence and were checked separately. A fresh host mount
+table showed both approved test exports absent, and the last owned native
+fixture unit was inactive with no running process.
+
+The continued isolation audit exercised two targets through owned TCP and
+SQLite at the root and `/management` prefixes. Both cases passed. A retained
+uncertain claim on one target preserved the other target's seeded Ready
+observation, metadata edit and Library destination edit. The competing
+provider claim stayed queued under the global mutation exclusion. File opens,
+stat and directory enumeration under payload roots were guarded. The native
+readiness and initial stopped observation used the existing test seams. This
+evidence covers local SQL and REST isolation. The separate audit of failed
+first realization passed 49 local checks and recorded the exact cleanup
+and terminal inventory requirements for a live two-resident test. Exact
+commands and receipts are in the interruption handoff.
+
+The follow-up SQLite probe committed a scoped absence fact with the failed
+result and allowed the existing inventory consumer to claim later work.
+All four cases passed, including atomic rollback on mismatched custody
+inputs and a continued hold for an ordinary failure. The probe keeps the
+historical target and failure. It substitutes terminal proof inputs and
+uses a scratch table. The protected continuation, typed stopped report,
+journal verification and migration remain open. The separate fixture-only
+patch restores the intended ordinary and revalidation outcome coverage.
+Nine focused checks passed with that patch in scratch. Design digest
+`68856ca573d98ccd48d78d07970e3619c9dfde24c38eeb8f4712428b77cd7204`.
+An append-only DDL rehearsal used the actual migration engine and an owned
+SQLite backup. It preserved the first 15 checksums and original adoption,
+rolled back a pre-commit fault, and confirmed that the older schema verifier
+refused the prospective newer database. The result digest is
+`8c781eee33388ad07fe9dfcfc206f48a725a546df53731db6b8eed95473bd37c`.
+The candidate DDL is scratch-only and no selected upgrade was exercised.
+
+An owned three-process rootless rehearsal joined a real selected SQLite/API
+owner, existing authenticated helper exchange and rootless receiver. The
+helper's original pidfd and both received FLOCK descriptions matched their
+originals. The broker held both locks after API exit and released them on
+verified close. The rehearsal used a fixture signal to queue the bridge
+before the API's ordinary status exchange, and local substitutions for the
+installed peer and projection. The normal API and helper still need a
+protected startup contract for the projected broker identity and exchange
+ordering. Rootless operation-time authority also remains open. Reproduction
+and the first failed attempt are in the interruption handoff. Handoff digest
+`7c9ec2bcf1fdbe06a6003fe94a0ad20885940bbaac2c1302d67c86943f9192c0`.
+
+The installed-native issuer now enforces the existing launch contract in
+source. It refuses a nonempty approved supplementary group vector before
+pinning the process and checks `ProtectProc=invisible` and `ProcSubset=all`
+inside the direct launcher's manager invocation. The retained witness still
+validates the actual process groups. The joined Main run passed 102 focused
+tests, including refusal on a different proc presentation or changed
+invocation. Log digest
+`bfa7776c6cd57a519be0ef731b7aa7bc78d5af18574dcd6202d97bfa08769671`.
+The full strict source rerun is active on the 1,992-input snapshot
+`1b641c10dee0976c2bea436018a879be7b287949414f23d1289c34dfdbb9792c`,
+prepared against `149a3d9`. Its command, transient unit and source manifest
+are in the interruption handoff. A fresh inert capsule built offline from
+the same frozen source. Its relocated interpreter imported the unchanged
+launcher and exact current issuer sources, then joined with confirmed pidfd
+exit. Capsule digest
+`77a485c5d4f40afde44a12434c23931077719ee52fc7439026a4e88c0c40b982`.
+The installed principal, protected capture and direct service launch require
+independent approval. The build and proof commands and two preserved
+import-harness adjustment attempts are in the interruption handoff.
 
 The production UI build passed the owned loopback Caddy/TLS and real SQLite
 database workflow. Six journeys passed at the root and `/management` paths,
@@ -3641,10 +3789,99 @@ borrower and durable terminal join remain prerequisites for live use. The
 isolated packet digest is
 `c1920745403931826e53f49e3d184a08c5855a6e19f32e02f292ed465891ac11`.
 
+A separate scratch packet bound the raw probe result to the exact capture,
+admission, approved launch, sentinel, reserved name and worker identity. The
+parent accepted the frame after actual worker join, pidfd exit and EOF. All
+29 checks passed using owned local process and filesystem fixtures. `EROFS`
+was injected and the protected borrower and durable terminal fence remain
+required. The packet is unapplied. Its handoff digest is
+`9113827ae0a0303a423457f4758698b4ff352767d786c69375d51b46d9d77b32`.
+
+### Fresh-session checkpoint, 2026-11-18
+
+`main` is at `149a3d97d7e808c2c6c4492311f77bb1d81eb770`. The native issuer
+correction and the prospective model assignments remain in the working tree.
+The detached strict gate unit `hfcache-stage3-check-1b641c10dee0.service`
+is running on the exact frozen executable inputs. Its log is
+`/home/tyler/s3g.LUH20DZG/check.log`. Read its terminal receipt before
+restarting the gate or committing the correction. The selector and task
+record include later handoff updates.
+
+The isolated first-realization journal candidate verifies the original
+refusal, exact cleanup event chain and the existing ACK envelope through
+journal reopen. Its final smoke and import-boundary checks passed. Rerun
+the combined suite against the exact candidate before considering integration.
+The journal proof remains separate from the protected effect producer and
+selected SQL publication. Handoff digest
+`3921de3fc25f2ec9e620355995a80399b0ae5b8efde97ca29508bad00a4ef75c`.
+
+The rootless rendezvous candidate remains isolated. An owned socket probe
+distinguished a second live sender on an inherited connection using the
+kernel's per-message pidfd, even when the connection credentials and frame
+bytes matched. The proposed protected ordering and exact command are in
+the interruption handoff. The server-read-only result also refused the
+existing incompatible fixture publishers and fence roles in an owned local
+probe. A dedicated protected borrower and durable fence are still required.
+
+The fresh mount table check found neither test export mounted and the last
+owned native fixture unit was inactive with no main process. Both live
+exports previously passed serial writable validation and wrong-sentinel
+refusal. The installed native and rootless profiles, two-resident live
+isolation and independently approved server-read-only case remain open.
+The prospective model assignments apply to the resumed work. STG-003 stays
+selected, and the later packages stay queued.
+
 ## Completion evidence
+
+On November 18 the constrained native provider mounted each previously owned
+child of the two approved exports in sequence. The held root descriptors and
+both kernel mount views identified NFSv4.2 over TCP at 192.168.10.4:2049.
+The server reported filesystem ID pairs `1113f0dc00692621:0` and
+`b12632d40059d62e:0` respectively. Both mounts used device 0:114 and mount
+ID 850 at different times. An independent postcheck verified both normal
+unmounts and acquisition of the original fixture lock after executor drain.
+Both targets use capacity domain `nas-lab-tank-test-shared`. This measurement
+wrote no archive files. Its postcheck SHA-256 is
+`95646f1ccb517e70b351b273ec839129c83ae370a5c4793308c50977dbd4ae6e`.
+
+Separately, a selected SQLite/API process acknowledged a subsequent successful
+validation of the original target without creating a second original checkpoint.
+The native broker held the original archive lock through acknowledgement and
+two reconnect reads. The kernel process and lock observations were real. NFS,
+manager and delegated-cgroup observations were fixture data. The complete
+validation receipt is `d04c807714dfe0fba20d965a040401f403f3ad11a3fc96816b9c97c0e190c43f`.
 
 The locally validated source checkpoint and its exact commands are recorded
 above and in the interruption handoff. Task completion remains blocked by
-the listed live checks. STG-004 stays queued. Installed launch and policy
-approval, the authorized server-read-only test scope, and any deployment,
-publication or schedule activation remain separate operator actions.
+the listed live checks. STG-004 stays queued. The operator delegated selection of the disposable installed profiles. Both
+supplied exports are authorized and accepted writes in the serial validation.
+The read-only test still needs an applicable server policy for the selected
+client and identity. Any additional export, NAS or writer-host security change,
+production deployment, publication or schedule activation needs separate scope.
+
+The disposable native writer API selected schema 17 on local XFS and bound
+the existing original and wrong-sentinel target through authenticated HTTP.
+With both test mounts absent, both validation requests returned HTTP 503
+and `HFAPI023`. The database retained zero provider operations and zero
+physical identity records. The API exited and an independent process
+acquired all three fixture locks. The HTTP evidence has SHA-256
+`5f07e47918570e1079334463e7fd0871ce36ce6042dddcd5d425934be1f8001e`.
+
+In a separate enforcing rootless guest, the configured API selected a
+schema-17 Library and its two approved bindings. Both original lock
+descriptions stayed held after the API exited and became available when
+the receiving broker retired. The exchange used fixture helper and broker
+launchers. The receipt has SHA-256
+`530b3c2fa0f512e9a519801c55993499f241c3bacfbfe8c35b6c6fcc08d02a81`.
+The stock launcher exited 20 before Podman because its required NFS mount
+was absent. Its receipt has SHA-256
+`0f42794e0fa0cbaf311b6035c16b5b97b7093aa90b1d6cb53a85e51cecb2d25c`.
+
+The proposed native broker also refused its effective capability set in
+the disconnected installed profile, before launching a child. The unit's
+declared capability set and its observed process credentials are recorded in
+`f4187f357f1130548c10d6ac26bed122c76b83c806d00d46669d00ca78f87c2c`.
+The actual simultaneous failure drill still needs an installed, confined
+provider that can launch and drain the selected operation. The server-side
+read-only drill needs a server-enforced read-only binding for the test
+identity. Both prerequisites remain open.

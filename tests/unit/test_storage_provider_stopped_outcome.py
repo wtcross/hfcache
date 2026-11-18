@@ -57,9 +57,9 @@ def stopped_report(provider, request):
     _, state, operation = claim_original(provider)
     anchor = checkpoint_facts(state, operation)
     insert_checkpoint(state, anchor)
-    request = state.request(operation.operation_id)
+    frozen_request = state.request(operation.operation_id)
     context = state.claim_with_context(
-        operation.operation_id, "1" * 32, request.digest, scope=SCOPE
+        operation.operation_id, "1" * 32, frozen_request.digest, scope=SCOPE
     )
     assert context is not None
     proof, custody = publication(

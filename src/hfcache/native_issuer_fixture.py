@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from hfcache.api.lifecycle import HeldInstanceLock
     from hfcache.authority_runtime import AuthorityRuntime
     from hfcache.server_config import ServerConfig
+    from hfcache.storage_provider_issuer_artifact import IssuerArtifactApproval
     from hfcache.storage_provider_owner_registration import ProviderOwnerRegistrationSession
     from hfcache.storage_state import TargetState
 
@@ -42,6 +43,7 @@ _MAXIMUM = 65536
 _READ_CHUNK = 65536
 _ROOT_UID = 0
 _LOCAL = {0xEF53, 0x58465342, 0x9123683E, 0x01021994}
+_NAMED_REGISTRATION_PUBLICATION_SECONDS = 300
 
 
 class NativeIssuerFixtureError(SafetyError):
@@ -163,6 +165,7 @@ class HeldNativeIssuerFixtureStartup:
         self._original: HeldInstanceLock | None = None
         self._original_context = None
         self._start_error: BaseException | None = None
+        self._launch_approval: IssuerArtifactApproval | None = None
         self._registration: ProviderOwnerRegistrationSession | None = None
         self._registration_runtime: AuthorityRuntime | None = None
         self._registration_delivery: Literal["not-attempted", "unavailable", "delivered"] = (
@@ -314,12 +317,7 @@ class HeldNativeIssuerFixtureStartup:
             and policy.listener.unix_socket == runtime / "api.sock"
             and not policy.listener.tcp_enabled
         )
-        _need(
-            not policy.host_helper.enabled
-            and not policy.web.enabled
-            and not policy.mcp_enabled
-            and policy.basic is None
-        )
+        _need(not policy.host_helper.enabled and not policy.web.enabled and not policy.mcp_enabled)
         _need(
             jobs.writer_socket == runtime / "job-writer.sock"
             and jobs.verifier_socket == runtime / "job-verifier.sock"
@@ -346,6 +344,15 @@ class HeldNativeIssuerFixtureStartup:
                 for source in sources
             )
         )
+        if policy.basic is not None:
+            administrator = self.fixture / "credentials/administrator.json"
+            # Decision 177: this captured fixture may use the standard protected
+            # Basic loader, with a dedicated file outside the other credential roles.
+            _need(
+                policy.storage_targets.profile == "database"
+                and policy.basic.administrator.file == administrator
+                and all(source.file != administrator for source in sources)
+            )
 
     def validate(self) -> None:
         self.require_known()
@@ -390,6 +397,9 @@ class HeldNativeIssuerFixtureStartup:
         if approval_raw is None:
             raise NativeIssuerFixtureError(self)
         approval = decode_issuer_artifact_approval(approval_raw)
+        if (principal := approval.systemd_principal) is not None:
+            _need(principal.epoch_sha256 == self.selection.digest)
+            _need(os.getresgid() == (principal.gid,) * 3 and os.getgroups() == [principal.gid])
         # Artifact approval uses the selected identity digest. The separately
         # retained AuthorityBarrier binds the exact registration epoch.
         _need(
@@ -402,8 +412,9 @@ class HeldNativeIssuerFixtureStartup:
         manifest_raw = self._files[manifest_path][2]
         if manifest_raw is None:
             raise NativeIssuerFixtureError(self)
-        _need(decode_issuer_artifact_manifest(manifest_raw).digest == approval.artifact_sha256)
+        approval.require_manifest(decode_issuer_artifact_manifest(manifest_raw))
         self.validate()
+        self._launch_approval = approval
 
     @contextmanager
     def acquire_original(self) -> Iterator[None]:
@@ -519,12 +530,29 @@ class HeldNativeIssuerFixtureStartup:
             self._registration, self._registration_runtime = session, runtime
             self._registration_delivery = "unavailable"
 
+    def _registration_publication_budget(
+        self, session: ProviderOwnerRegistrationSession
+    ) -> tuple[int, threading.Event]:
+        from hfcache.storage_provider_transport import MAX_IO_SECONDS  # noqa: PLC0415
+
+        self.require_acquired()
+        with self._mutex:
+            runtime, approval = self._registration_runtime, self._launch_approval
+            _need(self._registration is session and self._borrowed)
+            if runtime is None or approval is None:
+                raise NativeIssuerFixtureError(self)
+            seconds = (
+                _NAMED_REGISTRATION_PUBLICATION_SECONDS
+                if approval.systemd_principal is not None
+                else MAX_IO_SECONDS
+            )
+            return seconds, runtime._provider_stopping  # noqa: SLF001 - exact retained runtime
+
     def _deliver_registration(self, runtime: AuthorityRuntime) -> None:
         """Attempt the offer once. Delivery or refusal leaves the ledger owned."""
         from hfcache.storage_mounts import MountProofError  # noqa: PLC0415
         from hfcache.storage_provider_bootstrap import ProviderBootstrapError  # noqa: PLC0415
         from hfcache.storage_provider_transport import (  # noqa: PLC0415
-            MAX_IO_SECONDS,
             ProviderTransportError,
         )
 
@@ -537,9 +565,12 @@ class HeldNativeIssuerFixtureStartup:
             session._connect_registration(  # noqa: SLF001 - retained prospective session
                 self.registration_path,
                 timeout=2,
-                wait_for_listener=MAX_IO_SECONDS,
                 bind_socket_peer=True,
+                _fixture=self,
             )
+            if runtime._provider_stopping.is_set():  # noqa: SLF001 - exact retained runtime
+                return
+            self.validate()
             runtime.offer_storage_provider_ownership(session)
         except OSError, ProviderTransportError, ProviderBootstrapError, MountProofError:
             return  # Offer may have been sent. Retain the actual session; never retry.

@@ -329,6 +329,12 @@ def _epoch(raw: bytes, message: ProviderMessage, selection_digest: str, boot_id:
             )
         selection = value["selection"]
         _need(type(selection) is dict and selection.get("controller_id") == message.controller_id)
+        # Historical schema15 admissions survive the protected upgrade to 16.
+        # Only the active bootstrap can grant fresh work under the selected epoch.
+        _need(
+            type(selection.get("schema_version")) is int
+            and selection["schema_version"] in {15, 16, 17}
+        )
         _need(hashlib.sha256(_canonical(selection)).hexdigest() == selection_digest)
         _need(
             type(boot_id) is str
@@ -449,7 +455,10 @@ def _decode_stopped_ack_record(raw: bytes, record: JournalRecord) -> JournalStop
         decode_stopped_ack,
         require_stopped_ack,
     )
-    from hfcache.storage_provider_stopped_outcome import decode_stopped_outcome  # noqa: PLC0415
+    from hfcache.storage_provider_stopped_outcome import (  # noqa: PLC0415
+        ProviderStoppedOutcomeError,
+        decode_stopped_outcome,
+    )
 
     body, digest = _unpack(raw)
     _need(set(body) == {"admission_digest", "native_event_digest", "report_json", "ack_json"})
@@ -463,14 +472,31 @@ def _decode_stopped_ack_record(raw: bytes, record: JournalRecord) -> JournalStop
     _need(type(body["report_json"]) is str and type(body["ack_json"]) is str)
     report = cast("str", body["report_json"]).encode()
     ack_raw = cast("str", body["ack_json"]).encode()
-    outcome = decode_stopped_outcome(report, context=record.context.context, message=record.message)
+    context = record.context.context
+    compound = False
+    try:
+        outcome = decode_stopped_outcome(report, context=context, message=record.message)
+    except ProviderStoppedOutcomeError:
+        from hfcache.storage_provider_failed_realization_stopped import (  # noqa: PLC0415
+            decode_failed_realization_stopped_outcome,
+            require_failed_realization_events,
+        )
+
+        cleanup = decode_failed_realization_stopped_outcome(
+            report, context=context, message=record.message
+        )
+        try:
+            require_failed_realization_events(record, cleanup)
+        except ProviderStoppedOutcomeError:
+            raise ProviderJournalError(_UNSAFE) from None
+        compound, outcome = True, cleanup
     _need(
         outcome.boot_id == record.boot_id
         and outcome.journal_sequence == latest.sequence
         and outcome.event_digest == latest.digest
         and outcome.receipt == latest.receipt
     )
-    if outcome.ordinary is not None:
+    if not compound and outcome.ordinary is not None:
         _need(len(record.events) > 1)
         dispatch = record.events[-2]
         _need(
@@ -1000,6 +1026,16 @@ class _JournalStore:
             _need(expected_sequence == len(record.events), "journal-conflict")
             _need(record.stopped_ack is None, "journal-conflict")
             _need(len(record.events) < record.event_limit, "journal-capacity")
+            if (
+                receipt.message == "ordinary-mount-effect-possible"
+                and receipt.evidence_bytes is not None
+                and "cleanup_program_digest" in json.loads(receipt.evidence_bytes)
+            ):
+                from hfcache.storage_provider_failed_realization_stopped import (  # noqa: PLC0415
+                    require_failed_realization_capacity,
+                )
+
+                require_failed_realization_capacity(record, receipt)
             sequence = expected_sequence + 1
             raw = _pack(
                 {
@@ -1057,7 +1093,16 @@ class ProviderEffectJournal:
     def for_native_fixture(cls, bootstrap: ProtectedProviderBootstrap) -> ProviderEffectJournal:
         """Open the fixture-only journal leaf without reinterpreting earlier stores."""
         _need(cls is ProviderEffectJournal and type(bootstrap) is ProtectedProviderBootstrap)
+        result = cls.__new__(cls)
+        result._prepare_native_fixture(bootstrap)
+        return result
+
+    def _prepare_native_fixture(self, bootstrap: ProtectedProviderBootstrap) -> None:
+        """Initialize the already retained prospective fixture journal."""
+        _need(type(self) is ProviderEffectJournal and not hasattr(self, "_bootstrap"))
+        _need(type(bootstrap) is ProtectedProviderBootstrap)
         _need(os.getresuid() == (0, 0, 0))
+        self._bootstrap = bootstrap
         _fd_known()
         bootstrap.validate()
         settings = bootstrap.settings
@@ -1076,10 +1121,8 @@ class ProviderEffectJournal:
                     _need(not re.match(r"[a-f0-9]{32}\.", entry.name), "journal-incomplete")
         finally:
             parent.close()
-        result = cls.__new__(cls)
-        result._bootstrap = bootstrap
-        result._store = _JournalStore(state / "provider-effects", owner_uid=0)
-        return result
+        self._store = _JournalStore.__new__(_JournalStore)
+        self._store.__init__(state / "provider-effects", owner_uid=0)
 
     def admit(self, message: ProviderMessage) -> JournalRecord:
         self.require_known()

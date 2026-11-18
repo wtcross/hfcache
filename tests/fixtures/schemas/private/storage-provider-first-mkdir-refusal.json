@@ -1,0 +1,26 @@
+{
+  "absent_after": true,
+  "absent_before": true,
+  "approval_digest": "25b1a0cfbaddb42a2246aa6938f6a52542dda5f92a02346ac2d73a107c55b9bd",
+  "archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+  "context_digest": "423fa197041a949362bb3d2ae5ad671501de39e1e55b06122ca9b5854524284c",
+  "device": [
+    0,
+    42
+  ],
+  "endpoint": "192.0.2.4",
+  "errno": 30,
+  "filesystem_id": "0x11",
+  "health_inode": "11",
+  "kind": "storage-provider-first-mkdir-refusal",
+  "mode": 448,
+  "mount_id": 41,
+  "name": "probe-b513fbd12e8b3354",
+  "request_digest": "6ba290f00933e56bdabd49db0788eaffca4668a927ff143e74595c7618ade2c3",
+  "root_inode": "9",
+  "schema_version": 1,
+  "sentinel_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "store_inode": "10",
+  "syscall": "mkdirat",
+  "target_id": "default"
+}

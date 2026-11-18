@@ -15,7 +15,7 @@ import os
 import re
 import stat
 import threading
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, NoReturn, cast
@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         _FixtureArchiveGrant,
     )
     from hfcache.storage_provider_fixture_resource import _FixturePayloadReservation
+    from hfcache.storage_provider_selected_original import ProtectedSelectedOriginalAcquisition
 
 MAX_FIXTURE_INPUT_FILES = 1024
 _DIRECTORY_MODE = 0o700
@@ -153,12 +154,25 @@ class ProtectedOperatorFixtureLaunchProducer:
         lease: OperatorFixtureLease,
         journal: ProtectedOperatorFixtureJournal,
         program: ProtectedOperatorFixtureProgram,
+        *,
+        selected_original: ProtectedSelectedOriginalAcquisition | None = None,
     ) -> None:
         _need(type(plan) is ProtectedOperatorFixturePlan and type(lease) is OperatorFixtureLease)
         _need(type(journal) is ProtectedOperatorFixtureJournal)
         _need(type(program) is ProtectedOperatorFixtureProgram and os.getresuid() == (0, 0, 0))
         _need(lease.plan is plan and journal.plan is plan and journal.lease is lease)
         _need(program.plan is plan)
+        _need(
+            (plan.approval.selected_original_sha256 is not None) == (selected_original is not None)
+        )
+        if selected_original is not None:
+            from hfcache.storage_provider_selected_original import (  # noqa: PLC0415
+                ProtectedSelectedOriginalAcquisition,
+            )
+
+            _need(type(selected_original) is ProtectedSelectedOriginalAcquisition)
+            selected_original._require_plan(plan)
+        self._selected_original = selected_original
         self.plan, self.lease, self.journal, self.program = plan, lease, journal, program
         self._pid, self._mutex = os.getpid(), threading.RLock()
         self._failed = self._closed = False
@@ -636,8 +650,16 @@ class ProtectedOperatorFixtureLaunchProducer:
             destination_loan = target.borrow_descriptor()
         else:
             raise FixtureManifestError(self)
+        selected = (
+            self._selected_original
+            if self.plan.approval.selected_original_sha256 is not None
+            else None
+        )
         with (
             self._mutex,
+            selected._selected_pin(self.plan)
+            if selected is not None
+            else nullcontext(None) as selected_fields,
             self.program.borrow_sources() as sources,
             destination_loan as destination,
             self.lease.borrow_descriptor(plan=self.plan) as donor,
@@ -700,17 +722,73 @@ class ProtectedOperatorFixtureLaunchProducer:
                 payload["schema_version"] = 4
                 payload["archive"] = archive._launch_fields(phase)
                 payload.setdefault("unmount", None)
+            selected_inputs: tuple[int, ...] = ()
+            if selected_fields is not None:
+                _need(archive is None and self.plan.approval.selected_original_sha256 is not None)
+                payload["schema_version"] = 5
+                payload["selected_original"] = selected_fields
+                payload.setdefault("unmount", None)
+                number = selected_fields["pin_fd"]
+                _need(
+                    type(number) is int
+                    and not os.path.samestat(os.fstat(cast("int", number)), os.fstat(pin))
+                )
+                selected_inputs = (cast("int", number),)
             raw = encode_fixture_launch(payload)
             name = prefix + ".launch"
             record = self.publish(name, raw, maximum=MAX_FIXTURE_LAUNCH_BYTES)
             record.auxiliary = (pidfd,)
-            inputs = (record.descriptor, *source_fds, pin, pidfd, destination.descriptor)
+            inputs = (
+                record.descriptor,
+                *source_fds,
+                pin,
+                pidfd,
+                destination.descriptor,
+                *selected_inputs,
+            )
             _need(len(inputs) == len(set(inputs)))
             yield FixtureLaunchLoan(
                 record, record.descriptor, sources.stage_fd, sources.interpreter, inputs, raw
             )
             record.validate_metadata()
             admission.validate()
+
+    def validate_fenced_capture(self, record: FrozenFixtureInput) -> None:
+        """Read the exact historical capture after its original helper input FD was retired."""
+        with self._mutex:
+            self._current()
+            _need(type(record) is FrozenFixtureInput and self._records.get(record.name) is record)
+            _need(record.name.endswith(".capture") and record._owner is self)
+            _need(record.descriptor < 0 and record.identity is not None)
+            _need(0 < len(record.raw) <= MAX_FIXTURE_CAPTURE_BYTES)
+            try:
+                descriptor = os.open(
+                    record.name,
+                    os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=self._directory,
+                )
+            except FileNotFoundError:
+                raise FixtureManifestError(self) from None
+            except BaseException:  # noqa: BLE001 - native allocation/first qualification may be unknown
+                self._opaque_uncertainty = self._failed = True
+                raise FixtureManifestError(self) from None
+            try:
+                self._register(descriptor)
+            except BaseException:  # noqa: BLE001 - native allocation/first qualification may be unknown
+                self._opaque_uncertainty = self._failed = True
+                raise FixtureManifestError(self) from None
+            try:
+                info = os.fstat(descriptor)
+                _root_record(info)
+                _need(_stamp(info) == record.identity and info.st_size == len(record.raw))
+                _need(os.pread(descriptor, len(record.raw) + 1, 0) == record.raw)
+                _need(_stamp(os.fstat(descriptor)) == record.identity)
+                _need(
+                    _stamp(os.stat(record.name, dir_fd=self._directory, follow_symlinks=False))
+                    == record.identity
+                )
+            finally:
+                self._retire([descriptor])
 
     def close_record(self, record: FrozenFixtureInput) -> None:
         self._pid_only()

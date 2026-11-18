@@ -171,11 +171,17 @@ that the fixture lifespan sees that same barrier. The broker's live peer
 and descriptor checks govern registration independently of launch approval.
 The fixture and broker read the same marker under the protected sibling
 `<provider-state>-issuer-control/authority.json`. The state tree remains
-disjoint from the selection marker. The fixture can wait within the bounded
-registration window for Root to publish and listen on its fixed socket.
-A retry before connect is limited to a refused connection to the unchanged
-socket inode. A connected peer is authenticated once, and a failed or
-ambiguous descriptor offer receives no retry.
+disjoint from the selection marker. The explicitly named systemd test fixture
+with captured approval schema 2 has one 300-second absolute pre-connect deadline
+for Root to publish and listen on its fixed socket. The original fixture
+retains its 30-second publication window. The two-second socket I/O timeout is
+independent of publication. While waiting, recheck the protected parent chain,
+pin the first eligible socket and refuse its replacement. A pre-connect retry
+is limited to a refused connection to that same inode. The runtime's stop
+signal wakes the wait and prevents a further connect or first offer. A
+connected peer is authenticated once, and a failed or ambiguous descriptor
+offer receives no retry. Retain attempted offer custody through ordered
+shutdown with the original SQL and API owners.
 The fixed fixture registration obtains the live Root peer's pidfd from the
 connected socket via `SO_PEERPIDFD`. It matches the PID to `SO_PEERCRED` and
 checks the retained pidfd in its own proc view. A kernel without the option
@@ -185,6 +191,18 @@ the sibling broker endpoint, compare both live socket peer credentials and
 recheck the original registered pidfd. These reads use the caller's own fdinfo
 through `ProtectProc=invisible`. Other provider clients retain their existing
 peer checks.
+
+The original native fixture issuer approval requires an empty supplementary
+group vector at capture. A distinct schema-2 approval for a disposable
+systemd service requires a single supplementary entry equal to its primary
+GID. Some system managers include that GID when starting a named principal
+with no other group memberships. The new approval binds the artifact digest,
+controller, selection, exact marker epoch, nonzero primary GID and named test
+unit. The broker compares the selected raw vector before obtaining a pidfd.
+The retained process witness checks all four kernel GIDs and the actual raw
+group vector. The system
+manager readback requires `NoNewPrivileges=yes`, `ProtectProc=invisible` and
+`ProcSubset=all` in the same invocation used to verify the direct launcher.
 
 The native fixture uses a separately prepared private `provider-effects` leaf
 beneath its captured artifact state. Its Root-only journal factory qualifies
@@ -197,6 +215,18 @@ metadata and hashes every declared file. The walk retains directory identities
 and checks its full name set, the OS loader closure, and the unchanged mount
 view. This reuses ancestor custody across sibling files.
 
+The July CentOS Stream 10 disposable service requires a separately pinned
+artifact manifest schema 2 for its `cs10-x86_64-c-20260724-v1` loader.
+The profile closes the eight file paths, both aliases and cache location.
+The service approval pins the complete descriptor, including file and cache
+digests drawn from an independently verified reference. Runtime discovery,
+alias-following path selection and fallback across package releases would
+make executable custody depend on mutable host state. Schema 1 keeps its
+original loader profile, and the separately captured operator payload path
+keeps its schema-1 contract and existing program bytes. The July choice is
+available only to the separately approved native test unit and has no SQL
+or archive migration. See [native issuer manifest](../schemas.md#native-issuer-artifact-manifest).
+
 The first validation claim for the adopted target uses a separate read-only
 inspection to establish original physical identity before the full inventory can
 be sealed. The inspection runs in the existing serial lane under the original
@@ -205,6 +235,14 @@ actual lock through child fencing, controller publication and full context
 dispatch. Store the first observed identity in its own immutable evidence row
 so the same claim can later record full validation. Neither an inspection
 result nor its durable history can set Ready or release the claim.
+
+An explicitly approved native payload can bind the original UUID and sentinel
+digest to its first ordinary writability check. A confined worker that receives
+`EROFS` from the anchored first mkdir verifies the original mount and both
+directory names again before recording a private unavailable observation. The
+registered issuer, payload fence and selected SQL acknowledgement retain
+their existing roles. This permits a server-policy qualification to correlate
+a matching client response without turning an errno into installed policy.
 
 ## Qualification and alternatives
 
@@ -257,8 +295,15 @@ observer. Bootstrap and launcher identity, MAC policy, helper request lifetime
 and original lock custody remain independently required. A source-only
 protected startup seam owns the separate listener name, validates its no-follow
 local ancestry and private socket label, and reuses the current authenticated
-helper worker through the provider disconnect. Unknown transfer or close holds
-the name for review. The installed helper entry point still omits the provider
+helper worker through the provider disconnect. The protected launcher fixes
+the broker process domain and one random attempt identifier shared with the
+broker. The helper spends the one matching authenticated status request
+under the listener lock before accepting the queued private socket. The broker
+announces its queued private connection only to the authenticated expected API.
+It sends a second, identically scoped record after joining the original loan,
+API init and projection. The donor binds each record's kernel sender pidfd to
+the original socket peer and verifies the exact broker domain with its own
+MCS range. Unknown transfer or close holds the name for review. The installed helper entry point still omits the provider
 peer qualification and never activates the private listener. This registration
 path leaves checkpoint/effect gating to the separately qualified native issuer.
 The protected rootless release input can opt into one fixed read-only API
@@ -329,6 +374,13 @@ Drain serializes admission closure against the short transport callback. It
 leaves existing stopped-report and ACK traffic available until the real actor
 and receipt inventory can close. The launcher still owns original registration,
 manager resources and the independently validated installed service lifetime.
+The private native fixture runtime joins the fixed protected Program 2 and
+ordinary helper approvals to the exact named test unit and original listener.
+Reserve the prospective composition before initializing its components.
+Only receiver registration can start the actor and execution transport. Idle
+receiver drain leaves the registered original locks, shared stores, kernel
+parent and manager reservations with the outer installed owner for separate
+retirement or recovery.
 The private paused native fixture can admit provider operations only with an
 exact selected SQL owner and a fresh scoped readiness observation over its
 registered Root peer. The readiness challenge binds the protected policy
@@ -336,6 +388,14 @@ chosen by both endpoints. One outside-HTTP pump owns the serial transition.
 HTTP admits durable requests under a gate with no native effects. Shutdown
 holds new requests first and keeps the actual API and SQL original custody
 until the pump proves the admitted operation is complete.
+
+The Root-captured native fixture configuration can opt in to the existing Basic
+administrator boundary when it selects database storage targets. The isolated
+administrator file has a fixed fixture path distinct from every bearer and
+worker source. This lets the disposable issuer exercise authenticated SQL
+administration over its Unix socket with the normal Host, Origin and CSRF
+checks. The API stays paused with web, MCP and the host helper disabled.
+Authenticated native provider readiness still gates provider operation admission.
 
 Managed unmount readiness is a separate observation scoped to that same
 registration, approved policy and fresh nonce. The protected receiver confirms

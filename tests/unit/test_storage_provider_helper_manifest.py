@@ -78,7 +78,7 @@ def prepared(target_owned, monkeypatch, request):  # noqa: PLR0915 - explicit un
         "lock_inode": str(os.fstat(h.lock).st_ino),
         "bootstrap_digest": "a" * 64,
         "generation": "b" * 32,
-        "schema_version": 15,
+        "schema_version": 17,
         "verification_digest": "c" * 64,
     }
     settings.selection_digest = hashlib.sha256(

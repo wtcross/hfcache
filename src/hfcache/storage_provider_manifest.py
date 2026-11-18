@@ -27,8 +27,13 @@ from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap, Provi
 from hfcache.storage_provider_cgroup import PayloadCohortFence, PayloadCohortScope, _pidfd_identity
 from hfcache.storage_provider_descriptors import DescriptorCustody, descriptors_known
 from hfcache.storage_provider_journal import ProviderEffectJournal, _open_directory, _process_start
-from hfcache.storage_provider_program import _capture_known
-from hfcache.storage_provider_protocol import ProviderMessage, decode_request, encode_request
+from hfcache.storage_provider_program import ORIGINAL_PROBE_PROGRAM_VERSION, _capture_known
+from hfcache.storage_provider_protocol import (
+    ProviderMessage,
+    decode_request,
+    encode_request,
+    valid_filesystem_id,
+)
 from hfcache.storage_provider_stage import decode_launch
 
 if TYPE_CHECKING:
@@ -70,20 +75,23 @@ def _launch_schema_version(
     document = json.loads(raw)
     manifest_version = document["schema_version"]
     _need(type(manifest_version) is int)
-    _need(type(sources.program_version) is int and sources.program_version in {1, 2})
+    _need(
+        type(sources.program_version) is int
+        and sources.program_version in {1, _CONTEXT_PROGRAM_VERSION, ORIGINAL_PROBE_PROGRAM_VERSION}
+    )
     if phase == "original-checkpoint":
         from hfcache.storage_provider_context_manifest import (  # noqa: PLC0415 - dedicated readonly profile
             decode_original_checkpoint_input,
         )
 
-        _need(sources.program_version == _CONTEXT_PROGRAM_VERSION)
+        _need(sources.program_version in {_CONTEXT_PROGRAM_VERSION, ORIGINAL_PROBE_PROGRAM_VERSION})
         checkpoint = decode_original_checkpoint_input(raw)
         _need(checkpoint.message == message)
         return 4
     _need(
         (sources.program_version == 1 and manifest_version in {1, 2} and "kind" not in document)
         or (
-            sources.program_version == _CONTEXT_PROGRAM_VERSION
+            sources.program_version in {_CONTEXT_PROGRAM_VERSION, ORIGINAL_PROBE_PROGRAM_VERSION}
             and manifest_version == _CONTEXT_MANIFEST_VERSION
         )
     )
@@ -94,6 +102,19 @@ def _launch_schema_version(
 
         context = decode_context_manifest(raw)
         _need(context.intake.message == message and context.phase == phase)
+        request = message.request
+        if (
+            sources.program_version == ORIGINAL_PROBE_PROGRAM_VERSION
+            and request is not None
+            and request.target_id == "default"
+        ):
+            _need(
+                sources.original_probe is not None
+                and sources.original_probe == context.original_probe
+            )
+        else:
+            _need(context.original_probe is None)
+
     return 2 if sources.program_version == 1 else 3
 
 
@@ -166,11 +187,7 @@ def physical_inventory(owners: tuple[ProviderPhysicalOwner, ...]) -> list[dict[s
             _need(str(ipaddress.ip_address(owner.endpoint)) == owner.endpoint)
         except ValueError:
             raise ProviderManifestError from None
-        _need(
-            type(owner.filesystem_id) is str
-            and re.fullmatch(r"0x[a-f0-9]{1,16}", owner.filesystem_id)
-        )
-        _need(int(owner.filesystem_id, 16) > 0)
+        _need(valid_filesystem_id(owner.filesystem_id, canonical_legacy=False))
         _need(type(owner.root_inode) is int and 0 < owner.root_inode < 2**64)
         seen.add(owner.target_id)
         facts.append(
@@ -324,6 +341,18 @@ class ProtectedProviderManifestStore:
                 mounted["mounted_id"] = native.view.mount.mount_id
         else:
             _need(request.target_id == "default" and request.action == "validate")
+            program = context._receiver.executor.program
+            if program.approval.schema_version == ORIGINAL_PROBE_PROGRAM_VERSION:
+                program.validate()
+                probe = program.approval.original_probe
+                _need(probe is not None and probe[0] == request.archive_id)
+                if probe is None:
+                    raise ProviderManifestError
+                mounted["original_first_mkdir"] = {
+                    "archive_id": probe[0],
+                    "sentinel_sha256": probe[1],
+                    "approval_sha256": probe[2],
+                }
         with self._mutex, lease.borrow_descriptor(bootstrap=self.bootstrap) as lock_fd:
             self.validate()
             policy = _validation_policy(message)

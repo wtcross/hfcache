@@ -31,7 +31,7 @@ from hfcache.identity import RepositoryIdentity, new_run_id
 from hfcache.job_process import observed_process_identity
 from hfcache.models import ArchiveSentinel, Reference, format_timestamp
 from hfcache.read_database import DATABASE_NAME, MIGRATIONS, ReadIndex, Statement
-from hfcache.storage_sql import STORAGE_PROVIDER_VERSION
+from hfcache.storage_sql import REALIZATION_ABSENCE_VERSION, STORAGE_PROVIDER_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -198,6 +198,7 @@ def _operational_budget(connection: sqlite3.Connection, maximum: int) -> None:
     usage = _structural_usage_sql(
         storage_owned=version >= _JOB_STORAGE_VERSION,
         provider_owned=version >= STORAGE_PROVIDER_VERSION,
+        absences=version >= REALIZATION_ABSENCE_VERSION,
     )
     if connection.execute("SELECT (" + usage + ")<=?", (maximum,)).fetchone() != (1,):
         raise unavailable()
@@ -875,12 +876,14 @@ class DatabaseRestore:
         )
         from hfcache.storage_sql import (  # noqa: PLC0415 - SQL-only schema witnesses
             has_job_storage,
+            has_realization_absences,
             has_storage_provider,
         )
 
         with index.snapshot() as view:
             storage_owned = has_job_storage(view)
             provider_owned = has_storage_provider(view)
+            absences = has_realization_absences(view)
             row = view.query(
                 "SELECT maintenance_digest,current_backup_digest,current_owned_digest,"
                 "snapshot_owned_digest,evidence_json FROM database_restores WHERE restore_id=?",
@@ -1061,7 +1064,9 @@ class DatabaseRestore:
             with barrier.commit_guard(closed), live.commit_guard(proof):
                 yield
 
-        usage = _structural_usage_sql(storage_owned=storage_owned, provider_owned=provider_owned)
+        usage = _structural_usage_sql(
+            storage_owned=storage_owned, provider_owned=provider_owned, absences=absences
+        )
         units.append(
             Statement(
                 "SELECT 1 WHERE (" + usage + ")<=?", (self.limits.max_bytes,), require_rows=True

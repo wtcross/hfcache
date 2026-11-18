@@ -22,6 +22,7 @@ assert _SPEC is not None
 assert _SPEC.loader is not None
 daemon = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(daemon)
+_ATTEMPT_ID = bytes.fromhex("d" * 32)
 
 _CHILD = r"""import array, os, socket, sys, time
 from hfcache import host_protocol as protocol
@@ -65,6 +66,10 @@ def _peer(pid: int) -> protocol.RootlessCustodyPeer:
     return protocol.RootlessCustodyPeer(pid, birth, cgroup, label)
 
 
+def _launch(peer: protocol.RootlessCustodyPeer) -> protocol.RootlessCustodyLaunch:
+    return protocol.RootlessCustodyLaunch(peer, _ATTEMPT_ID)
+
+
 @pytest.fixture
 def role(tmp_path, monkeypatch):
     address = tmp_path / "provider-custody.sock"
@@ -81,6 +86,7 @@ def role(tmp_path, monkeypatch):
 
     monkeypatch.setattr(daemon, "custody_directory", owned_directory)
     monkeypatch.setattr(daemon, "custody_root", lambda facts: facts.st_uid in {0, os.getuid()})
+    monkeypatch.setattr(daemon, "_PROVIDER_BROKER_CONTEXT", _peer(os.getpid()).security_label)
     return address
 
 
@@ -174,7 +180,7 @@ def _offer(owner, snapshot, observed, provider, path, mode, monkeypatch):  # noq
         assert credentials == protocol.PeerCredentials(provider.pid, os.getuid(), os.getgid())
 
     monkeypatch.setattr(protocol, "_require_custody_root", owned_root)
-    owner._start_provider_custody(snapshot, _peer(provider.pid))
+    owner._start_provider_custody(snapshot, _launch(_peer(provider.pid)))
     endpoint = owner.provider_custody
     assert endpoint is not None
     assert endpoint.listener.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED) == 1
@@ -226,15 +232,19 @@ def test_unexplained_bridge_entry_never_replaced(tmp_path, role, kind):
         else:
             stale.bind(str(role))
         identity = role.lstat().st_ino
-        foreign = protocol.RootlessCustodyPeer(os.getpid() + 1, 1, "/other", b"reviewed")
+        foreign = protocol.RootlessCustodyPeer(
+            os.getpid() + 1, 1, "/other", daemon._PROVIDER_BROKER_CONTEXT
+        )
         with pytest.raises(ValueError, match="refused"):
-            daemon.RootlessCustodyListener(protocol, foreign)
+            daemon.RootlessCustodyListener(protocol, _launch(foreign))
         assert role.lstat().st_ino == identity
 
 
 def test_cleanup_does_not_unlink_substituted_entry(tmp_path, role):
-    foreign = protocol.RootlessCustodyPeer(os.getpid() + 1, 1, "/other", b"reviewed")
-    original = daemon.RootlessCustodyListener(protocol, foreign)
+    foreign = protocol.RootlessCustodyPeer(
+        os.getpid() + 1, 1, "/other", daemon._PROVIDER_BROKER_CONTEXT
+    )
+    original = daemon.RootlessCustodyListener(protocol, _launch(foreign))
     moved = tmp_path / "moved.sock"
     role.rename(moved)
     role.write_bytes(b"unrelated")
@@ -244,9 +254,37 @@ def test_cleanup_does_not_unlink_substituted_entry(tmp_path, role):
     assert stat.S_ISSOCK(moved.lstat().st_mode)
 
 
+def test_only_the_selected_status_attempt_can_consume_the_private_queue(role, monkeypatch):
+    owner, snapshot, _ = _owner(monkeypatch)
+    peer = protocol.RootlessCustodyPeer(
+        os.getpid() + 1, 1, "/other", daemon._PROVIDER_BROKER_CONTEXT
+    )
+    listener = daemon.RootlessCustodyListener(protocol, _launch(peer))
+    try:
+        for request in (
+            protocol.HostRequest("a" * 32, "status"),
+            protocol.HostRequest(_ATTEMPT_ID.hex(), "intent-review"),
+        ):
+            listener.transfer(owner, SimpleNamespace(request=request), snapshot, None)
+            assert not listener.spent
+        exact = SimpleNamespace(request=protocol.HostRequest(_ATTEMPT_ID.hex(), "status"))
+        listener.transfer(owner, exact, snapshot, None)
+        assert listener.spent
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as later:
+            later.connect(str(role))
+            listener.transfer(owner, exact, snapshot, None)
+            still_queued, _ = listener.listener.accept()
+            still_queued.close()
+    finally:
+        listener.close()
+        owner.executor.shutdown(wait=True)
+
+
 def test_ambiguous_native_close_leaves_exact_socket_without_retry(role):
-    foreign = protocol.RootlessCustodyPeer(os.getpid() + 1, 1, "/other", b"reviewed")
-    original = daemon.RootlessCustodyListener(protocol, foreign)
+    foreign = protocol.RootlessCustodyPeer(
+        os.getpid() + 1, 1, "/other", daemon._PROVIDER_BROKER_CONTEXT
+    )
+    original = daemon.RootlessCustodyListener(protocol, _launch(foreign))
     identity = role.lstat().st_ino
     native = original.listener
     assert native is not None
@@ -270,9 +308,11 @@ def test_private_path_refuses_symlink_ancestor(tmp_path, role, monkeypatch):
     alias = tmp_path / "alias"
     alias.symlink_to(tmp_path, target_is_directory=True)
     monkeypatch.setattr(protocol, "_CUSTODY_ADDRESS", str(alias / role.name))
-    foreign = protocol.RootlessCustodyPeer(os.getpid() + 1, 1, "/other", b"reviewed")
+    foreign = protocol.RootlessCustodyPeer(
+        os.getpid() + 1, 1, "/other", daemon._PROVIDER_BROKER_CONTEXT
+    )
     with pytest.raises(OSError, match="Not a directory"):
-        daemon.RootlessCustodyListener(protocol, foreign)
+        daemon.RootlessCustodyListener(protocol, _launch(foreign))
     assert not role.exists()
 
 
@@ -285,11 +325,13 @@ def test_current_launch_and_wrong_profiles_do_not_activate_private_socket(
         profile="native" if profile == "native" else "rootless",
         deployment={"profile_evidence": {"archive_mode": profile}},
     )
-    foreign = protocol.RootlessCustodyPeer(os.getpid() + 1, 1, "/other", b"reviewed")
+    foreign = protocol.RootlessCustodyPeer(
+        os.getpid() + 1, 1, "/other", daemon._PROVIDER_BROKER_CONTEXT
+    )
     try:
         owner._start_provider_custody(startup, None)
         with pytest.raises(ValueError, match="refused"):
-            owner._start_provider_custody(startup, foreign)
+            owner._start_provider_custody(startup, _launch(foreign))
         assert owner.provider_custody is None
         assert not role.exists()
     finally:

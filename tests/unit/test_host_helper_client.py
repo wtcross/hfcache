@@ -121,6 +121,33 @@ def test_sync_and_async_status_use_real_single_exchange(tmp_path):
             client.status()
 
 
+def test_private_registration_status_uses_one_existing_worker_and_exact_attempt(tmp_path):
+    release, received = threading.Event(), []
+    attempt = bytes(range(16))
+    with unix_service(tmp_path, release=release, received=received) as (path, accepted, errors):
+        binding = UnixTestBinding(path)
+        binding.profile = "rootless"
+        client = client_module.HostHelperClient(binding)
+        try:
+            pending = client._begin_registration_status(attempt, deadline=time.monotonic() + 2)
+            assert binding.entered.wait(1)
+            assert not pending.done()
+            release.set()
+            assert pending.result(timeout=2) == {"status": "observed"}
+            assert client.status() == {"status": "observed"}
+            assert received[0] == protocol.HostRequest(attempt.hex(), "status")
+            assert received[1].operation == "status"
+            assert received[1].request_id != attempt.hex()
+            binding.profile = "native"
+            with pytest.raises(protocol.HostProtocolError):
+                client._begin_registration_status(attempt, deadline=time.monotonic() + 2)
+            assert len(accepted) == 2
+            assert not errors
+        finally:
+            release.set()
+            assert client.close(timeout=2)
+
+
 def test_config_read_bound_and_legacy_each_use_one_real_exchange(tmp_path):
     received = []
     body: dict[str, object] = {

@@ -33,12 +33,11 @@ from hfcache.job_state import (
     _json,
     _missing,
     _unsafe,
-    job_usage_sql,
+    selected_job_usage_sql,
 )
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
-from hfcache.storage_sql import has_job_storage, has_storage_provider
 
 if TYPE_CHECKING:
     from hfcache.api.auth import Principal
@@ -80,9 +79,7 @@ class JobActions:
         # Cache schema choice, never current usage; the SQL owner cannot upgrade
         # beneath a live service (INV-025/026).
         with self.index.snapshot() as view:
-            self._usage_sql = job_usage_sql(
-                storage_owned=has_job_storage(view), provider_owned=has_storage_provider(view)
-            )
+            self._usage_sql = selected_job_usage_sql(view)
 
     def _binding(self, action: Action, principal: Principal, digest: str) -> _Binding | None:
         with self.index.snapshot() as view:

@@ -1260,7 +1260,7 @@ class OperatorFixtureMountResource:
         """Reserve the actual mounted owner and shared kernel slot without launching."""
         self._owner()
         execution = self._execution
-        _need(execution.phase is phase)
+        _need(execution.phase is phase and execution.plan.approval.selected_original_sha256 is None)
         _need(type(admission) is CurrentFixtureAdmission and execution.admission is admission)
         parent = execution._executor.parent
         _need(type(parent) is ProtectedOperatorFixtureCgroupParent)
@@ -1374,6 +1374,12 @@ class OperatorFixtureMountResource:
         """Actual associated fence/EOF + NFS closure + durable drain, in that order."""
         self._owner()
         _need(type(fence) is FixtureCohortFence)
+        executor = self._execution._executor
+        if self._execution.plan.approval.selected_original_sha256 is not None:
+            selected = executor._selected_original
+            if selected is None:
+                raise FixtureResourceError(self)
+            selected._allow_root_drain(self)
         with self._mutex:
             self._available()
             _need(self._payload_reservation is None)

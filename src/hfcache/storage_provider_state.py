@@ -25,12 +25,20 @@ from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp, serialize
 from hfcache.read_database import ReadIndexConstraintError, ReadIndexError, Statement
 from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy, storage_spec_digest
+from hfcache.storage_provider_absence_history import (
+    absence_columns,
+    require_absence_readback,
+)
 from hfcache.storage_provider_contract import (
     StorageProviderObservation,
     StorageProviderOperationView,
     StorageProviderRequest,
     StorageProviderSubmission,
     storage_provider_submission_digest,
+)
+from hfcache.storage_provider_failed_realization_stopped import (
+    FailedRealizationStoppedOutcome,
+    decode_failed_realization_stopped_outcome,
 )
 from hfcache.storage_provider_intake import (
     ProviderIntakeError,
@@ -46,6 +54,7 @@ from hfcache.storage_provider_inventory import (
     identity_values,
     inventory_cas,
     original_checkpoint_values,
+    read_provider_history,
     validate_provider_inventory,
 )
 from hfcache.storage_provider_inventory_codec import (
@@ -68,18 +77,18 @@ from hfcache.storage_provider_schema import (
     PROVIDER_CLAIM_BYTES,
     PROVIDER_EVIDENCE_RESERVATION,
     PROVIDER_PRIVATE_ROW_BYTES,
-    PROVIDER_QUALIFIED_USAGE_SQL,
     PROVIDER_ROW_OVERHEAD,
-    PROVIDER_USAGE_SQL,
     product_policy_json_sql,
     product_policy_matches_sql,
     provider_future_bytes_sql,
+    provider_usage_sql,
 )
 from hfcache.storage_provider_stopped_ack import (
     ProviderStoppedAcknowledgementError,
     encode_stopped_ack,
+    stopped_result_columns,
 )
-from hfcache.storage_sql import has_job_storage, has_storage_provider
+from hfcache.storage_sql import has_job_storage, has_realization_absences, has_storage_provider
 from hfcache.storage_state import _actor
 
 if TYPE_CHECKING:
@@ -95,14 +104,15 @@ if TYPE_CHECKING:
     )
     from hfcache.storage_state import TargetState
 
-_SELECT = """SELECT r.request_json,r.request_digest,o.state,o.created_at,o.updated_at,
+_VIEW_FIELDS = """r.request_json,r.request_digest,o.state,o.created_at,o.updated_at,
     c.claimed_at,result.completed_at,result.observation_json,result.error_code,result.message,
-    u.observation_json,u.error_code,u.message,r.submission_digest,r.expected_target_version
-    FROM storage_provider_requests r
+    u.observation_json,u.error_code,u.message,r.submission_digest,r.expected_target_version"""
+_VIEW_TABLES = """ FROM storage_provider_requests r
     JOIN storage_provider_operations o USING(operation_id)
     LEFT JOIN storage_provider_claims c USING(operation_id)
     LEFT JOIN storage_provider_results result USING(operation_id)
     LEFT JOIN storage_provider_uncertainty u USING(operation_id)"""
+_SELECT = "SELECT " + _VIEW_FIELDS + _VIEW_TABLES
 _MAX_KEY_BYTES = 256
 _MIN_KEY_CHARACTER = 33
 _MAX_KEY_CHARACTER = 126
@@ -283,7 +293,13 @@ def validate_storage_provider_state(index: ReadIndex) -> None:
     with index.snapshot() as snapshot:
         if not snapshot.query("SELECT 1 FROM read_index_schema WHERE version=15"):
             raise _unavailable()
-        rows = snapshot.query(_SELECT + " ORDER BY r.operation_id LIMIT 4097")
+        rows = snapshot.query(
+            "SELECT "
+            + _VIEW_FIELDS
+            + ",r.operation_id"
+            + _VIEW_TABLES
+            + " ORDER BY r.operation_id LIMIT 4097"
+        )
         bad = snapshot.query(
             "SELECT 1 FROM storage_provider_operations o LEFT JOIN storage_provider_requests r "
             "USING(operation_id) LEFT JOIN "
@@ -328,9 +344,10 @@ def validate_storage_provider_state(index: ReadIndex) -> None:
         # Predecessor placeholders had no count/byte ceiling. Preserve their
         # structurally legal graph without materializing history; admission still
         # charges all retained bytes. New qualified authority keeps strict bounds.
+        absences = has_realization_absences(snapshot)
         ((count, usage),) = snapshot.query(
             "SELECT (SELECT COUNT(*) FROM storage_provider_requests),"
-            + PROVIDER_QUALIFIED_USAGE_SQL
+            + provider_usage_sql(qualified=True, absences=absences)
         )
         legacy_broken = snapshot.query(
             "SELECT 1 FROM storage_provider_legacy_operations legacy "
@@ -388,7 +405,7 @@ def validate_storage_provider_state(index: ReadIndex) -> None:
             "result.owner_id IS NOT c.owner_id)) LIMIT 1"
         )
         try:
-            validate_provider_inventory(snapshot)
+            history = read_provider_history(snapshot, absences=absences)
         except ProviderInventoryError, TypeError, ValueError:
             raise _unavailable() from None
     if (
@@ -405,6 +422,10 @@ def validate_storage_provider_state(index: ReadIndex) -> None:
         or (active and job_active)
     ):
         raise _unavailable()
+    try:
+        validate_provider_inventory(history, {row[-1]: row[0] for row in rows})
+    except ProviderInventoryError, TypeError, ValueError:
+        raise _unavailable() from None
     for row in rows:
         _view(row)
 
@@ -430,8 +451,10 @@ class StorageProviderState:
             provider_owned = has_storage_provider(snapshot)
             if not storage_owned or not provider_owned:
                 raise _unavailable()
+            self._absences = has_realization_absences(snapshot)
+            self._provider_usage = provider_usage_sql(qualified=False, absences=self._absences)
             self._usage_sql = job_usage_sql(
-                storage_owned=storage_owned, provider_owned=provider_owned
+                storage_owned=storage_owned, provider_owned=provider_owned, absences=self._absences
             )
         self._clock = clock or (lambda: datetime.now(UTC))
         validate_storage_provider_state(self.index)
@@ -478,7 +501,7 @@ class StorageProviderState:
             "SELECT (SELECT COUNT(*) FROM storage_provider_operations),"
             "(SELECT COUNT(*) FROM storage_provider_operations WHERE "
             "state IN ('queued','running','uncertain')) ,"
-            + PROVIDER_USAGE_SQL
+            + self._provider_usage
             + ","
             + self._usage_sql
         )
@@ -498,9 +521,9 @@ class StorageProviderState:
             "JOIN storage_provider_requests r USING(operation_id) "
             "WHERE o.operation_id=? AND o.state IN ('queued','running','uncertain') "
             "AND "
-            + PROVIDER_USAGE_SQL
+            + self._provider_usage
             + "<=? AND "
-            + provider_future_bytes_sql("o.operation_id")
+            + provider_future_bytes_sql("o.operation_id", absences=self._absences)
             + "+?<=?",
             (operation_id, MAX_PROVIDER_BYTES, addition, PROVIDER_EVIDENCE_RESERVATION),
             require_rows=True,
@@ -643,7 +666,7 @@ class StorageProviderState:
                 "SELECT 1 WHERE (SELECT COUNT(*) FROM storage_provider_operations)<? "
                 "AND (SELECT COUNT(*) FROM storage_provider_operations WHERE state IN "
                 "('queued','running','uncertain'))<? AND "
-                + PROVIDER_USAGE_SQL
+                + self._provider_usage
                 + "+?<=? AND "
                 + self._usage_sql
                 + "+?<=?",
@@ -874,7 +897,7 @@ class StorageProviderState:
         try:
             with self.index.snapshot() as snapshot:
                 self.targets._identity(snapshot)  # noqa: SLF001 - sole selected SQL owner
-                context = build_provider_context(snapshot, message, scope)
+                context = build_provider_context(snapshot, message, scope, absences=self._absences)
         except ProviderInventoryError:
             raise _unavailable() from None
         now = self._now()
@@ -893,7 +916,7 @@ class StorageProviderState:
             self._write(
                 (
                     self._evidence_budget(operation_id, addition),
-                    inventory_cas(context),
+                    inventory_cas(context, absences=self._absences),
                     *claim_units,
                     context_insert(context, now),
                 )
@@ -1122,7 +1145,8 @@ class StorageProviderState:
                 identity = ProviderIdentityPublication(facts, publication, _key=_PUBLICATION_KEY)
         except ValidationError, ProviderInventoryError:
             raise _conflict() from None
-        result = self.finish(
+        absence = outcome if type(outcome) is FailedRealizationStoppedOutcome else None
+        result = self._finish(
             publication.operation_id,
             publication.owner_id,
             publication.request_digest,
@@ -1132,12 +1156,24 @@ class StorageProviderState:
             error_code=receipt.error_code,
             message=receipt.message,
             identity=identity,
+            absence=absence,
         )
-        committed = self._query(
-            "SELECT operation_id,owner_id,request_digest,state,completed_at,observation_json,"
-            "custody_digest,error_code,message FROM storage_provider_results WHERE operation_id=?",
-            (publication.operation_id,),
-        )
+        self._acknowledge_stopped(publication)
+        return result
+
+    def _acknowledge_stopped(self, publication: StoppedOutcomePublication) -> None:
+        outcome = publication.outcome
+        with self.index.snapshot() as snapshot:
+            self.targets._identity(snapshot)  # noqa: SLF001 - same selected readback
+            committed = snapshot.query(
+                "SELECT * FROM storage_provider_results WHERE operation_id=?",
+                (publication.operation_id,),
+            )
+            if type(outcome) is FailedRealizationStoppedOutcome:
+                try:
+                    require_absence_readback(snapshot, outcome)
+                except ProviderInventoryError:
+                    raise _unavailable() from None
         if len(committed) != 1:
             raise _unavailable()
         try:
@@ -1145,7 +1181,6 @@ class StorageProviderState:
         except ProviderStoppedAcknowledgementError:
             raise _unavailable() from None
         publication._record_complete(acknowledgement)  # noqa: SLF001 - verified SQL read-back
-        return result
 
     def mark_uncertain(
         self,
@@ -1195,6 +1230,72 @@ class StorageProviderState:
         error_code: str | None = None,
         message: str | None = None,
         identity: ProviderIdentityPublication | None = None,
+    ) -> StorageProviderOperationView:
+        return self._finish(
+            operation_id,
+            owner_id,
+            request_digest,
+            observation,
+            custody=custody,
+            succeeded=succeeded,
+            error_code=error_code,
+            message=message,
+            identity=identity,
+        )
+
+    def _absence_units(
+        self,
+        absence: FailedRealizationStoppedOutcome | None,
+        custody: StoppedProviderCustody,
+        values: tuple[object, ...],
+        identity: ProviderIdentityPublication | None,
+    ) -> tuple[tuple[Statement, ...], int]:
+        from hfcache.storage_provider_transport import (  # noqa: PLC0415 - actual retained session
+            StoppedOutcomePublication,
+        )
+
+        if absence is None:
+            if (
+                type(custody) is StoppedOutcomePublication
+                and type(custody.outcome) is FailedRealizationStoppedOutcome
+            ):
+                raise _conflict()
+            return (), 0
+        if (
+            not self._absences
+            or type(custody) is not StoppedOutcomePublication
+            or custody.outcome is not absence
+            or identity is not None
+            or values != stopped_result_columns(absence)
+        ):
+            raise _conflict()
+        intake = custody.intake
+        if self.execution_context(custody.operation_id) != intake.context or (
+            decode_failed_realization_stopped_outcome(
+                absence.canonical_bytes, context=intake.context, message=intake.message
+            )
+            != absence
+        ):
+            raise _conflict()
+        unit = Statement(
+            "INSERT INTO storage_provider_realization_absences VALUES(?,?,?,?,?,?,?,?)",
+            absence_columns(absence),
+        )
+        return (unit,), PROVIDER_PRIVATE_ROW_BYTES + len(absence.canonical_bytes)
+
+    def _finish(  # noqa: PLR0913 - exact claim, observed outcome and live custody are distinct
+        self,
+        operation_id: str,
+        owner_id: str,
+        request_digest: str,
+        observation: StorageProviderObservation,
+        *,
+        custody: StoppedProviderCustody,
+        succeeded: bool,
+        error_code: str | None = None,
+        message: str | None = None,
+        identity: ProviderIdentityPublication | None = None,
+        absence: FailedRealizationStoppedOutcome | None = None,
     ) -> StorageProviderOperationView:
         self._owner(operation_id, owner_id, request_digest)
         if not isinstance(custody, StoppedProviderCustody):
@@ -1259,6 +1360,7 @@ class StorageProviderState:
             error_code,
             message,
         )
+        absence_units, absence_charge = self._absence_units(absence, custody, values, identity)
         previous = self._query(
             "SELECT * FROM storage_provider_results WHERE operation_id=?", (operation_id,)
         )
@@ -1268,12 +1370,13 @@ class StorageProviderState:
             if previous != (values,):
                 raise _conflict()
             return self.get(operation_id)
-        addition = len(raw.encode()) + 2 * len((message or "").encode()) + 512
+        addition = len(raw.encode()) + 2 * len((message or "").encode()) + 512 + absence_charge
         try:
             self._write(
                 (
                     self._evidence_budget(operation_id, addition),
                     *identity_units,
+                    *absence_units,
                     Statement(
                         "INSERT INTO storage_provider_results VALUES(?,?,?,?,?,?,?,?,?)", values
                     ),

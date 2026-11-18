@@ -110,7 +110,7 @@ def test_bootstrap_rejects_duplicate_keys_and_extra_runtime_authority():
         decode_bootstrap(json.dumps(value).encode())
 
 
-def _selection_marker():
+def _selection_marker(*, schema=17):
     value = _settings()
     selection = {
         "controller_id": value["controller_id"],
@@ -119,7 +119,7 @@ def _selection_marker():
         "bootstrap_digest": "c" * 64,
         "verification_digest": "d" * 64,
         "generation": "e" * 32,
-        "schema_version": 15,
+        "schema_version": schema,
     }
     value["selection_digest"] = hashlib.sha256(
         json.dumps(selection, sort_keys=True, separators=(",", ":")).encode()
@@ -132,6 +132,13 @@ def _selection_marker():
         "restore_id": None,
         "execution_id": "1" * 32,
     }
+
+
+@pytest.mark.parametrize("schema", [15, 16, 18, True, "17", 17.0, None])
+def test_only_current_integer_schema_can_authorize_new_work(schema):
+    settings, marker = _selection_marker(schema=schema)
+    with pytest.raises(ProviderBootstrapError):
+        _selected_marker(json.dumps(marker).encode(), settings)
 
 
 def test_selected_marker_requires_exact_protected_controller_epoch():

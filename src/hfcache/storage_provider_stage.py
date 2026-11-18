@@ -363,9 +363,11 @@ def _sandbox_inputs(
         # No approved mount grants no write rule. The actual worker reports the
         # binding refusal without touching a local fallback or writable probe.
     else:
+        volume_table = Path(f"/proc/{os.getpid()}/net/nfsfs/volumes")
         if phase == "original-checkpoint":
-            target_readonly = (point,)
+            target_readonly = (volume_table, point)
         else:
+            target_readonly = (volume_table,)
             writable = (point,)
     readonly = (
         Path(f"/proc/{os.getpid()}"),

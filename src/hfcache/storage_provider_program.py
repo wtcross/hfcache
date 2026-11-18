@@ -56,6 +56,7 @@ _CONTEXT_HELPERS = (
     "storage_provider_context_manifest",
 )
 _CONTEXT_VERSION = 2
+ORIGINAL_PROBE_PROGRAM_VERSION = 3
 _FIELDS = frozenset(
     {
         "schema_version",
@@ -121,6 +122,7 @@ class ProviderProgramApproval:
     read_paths: tuple[str, ...]
     helpers: tuple[ProviderProgramInput, ...]
     schema_version: int = 1
+    original_probe: tuple[str, str, str] | None = None
 
 
 def _input(name: str, value: object) -> ProviderProgramInput:
@@ -134,9 +136,30 @@ def decode_program(raw: bytes) -> ProviderProgramApproval:
     try:
         _need(type(raw) is bytes and 0 < len(raw) <= MAX_PROGRAM_BYTES)
         value = json.loads(raw, object_pairs_hook=_unique)
-        _need(type(value) is dict and set(value) == _FIELDS)
-        version = value["schema_version"]
-        _need(type(version) is int and version in {1, _CONTEXT_VERSION})
+        _need(type(value) is dict)
+        version = value.get("schema_version")
+        _need(
+            type(version) is int
+            and version in {1, _CONTEXT_VERSION, ORIGINAL_PROBE_PROGRAM_VERSION}
+        )
+        original_probe = None
+        if version == ORIGINAL_PROBE_PROGRAM_VERSION:
+            _need(set(value) == _FIELDS | {"original_first_mkdir"})
+            selected = value["original_first_mkdir"]
+            _need(type(selected) is dict and set(selected) == {"archive_id", "sentinel_sha256"})
+            _need(value["profile"] == "native")
+            archive_id = selected["archive_id"]
+            _need(
+                type(archive_id) is str
+                and re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", archive_id)
+            )
+            original_probe = (
+                archive_id,
+                _digest(selected["sentinel_sha256"]),
+                hashlib.sha256(raw).hexdigest(),
+            )
+        else:
+            _need(set(value) == _FIELDS)
         controller = value["controller_id"]
         _need(
             type(controller) is str
@@ -162,6 +185,7 @@ def decode_program(raw: bytes) -> ProviderProgramApproval:
             read_paths,
             sources,
             version,
+            original_probe,
         )
     except (UnicodeError, ValueError, TypeError, RecursionError):
         raise ProviderProgramError from None
@@ -191,6 +215,7 @@ class ProviderProgramSources:
     interpreter: str
     read_paths: tuple[str, ...]
     program_version: int = 1
+    original_probe: tuple[str, str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -664,6 +689,7 @@ class ProtectedProviderProgram:
                     approval.interpreter,
                     approval.read_paths,
                     approval.schema_version,
+                    approval.original_probe,
                 )
                 yield bundle
                 self._prove_loans()  # BEFORE validate opens/bootstrap/path metadata.

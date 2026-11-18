@@ -624,8 +624,13 @@ The observer uses bounded metadata reads of the exact init's proc root and
 mount view, without namespace entry. If its existing policy refuses those
 reads, leave the profile unqualified. The Root provider independently
 requalifies both directory views, the original socket inode and exact
-startup/SQLite owner lock custody. This source path adds no startup donor or
-installed effect activation.
+startup/SQLite owner lock custody. The projected donor pins the named socket
+and validates the original broker pidfd, kernel sender pidfd, exact broker
+domain and its local MCS range on the scoped startup records. The fixed
+read-only projection accepts the kernel's quoted container-file MCS label
+as one superblock option. Ancestor filesystem, visible local mount and
+read-only bind requirements remain independent. Both protected actors still require separately
+qualified launch, independent process and mount observation, and policy.
 
 ### Read-only helper index preparation
 

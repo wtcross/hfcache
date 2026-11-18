@@ -30,7 +30,11 @@ from hfcache.storage_provider_cgroup import (
     _pidfd_identity,
     _poll,
 )
+from hfcache.storage_provider_context_manifest import decode_context_manifest
 from hfcache.storage_provider_descriptors import DescriptorCustody, descriptors_known
+from hfcache.storage_provider_first_mkdir_evidence import KIND as FIRST_MKDIR_KIND
+from hfcache.storage_provider_first_mkdir_evidence import require_original_refusal
+from hfcache.storage_provider_inventory_codec import encode_identity_evidence
 from hfcache.storage_provider_manifest import (
     FrozenProviderManifest,
     ProtectedProviderManifestStore,
@@ -696,6 +700,71 @@ class ProviderPayloadExecution:
             if self._kill >= 0:
                 self._custody.write(self._kill, b"1")
 
+    def _qualify_original_probe_retirement(
+        self,
+        manifest: FrozenProviderManifest,
+        fence: PayloadCohortFence,
+        receipt: ProviderNativeReceipt,
+    ) -> None:
+        """Keep all input/lease custody when the selected worker did not finish its probe."""
+        facts = json.loads(receipt.evidence_bytes) if receipt.evidence_bytes else None
+        marked = type(facts) is dict and facts.get("kind") == FIRST_MKDIR_KIND
+        if self._prepared_inputs is None:
+            _need(not marked)
+            return
+        _need(self._prepared_inputs is manifest)
+        if "original_first_mkdir" not in json.loads(manifest._raw):
+            _need(not marked)
+            return
+        _need(type(manifest) is FrozenProviderManifest and manifest._store is self._owner.store)
+        _need(self._released and self._failure is None)
+        _need(self._process is not None and self._process.returncode == 0)
+        _need(self._ready_eof and self._output_eof and self._errors_eof and not self._errors)
+        _need(receipt.phase == "observed" and receipt.observation_bytes is not None)
+        fence.validate()
+        manifest.validate_metadata()
+        program = self._owner.program
+        program.validate()
+        launched = decode_context_manifest(manifest._raw)
+        intake = launched.intake
+        _need(intake.message == self.message == manifest.message)
+        _need(
+            launched.original_probe is not None
+            and launched.original_probe == program.approval.original_probe
+        )
+        if marked:
+            require_original_refusal(receipt, intake, launched.original_probe)
+            return
+        # The other settled branch is the normal full physical validation in
+        # this exact context, even when capacity or publication checks fail.
+        _need(receipt.evidence_bytes is not None and type(facts) is dict)
+        if type(facts) is not dict or launched.original_probe is None:
+            raise ProviderExecutorError
+        identity = facts.get("identity")
+        _need(
+            type(identity) is dict and identity.get("sentinel_sha256") == launched.original_probe[1]
+        )
+        _need(facts.get("inventory_digest") == intake.context.inventory_digest)
+        first_check = {
+            "name": "directory_writability",
+            "outcome": "pass",
+            "problem_codes": [],
+            "warning_codes": [],
+            "blocking_code": None,
+        }
+        checks = facts.get("checks")
+        _need(type(checks) is list and first_check in checks)
+        encode_identity_evidence(
+            {
+                "schema_version": 1,
+                "selection_digest": intake.context.scope.selection_digest,
+                "epoch_digest": intake.context.scope.epoch_digest,
+                "boot_id": json.loads(launched.parent_bytes)["boot_id"],
+                "receipt_json": receipt.canonical_bytes.decode(),
+            },
+            message=self.message,
+        )
+
     def retire_completed(self) -> PayloadCohortFence:
         """Journal exact native result, retire inputs, then release only our OFD pin.
 
@@ -711,6 +780,7 @@ class ProviderPayloadExecution:
             if fence is None or receipt is None or manifest is None:
                 raise ProviderExecutorError
             _need(receipt.phase in {"observed", "refused"})
+            self._qualify_original_probe_retirement(manifest, fence, receipt)
             record = self._owner.store.journal.lookup(self.message.operation_id)
             if not record.events or record.events[-1].receipt != receipt:
                 self._owner.store.journal.append_native(

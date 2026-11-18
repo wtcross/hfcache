@@ -1,4 +1,4 @@
-"""Owned real schema14→15 metadata route; never installed/Root/NFS qualification."""
+"""Owned predecessor→current metadata route; never installed/Root/NFS qualification."""
 
 import argparse
 import hashlib
@@ -25,15 +25,17 @@ from tests.fixtures.database_upgrade_process import OLD_STARTUP, freeze, prepare
 PREDECESSOR = "23374156a69581782d2a416030df54aee2b20d6d"
 
 
-def selected_schema14(root: Path, *, legacy_state: str | None = None) -> dict:
-    """Unchanged accepted14 migrations +supported cutover, no hand-stamped SQL."""
-    chain = database.MIGRATIONS[:14]
+def selected_predecessor(root: Path, *, version: int = 14, legacy_state: str | None = None) -> dict:
+    """Exercise the accepted predecessor migration prefix and protected cutover."""
+    assert version in {14, 15, 16}
+    assert legacy_state is None or version == 14
+    chain = database.MIGRATIONS[:version]
     with (
         patch.object(database, "MIGRATIONS", chain),
         patch.object(authority, "MIGRATIONS", chain),
         patch.object(backup, "MIGRATIONS", chain),
     ):
-        data = seed(root, schema_prefix=14)
+        data = seed(root, schema_prefix=version)
         workflow(data)
         if legacy_state is not None:
             config = bootstrap(root)
@@ -158,7 +160,7 @@ def old14_source_refuses(data):
 
 
 def run_route(root):
-    data = selected_schema14(root)
+    data = selected_predecessor(root)
     before = current_marker(data)
     status, proposal = freeze(data)
     if status or prepare(data, proposal) or publish(data, proposal):

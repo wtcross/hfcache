@@ -7,7 +7,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
@@ -15,9 +15,16 @@ import pytest
 
 from hfcache import host_protocol as protocol
 from hfcache import storage_provider_owner_registration as registration
+from hfcache import storage_provider_rootless_donor as donor
 from hfcache import storage_provider_rootless_issuer as issuer
 from hfcache import storage_provider_transport as transport
 from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap
+from hfcache.storage_provider_inventory_codec import ProviderInventoryScope
+from hfcache.storage_provider_rootless_rendezvous import (
+    RegistrationPhase,
+    check_registration_frame,
+    registration_frame,
+)
 
 _CONTROLLER = "ca5dc475-049e-4afc-84b6-3f2b4344aef8"
 _BOOT = "6cb78471-7b4c-49b3-a594-879920fd785d"
@@ -57,14 +64,12 @@ from hfcache.storage_provider_inventory_codec import ProviderInventoryScope
 from hfcache.storage_provider_owner_registration import (
     ProviderOwnerRegistration, _send_registration,
 )
+from hfcache.storage_provider_rootless_rendezvous import (
+    REGISTRATION_FRAME_BYTES, RegistrationPhase, check_registration_frame,
+)
 area, epoch, controller, selection, boot, mode = sys.argv[1:]
 assert ctypes.CDLL(None, use_errno=True).prctl(38, 1, 0, 0, 0) == 0
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as helper:
-    if mode != 'different-api':
-        helper.connect(area + '/witness.sock')
-        protocol.send_frame(helper, protocol.HostRequest('a' * 32, 'status').wire(),
-                            deadline=time.monotonic() + 2)
-        helper.shutdown(socket.SHUT_WR)
     print('ready', flush=True)
     assert sys.stdin.readline() == 'offer\n'
     fds = [os.open(f'{area}/{name}', os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -75,7 +80,19 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as helper:
         connected.settimeout(3)
         connected.connect(area + '/registration-api/owner-registration.sock')
         scope = ProviderInventoryScope(controller, selection, epoch)
-        _send_registration(connected, ProviderOwnerRegistration(scope, boot), *fds)
+        registration = ProviderOwnerRegistration(scope, boot)
+        attempt = check_registration_frame(connected.recv(REGISTRATION_FRAME_BYTES), registration,
+                                           RegistrationPhase.QUEUED)
+        if mode == 'different-api':
+            assert connected.recv(REGISTRATION_FRAME_BYTES) == b''
+        else:
+            helper.connect(area + '/witness.sock')
+            protocol.send_frame(helper, protocol.HostRequest(attempt.hex(), 'status').wire(),
+                                deadline=time.monotonic() + 2)
+            helper.shutdown(socket.SHUT_WR)
+            check_registration_frame(connected.recv(REGISTRATION_FRAME_BYTES), registration,
+                                     RegistrationPhase.QUALIFIED, expected_attempt=attempt)
+            _send_registration(connected, registration, *fds)
     assert sys.stdin.readline() == 'stop\n'
 """
 
@@ -105,12 +122,76 @@ def _label(pid):
     return Path(f"/proc/{pid}/attr/current").read_bytes().strip().rstrip(b"\0")
 
 
+def test_projected_name_retains_original_socket_when_named_inode_changes(tmp_path, monkeypatch):
+    # Substitute only the installed Podman mount/ownership. Both sockets,
+    # no-follow directory/name pins and replacement checks use real inodes.
+    monkeypatch.setattr(
+        donor._ProjectedEndpoint, "_capture_parent", transport._Endpoint._capture_parent
+    )
+    monkeypatch.setattr(donor._ProjectedEndpoint, "_check_client_mount", lambda _self, _path: None)
+    directory = tmp_path / "api"
+    directory.mkdir(mode=0o750)
+    path = directory / "owner-registration.sock"
+    session = object.__new__(registration.ProviderOwnerRegistrationSession)
+    with (
+        closing(transport._ClientPin(session)) as custody,
+        socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as first,
+        socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as second,
+    ):
+        endpoint = object.__new__(donor._ProjectedEndpoint)
+        endpoint._socket_ctime = None
+        transport._Endpoint.__init__(
+            endpoint, path, owner=os.getuid(), gid=os.getgid(), _client=custody
+        )
+        address = f"/proc/self/fd/{endpoint.parent}/{path.name}"
+        first.bind(address)
+        path.chmod(0o660)
+        original = endpoint.pin_name()
+        original_stat = os.fstat(original)
+        assert original_stat.st_ino == path.stat().st_ino
+        path.unlink()
+        second.bind(address)
+        path.chmod(0o660)
+        assert path.stat().st_ino != original_stat.st_ino
+        with pytest.raises(transport.ProviderTransportError, match="endpoint-replaced"):
+            endpoint.validate()
+        assert os.fstat(original).st_ino == original_stat.st_ino
+
+
+def test_ordered_private_records_bind_the_same_attempt_and_selected_registration():
+    packet = registration.ProviderOwnerRegistration(
+        ProviderInventoryScope(_CONTROLLER, _SELECTION, "b" * 64), _BOOT
+    )
+    attempt = bytes(range(16))
+    first = registration_frame(packet, RegistrationPhase.QUEUED, attempt)
+    final = registration_frame(packet, RegistrationPhase.QUALIFIED, attempt)
+    assert check_registration_frame(first, packet, RegistrationPhase.QUEUED) == attempt
+    assert (
+        check_registration_frame(
+            final, packet, RegistrationPhase.QUALIFIED, expected_attempt=attempt
+        )
+        == attempt
+    )
+    changes = (
+        (first, RegistrationPhase.QUALIFIED, attempt),
+        (final, RegistrationPhase.QUALIFIED, attempt[::-1]),
+        (first[:-1], RegistrationPhase.QUEUED, attempt),
+        (first[:4] + bytes(16) + first[20:], RegistrationPhase.QUEUED, None),
+        (first[:-1] + bytes([first[-1] ^ 1]), RegistrationPhase.QUEUED, attempt),
+    )
+    for data, phase, selected in changes:
+        with pytest.raises(ValueError, match="rendezvous-unverified"):
+            check_registration_frame(data, packet, phase, expected_attempt=selected)
+
+
 def _group(pid):
     return Path(f"/proc/{pid}/cgroup").read_text().removeprefix("0::").strip()
 
 
 def _bootstrap(monkeypatch, directory, epoch):
     monkeypatch.setattr(os, "getresuid", lambda: (0, 0, 0))
+    monkeypatch.setattr(os, "getresgid", lambda: (0, 0, 0))
+    monkeypatch.setattr(issuer, "_BROKER_CONTEXT", _label(os.getpid()))
     monkeypatch.setattr(ProtectedProviderBootstrap, "admission_epoch", lambda _self: epoch)
     bootstrap = object.__new__(ProtectedProviderBootstrap)
     monkeypatch.setattr(
@@ -239,7 +320,10 @@ def _register_owned_api(boot, helper, mode, monkeypatch):
         peer = protocol.RootlessCustodyPeer(
             helper, transport._start(helper), _group(helper), _label(helper)
         )
-        owner = issuer.ProtectedRootlessIssuerService.capture(boot, expected, peer)
+        pid = os.getpid()
+        broker = protocol.RootlessCustodyPeer(pid, transport._start(pid), _group(pid), _label(pid))
+        launch = protocol.RootlessCustodyLaunch(broker, bytes.fromhex("a" * 32))
+        owner = issuer.ProtectedRootlessIssuerService.capture(boot, expected, peer, launch=launch)
         listener = registration.ProtectedProviderOwnerListener(
             boot, expected, startup_lock=paths[0], sql_lock=paths[1], issuer=owner
         )

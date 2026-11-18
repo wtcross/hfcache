@@ -13,7 +13,9 @@ from hfcache import host_peer
 from hfcache.host_protocol import (
     _CUSTODY_ADDRESS,
     LivePeer,
+    RootlessCustodyLaunch,
     RootlessCustodyPeer,
+    connected_rootless_custody_peer,
     remaining,
     request_rootless_custody,
 )
@@ -28,19 +30,24 @@ from hfcache.storage_provider_rootless_projection import (
     preflight_rootless_provider_mounts,
     prove_rootless_provider_host_projection,
 )
+from hfcache.storage_provider_rootless_rendezvous import RegistrationPhase, registration_frame
 from hfcache.storage_provider_transport import (
     ProtectedProviderPeer,
     ProviderPeerCustodyError,
     _credentials,
     _Endpoint,
     _PeerPin,
+    _read_proc,
     _security,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from hfcache.storage_provider_owner_registration import ProviderOwnerRegistration
+
 _KEY = object()
+_BROKER_CONTEXT = b"system_u:system_r:hfcache_storage_provider_broker_t:s0"
 _OBSERVER_CONTEXT = b"system_u:system_r:hfcache_host_helper_t:s0"
 _MOUNT_ID = re.compile(rb"^mnt_id:\s*([1-9][0-9]*)$", re.MULTILINE)
 _DIR_FLAGS = os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
@@ -132,12 +139,15 @@ class ProtectedRootlessIssuerService:
         expected: ProtectedProviderPeer,
         helper: RootlessCustodyPeer,
         *,
+        launch: RootlessCustodyLaunch,
         _key: object,
     ) -> None:
         _need(_key is _KEY)
         self._pid = os.getpid()
         self._bootstrap, self._expected, self._helper = bootstrap, expected, helper
         self._epoch = bootstrap.admission_epoch()
+        self._launch = launch
+        self._started = False
 
     @classmethod
     def capture(
@@ -145,12 +155,15 @@ class ProtectedRootlessIssuerService:
         bootstrap: ProtectedProviderBootstrap,
         expected: ProtectedProviderPeer,
         helper: RootlessCustodyPeer,
+        *,
+        launch: RootlessCustodyLaunch,
     ) -> ProtectedRootlessIssuerService:
         """Use the approved launch identities, never facts supplied by a connected peer."""
         _need(os.getresuid() == (0, 0, 0) and type(bootstrap) is ProtectedProviderBootstrap)
         _need(type(expected) is ProtectedProviderPeer and type(helper) is RootlessCustodyPeer)
         _need(helper.pid != os.getpid() and helper.security_label == _OBSERVER_CONTEXT)
-        result = cls(bootstrap, expected, helper, _key=_KEY)
+        _need(type(launch) is RootlessCustodyLaunch)
+        result = cls(bootstrap, expected, helper, launch=launch, _key=_KEY)
         result.require_registration_peer(bootstrap, expected)
         return result
 
@@ -197,6 +210,11 @@ class ProtectedRootlessIssuerService:
         self, bootstrap: ProtectedProviderBootstrap, expected: ProtectedProviderPeer
     ) -> None:
         _need(os.getpid() == self._pid and os.getresuid() == (0, 0, 0))
+        broker = self._launch.broker
+        _need(broker.pid == self._pid and os.getresgid() == (0, 0, 0))
+        _need(broker.security_label == _BROKER_CONTEXT)
+        _need(_read_proc(Path("/proc/self/attr/current")).rstrip(b"\n\0") == _BROKER_CONTEXT)
+        broker.require_generation()
         _need(bootstrap is self._bootstrap and expected is self._expected)
         settings = bootstrap.settings
         _need(settings.profile == expected.profile == "rootless")
@@ -239,7 +257,12 @@ class ProtectedRootlessIssuerService:
 
     @contextmanager
     def registration_pin(
-        self, endpoint: _Endpoint, connection: socket.socket, *, deadline: float
+        self,
+        endpoint: _Endpoint,
+        connection: socket.socket,
+        registration: ProviderOwnerRegistration,
+        *,
+        deadline: float,
     ) -> Iterator[_PeerPin]:
         """Keep the original helper loan through this actual API owner registration."""
         expected = self._expected
@@ -252,16 +275,26 @@ class ProtectedRootlessIssuerService:
         _need(connection.getsockname() == listener.getsockname())
         _need(_security(connection) == expected.security_label)
         _need(_credentials(connection) == (expected.pid, expected.uid, expected.gid))
+        _need(not self._started)
+        self._started = True
         api = LivePeer(connection)
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as bridge:
                 bridge.settimeout(remaining(deadline))
                 bridge.connect(_CUSTODY_ADDRESS)
+                with connected_rootless_custody_peer(bridge, self._helper):
+                    queued = registration_frame(
+                        registration, RegistrationPhase.QUEUED, self._launch.attempt_id
+                    )
+                    endpoint.validate()
+                    api.check()
+                    connection.settimeout(remaining(deadline))
+                    _need(connection.send(queued) == len(queued))
                 loan = request_rootless_custody(bridge, self._helper, api, deadline=deadline)
                 try:
                     with loan.borrow() as original:
                         yield from self._join_registration(
-                            original, endpoint, connection, deadline=deadline
+                            original, endpoint, connection, registration, deadline=deadline
                         )
                 finally:
                     loan.close()
@@ -269,13 +302,25 @@ class ProtectedRootlessIssuerService:
             api.close()
 
     def _join_registration(
-        self, original: int, endpoint: _Endpoint, connection: socket.socket, *, deadline: float
+        self,
+        original: int,
+        endpoint: _Endpoint,
+        connection: socket.socket,
+        registration: ProviderOwnerRegistration,
+        *,
+        deadline: float,
     ) -> Iterator[_PeerPin]:
         pin = _PeerPin._allocate(self._expected, os.dup, original)  # noqa: SLF001
         try:
             pin.validate()
             maps = _require_init(pin)
             projection = self._capture_projection(pin, endpoint)
+            self.require_registration_peer(self._bootstrap, self._expected)
+            qualified = registration_frame(
+                registration, RegistrationPhase.QUALIFIED, self._launch.attempt_id
+            )
+            connection.settimeout(remaining(deadline))
+            _need(connection.send(qualified) == len(qualified))
             connection.settimeout(remaining(deadline))
             yield pin
         except ProviderPeerCustodyError:

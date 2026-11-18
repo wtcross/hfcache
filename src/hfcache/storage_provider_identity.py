@@ -11,7 +11,7 @@ import ipaddress
 import os
 import stat
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,8 +21,10 @@ from hfcache.models import ArchiveSentinel, load, serialize
 from hfcache.paths import SENTINEL_NAME
 from hfcache.storage_mounts import (
     MAX_MOUNTINFO_BYTES,
+    MAX_NFS_VOLUME_BYTES,
     MountProofError,
     NfsMountProof,
+    nfs_volume_id,
     parse_mountinfo,
     verify_nfs_mount,
 )
@@ -31,11 +33,14 @@ from hfcache.storage_provider_contract import (
     storage_provider_archive_binding,
     storage_provider_mountpoint,
 )
+from hfcache.storage_provider_protocol import valid_filesystem_id
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
 
 MAX_SENTINEL_BYTES = 65536
+_NFS_PORT = 2049
+_VOLUME_TABLE = Path("/proc/self/net/nfsfs/volumes")
 
 
 def _refuse(code: str = "HFMNT016") -> SafetyError:
@@ -181,6 +186,107 @@ class StoragePhysicalIdentity:
     root_inode: int
 
 
+def legacy_identity_inventory(owners: Sequence[StoragePhysicalIdentity]) -> bool:
+    """Choose the recorded comparison scheme, refusing incomparable inventories."""
+    if any(not valid_filesystem_id(row.filesystem_id, canonical_legacy=False) for row in owners):
+        raise _refuse(code="HFMNT017")
+    schemes = {owner.filesystem_id.startswith("0x") for owner in owners}
+    if len(schemes) > 1:
+        raise _refuse(code="HFMNT017")
+    return True in schemes
+
+
+def _volume_source(proof: NfsMountProof) -> tuple[bytes, bytes]:
+    mount = proof.mount
+    address = ipaddress.ip_address(_endpoint(proof))
+    device = f"{mount.device[0]}:{mount.device[1]}".encode("ascii")
+    protocols = {opt for opt in mount.super_options if opt.startswith("proto=")}
+    ports = {opt for opt in mount.super_options if opt.startswith("port=")}
+    permitted = (
+        {"proto=tcp", "proto=tcp6"} if isinstance(address, ipaddress.IPv6Address) else {"proto=tcp"}
+    )
+    if (
+        mount.filesystem_type != "nfs4"
+        or len(protocols) != 1
+        or not protocols <= permitted
+        or ports - {f"port={_NFS_PORT}"}
+    ):
+        raise _refuse()
+    return address.packed.hex().encode("ascii"), device
+
+
+def _volume_id(table: bytes, source: tuple[bytes, bytes]) -> str:
+    try:
+        return nfs_volume_id(table, source)
+    except MountProofError:
+        raise _refuse() from None
+
+
+def _read_volume_table() -> bytes:
+    descriptor = os.open(_VOLUME_TABLE, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or info.st_mode & 0o222
+            or info.st_dev != Path("/proc/self/mountinfo").stat().st_dev
+        ):
+            raise _refuse()
+        return _bounded_read(descriptor, MAX_NFS_VOLUME_BYTES)
+    finally:
+        os.close(descriptor)
+
+
+def _require_descriptor_mount(descriptor: int, mount_id: int) -> None:
+    path = f"/proc/self/fdinfo/{descriptor}"
+    info = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        raw = _bounded_read(info, 16384)
+    finally:
+        os.close(info)
+    fields = [line.split() for line in raw.splitlines() if line.startswith(b"mnt_id:")]
+    if fields != [[b"mnt_id:", str(mount_id).encode("ascii")]]:
+        raise _refuse()
+
+
+def _filesystem_id(
+    descriptor: int, proofs: tuple[NfsMountProof, NfsMountProof], *, legacy: bool
+) -> str:
+    held = os.fstat(descriptor)
+    device = os.major(held.st_dev), os.minor(held.st_dev)
+    if any(proof.mount.device != device for proof in proofs):
+        raise _refuse()
+    if legacy:
+        value = os.fstatvfs(descriptor).f_fsid
+        if not 0 < value < 2**64:
+            raise _refuse()
+        return hex(value)
+    source = _volume_source(proofs[0])
+    if _volume_source(proofs[1]) != source:
+        raise _refuse()
+    _require_descriptor_mount(descriptor, proofs[1].mount.mount_id)
+    with ExitStack() as pins:
+        namespaces = {}
+        for path in (Path("/proc/self/ns/mnt"), Path("/proc/self/ns/net")):
+            pin = os.open(path, os.O_PATH | os.O_CLOEXEC)
+            pins.callback(os.close, pin)
+            namespaces[path] = os.fstat(pin)
+            if not os.path.samestat(namespaces[path], path.stat()):
+                raise _refuse()
+        first = _volume_id(_read_volume_table(), source)
+        if (
+            first != _volume_id(_read_volume_table(), source)
+            or not os.path.samestat(held, os.fstat(descriptor))
+            or any(
+                not os.path.samestat(original, path.stat()) for path, original in namespaces.items()
+            )
+        ):
+            raise _refuse()
+        _require_descriptor_mount(descriptor, proofs[1].mount.mount_id)
+        return first
+
+
 @dataclass(slots=True)
 class _IdentityLease:
     """Process-local context custody, never reconstructible from a wire value."""
@@ -213,6 +319,7 @@ def require_disjoint_target_identities(
     candidate: StoragePhysicalIdentity, others: Sequence[StoragePhysicalIdentity]
 ) -> None:
     """Refuse shared physical filesystems when root disjointness is unproved."""
+    legacy = legacy_identity_inventory((candidate, *others))
     if any(
         other.target_id != candidate.target_id
         and (
@@ -221,6 +328,7 @@ def require_disjoint_target_identities(
             # Equal FSIDs are ambiguous even across endpoints; refuse rather
             # than assume independent roots from a second address (INV-026).
             or other.filesystem_id == candidate.filesystem_id
+            or (legacy and int(other.filesystem_id, 16) == int(candidate.filesystem_id, 16))
         )
         for other in others
     ):
@@ -287,6 +395,7 @@ class InspectedStorageIdentity:
             original = os.fstat(descriptor)
             current = _open_root(self.root)
             try:
+                _require_descriptor_mount(current, self.executor_mount.mount.mount_id)
                 named = os.fstat(current)
                 if (original.st_dev, original.st_ino) != (
                     self.device,
@@ -296,7 +405,17 @@ class InspectedStorageIdentity:
             finally:
                 os.close(current)
             archive_id, digest = _sentinel(descriptor, request.spec.archive_id)
-            if archive_id != self.physical.archive_id or digest != self.sentinel_sha256:
+            if (
+                archive_id != self.physical.archive_id
+                or digest != self.sentinel_sha256
+                or _filesystem_id(
+                    descriptor,
+                    (self.host_mount, self.executor_mount),
+                    legacy=self.physical.filesystem_id.startswith("0x"),
+                )
+                != self.physical.filesystem_id
+                or _views(request) != (self.host_mount, self.executor_mount)
+            ):
                 raise _refuse()
         except MountProofError, OSError:
             raise _refuse() from None
@@ -305,6 +424,8 @@ class InspectedStorageIdentity:
 @contextmanager
 def inspect_storage_identity(
     request: StorageProviderRequest,
+    *,
+    legacy: bool = False,
 ) -> Generator[InspectedStorageIdentity]:
     """Prove mounts before any target I/O, then pin and read exact identity.
 
@@ -322,12 +443,14 @@ def inspect_storage_identity(
             observed = os.fstat(descriptor)
             if (os.major(observed.st_dev), os.minor(observed.st_dev)) != host.mount.device:
                 raise _refuse()
+            _require_descriptor_mount(descriptor, executor.mount.mount_id)
             archive_id, digest = _sentinel(descriptor, request.spec.archive_id)
-            filesystem_id = os.fstatvfs(descriptor).f_fsid
-            if not filesystem_id:
-                raise _refuse()
             physical = StoragePhysicalIdentity(
-                request.target_id, archive_id, endpoint, hex(filesystem_id), observed.st_ino
+                request.target_id,
+                archive_id,
+                endpoint,
+                _filesystem_id(descriptor, (host, executor), legacy=legacy),
+                observed.st_ino,
             )
             lease = _IdentityLease(descriptor)
             identity = InspectedStorageIdentity(

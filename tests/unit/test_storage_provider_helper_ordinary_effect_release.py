@@ -1,6 +1,7 @@
 """Registered actor, real effect child OMP1 and unopened writer custody."""
 
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hfcache import storage_provider_failed_realization_stage as recovery_stage
 from hfcache import storage_provider_helper_effect_launch as launches
 from hfcache import storage_provider_helper_effect_stage as verifier
 from hfcache import storage_provider_helper_executor as local_executor
@@ -24,6 +26,9 @@ from hfcache.storage_provider_broker import CoordinatorState, ProviderCoordinato
 from hfcache.storage_provider_cgroup import PayloadCohortFence, ProviderCgroupError
 from hfcache.storage_provider_context_manifest import decode_context_manifest
 from hfcache.storage_provider_executor import ProviderExecutorError, ProviderPayloadExecution
+from hfcache.storage_provider_failed_realization_program import (
+    ProtectedFailedRealizationCleanupProgram,
+)
 from hfcache.storage_provider_helper_effect_launch import (
     ORDINARY_EFFECT_POSSIBLE,
     OrdinaryMountPreparationError,
@@ -343,8 +348,10 @@ def _assert_still_held(execution, result, lock, boundary):
 
 
 @contextmanager
-def _fixture_installed_owners(receiver, target, lease, group, monkeypatch):
+def _fixture_installed_owners(wire, target, lease, group, monkeypatch):
     """Retain actual local owners while substituting installed bootstrap/creation."""
+    receiver = wire.harness.coordinator
+    staged = []
 
     @contextmanager
     def acquire():
@@ -373,8 +380,11 @@ def _fixture_installed_owners(receiver, target, lease, group, monkeypatch):
     monkeypatch.setattr(ProtectedHelperMountTarget, "__init__", target_init)
     monkeypatch.setattr(group._parent, "prepare_helper", prepare_group)
     try:
-        yield
+        yield staged
     finally:
+        wire.join_fixture_actor()
+        for inputs in staged:
+            inputs.close()
         for held in targets:
             held.close()
 
@@ -424,7 +434,6 @@ def test_coordinator_normal_route_retains_raw_and_native_projection(
     manager_present = mounted != "missing-manager"
     root_present = mounted.startswith("mounted-root")
     sample = _fixture_mount_tables(target, monkeypatch, manager_present)
-    staged = []
     if root_present:
         _fixture_root_view(item, sample, target.validate_before_effect().host_mount, monkeypatch)
 
@@ -457,13 +466,11 @@ def test_coordinator_normal_route_retains_raw_and_native_projection(
         if root_present
         else "ordinary-native-mount-unverified"
     )
-    with _fixture_installed_owners(receiver, target, lease, group, monkeypatch):
+    with _fixture_installed_owners(wire, target, lease, group, monkeypatch) as staged:
         receiver.start()
         state = _await_reason(receiver, message.operation_id, reason)
         _assert_actor_result(state, item, sample, owner, children, mounted=mounted)
         assert len(staged) == int(root_present)
-        for inputs in staged:
-            inputs.close()
     assert group._gate_released
     assert not contender(lock)
 
@@ -537,7 +544,9 @@ def _fixture_root_view(item, sample, underlay, monkeypatch):
 
 
 def _await_reason(receiver, operation, reason):
-    deadline = time.monotonic() + 10
+    # The complete route can consume the configured helper observation window.
+    # Only the actual reason satisfies this wait, including on a busy offline builder.
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         state = receiver.snapshot(operation)
         if state.reason == reason:
@@ -570,3 +579,114 @@ def _assert_actor_result(state, item, sample, owner, children, *, mounted):  # n
         assert owner._current._process.poll() is None
         assert item.ordinary_helper_fence is None
         assert len(children) == (6 if mounted == "missing-root" else 4)
+
+
+@pytest.fixture
+def cleanup_approval(owned_parent, effect_program, tmp_path):
+    owner = owned_parent[5]
+    mount_program, libc = effect_program
+    directory = tmp_path / "cleanup-approval"
+    directory.mkdir(mode=0o700)
+    names = (
+        *verifier.ORDINARY_EFFECT_HELPERS,
+        *recovery_stage._EFFECT_ONLY_ROLES,
+        recovery_stage._VERIFIER_ROLE,
+    )
+
+    def capture(filename):
+        path = directory / filename
+        body = (_SOURCES / filename).read_bytes()
+        path.write_bytes(body)
+        path.chmod(0o400)
+        return {"path": str(path), "sha256": hashlib.sha256(body).hexdigest()}
+
+    profile = json.loads(mount_program._configuration.body)
+    profile.update(
+        kind=recovery_stage.EFFECT_PROGRAM_KIND,
+        phase=recovery_stage.PHASE,
+        stage=capture(recovery_stage.EFFECT_STAGE_FILENAME),
+        helpers={name: capture(name + ".py") for name in names},
+    )
+    path = directory / "program.json"
+    path.write_bytes(_raw(profile))
+    path.chmod(0o400)
+    program = ProtectedFailedRealizationCleanupProgram(owner.bootstrap, path)
+    return program, path, profile, mount_program, libc
+
+
+@pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)
+@pytest.mark.parametrize("withdraw_at_sync", [True, False])
+def test_first_mount_rechecks_captured_cleanup_approval_after_dispatch_sync(  # noqa: PLR0915 - one real helper and the two fsync dispositions
+    owned_parent, cleanup_approval, local_commands, monkeypatch, withdraw_at_sync
+):
+    wire, _old, target, group, lock, owner, store = owned_parent
+    program, path, profile, mount_program, libc = cleanup_approval
+    receiver = wire.harness.coordinator
+    receiver._failed_realization_program = program
+    local_commands[0]("clean")
+    original_capacity = store._capacity
+
+    def owned_capacity(additional, *, files=1):
+        if files == 3:
+            records = [entry.stat(follow_symlinks=False) for entry in store.path.iterdir()]
+            assert all(
+                row.st_uid == os.getuid() and stat.S_IMODE(row.st_mode) == 0o400 for row in records
+            )
+            assert len(records) + files <= 128
+            assert 0 < additional < 16 * 1024 * 1024
+        else:
+            original_capacity(additional)
+
+    monkeypatch.setattr(store, "_capacity", owned_capacity)
+    finished: Future[None] = Future()
+
+    def issued(item):
+        try:
+            receiver._state(item, CoordinatorState.CHECKING)
+            prep = ProtectedOrdinaryMountPreparation(
+                receiver,
+                item,
+                program=mount_program,
+                target=target,
+                group=group,
+                _key=receiver._context_key,
+            )
+            assert prep._cleanup_program is program
+            prep._reserve_manager(timeout=3)
+            execution = _run_child(owner, prep, libc, monkeypatch, simulated="ok")
+            assert _await(execution, lambda row: row.prepared or row.failure is not None).prepared
+            original_append = receiver.journal.append_native
+
+            def append(receipt, *, expected_sequence):
+                event = original_append(receipt, expected_sequence=expected_sequence)
+                if withdraw_at_sync:
+                    path.rename(path.with_name("withdrawn-program.json"))
+                return event
+
+            monkeypatch.setattr(receiver.journal, "append_native", append)
+            if withdraw_at_sync:
+                with pytest.raises((OSError, ValueError)):
+                    execution._dispatch_ordinary_effect()
+                assert execution._dispatch_event is not None
+                assert not group._gate_released
+                assert not execution._effect_possible
+                assert group._gate_write >= 0
+                assert not contender(lock)
+            else:
+                execution._dispatch_ordinary_effect()
+                assert group._gate_released
+                assert execution._effect_possible
+            event = wire.journal.lookup(item.message.operation_id).events[-1]
+            assert (
+                json.loads(event.receipt.evidence_bytes)["cleanup_program_digest"]
+                == hashlib.sha256(_raw(profile)).hexdigest()
+            )
+        except BaseException as error:  # noqa: BLE001 - expose the exact actor failure in the test thread
+            finished.set_exception(error)
+        else:
+            receiver._state(item, CoordinatorState.REQUIRES_MANAGER)
+            finished.set_result(None)
+
+    monkeypatch.setattr(receiver, "_begin", issued)
+    receiver.start()
+    finished.result(timeout=20)

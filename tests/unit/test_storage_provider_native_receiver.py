@@ -1,5 +1,6 @@
 """Native composition ordering with owned stand-ins for installed Root roles."""
 
+import hashlib
 import json
 import os
 from threading import Condition, Lock
@@ -8,7 +9,9 @@ from typing import Any
 
 import pytest
 
+from hfcache import storage_provider_issuer_service as issuer_service
 from hfcache import storage_provider_native_receiver as receiver
+from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap
 from hfcache.storage_provider_broker import (
     CoordinatorState,
     ProtectedProviderCoordinator,
@@ -22,7 +25,14 @@ from hfcache.storage_provider_helper_ordinary_unmount_program import (
     ProtectedOrdinaryUnmountEffectProgram,
 )
 from hfcache.storage_provider_inventory_codec import ProviderInventoryScope
-from hfcache.storage_provider_issuer_service import ProtectedNativeIssuerService
+from hfcache.storage_provider_issuer_artifact import (
+    ProtectedProviderIssuerArtifact,
+    decode_issuer_artifact_approval,
+)
+from hfcache.storage_provider_issuer_service import (
+    ProtectedNativeIssuerService,
+    ProviderIssuerServiceError,
+)
 from hfcache.storage_provider_owner_registration import (
     _NATIVE_READY_EVIDENCE,
     _NATIVE_UNMOUNT_READY_EVIDENCE,
@@ -32,8 +42,166 @@ from hfcache.storage_provider_owner_registration import (
     _RegisteredOwnerLocks,
 )
 from hfcache.storage_provider_protocol import decode_request, encode_request
-from hfcache.storage_provider_transport import ProviderBrokerServer
+from hfcache.storage_provider_transport import (
+    _NAMESPACES,
+    ProtectedProviderPeer,
+    ProviderBrokerServer,
+    _PeerPin,
+)
+from tests.fixtures.examples import (
+    storage_provider_issuer_artifact_approval,
+    storage_provider_systemd_issuer_artifact_approval,
+)
 from tests.unit.test_storage_provider_broker import message
+
+
+@pytest.mark.parametrize(
+    ("version", "groups", "drift", "accepted"),
+    [
+        (1, (), None, True),
+        (1, (981,), None, False),
+        (2, (981,), None, True),
+        (2, (), None, False),
+        (2, (982,), None, False),
+        (2, (981, 982), None, False),
+        (2, (981,), "unit", False),
+        (2, (981,), "gid", False),
+        (2, (981,), "epoch", False),
+        (2, (981,), "selection", False),
+    ],
+)
+def test_native_issuer_requires_approved_raw_groups_before_pin(
+    monkeypatch, version, groups, drift, accepted
+):
+    class ReachedPinAllocationError(RuntimeError):
+        pass
+
+    bootstrap = object.__new__(ProtectedProviderBootstrap)
+    bus = object.__new__(issuer_service.ProtectedSystemManagerBus)
+    artifact = object.__new__(ProtectedProviderIssuerArtifact)
+    artifact._bootstrap = bootstrap
+    approval = storage_provider_issuer_artifact_approval()
+    if version == 2:
+        approval = storage_provider_systemd_issuer_artifact_approval()
+        approval["systemd_principal"]["epoch_sha256"] = hashlib.sha256(
+            b"approved epoch"
+        ).hexdigest()
+    artifact.approval = decode_issuer_artifact_approval(
+        (json.dumps(approval, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    )
+    monkeypatch.setattr(
+        bootstrap,
+        "settings",
+        SimpleNamespace(service_gid=982 if drift == "gid" else 981),
+        raising=False,
+    )
+    bootstrap.admission_epoch = lambda: b"changed epoch" if drift == "epoch" else b"approved epoch"
+    expected = ProtectedProviderPeer(
+        profile="native",
+        qualification_digest="a" * 64,
+        controller_id="11111111-1111-4111-8111-111111111111",
+        selection_digest=("c" if drift == "selection" else "b") * 64,
+        uid=981,
+        gid=981,
+        pid=2,
+        start_ticks=1,
+        cgroup="/system.slice/hfcache-api-test-123456789abc.service"
+        if drift != "unit"
+        else "/system.slice/hfcache-api.service",
+        namespaces=tuple((name, 1, 1) for name in _NAMESPACES),
+        groups=groups,
+        security_label=b"owned-native-issuer-test",
+    )
+
+    def stop_at_pin(peer, open_pidfd, pid, flags):
+        assert peer is expected
+        assert open_pidfd is os.pidfd_open
+        assert pid == expected.pid
+        assert flags == 0
+        raise ReachedPinAllocationError
+
+    monkeypatch.setattr(
+        issuer_service, "os", SimpleNamespace(getresuid=lambda: (0, 0, 0), pidfd_open=os.pidfd_open)
+    )
+    monkeypatch.setattr(ProtectedProviderIssuerArtifact, "require_known", lambda _self: None)
+    monkeypatch.setattr(_PeerPin, "_allocate", stop_at_pin)
+    outcome = ReachedPinAllocationError if accepted else ProviderIssuerServiceError
+    with pytest.raises(outcome):
+        ProtectedNativeIssuerService.capture(bootstrap, bus, expected, artifact)
+
+
+@pytest.mark.parametrize(
+    ("protect_proc", "proc_subset", "same_invocation", "accepted"),
+    [
+        ("invisible", "all", True, True),
+        ("default", "all", True, False),
+        ("invisible", "pid", True, False),
+        ("invisible", "all", False, False),
+    ],
+)
+def test_native_issuer_reads_exact_proc_presentation_in_same_invocation(
+    monkeypatch, protect_proc, proc_subset, same_invocation, accepted
+):
+    unit = "hfcache-api-test-123456789abc.service"
+    unit_path = b"/org/freedesktop/systemd1/unit/owned_fixture"
+    group = "/system.slice/" + unit
+    invocation = bytes(range(16))
+    epochs = iter((invocation, invocation if same_invocation else b"z" * 16))
+    argv = ("/owned/bin/python3.14", "-I", "-S", "-B", "/owned/libexec/hfcache-issuer.py")
+    calls = []
+    bus = SimpleNamespace(_mutex=Lock(), validate=lambda: None)
+    issuer: Any = object.__new__(ProtectedNativeIssuerService)
+    issuer._pid = os.getpid()
+    issuer._unit, issuer._bus = unit, bus
+    issuer._peer = SimpleNamespace(
+        expected=SimpleNamespace(pid=73, cgroup=group), validate=lambda: None
+    )
+    issuer._epoch = b"owned selection"
+    issuer.bootstrap = SimpleNamespace(admission_epoch=lambda: issuer._epoch)
+    unit_interface = issuer_service._UNIT
+    service_interface = issuer_service._SERVICE
+    properties = {
+        (unit_interface, "ActiveState", "s"): "active",
+        (unit_interface, "SubState", "s"): "running",
+        (service_interface, "NoNewPrivileges", "b"): True,
+        (service_interface, "ProtectProc", "s"): protect_proc,
+        (service_interface, "ProcSubset", "s"): proc_subset,
+        (service_interface, "ControlGroup", "s"): group,
+        (service_interface, "MainPID", "u"): 73,
+    }
+
+    def property_read(client, path, interface, name, signature):
+        assert client is bus
+        assert path == unit_path
+        calls.append(name)
+        if name == "InvocationID":
+            assert (interface, signature) == (unit_interface, "ay")
+            return next(epochs)
+        return properties[interface, name, signature]
+
+    def exec_start(client, path, pid):
+        assert client is bus
+        assert path == unit_path
+        assert pid == 73
+        calls.append("ExecStartEx")
+        return argv
+
+    monkeypatch.setattr(issuer_service, "_unit_path", lambda *_args: unit_path)
+    monkeypatch.setattr(issuer_service, "_property", property_read)
+    monkeypatch.setattr(issuer_service, "_exec_start", exec_start)
+    if accepted:
+        assert issuer._observe() == issuer_service._NativeServiceFacts(
+            unit, invocation, group, 73, argv
+        )
+    else:
+        with pytest.raises(ProviderIssuerServiceError):
+            issuer._observe()
+    if (protect_proc, proc_subset) == ("invisible", "all"):
+        assert calls[0] == calls[-1] == "InvocationID"
+        assert calls[4:6] == ["ProtectProc", "ProcSubset"]
+        assert calls[-2] == "ExecStartEx"
+    else:
+        assert "ExecStartEx" not in calls
 
 
 @pytest.fixture
@@ -85,6 +253,7 @@ def qualified(monkeypatch):
         assert listener._registration is registration
         assert dispatch.__self__ is callbacks["receive_execution"].__self__
         server._loop = SimpleNamespace(
+            _failure=None,
             _custody_known=lambda: None,
             _receipt_mutex=Lock(),
             _received_intakes={},
@@ -149,6 +318,31 @@ def test_receiver_busy_drain_keeps_exact_transport_and_registration(qualified, m
     assert h.composed._registration is h.actual
 
 
+def test_receiver_poll_drain_keeps_pending_ack_until_same_actor_is_idle(qualified):
+    h = qualified
+    assert not h.composed.poll_start()
+    assert h.composed.poll_start()
+    server = h.composed._server
+    item = SimpleNamespace(state=CoordinatorState.AWAITING_SQL)
+    h.coordinator._active = item
+    h.coordinator._ledger.work["owned"] = item
+    h.coordinator._ledger.pending = []
+    h.coordinator._received_intakes = {"owned": object()}
+    assert not h.composed.poll_drain()
+    assert h.calls[-3:] == ["transport-hold", "coordinator-hold", "known"]
+    assert h.composed._server is server
+    assert h.listener._registration is h.actual
+    assert not h.composed._drained
+
+    item.state = CoordinatorState.COMPLETED
+    h.coordinator._active = None
+    h.coordinator._received_intakes.clear()
+    assert h.composed.poll_drain()
+    assert h.composed.poll_drain()
+    assert h.calls[-3:] == ["coordinator-close", "transport-close", "registration-intake-close"]
+    assert h.listener._registration is h.actual
+
+
 def test_native_control_only_observes_the_exact_frozen_claim(qualified, monkeypatch):
     h = qualified
     assert not h.composed.poll_start()
@@ -165,6 +359,8 @@ def test_native_control_only_observes_the_exact_frozen_claim(qualified, monkeypa
     observe = decode_request(encode_request(body | {"command": "observe"}))
     assert h.composed._control(observe, h.listener._peer).phase == "running"
     snapshot.state = CoordinatorState.ORDINARY_UNMOUNT
+    assert h.composed._control(observe, h.listener._peer).phase == "running"
+    snapshot.state = CoordinatorState.FAILED_REALIZATION_CLEANUP
     assert h.composed._control(observe, h.listener._peer).phase == "running"
     snapshot.state = CoordinatorState.UNCERTAIN
     assert h.composed._control(observe, h.listener._peer).phase == "uncertain"

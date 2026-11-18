@@ -201,6 +201,7 @@ def storage_checks(  # noqa: PLR0913 - fixed storage settings and trusted provid
     table: Sequence[MountEntry] | None = None,
     revalidate: Callable[[], None] | None = None,
     before_writable_probe: Callable[[], None] | None = None,
+    first_writability: Callable[[], list[Problem]] | None = None,
 ) -> list[Check]:
     """Run every storage check `docs/cli.md` §2 rows 2-12 defines.
 
@@ -226,16 +227,21 @@ def storage_checks(  # noqa: PLR0913 - fixed storage settings and trusted provid
     checks.append(sentinel)
     # FS-03 / INV-026: even temporary probes cannot write to another archive.
     sentinel_proven = sentinel.outcome == "pass"
-    checks.append(
-        _writability_check(
-            layout,
-            proven=proven,
-            sentinel_proven=sentinel_proven,
-            read_only=read_only,
-            revalidate=revalidate,
-            before_writable_probe=before_writable_probe,
-        )
+    writability = _writability_check(
+        layout,
+        proven=proven,
+        sentinel_proven=sentinel_proven,
+        read_only=read_only,
+        revalidate=revalidate,
+        before_writable_probe=before_writable_probe,
+        first_writability=first_writability,
     )
+    if first_writability is not None and writability.outcome != "pass":
+        # A fresh layout observation during a later capability check cannot
+        # stand in for the selected original's first, reserved operation.
+        message = "Selected first writability probe did not pass"
+        raise SafetyError.single(message, code="HFMNT008")
+    checks.append(writability)
     checks.append(
         _revalidated(lambda: _staging_check(layout, proven=proven), revalidate)
         if proven
@@ -356,6 +362,7 @@ def _writability_check(  # noqa: PLR0913 - common checks and trusted probe guard
     read_only: bool,
     revalidate: Callable[[], None] | None = None,
     before_writable_probe: Callable[[], None] | None = None,
+    first_writability: Callable[[], list[Problem]] | None = None,
 ) -> Check:
     """`doctor` check 7 — the only proof of effective writability there is."""
     name = "directory_writability"
@@ -368,7 +375,9 @@ def _writability_check(  # noqa: PLR0913 - common checks and trusted probe guard
     if not sentinel_proven:
         return Check.skipped(name, _UNPROVEN_SENTINEL)
     problems = _revalidated(
-        lambda: probe_writability(layout), revalidate, before_writable_probe=before_writable_probe
+        first_writability or (lambda: probe_writability(layout)),
+        revalidate,
+        before_writable_probe=before_writable_probe,
     )
     if problems:
         return Check.failed(name, problems)

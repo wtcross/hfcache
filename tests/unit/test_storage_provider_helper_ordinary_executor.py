@@ -69,6 +69,7 @@ def owned_parent(ordinary_preparation, tmp_path, monkeypatch):
     try:
         yield wire, program, target, group, lock, owner, store
     finally:
+        wire.join_fixture_actor()
         current = owner._current
         if current is not None:
             # Local teardown only for cases which must remain held in production.

@@ -748,6 +748,7 @@ def client_exchange(
 # the rootless API's projected `api` subdirectory. Installation is separate.
 _CUSTODY_ADDRESS = "/run/hfcache-host-helper/provider-custody.sock"
 _CUSTODY_CHALLENGE_BYTES = 32
+_CUSTODY_ATTEMPT_BYTES = 16
 _CUSTODY_REQUEST = struct.Struct("!4s32s")
 _CUSTODY_REPLY = struct.Struct("!4s32sQ")
 _CUSTODY_REQUEST_TAG = b"HPC1"
@@ -784,6 +785,32 @@ class RootlessCustodyPeer:
             and 0 < len(self.security_label) <= _CUSTODY_LABEL_BYTES
             and not any(char in self.security_label for char in (b"\0", b"\n")),
             _PEER_REFUSED,
+        )
+
+    def require_generation(self) -> None:
+        raw = _custody_proc(self.pid, "stat")
+        fields = raw.rpartition(b") ")[2].split()
+        _need(raw.startswith(f"{self.pid} (".encode()) and len(fields) > _PROC_START_TICKS)
+        _need(fields[_PROC_START_TICKS] == str(self.start_ticks).encode(), _PEER_REFUSED)
+        _need(
+            _custody_proc(self.pid, "cgroup") == ("0::" + self.cgroup + "\n").encode(),
+            _PEER_REFUSED,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RootlessCustodyLaunch:
+    """Correlate one authenticated status request with a protected broker startup."""
+
+    broker: RootlessCustodyPeer
+    attempt_id: bytes
+
+    def __post_init__(self) -> None:
+        _need(type(self.broker) is RootlessCustodyPeer, _PEER_REFUSED)
+        _need(
+            type(self.attempt_id) is bytes
+            and len(self.attempt_id) == _CUSTODY_ATTEMPT_BYTES
+            and any(self.attempt_id)
         )
 
 
@@ -861,19 +888,24 @@ class _CustodyChannel:
         )
         label = self.channel.getsockopt(socket.SOL_SOCKET, _SO_PEERSEC, _CUSTODY_LABEL_BYTES)
         _need(label.rstrip(b"\0") == self.expected.security_label, _PEER_REFUSED)
-        raw = _custody_proc(credentials.pid, "stat")
-        fields = raw.rpartition(b") ")[2].split()
-        _need(raw.startswith(f"{credentials.pid} (".encode()) and len(fields) > _PROC_START_TICKS)
-        _need(fields[_PROC_START_TICKS] == str(self.expected.start_ticks).encode(), _PEER_REFUSED)
-        _need(
-            _custody_proc(credentials.pid, "cgroup")
-            == ("0::" + self.expected.cgroup + "\n").encode(),
-            _PEER_REFUSED,
-        )
+        self.expected.require_generation()
         self.peer.check()
 
     def close(self) -> None:
         self.peer.close()
+
+
+@contextmanager
+def connected_rootless_custody_peer(
+    channel: socket.socket, expected: RootlessCustodyPeer
+) -> Iterator[None]:
+    """Pin the protected helper before announcing a queued private exchange."""
+    link = _CustodyChannel(channel, expected, server=False)
+    try:
+        yield
+        link.check()
+    finally:
+        link.close()
 
 
 @contextmanager

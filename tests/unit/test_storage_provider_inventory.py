@@ -400,6 +400,30 @@ def test_possible_previous_effect_without_identity_refuses_future_context(known_
     assert owner.query("SELECT COUNT(*) FROM storage_provider_execution_contexts") == ((0,),)
 
 
+def assert_physical_conflict(owner, state, operation, context, physical):
+    assert context is not None
+    history = "SELECT * FROM storage_provider_identity_evidence ORDER BY operation_id"
+    before = owner.query(history)
+    # The native codec compares the proposed identity to the exact frozen inventory.
+    with pytest.raises(ProviderInventoryError):
+        publication(state, operation, context.owner_id, physical=physical, context=context)
+
+    # Omitting the inventory yields decodable evidence. The state owner checks the
+    # frozen context, and SQLite independently compares the proposed physical row.
+    proof, _ = publication(state, operation, context.owner_id, physical=physical)
+    with pytest.raises(RequestError):
+        state.record_identity_checkpoint(proof)
+    insert = identity_insert(proof)
+    with pytest.raises(
+        sqlite3.IntegrityError, match="identity requires exact retained native custody"
+    ):
+        owner.connection.execute(insert.sql, insert.parameters)
+
+    assert owner.query(history) == before
+    assert state.get(operation.operation_id).state == "running"
+    assert state.execution_context(operation.operation_id) == context
+
+
 @pytest.mark.parametrize("physical", [("0x11", "10"), ("0x33", "99")])
 def test_duplicate_or_changed_physical_core_never_advances_history(known_original, physical):
     owner, _, _, _, state = known_original
@@ -413,10 +437,7 @@ def test_duplicate_or_changed_physical_core_never_advances_history(known_origina
     context = state.claim_with_context(
         later.operation_id, "3" * 32, state.request(later.operation_id).digest, scope=SCOPE
     )
-    proof, _ = publication(state, later, "3" * 32, physical=physical, context=context)
-    with pytest.raises(RequestError):
-        state.record_identity_checkpoint(proof)
-    assert state.get(later.operation_id).state == "running"
+    assert_physical_conflict(owner, state, later, context, physical)
     assert owner.query("SELECT COUNT(*) FROM storage_provider_identity_evidence") == ((2,),)
 
 
@@ -457,9 +478,7 @@ def test_first_identity_cannot_establish_second_owner_of_same_fsid(known_origina
     context = state.claim_with_context(
         operation.operation_id, "2" * 32, state.request(operation.operation_id).digest, scope=SCOPE
     )
-    proof, _ = publication(state, operation, "2" * 32, physical=("0x11", "10"), context=context)
-    with pytest.raises(RequestError):
-        state.record_identity_checkpoint(proof)
+    assert_physical_conflict(owner, state, operation, context, ("0x11", "10"))
     assert owner.query("SELECT COUNT(*) FROM storage_provider_identity_evidence") == ((1,),)
 
 

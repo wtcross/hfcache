@@ -44,6 +44,7 @@ _ENVIRONMENT = "HFCACHE_HOST_HELPER_PARENT"
 _MAX_BINDING = 4096
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
+_REGISTRATION_ATTEMPT_BYTES = 16
 _PROJECTED_UID = 65534
 _PROJECTED_GID = 981
 _DEPLOYMENT = "deployment-unverified"
@@ -422,11 +423,27 @@ class HostHelperClient:
             self._condition.notify_all()
 
     def _execute(
-        self, job: _Job, operation: str, body: dict[str, object] | None = None
+        self,
+        job: _Job,
+        operation: str,
+        body: dict[str, object] | None = None,
+        *,
+        registration_attempt: bytes | None = None,
     ) -> dict[str, object]:
         peer: LivePeer | None = None
         try:
-            request = HostRequest(secrets.token_hex(16), operation, body or {})
+            request_id = secrets.token_hex(16)
+            if registration_attempt is not None:
+                _need(
+                    operation == "status"
+                    and body is None
+                    and self.binding.profile == "rootless"
+                    and type(registration_attempt) is bytes
+                    and len(registration_attempt) == _REGISTRATION_ATTEMPT_BYTES
+                    and any(registration_attempt)
+                )
+                request_id = registration_attempt.hex()
+            request = HostRequest(request_id, operation, body or {})
             connection, peer, credentials = self.binding.connect(
                 deadline=job.deadline, own_socket=job.own_socket
             )
@@ -460,6 +477,19 @@ class HostHelperClient:
 
     def status(self) -> dict[str, object]:
         return self._execute(self._reserve(), "status")
+
+    def _begin_registration_status(
+        self, attempt: bytes, *, deadline: float
+    ) -> concurrent.futures.Future[dict[str, object]]:
+        """Use the existing bounded worker for one private startup status exchange."""
+        _need(self.binding.profile == "rootless")
+        job = self._reserve()
+        job.deadline = min(job.deadline, deadline)
+        try:
+            return self._executor.submit(self._execute, job, "status", registration_attempt=attempt)
+        except RuntimeError:
+            self._release(job)
+            raise HostProtocolError(_UNAVAILABLE) from None
 
     def config_read(self, body: dict[str, object] | None = None) -> dict[str, object]:
         incoming = _request_body("config-read", {} if body is None else body)

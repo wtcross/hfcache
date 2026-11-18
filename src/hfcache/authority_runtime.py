@@ -310,7 +310,9 @@ class AuthorityRuntime:
                 index.borrow_original_owner(startup, self.barrier) as sql,
             ):
                 boot_id = (
-                    Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+                    session._projected_helper.binding.boot_id  # noqa: SLF001 - captured host binding
+                    if session._projected_helper is not None  # noqa: SLF001
+                    else Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
                 )
                 self._storage_provider_registration = session
                 session.offer(

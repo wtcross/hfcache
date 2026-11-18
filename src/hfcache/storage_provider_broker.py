@@ -14,6 +14,7 @@ seams exist. Native outcomes never release the original lease or complete SQL.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import threading
@@ -37,6 +38,7 @@ from hfcache.storage_provider_checkpoint_executor import (
 )
 from hfcache.storage_provider_descriptors import descriptors_known
 from hfcache.storage_provider_executor import ProtectedProviderExecutor, ProviderPayloadExecution
+from hfcache.storage_provider_failed_realization_stopped import _first_realization
 from hfcache.storage_provider_journal import ProviderEffectJournal, _process_start
 from hfcache.storage_provider_manager import SystemManagerMountAdapter
 from hfcache.storage_provider_manifest import ProviderPhysicalOwner, _canonical, physical_inventory
@@ -44,7 +46,10 @@ from hfcache.storage_provider_original_checkpoint import (
     encode_original_checkpoint_reply,
     original_checkpoint_observation,
 )
-from hfcache.storage_provider_owner_registration import RegisteredOriginalInspection
+from hfcache.storage_provider_owner_registration import (
+    ProtectedProviderOwnerListener,
+    RegisteredOriginalInspection,
+)
 from hfcache.storage_provider_protocol import (
     MAX_EVIDENCE_BYTES,
     MAX_REPLY_BYTES,
@@ -71,6 +76,10 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from contextlib import AbstractContextManager
 
+    from hfcache.storage_provider_failed_realization_actor import FailedRealizationCleanup
+    from hfcache.storage_provider_failed_realization_program import (
+        ProtectedFailedRealizationCleanupProgram,
+    )
     from hfcache.storage_provider_helper_cgroup import HelperCohortFence
     from hfcache.storage_provider_helper_effect_launch import ProtectedOrdinaryMountPreparation
     from hfcache.storage_provider_helper_effect_result import (
@@ -96,6 +105,7 @@ if TYPE_CHECKING:
     )
     from hfcache.storage_provider_original_checkpoint import OriginalCheckpointReply
     from hfcache.storage_provider_stopped_ack import ProviderStoppedAcknowledgement
+    from hfcache.storage_provider_stopped_outcome import ProviderStoppedOutcome
     from hfcache.storage_provider_transport import ProtectedProviderPeer, _BrokerLoop
     from hfcache.storage_provider_transport import _Work as TransportWork
 
@@ -149,6 +159,7 @@ class CoordinatorState(StrEnum):
     WAITING_LOCK = "waiting-original-archive-lock"
     EXECUTING = "executing-payload"
     ORDINARY_EFFECT = "executing-ordinary-mount"
+    FAILED_REALIZATION_CLEANUP = "recovering-captured-first-realization"
     ORDINARY_UNMOUNT = "executing-ordinary-unmount"
     REQUIRES_MANAGER = "requires-mounted-manager-quiescence"
     REQUIRES_TARGET_DRAIN = "requires-qualified-target-drain"
@@ -292,6 +303,7 @@ class _Work:
     ordinary_resource_close_attempted: bool = False
     managed_mount: RetainedManagedMount | None = None
     managed_unmount: ManagedUnmountOperation | None = None
+    failed_realization: FailedRealizationCleanup | None = None
 
     def snapshot(self) -> CoordinatorSnapshot:
         return CoordinatorSnapshot(
@@ -527,12 +539,49 @@ class QualifiedProviderExecutionContext:
         if self._managed is not None:
             with self._managed_guard():
                 return
+        if self._inspection is None:
+            self._validate_registered_original()
+            return
         _require_original_context(item, self.intake)
         lease, execution = self._lease, self._execution
         if lease is None or execution is None:
             raise ProviderCoordinatorError
         lease.validate()
         _need(execution._proof_for_context(self) == self._proof)
+
+    def _validate_registered_original(self) -> None:
+        """Validate the registered issuer, the original anchor and the current lease."""
+        received, receiver, item = self.intake, self._receiver, self._item
+        request, listener, lease = (
+            item.message.request,
+            received._loop._original_listener,
+            self._lease,
+        )
+        if request is None or listener is None or lease is None:
+            raise ProviderCoordinatorError
+        _need(type(listener) is ProtectedProviderOwnerListener)
+        _need(request.action == "validate" and request.target_id == "default")
+        _need(self._execution is self._proof is None)
+        _need(item.ordinary_mount is item.managed_mount is item.managed_unmount is None)
+        _need(item.failed_realization is None and item.ordinary_helper_fence is None)
+        _need(received._receiver is receiver and received.message == item.message)
+        _need(type(lease) is ProviderArchiveLease and lease._bootstrap is receiver.bootstrap)
+        _need(lease._custody is not None)
+        listener.require_registered_execution(received)
+        approved = receiver.bootstrap.authorize(received.message)
+        _need(
+            approved.mountpoint
+            == request.original_root
+            == receiver.bootstrap.settings.scope.original_root
+        )
+        (original,) = (owner for owner in received.context.owners if owner.original)
+        _need(original.identity is not None)
+        _need(original.target_id == request.target_id and original.archive_id == request.archive_id)
+        _need(
+            original.spec_version == request.spec_version
+            and original.spec_digest == request.spec_digest
+        )
+        lease.validate()
 
     @contextmanager
     def _ordinary_guard(self) -> Generator[_NativeOrdinaryMountedObservation]:
@@ -638,6 +687,7 @@ class ProtectedProviderCoordinator:
         ordinary: tuple[ProtectedHelperPreparedExecutor, ProtectedOrdinaryMountEffectProgram]
         | None = None,
         ordinary_unmount: ProtectedOrdinaryUnmountEffectProgram | None = None,
+        failed_realization_cleanup: ProtectedFailedRealizationCleanupProgram | None = None,
     ) -> None:
         _need(os.getresuid() == (0, 0, 0) and type(bootstrap) is ProtectedProviderBootstrap)
         _need(type(journal) is ProviderEffectJournal and journal.binds_bootstrap(bootstrap))
@@ -663,6 +713,18 @@ class ProtectedProviderCoordinator:
                 and ordinary_unmount.bootstrap is bootstrap
             )
             ordinary_unmount.validate()
+        if failed_realization_cleanup is not None:
+            from hfcache.storage_provider_failed_realization_program import (  # noqa: PLC0415
+                ProtectedFailedRealizationCleanupProgram,
+            )
+
+            _need(
+                ordinary is not None
+                and type(failed_realization_cleanup) is ProtectedFailedRealizationCleanupProgram
+            )
+            _need(failed_realization_cleanup.bootstrap is bootstrap)
+            failed_realization_cleanup.validate()
+        self._failed_realization_program = failed_realization_cleanup
         bootstrap.validate()
         self.bootstrap, self.journal, self.executor = bootstrap, journal, executor
         self.archive_manager, self.control_manager = archive_manager, control_manager
@@ -905,6 +967,25 @@ class ProtectedProviderCoordinator:
             evidence=raw,
         )
 
+    @staticmethod
+    def _decode_active_stopped(
+        item: _Work, received: ReceivedProviderIntake, raw: bytes
+    ) -> ProviderStoppedOutcome:
+        if item.failed_realization is not None:
+            from hfcache.storage_provider_failed_realization_stopped import (  # noqa: PLC0415
+                decode_failed_realization_stopped_outcome,
+            )
+
+            outcome = decode_failed_realization_stopped_outcome(
+                raw, context=received.context, message=item.message
+            )
+            _need(
+                outcome.validation == item.failed_realization._drain.validation
+                and outcome.receipt == item.native_receipt
+            )
+            return outcome
+        return decode_stopped_outcome(raw, context=received.context, message=item.message)
+
     def _stopped_completion(
         self, loop: _BrokerLoop, work: TransportWork, *, _key: object
     ) -> ProviderNativeReceipt:
@@ -929,9 +1010,7 @@ class ProtectedProviderCoordinator:
                 if item is not self._active or received is None:
                     raise ProviderCoordinatorError
                 _need(received.peer == work.peer.expected and item.stopped_ack in {None, ack})
-                outcome = decode_stopped_outcome(
-                    raw, context=received.context, message=item.message
-                )
+                outcome = self._decode_active_stopped(item, received, raw)
                 require_stopped_ack(ack, outcome)
         if not completed:
             return _control_reply(work.message, phase="running", observed_at=observed_at)
@@ -979,7 +1058,7 @@ class ProtectedProviderCoordinator:
             raise ProviderCoordinatorError
         _need(received.peer == work.peer.expected)
         _need(item.intakes_retired or self._received_intakes.get(id(received)) is received)
-        outcome = decode_stopped_outcome(report, context=received.context, message=item.message)
+        outcome = self._decode_active_stopped(item, received, report)
         require_stopped_ack(acknowledgement, outcome)
         _need(item.stopped_ack in {None, acknowledgement})
         if item.stopped_ack is None:
@@ -1064,10 +1143,10 @@ class ProtectedProviderCoordinator:
             )
         return record if same else None
 
-    def _begin_registered_managed_validation(
+    def _begin_registered_validation(
         self, item: _Work, received: ReceivedProviderIntake, record: JournalRecord
     ) -> None:
-        """Rejoin a retained native mount for validation."""
+        """Validate an adopted original or rejoin a managed native mount."""
         _need(threading.current_thread() is self._thread)
         _need(threading.get_ident() == self._actor_identity)
         with self._condition:
@@ -1079,7 +1158,7 @@ class ProtectedProviderCoordinator:
         listener = received._loop._original_listener
         if request is None or context is None or listener is None:
             raise ProviderCoordinatorError
-        _need(request.target_id != "default" and request.action == "validate")
+        _need(request.action == "validate")
         _need(record.message == item.message == received.message)
         _need(
             context.context == received.context and context.intake_digest == received.intake.digest
@@ -1092,6 +1171,11 @@ class ProtectedProviderCoordinator:
             _need(type(lease) is ProviderArchiveLease and lease._bootstrap is self.bootstrap)
             _need(lease._custody is not None)
             lease.validate()
+        if request.target_id == "default" and not item.stop_requested:
+            if lease is None and not self._take_managed_lease(item):
+                return
+            self._start_ordinary_validation(item, reason="adopted-original-validating")
+            return
         if self._ordinary_runtime is not None and not item.stop_requested:
             from hfcache.storage_provider_manager_ordinary import (  # noqa: PLC0415
                 _bind_managed_mount,
@@ -1162,24 +1246,25 @@ class ProtectedProviderCoordinator:
             item.execution = self.executor._start_prepared(inputs)
             self._state(item, CoordinatorState.EXECUTING)
             return
-        if self._begin_managed(item, record):
+        if self._begin_registered(item, record):
             return
         # Neither a caller tuple nor actual authenticated receipt proves that
         # this is the independently qualified sole-SQL complete-context issuer.
         # No lease, input manifest, executor or gate is available on either path.
         self._state(item, CoordinatorState.REQUIRES_CONTEXT, "sole-sql-context-issuer-unavailable")
 
-    def _begin_managed(self, item: _Work, record: JournalRecord) -> bool:
+    def _begin_registered(self, item: _Work, record: JournalRecord) -> bool:
         received, request = item.received, item.message.request
         if (
             received is not None
             and received._loop._original_listener is not None
             and request is not None
-            and request.target_id != "default"
         ):
             if request.action == "validate":
-                self._begin_registered_managed_validation(item, received, record)
+                self._begin_registered_validation(item, received, record)
                 return True
+            if request.target_id == "default":
+                return False
             if request.action == "unmount":
                 from hfcache.storage_provider_managed_unmount_actor import (  # noqa: PLC0415
                     _begin_managed_unmount,
@@ -1326,13 +1411,15 @@ class ProtectedProviderCoordinator:
                 item, CoordinatorState.ORDINARY_EFFECT, "ordinary-validation-launch-unverified"
             )
 
-    def _start_ordinary_validation(self, item: _Work) -> None:
+    def _start_ordinary_validation(
+        self, item: _Work, *, reason: str = "managed-mount-validating"
+    ) -> None:
         qualification = QualifiedProviderExecutionContext(self, item, _key=self._context_key)
         item.qualification = qualification
         inputs = self.executor.store._seal_qualified_validation(qualification)
         qualification.validate()
         item.execution = self.executor._start_prepared(inputs)
-        self._state(item, CoordinatorState.EXECUTING, "managed-mount-validating")
+        self._state(item, CoordinatorState.EXECUTING, reason)
 
     def _begin_original(self, item: _Work, inspection: RegisteredOriginalInspection) -> None:
         self._known_metadata()
@@ -1393,11 +1480,38 @@ class ProtectedProviderCoordinator:
         if observed.receipt is None or not observed.cohort_fenced:
             return  # Overdue observations retain all original ownership.
         cohort = execution.retire_completed()
+        with self._condition:
+            item.cohort = cohort
         stopped = (
             None
             if qualification is None
             else self._prepare_stopped_outcome(qualification, execution, cohort, observed.receipt)
         )
+        if qualification is not None and qualification._ordinary is not None:
+            request, receipt = item.message.request, observed.receipt
+            if (
+                request is not None
+                and _first_realization(qualification.intake.context, request)
+                and (
+                    receipt.observation_bytes is None
+                    or json.loads(receipt.observation_bytes).get("status") != "ready"
+                )
+            ):
+                if qualification._ordinary._cleanup_program is None:
+                    self._state(
+                        item,
+                        CoordinatorState.REQUIRES_RECONCILIATION,
+                        "failed-realization-cleanup-not-reserved",
+                    )
+                    return
+                from hfcache.storage_provider_failed_realization_actor import (  # noqa: PLC0415
+                    begin_failed_realization,
+                )
+
+                if stopped is None:
+                    raise ProviderCoordinatorError
+                begin_failed_realization(qualification, execution, cohort, stopped, receipt)
+                return
         with self._condition:
             item.cohort, item.native_receipt = cohort, observed.receipt
             item.stopped_outcome = stopped
@@ -1517,6 +1631,9 @@ class ProtectedProviderCoordinator:
         )
 
     def _dispatch_stop(self, item: _Work) -> None:
+        if item.failed_realization is not None:
+            item.failed_realization.stop_before_effect()
+            return
         if item.managed_unmount is not None:
             item.managed_unmount.stop_before_effect()
             return
@@ -1539,7 +1656,9 @@ class ProtectedProviderCoordinator:
         _need(item.state == CoordinatorState.AWAITING_SQL and item.stopped_ack_proof is None)
         if acknowledgement is None or report is None:
             raise ProviderCoordinatorError
-        if item.managed_unmount is not None:
+        if item.failed_realization is not None:
+            item.failed_realization.require_stopped()
+        elif item.managed_unmount is not None:
             item.managed_unmount.require_stopped()
         else:
             if scope is None or item.cohort is None:
@@ -1564,7 +1683,9 @@ class ProtectedProviderCoordinator:
         if proof is None or received is None:
             raise ProviderCoordinatorError
         _need(proof.acknowledgement == item.stopped_ack and proof.report == item.stopped_outcome)
-        if item.managed_unmount is not None:
+        if item.failed_realization is not None:
+            item.failed_realization.require_stopped()
+        elif item.managed_unmount is not None:
             item.managed_unmount.require_stopped()
         else:
             if execution is None or cohort is None:
@@ -1575,7 +1696,7 @@ class ProtectedProviderCoordinator:
                 and execution._lease is item.lease
             )
             cohort.validate()
-        if item.ordinary_mount is not None:
+        if item.ordinary_mount is not None and item.failed_realization is None:
             self._retire_stopped_ordinary_resource(item)
         with self._condition:
             _need(self._active is item and item.state == CoordinatorState.FINALIZING)
@@ -1621,7 +1742,9 @@ class ProtectedProviderCoordinator:
         _need(charge <= item.charge)
         peer = received.peer
         lease._require_owned_release()
-        if item.managed_unmount is not None:
+        if item.failed_realization is not None:
+            item.failed_realization.retire_manager()
+        elif item.managed_unmount is not None:
             item.managed_unmount.retire_manager()
         with self._condition:
             _need(self._active is item and item.state == CoordinatorState.FINALIZING)
@@ -1636,7 +1759,10 @@ class ProtectedProviderCoordinator:
             item.completed_peer = peer
             item.aliases.clear()
             item.received = item.qualification = item.managed_mount = None
-            item.managed_unmount = None
+            if item.failed_realization is not None:
+                item.ordinary_mount = item.ordinary_target = None
+                item.ordinary_helper_fence = item.ordinary_result = None
+            item.managed_unmount = item.failed_realization = None
             item.lease, item.lease_context = None, None
             item.execution, item.cohort = None, None
             item.original_execution, item.original_reply = None, None
@@ -1657,11 +1783,18 @@ class ProtectedProviderCoordinator:
                 self._observe(item)
             elif item.state == CoordinatorState.ORDINARY_EFFECT:
                 self._observe_ordinary_mount(item)
-            elif item.state == CoordinatorState.ORDINARY_UNMOUNT:
-                unmount = item.managed_unmount
-                _need(unmount is not None)
-                if unmount is not None:
-                    unmount.observe()
+            elif item.state in {
+                CoordinatorState.FAILED_REALIZATION_CLEANUP,
+                CoordinatorState.ORDINARY_UNMOUNT,
+            }:
+                operation = (
+                    item.failed_realization
+                    if item.state == CoordinatorState.FAILED_REALIZATION_CLEANUP
+                    else item.managed_unmount
+                )
+                _need(operation is not None)
+                if operation is not None:
+                    operation.observe()
             elif item.state == CoordinatorState.AWAITING_SQL and item.stopped_ack is not None:
                 self._persist_stopped_ack(item)
             elif item.state == CoordinatorState.FINALIZING:
@@ -1688,6 +1821,15 @@ class ProtectedProviderCoordinator:
             with self._condition:
                 self._condition.wait(_POLL_SECONDS)
 
+    def _idle_for_close(self) -> bool:
+        """Inspect the exact actor ledger while the caller holds the condition."""
+        return (
+            self._active is None
+            and not self._ledger.pending
+            and all(item.state == CoordinatorState.COMPLETED for item in self._ledger.work.values())
+            and not self._received_intakes
+        )
+
     def close(self, *, timeout: float = 5.0) -> None:
         """Join only an idle actor; failed close never releases accepted ownership."""
         self._owner()
@@ -1697,14 +1839,7 @@ class ProtectedProviderCoordinator:
             and 0 < timeout <= _MAX_CLOSE_SECONDS
         )
         with self._condition:
-            _need(
-                self._active is None
-                and not self._ledger.pending
-                and all(
-                    item.state == CoordinatorState.COMPLETED for item in self._ledger.work.values()
-                )
-                and not self._received_intakes
-            )
+            _need(self._idle_for_close())
             self._accepting, self._closing = False, True
             self._condition.notify_all()
             thread = self._thread

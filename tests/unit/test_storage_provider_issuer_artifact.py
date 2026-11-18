@@ -26,7 +26,11 @@ import pytest
 from hfcache import storage_provider_fixture_plan as fixture_plan_module
 from hfcache import storage_provider_issuer_artifact as module
 from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap, ProviderBootstrapSettings
-from tests.fixtures.examples import storage_provider_fixture_plan
+from tests.fixtures.examples import (
+    storage_provider_fixture_plan,
+    storage_provider_issuer_artifact_manifest_v2,
+    storage_provider_systemd_issuer_artifact_approval,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -98,37 +102,47 @@ def _write(path: Path, body: bytes, mode: int) -> None:
 
 @pytest.fixture
 def fixture(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> Iterator[tuple[ProtectedProviderBootstrap, Path, dict[str, object]]]:
     """Substitute Root ownership/bootstrap plus eight OS files with owned files."""
     monkeypatch.setattr(module, "_ROOT_UID", os.geteuid())
     state = tmp_path / "state"
     state.mkdir()
+    version = getattr(request, "param", 1)
+    profile, libgcc_name = module._LOADER_PROFILES[version]
     os_files = {}
     declarations = {}
     for soname, role in module._SONAMES.items():
-        path = tmp_path / "os" / role
+        path = tmp_path / "os" / (libgcc_name if role == "libgcc_s" else role)
         body = _elf(soname=soname)
         _write(path, body, 0o555)
         os_files[role] = path
         declarations[role] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
-    monkeypatch.setattr(module, "_OS_PATHS", os_files)
-    links = {}
+    monkeypatch.setattr(
+        module, "_loader_paths", lambda name: os_files | {"libgcc_s": tmp_path / "os" / name}
+    )
+    os_links = module._loader_links
     link_data = {}
-    for role, (_, target) in module._LINKS.items():
+    for role, (_, target) in os_links(libgcc_name).items():
         path = tmp_path / "aliases" / role
         path.parent.mkdir(exist_ok=True)
         path.symlink_to(target)
-        links[role] = path, target
         link_data[role] = target
-    monkeypatch.setattr(module, "_LINKS", links)
+    monkeypatch.setattr(
+        module,
+        "_loader_links",
+        lambda name: {
+            role: (tmp_path / "aliases" / role, target)
+            for role, (_, target) in os_links(name).items()
+        },
+    )
     cache = tmp_path / "os" / "cache"
     _write(cache, b"owned-cache", 0o444)
     monkeypatch.setattr(module, "_CACHE", cache)
     monkeypatch.setattr(module, "_PRELOAD", tmp_path / "os" / "preload")
     executable = _elf(interpreter=True, needed=("libc.so.6",))
     value: dict[str, object] = {
-        "schema_version": 1,
+        "schema_version": version,
         "kind": "storage-provider-issuer-artifact",
         "runtime_profile": module.RUNTIME_PROFILE,
         "wheel_sha256": "b" * 64,
@@ -144,7 +158,7 @@ def fixture(
             {"path": "empty", "mode": 0o444, "bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()},
         ],
         "os_loader": {
-            "profile": module.OS_PROFILE,
+            "profile": profile,
             "files": declarations,
             "links": link_data,
             "cache": {
@@ -209,7 +223,7 @@ def test_actual_complete_tree_and_bound_nonclosing_loan(
             "manifest",
             "executable",
             "cache",
-            *module._OS_PATHS,
+            *module._SONAMES.values(),
         }
         for _, descriptor in descriptors:
             assert fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY
@@ -225,10 +239,11 @@ def test_actual_complete_tree_and_bound_nonclosing_loan(
             os.fstat(descriptor)
 
 
+@pytest.mark.parametrize("fixture", [1, 2], indirect=True)
 def test_fixture_artifact_reuses_physical_capture_with_distinct_plan_authority(
     fixture, monkeypatch
 ):
-    _, issuer_root, _ = fixture
+    _, issuer_root, manifest_data = fixture
     value = dict(storage_provider_fixture_plan())
     value.update(schema_version=2, payload_artifact_sha256=issuer_root.name)
     plan = object.__new__(fixture_plan_module.ProtectedOperatorFixturePlan)
@@ -238,6 +253,11 @@ def test_fixture_artifact_reuses_physical_capture_with_distinct_plan_authority(
     root = fixture_plan_module._payload_artifact_root(plan.approval)
     root.parent.mkdir(parents=True)
     issuer_root.rename(root)
+
+    if manifest_data["schema_version"] == 2:
+        with pytest.raises(module.ProviderIssuerArtifactError):
+            module.ProtectedProviderIssuerArtifact(None, fixture_plan=plan)
+        return
 
     owner = module.ProtectedProviderIssuerArtifact(None, fixture_plan=plan)
     try:
@@ -453,6 +473,98 @@ def test_approval_closed_data_grammar(change: str) -> None:
         raw = raw.replace(b"{", b'{"profile":"native",', 1)
     with pytest.raises(module.ProviderIssuerArtifactError):
         module.decode_issuer_artifact_approval(raw)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("unit", "hfcache-api.service"),
+        ("service_gid", True),
+        ("service_gid", 0),
+        ("service_gid", 2**32 - 1),
+        ("supplementary_groups", [981]),
+        ("supplementary_groups", "empty"),
+        ("epoch_sha256", "BAD"),
+        ("extra", 981),
+    ],
+)
+def test_systemd_approval_has_one_closed_principal_shape(key: str, value: object) -> None:
+    approval = storage_provider_systemd_issuer_artifact_approval()
+    approval["systemd_principal"][key] = value
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_approval(_body(approval))
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_issuer_approval_cannot_select_shape_from_missing_or_extra_fields(version: int) -> None:
+    approval = storage_provider_systemd_issuer_artifact_approval()
+    approval["schema_version"] = version
+    if version == 2:
+        del approval["systemd_principal"]
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_approval(_body(approval))
+
+
+def _write_systemd_approval(
+    bootstrap: ProtectedProviderBootstrap,
+    monkeypatch: pytest.MonkeyPatch,
+    epoch: bytes,
+) -> None:
+    path = bootstrap.settings.state_directory / "issuer-artifact.json"
+    old = json.loads(path.read_bytes())
+    data = storage_provider_systemd_issuer_artifact_approval() | old | {"schema_version": 2}
+    data["systemd_principal"]["epoch_sha256"] = hashlib.sha256(epoch).hexdigest()
+    path.chmod(0o600)
+    path.write_bytes(_body(data))
+    path.chmod(0o400)
+    monkeypatch.setattr(bootstrap.settings, "service_gid", 981, raising=False)
+    monkeypatch.setattr(bootstrap, "admission_epoch", lambda: epoch)
+
+
+@pytest.mark.parametrize("fixture", [1, 2], indirect=True)
+def test_native_artifact_revalidates_primary_only_approval_at_exact_epoch(
+    fixture: tuple[ProtectedProviderBootstrap, Path, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bootstrap, root, manifest_data = fixture
+    _write_systemd_approval(bootstrap, monkeypatch, b"selected epoch")
+    owner = module.ProtectedProviderIssuerArtifact(bootstrap)
+    assert owner.root == root
+    assert owner.manifest.schema_version == manifest_data["schema_version"]
+    libgcc_name = module._LOADER_PROFILES[owner.manifest.schema_version][1]
+    with owner.borrow_inputs() as loan:
+        assert (
+            Path(f"/proc/self/fd/{dict(loan.descriptors)['libgcc_s']}").readlink().name
+            == libgcc_name
+        )
+    owner.validate()
+    monkeypatch.setattr(bootstrap, "admission_epoch", lambda: b"successor epoch")
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        owner.validate()
+    owner.close()
+
+
+@pytest.mark.parametrize("fixture", [2], indirect=True)
+@pytest.mark.parametrize("remove_july_file", [False, True])
+def test_july_capture_refuses_june_alias_even_with_identical_loader_bytes(
+    fixture: tuple[ProtectedProviderBootstrap, Path, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    remove_july_file: bool,
+) -> None:
+    bootstrap, _, _ = fixture
+    _write_systemd_approval(bootstrap, monkeypatch, b"July test epoch")
+    june_name, july_name = (module._LOADER_PROFILES[version][1] for version in (1, 2))
+    june_file = module._loader_paths(june_name)["libgcc_s"]
+    july_file = module._loader_paths(july_name)["libgcc_s"]
+    _write(june_file, july_file.read_bytes(), 0o555)
+    if remove_july_file:
+        july_file.unlink()
+    alias, _ = module._loader_links(july_name)["libgcc_s"]
+    alias.unlink()
+    alias.symlink_to(june_name)
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.ProtectedProviderIssuerArtifact(bootstrap)
 
 
 def test_rootless_refuses_before_any_file_open(
@@ -770,8 +882,72 @@ def test_private_golden_data_canonical_and_joined() -> None:
         (folder / "storage-provider-issuer-artifact-approval.json").read_bytes()
     )
     assert manifest.digest == approval.artifact_sha256
+    assert approval.systemd_principal is None
+    raw_systemd = (folder / "storage-provider-systemd-issuer-artifact-approval.json").read_bytes()
+    assert raw_systemd == _body(storage_provider_systemd_issuer_artifact_approval())
+    systemd = module.decode_issuer_artifact_approval(raw_systemd)
+    assert manifest.digest == systemd.artifact_sha256
+    assert systemd.systemd_principal == module.SystemdIssuerPrincipal(
+        "hfcache-api-test-123456789abc.service", 981, "a" * 64
+    )
     assert len(manifest.os_files) == 8
     assert manifest.total_bytes < module.MAX_ARTIFACT_BYTES
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("profile", "cs10-x86_64-c-v1"),
+        ("profile", "cs10-x86_64-c-20990724-v1"),
+        ("links", {"lib64": "usr/lib64", "libgcc_s": "libgcc_s-14-20260629.so.1"}),
+        ("links", {"lib64": "/usr/lib64", "libgcc_s": "libgcc_s-14-20260724.so.1"}),
+        ("cache", {"path": "/tmp/ld.so.cache", "bytes": 1, "sha256": "1" * 64}),
+    ],
+)
+def test_july_manifest_refuses_mixed_profile_paths_and_aliases(field: str, value: object) -> None:
+    data = storage_provider_issuer_artifact_manifest_v2()
+    data["os_loader"][field] = value
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_manifest(_body(data))
+
+
+def test_july_artifact_requires_the_exact_systemd_approval() -> None:
+    goldens = Path(__file__).parents[1] / "fixtures" / "schemas" / "private"
+    raw = (goldens / "storage-provider-issuer-artifact-manifest-v2.json").read_bytes()
+    data = storage_provider_issuer_artifact_manifest_v2()
+    assert raw == _body(data)
+    manifest = module.decode_issuer_artifact_manifest(raw)
+    assert manifest.schema_version == 2
+    _, july_libgcc = module._LOADER_PROFILES[manifest.schema_version]
+    paths = module._loader_paths(july_libgcc)
+    assert paths == {
+        "libc": Path("/usr/lib64/libc.so.6"),
+        "libm": Path("/usr/lib64/libm.so.6"),
+        "librt": Path("/usr/lib64/librt.so.1"),
+        "libutil": Path("/usr/lib64/libutil.so.1"),
+        "libdl": Path("/usr/lib64/libdl.so.2"),
+        "libpthread": Path("/usr/lib64/libpthread.so.0"),
+        "libgcc_s": Path("/usr/lib64/libgcc_s-14-20260724.so.1"),
+        "loader": Path("/usr/lib64/ld-linux-x86-64.so.2"),
+    }
+    assert module._loader_links(july_libgcc) == {
+        "lib64": (Path("/lib64"), "usr/lib64"),
+        "libgcc_s": (Path("/usr/lib64/libgcc_s.so.1"), "libgcc_s-14-20260724.so.1"),
+    }
+    assert Path("/etc/ld.so.cache") == module._CACHE
+    approval = storage_provider_systemd_issuer_artifact_approval()
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_approval(_body(approval)).require_manifest(manifest)
+    approval["artifact_sha256"] = manifest.digest
+    approved = module.decode_issuer_artifact_approval(_body(approval))
+    approved.require_manifest(manifest)
+    del approval["systemd_principal"]
+    approval["schema_version"] = 1
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_approval(_body(approval)).require_manifest(manifest)
+    data["schema_version"] = 1
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_manifest(_body(data))
 
 
 @pytest.mark.parametrize("gap", [0, 1])

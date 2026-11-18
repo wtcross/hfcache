@@ -15,13 +15,23 @@ import signal
 import subprocess
 import threading
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hfcache.storage_provider_descriptors import DescriptorCustody
+from hfcache.storage_provider_failed_realization_drain import FailedRealizationDrain
+from hfcache.storage_provider_failed_realization_program import (
+    ProtectedFailedRealizationCleanupProgram,
+)
+from hfcache.storage_provider_failed_realization_result import (
+    FailedRealizationCleanupScope,
+    decode_cleanup_return,
+    require_cleanup_prepared,
+)
+from hfcache.storage_provider_failed_realization_stopped import FAILED_REALIZATION_DISPATCH
 from hfcache.storage_provider_helper_cgroup import HelperPhase, ProviderHelperCgroup
 from hfcache.storage_provider_helper_executor import (
     _MAX_OBSERVATION_SECONDS,
@@ -51,6 +61,8 @@ from hfcache.storage_provider_manager_ordinary_drain import ManagedTargetDrain
 from hfcache.storage_provider_protocol import _canonical, decode_reply, encode_reply
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from hfcache.storage_provider_helper_cgroup import HelperCohortFence
     from hfcache.storage_provider_helper_manifest import FrozenHelperLaunch, HelperLaunchLoan
     from hfcache.storage_provider_journal import JournalEvent, JournalRecord
@@ -85,8 +97,8 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
     def __init__(
         self,
         owner: ProtectedHelperPreparedExecutor,
-        drain: ManagedTargetDrain,
-        program: ProtectedOrdinaryUnmountEffectProgram,
+        drain: ManagedTargetDrain | FailedRealizationDrain,
+        program: ProtectedOrdinaryUnmountEffectProgram | ProtectedFailedRealizationCleanupProgram,
         observation_seconds: float,
         *,
         _key: object,
@@ -99,7 +111,9 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
         super().__init__(
             owner,
             held._item.message,
-            HelperPhase.UNMOUNT_ARCHIVE,
+            HelperPhase.UNMOUNT_FAILED_REALIZATION
+            if type(drain) is FailedRealizationDrain
+            else HelperPhase.UNMOUNT_ARCHIVE,
             lease,
             held._reservation._preparation._target,
             observation_seconds,
@@ -123,7 +137,12 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
         _need(threading.get_ident() == receiver._actor_identity)
         _need(
             receiver._active is item
-            and item.managed_mount is held
+            and (
+                item.failed_realization is not None
+                and item.failed_realization._drain is self._drain
+                if type(self._drain) is FailedRealizationDrain
+                else item.managed_mount is held
+            )
             and item.lease is self._lease
             and self._drain._unmount_execution is self
             and self._owner._current is self
@@ -157,7 +176,14 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
     def _launch_prepared(self) -> None:
         owner, custody = self._owner, self._custody
         self._actor()
-        self._group = owner.parent.prepare_helper(self.message, phase=self.phase, lease=self._lease)
+        if isinstance(self._drain, FailedRealizationDrain):
+            self._group = owner.parent.prepare_helper(
+                self.message, phase=self.phase, lease=self._lease, failed_realization=self._drain
+            )
+        else:
+            self._group = owner.parent.prepare_helper(
+                self.message, phase=self.phase, lease=self._lease
+            )
         group = self._group
         self._attachment_read, self._attachment_write = custody.pipe()
         self._ready, self._ready_write = custody.pipe()
@@ -166,9 +192,20 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
         self._result_fd, self._result_write = custody.pipe()
         for descriptor in (self._attachment_read, self._output_write, self._errors_write):
             custody.blocking(descriptor, value=True)
-        with owner.producer.borrow_ordinary_unmount_launch(
-            self._drain, group, self._unmount_program
-        ) as (loan, gate):
+        program = self._unmount_program
+        if (
+            isinstance(self._drain, FailedRealizationDrain)
+            and type(program) is ProtectedFailedRealizationCleanupProgram
+        ):
+            inputs = owner.producer.borrow_failed_realization_launch(self._drain, group, program)
+        elif (
+            isinstance(self._drain, ManagedTargetDrain)
+            and type(program) is ProtectedOrdinaryUnmountEffectProgram
+        ):
+            inputs = owner.producer.borrow_ordinary_unmount_launch(self._drain, group, program)
+        else:
+            raise HelperExecutorError
+        with inputs as (loan, gate):
             self._launch = loan.launch
             inherited = (
                 *loan.input_descriptors,
@@ -214,7 +251,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             for source in loan.launch._sources.helpers
             if source.name == _VERIFIER_ROLE
         )
-        return [
+        argv = [
             loan.interpreter,
             "-I",
             "-S",
@@ -236,19 +273,48 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             str(self._result_write),
         ]
 
-    def _scope(self, launch: FrozenHelperLaunch) -> OrdinaryUnmountScope:
+        if type(self._drain) is FailedRealizationDrain:
+            (geometry,) = (
+                row.descriptor
+                for row in loan.launch._sources.helpers
+                if row.name == "storage_provider_helper_ordinary_unmount_stage"
+            )
+            argv.extend(("--geometry-fd", str(geometry)))
+        return argv
+
+    def _scope(
+        self, launch: FrozenHelperLaunch
+    ) -> OrdinaryUnmountScope | FailedRealizationCleanupScope:
         event, geometry = self._drain._event, self._drain._geometry
         held = self._drain._mounted
         if event is None or geometry is None:
             raise HelperExecutorError
         record = held._receiver.journal.lookup(self.message.operation_id)
-        return OrdinaryUnmountScope(
+        scope = (
+            FailedRealizationCleanupScope
+            if type(self._drain) is FailedRealizationDrain
+            else OrdinaryUnmountScope
+        )
+        return scope(
             self.message.request_digest,
             record.digest,
             hashlib.sha256(launch._raw).hexdigest(),
             event.digest,
             geometry.mounted.mount_id,
         )
+
+    def _decode_return(self, launch: FrozenHelperLaunch) -> RawNfs4Result:
+        scope, body = self._scope(launch), bytes(self._result_data)
+        if isinstance(scope, FailedRealizationCleanupScope):
+            return decode_cleanup_return(scope, body, eof=True, overflow=False)
+        return decode_ordinary_unmount_return(scope, body, eof=True, overflow=False)
+
+    def _require_prepared(self, launch: FrozenHelperLaunch) -> None:
+        scope, body = self._scope(launch), bytes(self._readiness)
+        if isinstance(scope, FailedRealizationCleanupScope):
+            require_cleanup_prepared(scope, body, eof=True, overflow=False)
+        else:
+            require_ordinary_unmount_prepared(scope, body, eof=True, overflow=False)
 
     def _observe_pipes(self) -> None:
         if self._process is None:
@@ -272,9 +338,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
         if self._effect_possible:
             if self._result_eof and self._failure is None and self._raw_result is None and launch:
                 try:
-                    self._raw_result = decode_ordinary_unmount_return(
-                        self._scope(launch), bytes(self._result_data), eof=True, overflow=False
-                    )
+                    self._raw_result = self._decode_return(launch)
                 except ValueError:
                     self._failure = "provider-helper-result-unverified"
             return
@@ -284,9 +348,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             self._failure = self._failure or "provider-helper-readiness-invalid"
         if self._ready_eof and not self._aborted and self._failure is None and launch and group:
             try:
-                require_ordinary_unmount_prepared(
-                    self._scope(launch), bytes(self._readiness), eof=True, overflow=False
-                )
+                self._require_prepared(launch)
                 group.attest_privileged()
                 self._prepared = True
             except (OSError, ValueError):
@@ -316,12 +378,32 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             _need(drain_event is not None)
             if drain_event is None:
                 raise HelperExecutorError
+            if isinstance(scope, FailedRealizationCleanupScope):
+                if type(self._drain) is not FailedRealizationDrain:
+                    raise HelperExecutorError
+                kind = FAILED_REALIZATION_DISPATCH
+                previous = {
+                    "retained_digest": scope.retained_digest,
+                    "program_digest": launch._sources.configuration_sha256,
+                }
+                original = self._drain.validation.ordinary
+                _need(
+                    original is not None
+                    and (process.pid, group._start_ticks)
+                    not in {
+                        (self._drain.validation.payload_pid, self._drain.validation.payload_start),
+                        (original.helper_pid, original.helper_start),
+                    }
+                )
+            else:
+                kind = ORDINARY_UNMOUNT_POSSIBLE
+                previous = {"drain_digest": scope.drain_digest}
             evidence = _canonical(
                 {
-                    "kind": ORDINARY_UNMOUNT_POSSIBLE,
+                    "kind": kind,
                     "schema_version": 1,
                     "admission_digest": scope.admission_digest,
-                    "drain_digest": scope.drain_digest,
+                    **previous,
                     "launch_digest": scope.launch_digest,
                     "mount_id": scope.mount_id,
                     "helper": {
@@ -344,7 +426,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
                         "observed_at": datetime.now(UTC)
                         .isoformat(timespec="microseconds")
                         .replace("+00:00", "Z"),
-                        "message": ORDINARY_UNMOUNT_POSSIBLE,
+                        "message": kind,
                         "evidence_json": evidence.decode(),
                         "evidence_digest": hashlib.sha256(evidence).hexdigest(),
                     }
@@ -355,17 +437,49 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             )
             record = receiver._current_journal(item)
             _need(record is not None and record.events[-2:] == (drain_event, self._dispatch_event))
-            with receiver._condition, group._parent._mutex:
+            if isinstance(self._drain, FailedRealizationDrain):
+                self._drain._check_recorded_dispatch(group, self._dispatch_event)
+            with self._recorded_program_guard(launch), receiver._condition, group._parent._mutex:
                 self._actor()
                 _need(not item.stop_requested and time.monotonic() < self._deadline)
                 self._write_unmount_gate(group, launch)
+
+    @contextmanager
+    def _recorded_program_guard(self, launch: FrozenHelperLaunch) -> Generator[None]:
+        """Keep the selected source loan live through the post-fsync H write."""
+        drain = self._drain
+        if not isinstance(drain, FailedRealizationDrain):
+            yield
+            return
+        held, program = drain._mounted, drain._program
+        prep = held._reservation._preparation
+        _need(
+            program is prep._cleanup_program is held._receiver._failed_realization_program
+            and program is self._unmount_program is launch._program
+            and launch is self._launch
+            and launch._failed_realization is drain
+            and self._dispatch_event is not None
+        )
+        with program.borrow_sources() as current:
+            program._require_current_source_loan(current)
+            _need(
+                current.configuration_sha256
+                == prep._cleanup_program_digest
+                == launch._sources.configuration_sha256
+            )
+            launch.validate_metadata()
+            yield
 
     def _write_unmount_gate(self, group: ProviderHelperCgroup, launch: FrozenHelperLaunch) -> None:
         _need(
             group is self._group
             and group._parent._active is group
             and group._gate_launch is launch is self._launch
-            and launch._managed_unmount is self._drain
+            and (
+                launch._failed_realization is self._drain
+                if type(self._drain) is FailedRealizationDrain
+                else launch._managed_unmount is self._drain
+            )
             and group._leader is self._process
             and self._dispatch_event is not None
             and self._prepared
@@ -528,7 +642,8 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             observed = self._observe_absence(fence, event, drain_event)
             launch._finish_joined(fence)
             self._close_streams()
-            _need(not self._uncertain)
+            self._custody.require_known()
+            _need(not self._uncertain and not self._custody._slots)
             self._absent = observed
             self._detached = True
             self._owner._current = None
@@ -599,7 +714,9 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
                 and not reservation._retained.frozen
             )
             if not item.intakes_retired:
-                held._predecessor(native)
+                if not isinstance(self._drain, ManagedTargetDrain):
+                    raise HelperExecutorError
+                self._drain._mounted._predecessor(native)
             reader = _KernelReader(adapter)
             _need(adapter._reap_cli() and reader.views(expected) == native.view)
             for path in _PROC_PATHS:
@@ -667,6 +784,41 @@ def _start_managed_unmount(
 ) -> _OrdinaryUnmountExecution:
     _need(type(owner) is ProtectedHelperPreparedExecutor and type(drain) is ManagedTargetDrain)
     _need(type(program) is ProtectedOrdinaryUnmountEffectProgram)
+    return _start_unmount(owner, drain, program, observation_seconds)
+
+
+def _start_failed_realization_cleanup(
+    owner: ProtectedHelperPreparedExecutor,
+    drain: FailedRealizationDrain,
+    program: ProtectedFailedRealizationCleanupProgram,
+    *,
+    observation_seconds: float = 30,
+) -> _OrdinaryUnmountExecution:
+    _need(type(owner) is ProtectedHelperPreparedExecutor and type(drain) is FailedRealizationDrain)
+    _need(type(program) is ProtectedFailedRealizationCleanupProgram and drain._program is program)
+    return _start_unmount(owner, drain, program, observation_seconds)
+
+
+def _start_unmount(
+    owner: ProtectedHelperPreparedExecutor,
+    drain: ManagedTargetDrain | FailedRealizationDrain,
+    program: ProtectedOrdinaryUnmountEffectProgram | ProtectedFailedRealizationCleanupProgram,
+    observation_seconds: float,
+) -> _OrdinaryUnmountExecution:
+    _need(
+        type(owner) is ProtectedHelperPreparedExecutor
+        and (
+            (
+                type(drain) is FailedRealizationDrain
+                and type(program) is ProtectedFailedRealizationCleanupProgram
+                and drain._program is program
+            )
+            or (
+                type(drain) is ManagedTargetDrain
+                and type(program) is ProtectedOrdinaryUnmountEffectProgram
+            )
+        )
+    )
     _need(os.getpid() == owner._pid)
     _need(type(observation_seconds) in {int, float})
     _need(0 < observation_seconds <= _MAX_OBSERVATION_SECONDS)
@@ -698,7 +850,7 @@ def _start_managed_unmount(
                 execution._group is None
                 and type(group) is ProviderHelperCgroup
                 and group.message == execution.message
-                and group.scope.phase is HelperPhase.UNMOUNT_ARCHIVE
+                and group.scope.phase is execution.phase
                 and group._lease is execution._lease
             ):
                 execution._group = group
