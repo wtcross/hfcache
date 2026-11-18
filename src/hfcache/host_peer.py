@@ -43,6 +43,9 @@ API_UNIT = "hfcache-api.service"
 API_CONTAINER = "hfcache-api"
 _MAX_PROCESSES = 4096
 HELPER_PARENT = "/run/hfcache-host-helper/api"
+_PROVIDER_API_PARENT = "/run/hfcache-storage-provider/api"
+_PROVIDER_API_LABEL = "io.hfcache.storage-provider-api"
+_PROVIDER_API_OPTION = "provider_api_projection"
 MAX_OUTPUT = 262144
 MAX_READ = 1048576
 MAX_PROC = 65536
@@ -1669,10 +1672,13 @@ def _rootless_runtime_mode(profile: dict[str, Any]) -> str:
     if profile["schema_version"] == 1:
         _need(set(profile) == fields)
         return "guarded-readonly"
-    _need(
-        profile["schema_version"] == _RUNTIME_MODE_SCHEMA
-        and set(profile) == fields | {"archive_mode"}
-    )
+    fields.add("archive_mode")
+    if _PROVIDER_API_OPTION in profile:
+        fields.add(_PROVIDER_API_OPTION)
+        _need(
+            profile[_PROVIDER_API_OPTION] is True and profile.get("archive_mode") == "manual-writer"
+        )
+    _need(profile["schema_version"] == _RUNTIME_MODE_SCHEMA and set(profile) == fields)
     mode = profile["archive_mode"]
     _need(type(mode) is str and mode in {"guarded-readonly", "manual-writer"})
     return cast("str", mode)
@@ -1680,7 +1686,7 @@ def _rootless_runtime_mode(profile: dict[str, Any]) -> str:
 
 def _expected_container(
     manager: dict[str, str], deployment: dict[str, Any], budget: _Budget, *, role: str = "api"
-) -> list[str]:
+) -> tuple[list[str], tuple[types.ModuleType, dict[str, Any], str] | None]:
     """Execute only authenticated installed launcher code, as its ordinary owner."""
     selected = _selected(deployment)
     source = _indexed(selected, "scripts/container-service.py", deployment, budget)
@@ -1688,7 +1694,8 @@ def _expected_container(
     module = types.ModuleType("_hfcache_peer_indexed_launcher")
     module.__file__ = str(selected / "scripts/container-service.py")
     exec(compile(source, module.__file__, "exec"), module.__dict__)  # noqa: S102 - digest-verified selected code, unprivileged observer
-    profile = _json(_indexed(selected, "rendered/runtime.json", deployment, budget))
+    runtime = _indexed(selected, "rendered/runtime.json", deployment, budget)
+    profile = _json(runtime)
     _need(
         _rootless_runtime_mode(profile)
         == deployment["profile_evidence"].get("archive_mode", "guarded-readonly")
@@ -1701,16 +1708,29 @@ def _expected_container(
     _need(profile["app_image"] == "sha256:" + deployment["profile_evidence"]["app_image_sha256"])
     _need(role in {"api", "worker", "caddy"})
     projection = _helper_projection(deployment, budget) if role == "api" else None
+    provider = None
+    provider_argument = {}
+    if role == "api" and profile.get(_PROVIDER_API_OPTION) is True:
+        _need(
+            hashlib.sha256(runtime).hexdigest()
+            == deployment["profile_evidence"]["runtime_profile_sha256"]
+        )
+        stamp = module.provider_api_projection(
+            profile, read=lambda path: _read(path, budget, maximum=MAX_READ).decode()
+        )
+        provider = module, profile, stamp["pin_sha256"]
+        provider_argument["provider_projection"] = stamp["pin_sha256"]
     argv = module.command(
         profile,
         role,
         invocation_id=manager["InvocationID"],
         helper_projection=projection,
         preserve_archive_lock=role in {"api", "worker"},
+        **provider_argument,
     )
     _need(type(argv) is list and all(type(item) is str for item in argv))
     _need(argv[:3] == ["/usr/bin/podman", "--remote=false", "run"])
-    return argv
+    return argv, provider
 
 
 def _helper_projection(deployment: dict[str, Any], budget: _Budget) -> dict[str, Any]:
@@ -1880,6 +1900,27 @@ def _writer_process_label(
         _need(context == info["ProcessLabel"])
 
 
+def _container_provider_mount(
+    provider: tuple[types.ModuleType, dict[str, Any], str] | None,
+    config: dict[str, Any],
+    expected: list[str],
+    pid: int,
+    budget: _Budget,
+) -> dict[str, Any]:
+    if provider is None:
+        _need(_PROVIDER_API_LABEL not in config["Labels"])
+        return {}
+    renderer, runtime, stamp = provider
+    _need(_HEX64.fullmatch(stamp) and config["Labels"].get(_PROVIDER_API_LABEL) == stamp)
+    source = f"{_PROVIDER_API_PARENT}:{_PROVIDER_API_PARENT}:ro"
+    _need(expected.count(source) == 1)
+    observed = renderer.provider_api_projection(
+        runtime, container_pid=pid, read=lambda path: _read(path, budget, maximum=MAX_READ).decode()
+    )
+    _need(observed["pin_sha256"] == stamp)
+    return {"provider_api_mount": observed}
+
+
 def _container(
     manager: dict[str, str], deployment: dict[str, Any], budget: _Budget
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1910,7 +1951,7 @@ def _container(
     _need(type(host["UsernsMode"]) is str and len(host["UsernsMode"]) <= _MAX_TEXT)
     options = host["SecurityOpt"]
     _container_domain_options(deployment, options, info)
-    expected = _expected_container(manager, deployment, budget)
+    expected, provider = _expected_container(manager, deployment, budget)
     _need(config["CreateCommand"] == expected)
     environment = config["Env"]
     _need(type(environment) is list and all(type(item) is str for item in environment))
@@ -1968,6 +2009,7 @@ def _container(
             json.dumps(expected, separators=(",", ":")).encode()
         ).hexdigest(),
         "helper_mount": mount,
+        **_container_provider_mount(provider, config, expected, process["pid"], budget),
     }
 
 
@@ -2633,7 +2675,7 @@ def _intent_executors(deployment: dict[str, Any], budget: _Budget) -> dict[str, 
         _need(process["cgroup"] == group)
         if profile == "rootless":
             command_role = "worker" if role == "verification" else role
-            expected = _expected_container(rows, deployment, budget, role=command_role)
+            expected, _provider = _expected_container(rows, deployment, budget, role=command_role)
             if command_role == "worker":
                 _need(rows["Type"] == "notify" and rows["NotifyAccess"] == "all")
                 worker_manager, worker_monitor, worker_query = rows, process, query

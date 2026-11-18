@@ -75,6 +75,7 @@ from hfcache.storage_models import (
     StorageTargetsView,
     StorageTargetView,
 )
+from hfcache.storage_provider_contract import StorageProviderOperationView
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +141,7 @@ AUTHORITIES: dict[str, Any] = {
     "StorageTargetView": StorageTargetView,
     "StorageTargetsView": StorageTargetsView,
     "StorageResourceProfileView": StorageResourceProfileView,
+    "StorageProviderOperationView": StorageProviderOperationView,
     "PlacementLibraryEntryView": PlacementLibraryEntryView,
     "PlacementLibraryPage": PlacementLibraryPage,
     "JobStorageScopeView": JobStorageScopeView,
@@ -466,6 +468,7 @@ REQUEST_MODELS = (
         for name in ("JobCancellationSubmission", "JobRetrySubmission")
     }
     | {"SaveSchedule": "hfcache.job_schedule_models:SaveSchedule"}
+    | {"StorageProviderSubmission": "hfcache.storage_provider_contract:StorageProviderSubmission"}
     | {
         name: "hfcache.library_models:" + name
         for name in (
@@ -1226,6 +1229,24 @@ STORAGE_RESOURCE_ROUTES = tuple(
             "storage default",
             "StorageTargetsView",
             "SelectDefaultStorageTarget",
+            "none",
+        ),
+        (
+            "storage_provider_submit",
+            "POST",
+            "/api/v3/storage-targets/{target_id}/operations",
+            "storage provider admit",
+            "StorageProviderOperationView",
+            "StorageProviderSubmission",
+            "none",
+        ),
+        (
+            "storage_provider_observe",
+            "GET",
+            "/api/v3/storage-operations/{operation_id}",
+            "storage provider operation",
+            "StorageProviderOperationView",
+            None,
             "none",
         ),
         (

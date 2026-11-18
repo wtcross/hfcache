@@ -26,6 +26,7 @@ for (const [relative, exportName] of [
     ["indexed-semantics.ts", "indexedContextSemanticIds"],
     ["job-semantics.ts", "jobSemanticIds"],
     ["job-recovery-semantics.ts", "jobRecoverySemanticIds"],
+    ["storage-provider-semantics.ts", "storageProviderSemanticIds"],
 ]) {
     if (relative === undefined || exportName === undefined)
         throw new Error("Missing semantic registry.");

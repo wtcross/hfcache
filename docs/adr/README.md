@@ -236,3 +236,10 @@ status and current-contract links before applying a historical choice.
 | 172 | [Realize approved storage through a separate constrained provider](decision-172.md) |
 | 173 | [Add storage authority beside the legacy target projection](decision-173.md) |
 | 174 | [Requalify selected schema upgrades through frozen authority transitions](decision-174.md) |
+| 175 | [Freeze approved archive subdirectories and explicit initialization permission](decision-175.md) |
+| 176 | [Seal provider intent separately while retaining one execution lane](decision-176.md) |
+| 177 | [Retain system-manager mount custody beyond client deadlines](decision-177.md) |
+| 178 | [Confine provider payloads with per-process filesystem and syscall controls](decision-178.md) |
+| 179 | [Retain the authenticated manager connection and atomic unit references](decision-179.md) |
+| 180 | [Gate privileged storage helpers in positively established cohorts](decision-180.md) |
+| 181 | [Provision owned NFS fixtures before Library adoption under separate custody](decision-181.md) |

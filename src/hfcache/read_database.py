@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import UUID, uuid4
 
-from hfcache.api.lifecycle import open_directory
+from hfcache.api.lifecycle import StartupOFDLoan, open_directory
+from hfcache.authority_owner_loans import OwnerLoanError, _OriginalOFDCustody
 from hfcache.authority_schema import AUTHORITY_SCHEMA
 from hfcache.database_restore_schema import DATABASE_RESTORE_SCHEMA
 from hfcache.errors import HfcacheError, SafetyError
@@ -36,6 +37,7 @@ from hfcache.read_ingest_schema import INGEST_SCHEMA
 from hfcache.read_projection_schema import PROJECTION_SCHEMA
 from hfcache.storage import read_mount_table
 from hfcache.storage_job_schema import JOB_STORAGE_SCHEMA, seed_job_storage_scopes
+from hfcache.storage_provider_schema import STORAGE_PROVIDER_SCHEMA
 from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
 
 if TYPE_CHECKING:
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from hfcache.authority_fencing import TransitionGuard
+    from hfcache.authority_guard import AuthorityBarrier
     from hfcache.read_visibility import ReadVisibility
     from hfcache.server_config import ReadIndexConfig
 
@@ -97,6 +100,10 @@ class DatabaseImage:
 
 class ReadIndexError(SafetyError):
     """Storage uncertainty is retained and classified, never reinitialized."""
+
+
+class ReadIndexOwnerError(OwnerLoanError, ReadIndexError):
+    """Observed original SQL FD custody loss, retaining the actual native owner."""
 
 
 class ReadIndexConstraintError(ReadIndexError):
@@ -192,6 +199,7 @@ MIGRATIONS = (
     Migration(DATABASE_RESTORE_SCHEMA),
     Migration(STORAGE_SCHEMA),
     Migration(JOB_STORAGE_SCHEMA),
+    Migration(STORAGE_PROVIDER_SCHEMA),
 )
 
 
@@ -810,6 +818,11 @@ class ReadIndex:
         self._lock = -1
         self._database_identity: tuple[int, int] | None = None
         self._closed = False
+        self._pid = os.getpid()
+        self._owner_mutex = threading.RLock()
+        self._owner_custody = _OriginalOFDCustody(self, self.root / ".owner.lock")
+        self._owner_loan: OriginalSqlOFDLoan | None = None
+        self._owner_binding: tuple[str, str, int, str] | None = None
         self._mutex = threading.Lock()
         self._close_mutex = threading.Lock()
         self._readers = threading.BoundedSemaphore(config.readers)
@@ -825,6 +838,7 @@ class ReadIndex:
         self._thread: threading.Thread | None = None
         try:
             self._directory = _local_directory(self.root, archive_root, create=not require_existing)
+            self._owner_custody.adopt_metadata(self._directory)
             initial_names = self._validate_files()
             if require_existing and not {DATABASE_NAME, ".owner.lock"}.issubset(initial_names):
                 raise _failure()  # noqa: TRY301 - selected authority never creates a replacement
@@ -836,8 +850,10 @@ class ReadIndex:
                 0o600,
                 dir_fd=self._directory,
             )
+            self._owner_custody.adopt_original(self._lock)
             _validate_inode(os.fstat(self._lock))
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._owner_custody.acquired()
             created = False
             names = self._validate_files()
             if DATABASE_NAME not in names and any(name.startswith(DATABASE_NAME) for name in names):
@@ -871,10 +887,113 @@ class ReadIndex:
                 raise _failure() from None
             raise
 
+    @contextmanager
+    def _owner_errors(self) -> Generator[None]:
+        try:
+            yield
+        except OwnerLoanError as error:
+            if isinstance(error, ReadIndexOwnerError) or error.owner is not self:
+                raise
+            try:
+                self._owner_custody.require_known()  # pure ledger/PID proof only
+            except OwnerLoanError:
+                raise ReadIndexOwnerError(self) from None
+            raise  # healthy selected/binding/business refusal is not owner loss
+
+    def _require_owner_known(self) -> None:
+        with self._owner_errors():
+            self._owner_custody.require_known()
+
+    @contextmanager
+    def borrow_original_owner(
+        self, startup: StartupOFDLoan, selection: AuthorityBarrier
+    ) -> Generator[OriginalSqlOFDLoan]:
+        """Nonclosing actual SQL OFD loan; no complete-context/issuer authority."""
+        self._require_owner_known()
+        if type(startup) is not StartupOFDLoan or startup.selection is not selection:
+            raise OwnerLoanError(self)
+        startup.require_known()
+        with self._owner_mutex:
+            if self._closed or self._owner_loan is not None:
+                raise OwnerLoanError(self)
+            loan = OriginalSqlOFDLoan(self, startup, selection, _key=_SQL_LOAN_KEY)
+            self._owner_loan = loan
+        try:
+            loan.validate()
+            yield loan
+            loan.validate()
+        finally:
+            self._owner_custody.require_process()
+            with self._owner_mutex:
+                if self._owner_loan is loan:
+                    self._owner_loan = None
+
+    def _require_sql_loan(self, loan: OriginalSqlOFDLoan) -> None:
+        self._require_owner_known()
+        loan.startup.require_known()
+        if self._owner_loan is not loan or self._closed:
+            raise OwnerLoanError(self)
+
+    def _validate_sql_loan(self, loan: OriginalSqlOFDLoan) -> None:
+        with self._owner_errors():
+            self._validate_current_sql_loan(loan)
+
+    def _validate_current_sql_loan(self, loan: OriginalSqlOFDLoan) -> None:
+        self._require_sql_loan(loan)
+        with self._owner_mutex:
+            self._require_sql_loan(loan)
+            if (
+                self._expected_schema_version is None
+                or self._thread is None
+                or not self._thread.is_alive()
+                or not self._ready.done()
+            ):
+                raise OwnerLoanError(self)
+            loan.startup.validate()
+            self._owner_custody.prove_original()
+            marker = self._owner_custody.selected(loan.selection)
+            identity = marker.selection
+            if (
+                identity is None
+                or self._owner_binding
+                != (
+                    identity.archive_id,
+                    identity.controller_id,
+                    identity.schema_version,
+                    identity.lock_inode,
+                )
+                or self._expected_schema_version != identity.schema_version
+            ):
+                raise OwnerLoanError(self)
+            # Validate through this same owner's bounded reader; no SQL lease escapes.
+            with self.snapshot() as snapshot:
+                current = snapshot.query(
+                    "SELECT archive_id,controller_id,"
+                    "(SELECT MAX(version) FROM read_index_schema),lock_inode "
+                    "FROM controller WHERE singleton=1"
+                )
+                lineage = snapshot.query(
+                    "SELECT owner_device,owner_inode FROM database_owner_lineage WHERE singleton=1"
+                )
+            original = self._owner_custody.identity
+            if (
+                current != (self._owner_binding,)
+                or original is None
+                or lineage != ((str(original[0]), str(original[1])),)
+            ):
+                raise OwnerLoanError(self)
+            self._owner_custody.prove_original()
+            self._owner_custody.selected(loan.selection)
+
     def _validate_files(self) -> set[str]:
+        with self._owner_errors():
+            return self._validate_owned_files()
+
+    def _validate_owned_files(self) -> set[str]:
+        self._require_owner_known()
         current = self.root.stat(follow_symlinks=False)
         _validate_inode(current, directory=True)
-        held = os.fstat(self._directory)
+        held = self._owner_custody.prove_metadata(self._directory)
         if (current.st_dev, current.st_ino) != (held.st_dev, held.st_ino):
             raise _failure()
         allowed = {
@@ -902,7 +1021,7 @@ class ReadIndex:
                     if entry.name == DATABASE_NAME:
                         expected = self._database_identity
                     elif entry.name == ".owner.lock" and self._lock >= 0:
-                        lock = os.fstat(self._lock)
+                        lock = self._owner_custody.prove_metadata(self._lock)
                         expected = (lock.st_dev, lock.st_ino)
                     if expected is not None and (info.st_dev, info.st_ino) != expected:
                         raise _failure()
@@ -1122,6 +1241,10 @@ class ReadIndex:
                 raise _failure(budget=True)  # noqa: TRY301 - classify missed startup deadline
             connection.set_progress_handler(None, 0)
             self._validate_files()
+            controller_id = connection.execute(
+                "SELECT controller_id FROM controller WHERE singleton=1"
+            ).fetchone()[0]
+            self._owner_binding = (archive_id, controller_id, len(MIGRATIONS), lock_inode)
             self._ready.set_result(
                 {
                     "sqlite_version": sqlite3.sqlite_version,
@@ -1248,6 +1371,7 @@ class ReadIndex:
         all metadata/proofs and commits its protected manifest. This method never
         replaces a destination or stops the source writer.
         """
+        self._require_owner_known()
         started = time.monotonic()
         until = started + MAX_BACKUP_SECONDS if deadline is None else deadline
         if (
@@ -1359,6 +1483,7 @@ class ReadIndex:
         An optional pure guard fences local authority validation through commit.
         It must not perform external I/O or acquire another SQL capability.
         """
+        self._require_owner_known()
         if not isinstance(statements, tuple) or not 1 <= len(statements) <= MAX_STATEMENTS:
             raise _failure(budget=True)
         if deadline is not None and (not math.isfinite(deadline) or time.monotonic() >= deadline):
@@ -1399,6 +1524,7 @@ class ReadIndex:
     def snapshot(  # noqa: PLR0912, PLR0915 - one owner grants/expires/retires each native lease
         self, *, visibility: ReadVisibility | None = None
     ) -> Generator[ReadSnapshot]:
+        self._require_owner_known()
         token = object()
         started = time.monotonic()
         with self._mutex:
@@ -1524,6 +1650,7 @@ class ReadIndex:
 
     def metrics(self) -> dict[str, int | float]:
         """Bounded local pressure/old-reader observations, never archive health."""
+        self._owner_custody.require_process()
         with self._mutex:
             oldest = min(self._reader_started.values(), default=None)
             return {
@@ -1533,6 +1660,18 @@ class ReadIndex:
             }
 
     def close(self) -> None:
+        with self._owner_errors():
+            self._close_current_owner()
+
+    def _close_current_owner(self) -> None:
+        self._owner_custody.require_process()
+        with self._owner_mutex:
+            if self._owner_loan is not None:
+                self._owner_custody.retain()
+                raise OwnerLoanError(self)
+            self._close_owned()
+
+    def _close_owned(self) -> None:
         with self._close_mutex:
             with self._mutex:
                 self._closed = True
@@ -1572,11 +1711,55 @@ class ReadIndex:
                 self._idle_readers.pop()
                 with self._mutex:
                     self._reader_controls.pop(connection, None)
-            with self._mutex:
-                for name in ("_lock", "_directory"):
-                    descriptor = getattr(self, name)
-                    if descriptor >= 0:
-                        os.close(descriptor)
-                        setattr(self, name, -1)
+            # Retain SQL/native owner after observed FD uncertainty; no numeric retry.
+            self._require_owner_known()
+            if self._directory >= 0:
+                descriptor, self._directory = self._directory, -1
+                self._owner_custody.retire_metadata(descriptor)
+            if self._lock >= 0:
+                self._lock = -1
+                self._owner_custody.close_original()
             with _UNCLOSED_OWNERS_LOCK:
                 _UNCLOSED_OWNERS.pop(id(self), None)
+
+
+_SQL_LOAN_KEY = object()
+
+
+class OriginalSqlOFDLoan:
+    """A registered nonclosing original SQL owner loan, not SQL issuer proof."""
+
+    def __init__(
+        self,
+        owner: ReadIndex,
+        startup: StartupOFDLoan,
+        selection: AuthorityBarrier,
+        *,
+        _key: object,
+    ) -> None:
+        if _key is not _SQL_LOAN_KEY or type(owner) is not ReadIndex:
+            raise OwnerLoanError(owner)
+        self._owner, self._startup, self._selection = owner, startup, selection
+
+    @property
+    def owner(self) -> ReadIndex:
+        return self._owner
+
+    @property
+    def startup(self) -> StartupOFDLoan:
+        return self._startup
+
+    @property
+    def selection(self) -> AuthorityBarrier:
+        return self._selection
+
+    @property
+    def descriptor(self) -> int:
+        self.require_known()
+        return self._owner._lock  # noqa: SLF001 - exact nonclosing original descriptor
+
+    def require_known(self) -> None:
+        self._owner._require_sql_loan(self)  # noqa: SLF001 - exact native registry join
+
+    def validate(self) -> None:
+        self._owner._validate_sql_loan(self)  # noqa: SLF001 - original owner validates its loan

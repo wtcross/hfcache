@@ -96,6 +96,16 @@ separately. Root raw-store backup/workspaces are root-only0700 with0600 leaves.
 Service workspaces and database state belong to the approved service UID. Root
 proposals expose only the nonsecret delegation/attestation needed by that service;
 raw protected host originals, credential material and backup bodies remain private.
+Storage-provider bootstrap, protected program/source approvals and effect journals
+also remain outside SQL backup authority. Preserve and reconcile those protected
+host inputs separately; restoring rows cannot recreate their custody or authorize
+execution, mount effects or input-file cleanup. See
+[provider security](storage-provider.md#keep-blocked-work-owned).
+SQL backup retains immutable private physical-identity history and frozen claim
+contexts alongside requests, claims, results and target references. These rows
+are metadata authority and historical observation, not live mount/process/gate
+custody. Preserve their exact native, boot and selected-epoch provenance through
+restore; reconcile actual effects under the restore hold before new mutation.
 Use new output directories for each inspection. Preserve command JSON, immutable
 proposals and all original/partial artifacts together. Commands return `status:held`
 and a nonzero exit when a prerequisite cannot be established.
@@ -286,6 +296,22 @@ old-writer fallback. Older binaries refuse new schemas. Ordinary restore retains
 its current-schema candidate requirement; inspecting an old backup is not permission
 to restore it silently. Use the matched release's private upgrade commands below;
 no upgrade route exists in REST, the browser, MCP or a worker message.
+
+### Original authority lock custody
+
+The selected controller borrows the original startup and SQLite owner file
+descriptions from its current process. The loans share the exact selection
+witness and check the current controller, archive, schema and immutable owner
+lineage through the existing `ReadIndex`. The bounded reader closes before
+either descriptor can be exported. Returning a loan leaves its original lock
+held by the owner.
+
+The owners refuse to close while a loan is active. Detected descriptor loss
+or ambiguous close retains the actual owner, holds further SQL admission and
+never retries an uncertain descriptor number. An already entered transaction
+retains its actual commit or rollback outcome. The loans are a prerequisite for
+provider registration, which also requires independent installed service and
+artifact qualification. See [provider authority](adr/decision-177.md).
 
 ### Upgrade a selected database
 

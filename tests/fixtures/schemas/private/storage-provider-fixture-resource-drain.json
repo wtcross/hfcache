@@ -1,0 +1,29 @@
+{
+  "capture_sha256": "738440fb56af5ab782dc9cc72e465cdc1820d44ec4e25d3cc2b5554e1cd38347",
+  "cohort": "/unit-only/fixture",
+  "kind": "operator-fixture-resource-drain",
+  "process": {
+    "pid": 12345,
+    "start_ticks": 700
+  },
+  "root": {
+    "flags": 2686976,
+    "inode": 9876,
+    "mount_id": 42
+  },
+  "schema_version": 1,
+  "scope": {
+    "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "attempt_id": "11111111111111111111111111111111",
+    "binding_index": 0,
+    "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "phase": "mount-export",
+    "plan_id": "012345abcdef",
+    "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "underlay": {
+    "flags": 2818048,
+    "inode": 1234,
+    "mount_id": 3
+  }
+}

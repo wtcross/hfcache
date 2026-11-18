@@ -59,7 +59,7 @@ from hfcache.storage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     from hfcache.config import HubConfig, StorageConfig
     from hfcache.hub import HubClient
@@ -116,6 +116,9 @@ NOT_INITIALIZED: Final = (
 _UNPROVEN: Final = (
     "the archive root was not proven to be a read/write NFS mount, so nothing was read "
     "from it or written to it"
+)
+_UNPROVEN_SENTINEL: Final = (
+    "the sentinel was not proven to name the configured archive, so no write probe was run"
 )
 UNCONFIGURED_ACCOUNT: Final = (
     "hub.expected_account is not set, so there is no identity to verify against; "
@@ -189,13 +192,15 @@ def order_checks(checks: Iterable[Check]) -> tuple[Check, ...]:
     return tuple(sorted(checks, key=lambda check: CHECK_ORDER.index(check.name)))
 
 
-def storage_checks(
+def storage_checks(  # noqa: PLR0913 - fixed storage settings and trusted provider callback
     layout: ArchiveLayout,
     *,
     storage: StorageConfig,
     needed_bytes: int = 0,
     read_only: bool = False,
     table: Sequence[MountEntry] | None = None,
+    revalidate: Callable[[], None] | None = None,
+    before_writable_probe: Callable[[], None] | None = None,
 ) -> list[Check]:
     """Run every storage check `docs/cli.md` §2 rows 2-12 defines.
 
@@ -206,19 +211,73 @@ def storage_checks(
 
     `table` is the parsed mount table, supplied by tests so a temporary directory
     can stand in for the NFS archive; production reads the kernel's.
+
+    A constructor-only provider callback revalidates live target identity before
+    and after each writable probe and each remaining filesystem-read group.
+    It grants no custody by itself; the provider retains the actual global guard.
+    Failure propagates immediately, so no later probe can run on stale evidence.
+    A protected caller can additionally veto a writable probe before invocation.
+    This guard leaves the normal storage eligibility and read checks in place.
     """
     facts = describe_mount(layout.root, table=table)
     checks = _mount_checks(facts)
     proven = all(check.outcome == "pass" for check in checks)
-    checks.append(_sentinel_check(layout, archive_id=storage.archive_id, proven=proven))
-    checks.append(_writability_check(layout, proven=proven, read_only=read_only))
-    checks.append(_staging_check(layout, proven=proven))
-    checks.extend(_capability_checks(layout, storage, proven=proven, read_only=read_only))
+    sentinel = _sentinel_check(layout, archive_id=storage.archive_id, proven=proven)
+    checks.append(sentinel)
+    # FS-03 / INV-026: even temporary probes cannot write to another archive.
+    sentinel_proven = sentinel.outcome == "pass"
+    checks.append(
+        _writability_check(
+            layout,
+            proven=proven,
+            sentinel_proven=sentinel_proven,
+            read_only=read_only,
+            revalidate=revalidate,
+            before_writable_probe=before_writable_probe,
+        )
+    )
+    checks.append(
+        _revalidated(lambda: _staging_check(layout, proven=proven), revalidate)
+        if proven
+        else _staging_check(layout, proven=proven)
+    )
+    checks.extend(
+        _capability_checks(
+            layout,
+            storage,
+            proven=proven,
+            sentinel_proven=sentinel_proven,
+            read_only=read_only,
+            revalidate=revalidate,
+            before_writable_probe=before_writable_probe,
+        )
+    )
     if proven:
-        checks.append(_capacity_check(layout, storage, needed_bytes=needed_bytes))
+        checks.append(
+            _revalidated(
+                lambda: _capacity_check(layout, storage, needed_bytes=needed_bytes), revalidate
+            )
+        )
     else:
         checks.append(Check.skipped("free_space", _UNPROVEN))
     return checks
+
+
+def _revalidated[ResultT](
+    operation: Callable[[], ResultT],
+    callback: Callable[[], None] | None,
+    *,
+    before_writable_probe: Callable[[], None] | None = None,
+) -> ResultT:
+    if callback is not None:
+        callback()
+    try:
+        if before_writable_probe is not None:
+            before_writable_probe()
+        return operation()
+    finally:
+        if callback is not None:
+            callback()
 
 
 def _mount_checks(facts: MountFacts) -> list[Check]:
@@ -289,7 +348,15 @@ def _sentinel_check(layout: ArchiveLayout, *, archive_id: str, proven: bool) -> 
     return Check.passed(name, f"{layout.sentinel} names archive {sentinel.archive_id}")
 
 
-def _writability_check(layout: ArchiveLayout, *, proven: bool, read_only: bool) -> Check:
+def _writability_check(  # noqa: PLR0913 - common checks and trusted probe guards
+    layout: ArchiveLayout,
+    *,
+    proven: bool,
+    sentinel_proven: bool,
+    read_only: bool,
+    revalidate: Callable[[], None] | None = None,
+    before_writable_probe: Callable[[], None] | None = None,
+) -> Check:
     """`doctor` check 7 — the only proof of effective writability there is."""
     name = "directory_writability"
     if read_only:
@@ -298,7 +365,11 @@ def _writability_check(layout: ArchiveLayout, *, proven: bool, read_only: bool) 
         return Check.skipped(name, _UNPROVEN)
     if not is_initialized(layout):
         return Check.skipped(name, NOT_INITIALIZED)
-    problems = probe_writability(layout)
+    if not sentinel_proven:
+        return Check.skipped(name, _UNPROVEN_SENTINEL)
+    problems = _revalidated(
+        lambda: probe_writability(layout), revalidate, before_writable_probe=before_writable_probe
+    )
     if problems:
         return Check.failed(name, problems)
     return Check.passed(name, f"create, fsync, rename, and delete succeeded under {layout.health}")
@@ -328,8 +399,15 @@ _CAPABILITY_PROBES: Final = (
 """`docs/cli.md` §2 rows 9-11, in table order, with the probe each one runs."""
 
 
-def _capability_checks(
-    layout: ArchiveLayout, storage: StorageConfig, *, proven: bool, read_only: bool
+def _capability_checks(  # noqa: PLR0913 - existing gates plus trusted provider revalidation
+    layout: ArchiveLayout,
+    storage: StorageConfig,
+    *,
+    proven: bool,
+    sentinel_proven: bool,
+    read_only: bool,
+    revalidate: Callable[[], None] | None = None,
+    before_writable_probe: Callable[[], None] | None = None,
 ) -> list[Check]:
     """`doctor` checks 9-11 — the three capabilities docs/architecture.md publication contract
     requires proving.
@@ -345,12 +423,20 @@ def _capability_checks(
             checks.append(Check.skipped(name, _UNPROVEN))
         elif not is_initialized(layout):
             checks.append(Check.skipped(name, NOT_INITIALIZED))
+        elif not sentinel_proven:
+            checks.append(Check.skipped(name, _UNPROVEN_SENTINEL))
         elif name == "hardlink_capability" and storage.publication_mode != "hardlink":
             checks.append(Check.skipped(name, _COPY_MODE))
-        elif problems := probe(layout):
-            checks.append(Check.failed(name, problems))
         else:
-            checks.append(Check.passed(name, f"proven under {layout.health}"))
+            problems = _revalidated(
+                lambda probe=probe: probe(layout),
+                revalidate,
+                before_writable_probe=before_writable_probe,
+            )
+            if problems:
+                checks.append(Check.failed(name, problems))
+            else:
+                checks.append(Check.passed(name, f"proven under {layout.health}"))
     return checks
 
 

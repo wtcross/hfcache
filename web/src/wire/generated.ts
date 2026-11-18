@@ -1,6 +1,6 @@
-/** Generated from source digest a652f832b701ce1a819a01d8829b497278da540d06d5ad43aa7308914e3264dd. Run generate:wire; do not edit. */
+/** Generated from source digest 6c25629335968d92f07b5c8978e6395ee321044a24b660334085a5105aa1f2b9. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "a652f832b701ce1a819a01d8829b497278da540d06d5ad43aa7308914e3264dd";
+    "6c25629335968d92f07b5c8978e6395ee321044a24b660334085a5105aa1f2b9";
 import {
     wireObject,
     wireRequestObject,
@@ -2036,6 +2036,19 @@ export type RequestSettingsReplacement = {
     readonly ["verification"]?: RequestVerificationReplacement | null;
     readonly ["repair"]?: RequestRepairReplacement | null;
 };
+export type RequestStorageInitializationConfirmation = {
+    readonly ["target_id"]: string;
+    readonly ["spec_version"]: number;
+    readonly ["spec_digest"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["confirm_empty_owned_root"]: true;
+};
+export type RequestStorageProviderSubmission = {
+    readonly ["expected_version"]: number;
+    readonly ["expected_spec_version"]: number;
+    readonly ["action"]: "validate" | "realize" | "initialize" | "unmount";
+    readonly ["initialize_confirmation"]?: RequestStorageInitializationConfirmation | null;
+};
 export type RequestStorageReplacement = {
     readonly ["publication_mode"]?: ("hardlink" | "copy") | null;
     readonly ["minimum_free_space_gib"]?: number | null;
@@ -2267,6 +2280,39 @@ export type StorageHealthView = {
     readonly ["status"]: "unchecked" | "checking" | "ready" | "unavailable";
     readonly ["observed_at"]: string | null;
     readonly ["provider_operation_id"]: string | null;
+    readonly ["error_code"]: string | null;
+    readonly ["message"]: string | null;
+};
+export type StorageProviderObservation = {
+    readonly ["observed_at"]: string;
+    readonly ["status"]: "ready" | "unavailable" | "unmounted";
+    readonly ["archive_id"]: string | null;
+    readonly ["evidence_digest"]: string | null;
+};
+export type StorageProviderOperationView = {
+    readonly ["schema_version"]: 1;
+    readonly ["operation_id"]: string;
+    readonly ["target_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["spec_version"]: number;
+    readonly ["spec_digest"]: string;
+    readonly ["provider_policy_version"]: number;
+    readonly ["provider_policy_digest"]: string;
+    readonly ["product_policy_version"]: number;
+    readonly ["publication_mode"]: "hardlink" | "copy";
+    readonly ["action"]: "validate" | "realize" | "initialize" | "unmount";
+    readonly ["state"]:
+        | "queued"
+        | "running"
+        | "uncertain"
+        | "succeeded"
+        | "failed"
+        | "cancelled";
+    readonly ["created_at"]: string;
+    readonly ["updated_at"]: string;
+    readonly ["started_at"]: string | null;
+    readonly ["completed_at"]: string | null;
+    readonly ["observation"]: StorageProviderObservation | null;
     readonly ["error_code"]: string | null;
     readonly ["message"]: string | null;
 };
@@ -12556,6 +12602,100 @@ export function decodeRequestSettingsReplacement(
         ["hfcache.config_models.SettingsTable.nonempty"],
     );
 }
+export function decodeRequestStorageInitializationConfirmation(
+    value: unknown,
+): RequestStorageInitializationConfirmation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "target_id",
+                "spec_version",
+                "spec_digest",
+                "archive_id",
+                "confirm_empty_owned_root",
+            ]);
+            return Object.freeze({
+                ["target_id"]: wireString(
+                    object["target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+                ["spec_version"]: wireInteger(
+                    object["spec_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["spec_digest"]: checked(
+                    wireString(object["spec_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["confirm_empty_owned_root"]: checked(
+                    wireLiteral(object["confirm_empty_owned_root"], true),
+                    ["hfcache.storage_provider_contract._confirmed"],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.storage_provider_contract.StorageInitializationConfirmation.new_target",
+        ],
+    );
+}
+export function decodeRequestStorageProviderSubmission(
+    value: unknown,
+): RequestStorageProviderSubmission {
+    return checked(
+        ((input: unknown) => {
+            const object = wireRequestObject(
+                input,
+                ["expected_version", "expected_spec_version", "action"],
+                ["initialize_confirmation"],
+            );
+            return Object.freeze({
+                ["expected_version"]: wireInteger(
+                    object["expected_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["expected_spec_version"]: wireInteger(
+                    object["expected_spec_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["action"]: wireUnion<
+                    "validate" | "realize" | "initialize" | "unmount"
+                >(object["action"], [
+                    (member: unknown) => wireLiteral(member, "validate"),
+                    (member: unknown) => wireLiteral(member, "realize"),
+                    (member: unknown) => wireLiteral(member, "initialize"),
+                    (member: unknown) => wireLiteral(member, "unmount"),
+                ]),
+                ...(Object.hasOwn(object, "initialize_confirmation")
+                    ? {
+                          ["initialize_confirmation"]:
+                              wireUnion<RequestStorageInitializationConfirmation | null>(
+                                  object["initialize_confirmation"],
+                                  [
+                                      (member: unknown) =>
+                                          decodeRequestStorageInitializationConfirmation(
+                                              member,
+                                          ),
+                                      (member: unknown) => wireNull(member),
+                                  ],
+                              ),
+                      }
+                    : {}),
+            });
+        })(value),
+        [
+            "hfcache.storage_provider_contract.StorageProviderSubmission.confirmation_scope",
+        ],
+    );
+}
 export function decodeRequestStorageReplacement(
     value: unknown,
 ): RequestStorageReplacement {
@@ -14020,6 +14160,205 @@ export function decodeStorageHealthView(value: unknown): StorageHealthView {
             ]),
         });
     })(value);
+}
+export function decodeStorageProviderObservation(
+    value: unknown,
+): StorageProviderObservation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "observed_at",
+                "status",
+                "archive_id",
+                "evidence_digest",
+            ]);
+            return Object.freeze({
+                ["observed_at"]: checked(
+                    wireString(object["observed_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["status"]: wireUnion<"ready" | "unavailable" | "unmounted">(
+                    object["status"],
+                    [
+                        (member: unknown) => wireLiteral(member, "ready"),
+                        (member: unknown) => wireLiteral(member, "unavailable"),
+                        (member: unknown) => wireLiteral(member, "unmounted"),
+                    ],
+                ),
+                ["archive_id"]: wireUnion<string | null>(object["archive_id"], [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.models._parse_archive_id",
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["evidence_digest"]: wireUnion<string | null>(
+                    object["evidence_digest"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_sha256",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.storage_provider_contract.StorageProviderObservation.known_identity",
+        ],
+    );
+}
+export function decodeStorageProviderOperationView(
+    value: unknown,
+): StorageProviderOperationView {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "operation_id",
+                "target_id",
+                "archive_id",
+                "spec_version",
+                "spec_digest",
+                "provider_policy_version",
+                "provider_policy_digest",
+                "product_policy_version",
+                "publication_mode",
+                "action",
+                "state",
+                "created_at",
+                "updated_at",
+                "started_at",
+                "completed_at",
+                "observation",
+                "error_code",
+                "message",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.config_models._one"],
+                ),
+                ["operation_id"]: checked(
+                    wireString(object["operation_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["target_id"]: wireString(
+                    object["target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["spec_version"]: wireInteger(
+                    object["spec_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["spec_digest"]: checked(
+                    wireString(object["spec_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["provider_policy_version"]: wireInteger(
+                    object["provider_policy_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["provider_policy_digest"]: checked(
+                    wireString(
+                        object["provider_policy_digest"],
+                        null,
+                        null,
+                        null,
+                    ),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["product_policy_version"]: wireInteger(
+                    object["product_policy_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["publication_mode"]: wireUnion<"hardlink" | "copy">(
+                    object["publication_mode"],
+                    [
+                        (member: unknown) => wireLiteral(member, "hardlink"),
+                        (member: unknown) => wireLiteral(member, "copy"),
+                    ],
+                ),
+                ["action"]: wireUnion<
+                    "validate" | "realize" | "initialize" | "unmount"
+                >(object["action"], [
+                    (member: unknown) => wireLiteral(member, "validate"),
+                    (member: unknown) => wireLiteral(member, "realize"),
+                    (member: unknown) => wireLiteral(member, "initialize"),
+                    (member: unknown) => wireLiteral(member, "unmount"),
+                ]),
+                ["state"]: wireUnion<
+                    | "queued"
+                    | "running"
+                    | "uncertain"
+                    | "succeeded"
+                    | "failed"
+                    | "cancelled"
+                >(object["state"], [
+                    (member: unknown) => wireLiteral(member, "queued"),
+                    (member: unknown) => wireLiteral(member, "running"),
+                    (member: unknown) => wireLiteral(member, "uncertain"),
+                    (member: unknown) => wireLiteral(member, "succeeded"),
+                    (member: unknown) => wireLiteral(member, "failed"),
+                    (member: unknown) => wireLiteral(member, "cancelled"),
+                ]),
+                ["created_at"]: checked(
+                    wireString(object["created_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["updated_at"]: checked(
+                    wireString(object["updated_at"], null, null, null),
+                    ["timestamp.serialized"],
+                ),
+                ["started_at"]: wireUnion<string | null>(object["started_at"], [
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "timestamp.serialized",
+                        ]),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["completed_at"]: wireUnion<string | null>(
+                    object["completed_at"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["observation"]: wireUnion<StorageProviderObservation | null>(
+                    object["observation"],
+                    [
+                        (member: unknown) =>
+                            decodeStorageProviderObservation(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["error_code"]: wireUnion<string | null>(object["error_code"], [
+                    (member: unknown) => wireString(member, 1, 32, null),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["message"]: wireUnion<string | null>(object["message"], [
+                    (member: unknown) => wireString(member, null, 1024, null),
+                    (member: unknown) => wireNull(member),
+                ]),
+            });
+        })(value),
+        [
+            "hfcache.storage_provider_contract.StorageProviderOperationView.lifecycle",
+        ],
+    );
 }
 export function decodeStorageResourceProfileView(
     value: unknown,
@@ -15684,6 +16023,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestSettingsReplace(value);
         case "RequestSettingsReplacement":
             return decodeRequestSettingsReplacement(value);
+        case "RequestStorageInitializationConfirmation":
+            return decodeRequestStorageInitializationConfirmation(value);
+        case "RequestStorageProviderSubmission":
+            return decodeRequestStorageProviderSubmission(value);
         case "RequestStorageReplacement":
             return decodeRequestStorageReplacement(value);
         case "RequestSyncConfig":
@@ -15738,6 +16081,10 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeStorageBindingView(value);
         case "StorageHealthView":
             return decodeStorageHealthView(value);
+        case "StorageProviderObservation":
+            return decodeStorageProviderObservation(value);
+        case "StorageProviderOperationView":
+            return decodeStorageProviderOperationView(value);
         case "StorageResourceProfileView":
             return decodeStorageResourceProfileView(value);
         case "StorageTargetView":
@@ -20514,6 +20861,64 @@ export const routeContracts = {
         decodeFailure: (value: unknown): EmptyPayload =>
             wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
         decodeBody: decodeRequestSelectDefaultStorageTarget,
+    },
+    storage_provider_submit_default: {
+        method: "POST",
+        path: "/api/v3/storage-targets/{target_id}/operations",
+        commands: ["storage provider admit"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        256,
+                        null,
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageProviderOperationView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: decodeRequestStorageProviderSubmission,
+    },
+    storage_provider_observe_default: {
+        method: "GET",
+        path: "/api/v3/storage-operations/{operation_id}",
+        commands: ["storage provider operation"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["operation_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["operation_id"]);
+                return Object.freeze({
+                    ["operation_id"]: checked(
+                        wireString(object["operation_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageProviderOperationView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
     },
     placement_library_entries_default: {
         method: "GET",
@@ -25770,6 +26175,58 @@ export const routeDefinitions = [
         request_body: "RequestSelectDefaultStorageTarget",
         response_kind: "read",
         success: "StorageTargetsView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage provider admit"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_provider_submit",
+        method: "POST",
+        mode: "default",
+        path: "/api/v3/storage-targets/{target_id}/operations",
+        path_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: "RequestStorageProviderSubmission",
+        response_kind: "read",
+        success: "StorageProviderOperationView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage provider operation"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_provider_observe",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/storage-operations/{operation_id}",
+        path_parameters: [
+            {
+                name: "operation_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "StorageProviderOperationView",
     },
     {
         binding_ids: [],

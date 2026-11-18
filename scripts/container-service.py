@@ -17,7 +17,7 @@ import sys
 import time
 import tomllib
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 RELEASE_ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +35,11 @@ MODE_SCHEMA = 2
 HOST_HELPER_PREFIX = Path("/opt/hfcache")
 HOST_HELPER_DEPLOYMENT = Path("/etc/hfcache/host-helper-deployment.json")
 HOST_HELPER_PARENT = Path("/run/hfcache-host-helper/api")
+PROVIDER_API_PARENT = Path("/run/hfcache-storage-provider/api")
+PROVIDER_API_OPTION = "provider_api_projection"
+PROVIDER_API_LABEL = "io.hfcache.storage-provider-api"
+_PROVIDER_PATH_FLAGS = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_PROVIDER_PARENT_MODES = {0o710, 0o750}
 HOST_HELPER_BOOT = Path("/proc/sys/kernel/random/boot_id")
 HOST_HELPER_OWNER = 0
 HOST_HELPER_MAX_INDEX = 1048576
@@ -400,6 +405,12 @@ def archive_mode(profile):
         raise ValueError(msg)
     if version == MODE_SCHEMA:
         fields.add("archive_mode")
+        if PROVIDER_API_OPTION in profile:
+            fields.add(PROVIDER_API_OPTION)
+            _helper_need(
+                profile[PROVIDER_API_OPTION] is True
+                and profile.get("archive_mode") == "manual-writer"
+            )
     if set(profile) != fields:
         msg = "unknown protected runtime fields"
         raise ValueError(msg)
@@ -892,6 +903,146 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
     return helper_parent_projection(deployment_sha256, boot_id, parent.st_dev, parent.st_ino)
 
 
+def _provider_mount_path(raw):
+    text = re.sub(r"\\(040|011|012|134)", lambda match: chr(int(match[1], 8)), raw)
+    path = PurePosixPath(text)
+    _helper_need(path.is_absolute() and ".." not in path.parts and str(path) == text)
+    return path
+
+
+def _provider_mount(table, *, projected):
+    """Resolve the fixed bind through its local visible mount ancestry."""
+    point = PurePosixPath(PROVIDER_API_PARENT)
+    rows = {}
+    for line in table.splitlines():
+        before, separator, after = line.partition(" - ")
+        fields, trailing = before.split(), after.split()
+        _helper_need(
+            separator
+            and len(fields) >= MIN_MOUNT_FIELDS
+            and len(trailing) == MIN_MOUNT_TRAILING_FIELDS
+        )
+        mount_id, parent = int(fields[0]), int(fields[1])
+        _helper_need(mount_id not in rows)
+        path = _provider_mount_path(fields[4])
+        rows[mount_id] = (
+            parent,
+            path,
+            _provider_mount_path(fields[3]),
+            fields[2],
+            trailing[0],
+            trailing[1],
+            fields[5].split(","),
+        )
+    ancestors = {number: row for number, row in rows.items() if point.is_relative_to(row[1])}
+    _helper_need(ancestors and len(ancestors) == len({row[1] for row in ancestors.values()}))
+    _helper_need(not any(row[1] != point and row[1].is_relative_to(point) for row in rows.values()))
+    allowed = _INSPECTION_LOCAL_FS if projected else _INSPECTION_LOCAL_FS - {"overlay"}
+    _helper_need(all(row[4] in allowed for row in ancestors.values()))
+    best = max(ancestors, key=lambda number: len(ancestors[number][1].parts))
+    lineage = set()
+    current = best
+    while current in rows:
+        _helper_need(current not in lineage and current in ancestors)
+        lineage.add(current)
+        current = rows[current][0]
+    _helper_need(lineage == set(ancestors))
+    _, where, root, device, kind, source, options = rows[best]
+    _helper_need(kind in _INSPECTION_LOCAL_FS - {"overlay"})
+    if projected:
+        _helper_need(where == point and "ro" in options and "rw" not in options)
+    return best, root / point.relative_to(where), device, kind, source
+
+
+def _provider_mount_id(fd, read):
+    raw = read(Path(f"/proc/self/fdinfo/{fd}"))
+    values = re.findall(r"^mnt_id:[ \t]+([0-9]+)$", raw, re.MULTILINE)
+    _helper_need(len(values) == 1)
+    return int(values[0])
+
+
+def _provider_directory(root, mount, read, *, service_gid, host):
+    flags = _PROVIDER_PATH_FLAGS if host else _PROVIDER_PATH_FLAGS & ~os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    current = Path("/")
+    capture = []
+    try:
+        for part in (*PROVIDER_API_PARENT.parts[1:], None):
+            if part is None:
+                _helper_need(_provider_mount_id(fd, read) == mount[0])
+            info = os.fstat(fd)
+            if host:
+                _helper_need(info.st_uid == 0 and not info.st_mode & 0o022)
+                capture.append(
+                    (current, (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid))
+                )
+            if part is not None:
+                child = os.open(part, _PROVIDER_PATH_FLAGS, dir_fd=fd)
+                os.close(fd)
+                fd = child
+                current /= part
+        expected = (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
+        device = f"{os.major(info.st_dev)}:{os.minor(info.st_dev)}"
+        _helper_need(device == mount[2] and info.st_uid == 0 and info.st_gid == service_gid)
+        _helper_need(
+            stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) in _PROVIDER_PARENT_MODES
+        )
+        for path, identity in capture:
+            named = path.lstat()
+            _helper_need(
+                (named.st_dev, named.st_ino, named.st_mode, named.st_uid, named.st_gid) == identity
+            )
+        return expected
+    finally:
+        os.close(fd)
+
+
+def provider_api_projection(profile, *, read=_inspection_accounting, container_pid=None):
+    """Pure inputs, fixed paths and actual read-only mount/directory evidence."""
+    _helper_need(
+        archive_mode(profile) == "manual-writer" and profile.get(PROVIDER_API_OPTION) is True
+    )
+    host_table = Path("/proc/self/mountinfo")
+    host_raw = read(host_table)
+    host_mount = _provider_mount(host_raw, projected=False)
+    info = _provider_directory(
+        Path("/"), host_mount, read, service_gid=profile["service_gid"], host=True
+    )
+    binding = {
+        "device": info[0],
+        "inode": info[1],
+        "mode": stat.S_IMODE(info[2]),
+        "gid": info[4],
+        "filesystem_root": str(host_mount[1]),
+        "filesystem": host_mount[3],
+        "source": host_mount[4],
+    }
+    pin = hashlib.sha256(
+        json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    result = {"pin_sha256": pin, **binding}
+    if container_pid is not None:
+        _helper_need(type(container_pid) is int and container_pid > 1)
+        proc = Path(f"/proc/{container_pid}")
+        container_table = proc / "mountinfo"
+        container_raw = read(container_table)
+        projected = _provider_mount(container_raw, projected=True)
+        _helper_need(projected[1:] == host_mount[1:])
+        visible = _provider_directory(
+            proc / "root", projected, read, service_gid=profile["service_gid"], host=False
+        )
+        _helper_need(visible == info and read(container_table) == container_raw)
+        result["container_mount_id"] = projected[0]
+    _helper_need(read(host_table) == host_raw)
+    _helper_need(
+        _provider_directory(
+            Path("/"), host_mount, read, service_gid=profile["service_gid"], host=True
+        )
+        == info
+    )
+    return result
+
+
 def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlist
     profile,
     role,
@@ -900,6 +1051,7 @@ def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlis
     invocation_id=None,
     helper_projection=None,
     preserve_archive_lock=False,
+    provider_projection=None,
 ):
     mode = archive_mode(profile)
     if role not in {*NAMES, "client"} or (role != "client" and arguments):
@@ -914,6 +1066,11 @@ def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlis
         and (not preserve_archive_lock or role in {"api", "worker"})
     )
     preserve_archive_lock = preserve_archive_lock or helper_projection is not None
+    expected_provider = role == "api" and profile.get(PROVIDER_API_OPTION) is True
+    _helper_need(expected_provider == (provider_projection is not None))
+    if expected_provider:
+        _helper_need(helper_projection is not None)
+        _helper_digest(provider_projection)
     argv = [
         *ENGINE,
         "run",
@@ -974,6 +1131,9 @@ def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlis
         if helper_projection is not None:
             argv += volume(HOST_HELPER_PARENT, "/run/hfcache-host-helper/api")
             argv += ["--env=HFCACHE_HOST_HELPER_PARENT=" + projected_environment]
+        if provider_projection is not None:
+            argv += volume(PROVIDER_API_PARENT)
+            argv += [f"--label={PROVIDER_API_LABEL}={provider_projection}"]
         argv += volume("/run/hfcache/api.lock", writable=True, shared=True)
         argv += volume("/var/lib/hfcache/api", writable=True, shared=True)
         # ADR150: the enabled helper's Hub payload labels must survive Podman.
@@ -1202,6 +1362,12 @@ def drain(profile, role):
         subprocess.run([*ENGINE, "rm", stopped["Id"]], check=True)  # noqa: S603
 
 
+def _provider_pin(profile, role):
+    if role == "api" and profile.get(PROVIDER_API_OPTION) is True:
+        return provider_api_projection(profile)["pin_sha256"]
+    return None
+
+
 def main():
     # Preserve original operation handles after the CLI end-of-options marker.
     help_arguments = sys.argv[1:]
@@ -1248,6 +1414,7 @@ def main():
         )
         if preserve_lock:
             host_helper_archive_lock(profile)
+        provider = _provider_pin(profile, role)
         argv = command(
             profile,
             role,
@@ -1255,11 +1422,13 @@ def main():
             invocation_id=os.environ.get("INVOCATION_ID", ""),
             helper_projection=projection,
             preserve_archive_lock=preserve_lock,
+            provider_projection=provider,
         )
         if role in {"api", "worker"} and profile["schema_version"] == 1:
             archive_readonly()
         if role != "client":
             prepare_start(profile, role)
+        _helper_need(_provider_pin(profile, role) == provider)
         # exec retains the manager's notify proxy; the confined worker owns FD3.
         os.execv(PODMAN, argv)  # noqa: S606
     except Exception:  # noqa: BLE001 - unknown stop errors must never reach fallback termination

@@ -112,6 +112,7 @@ if TYPE_CHECKING:
     from hfcache.config import ApplicationConfig
     from hfcache.job_state import JobState
     from hfcache.library_state import LibraryState
+    from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.services.indexed_queries import IndexedQueries, IndexedResult
     from hfcache.services.mcp_queries import QueryPage
     from hfcache.services.queries import MetadataQueries
@@ -833,8 +834,21 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
     job_stream_limits: JobStreamLimits | None = None,
     authority_maintenance: Callable[[HeldInstanceLock], AuthorityMaintenanceGuard] | None = None,
     _storage_provider_policy: StorageProviderPolicy | None = None,
+    _native_issuer_fixture_startup: HeldNativeIssuerFixtureStartup | None = None,
 ) -> FastAPI:
     """Create routes only; lifespan owns all filesystem/startup effects."""
+
+    if _native_issuer_fixture_startup is not None:
+        from hfcache.native_issuer_fixture import (  # noqa: PLC0415
+            HeldNativeIssuerFixtureStartup,
+            NativeIssuerFixtureError,
+        )
+
+        if type(_native_issuer_fixture_startup) is not HeldNativeIssuerFixtureStartup:
+            raise NativeIssuerFixtureError
+        _native_issuer_fixture_startup.validate()
+        if server is not _native_issuer_fixture_startup.policy or instance_lock_path is not None:
+            raise NativeIssuerFixtureError(_native_issuer_fixture_startup)
 
     def factory(config: ApplicationConfig) -> MetadataQueries:
         if query_factory is not None:
@@ -859,8 +873,17 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
 
     @asynccontextmanager
     async def rest_lifespan(application: FastAPI) -> AsyncIterator[None]:  # noqa: PLR0912, PLR0915 - explicit partial-startup and owned-worker cleanup boundary
-        with instance_lock(instance_lock_path or Path("/run/hfcache/api.lock")) as startup_lock:
+        startup_context = (
+            instance_lock(instance_lock_path or Path("/run/hfcache/api.lock"))
+            if _native_issuer_fixture_startup is None
+            else _native_issuer_fixture_startup.borrow_original()
+        )
+        with startup_context as startup_lock:
             selection = startup_selection(server)
+            if _native_issuer_fixture_startup is not None and (
+                selection is None or selection[0] != _native_issuer_fixture_startup.selection
+            ):
+                raise NativeIssuerFixtureError(_native_issuer_fixture_startup)
             configure_daemon(level=getattr(logging, server.log_level.upper()))
             basic = None
             capture = None
@@ -1143,6 +1166,13 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                                 await asyncio.to_thread(host_runner.start)
                             except OperationError:
                                 host_runner.stop_admission()
+                        if (
+                            selected_runtime is not None
+                            and _native_issuer_fixture_startup is not None
+                        ):
+                            selected_runtime._start_provider_bootstrap(  # noqa: SLF001 - exact fixture
+                                _native_issuer_fixture_startup, application.state.storage_state
+                            )
                         yield
                     finally:
                         if selected_runtime is not None:
@@ -1189,6 +1219,13 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                 try:
                     if selected_runtime is not None:
                         await _finish_owned(asyncio.to_thread(selected_runtime.close))
+                        if _native_issuer_fixture_startup is not None:
+                            await _finish_owned(
+                                asyncio.to_thread(
+                                    _native_issuer_fixture_startup._close_registration,  # noqa: SLF001
+                                    selected_runtime,
+                                )
+                            )
                     if read_index is not None and owns_read_index:
                         await _finish_owned(asyncio.to_thread(read_index.close))
                     application.state.library_state = None

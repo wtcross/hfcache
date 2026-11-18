@@ -21,6 +21,10 @@ import { applyConfigSemantic, configSemanticIds } from "./config-semantics";
 import { applyCardSemantic, cardSemanticIds } from "./card-semantics";
 import { applyJobSemantic, jobSemanticIds } from "./job-semantics";
 import { timestampParts, compareTimestamps } from "./timestamp-order";
+import {
+    applyStorageProviderSemantic,
+    storageProviderSemanticIds,
+} from "./storage-provider-semantics";
 export { timestampParts, compareTimestamps };
 import {
     applyJobRecoverySemantic,
@@ -234,9 +238,14 @@ export const implementedSemanticIds: readonly string[] = [
     ...indexedContextSemanticIds,
     ...jobSemanticIds,
     ...jobRecoverySemanticIds,
+    ...storageProviderSemanticIds,
 ];
 
 export function applySemantic(id: string, value: unknown): void {
+    if (storageProviderSemanticIds.includes(id)) {
+        applyStorageProviderSemantic(id, value);
+        return;
+    }
     if (jobRecoverySemanticIds.includes(id)) {
         applyJobRecoverySemantic(id, value);
         return;

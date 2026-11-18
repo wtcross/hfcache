@@ -1,0 +1,111 @@
+{
+  "action": "initialize",
+  "initialize_confirmation": {
+    "archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+    "confirm_empty_owned_root": true,
+    "spec_digest": "10f4b41324dc92738377e93f32b4e681f82b234f4728c3dc8ff644b3ea563d9e",
+    "spec_version": 1,
+    "target_id": "development-archive"
+  },
+  "operation_id": "11111111111111111111111111111111",
+  "policy": {
+    "bindings": [
+      {
+        "allow_initialization": true,
+        "archive_subdirectory": ".owned-development-archive",
+        "binding_id": "test-1",
+        "capacity_domain": "shared-nas",
+        "capacity_policy_version": 1,
+        "name": "Development 1",
+        "nfs": {
+          "export": "/archive-test-1",
+          "mount_options": [
+            "hard",
+            "nodev",
+            "noexec",
+            "nosuid",
+            "rw"
+          ],
+          "server": "nas.example.test"
+        }
+      },
+      {
+        "binding_id": "test-2",
+        "capacity_domain": "shared-nas",
+        "capacity_policy_version": 1,
+        "name": "Development 2",
+        "nfs": {
+          "export": "/archive-test-2",
+          "mount_options": [
+            "hard",
+            "nodev",
+            "noexec",
+            "nosuid",
+            "rw"
+          ],
+          "server": "nas.example.test"
+        }
+      }
+    ],
+    "managed_mount_base": "/var/lib/hfcache/storage-targets",
+    "original_binding_id": null,
+    "schema_version": 1,
+    "version": 2
+  },
+  "product_policy": {
+    "maximum_revisions": 3,
+    "minimum_free_space_gib": 100,
+    "minimum_free_space_percent": 10,
+    "publication_mode": "hardlink",
+    "repair": {
+      "retired_instance_grace_hours": 168
+    },
+    "sync": {
+      "continue_on_repository_error": true,
+      "dependency_policy": "warn",
+      "lock_wait_seconds": 3600,
+      "max_workers": 4,
+      "stale_staging_age_hours": 24
+    },
+    "verification": {
+      "algorithm": "sha256",
+      "hash_new_content": true,
+      "lock_wait_seconds": 86400
+    }
+  },
+  "product_policy_version": 1,
+  "provider_policy_digest": "e338c793aebc48c9a9695e1496ee664019e762b092eda651ed91458d23e682e6",
+  "provider_policy_version": 2,
+  "publication_mode": "hardlink",
+  "schema_version": 1,
+  "spec": {
+    "binding_id": "test-1",
+    "kind": "host-nfs-v1",
+    "original_root": null,
+    "snapshot": {
+      "archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+      "binding": {
+        "export": "/archive-test-1",
+        "mount_options": [
+          "hard",
+          "nodev",
+          "noexec",
+          "nosuid",
+          "rw"
+        ],
+        "server": "nas.example.test"
+      },
+      "capacity_domain": "shared-nas",
+      "capacity_policy_version": 1,
+      "provider": "host-nfs-v1",
+      "provider_policy_digest": "e338c793aebc48c9a9695e1496ee664019e762b092eda651ed91458d23e682e6",
+      "provider_policy_version": 2,
+      "provider_version": 1,
+      "spec_version": 1,
+      "target_id": "development-archive"
+    }
+  },
+  "spec_digest": "10f4b41324dc92738377e93f32b4e681f82b234f4728c3dc8ff644b3ea563d9e",
+  "spec_version": 1,
+  "target_id": "development-archive"
+}

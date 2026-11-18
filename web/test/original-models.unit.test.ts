@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import browserContracts from "../src/wire/contracts.json";
 import {
     decodeNamed,
     routeContracts,
@@ -88,8 +89,9 @@ test.each(incorrect)(
     },
 );
 test("every generated definition has an independently serialized source original", () => {
-    // Exporter's separately audited coverage assertion owns the exact authority set.
-    expect(new Set(corpus.map((item) => item.definition)).size).toBe(296);
+    expect(new Set(corpus.map((item) => item.definition))).toEqual(
+        new Set(Object.keys(browserContracts.definitions)),
+    );
 });
 test("observation counter originals and semantic refusals remain independently represented", () => {
     for (const value of ["18446744073709551615", "9007199254740993"]) {

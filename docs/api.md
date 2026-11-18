@@ -1322,7 +1322,7 @@ explicit capability flags:
 | --- | --- |
 | `registration_available` | A protected approved-binding policy was loaded at startup |
 | `library_destinations_available` | Versioned desired-placement resources are exposed |
-| `provider_operations_available` | `false`; registration performs no mount, validation or initialization |
+| `provider_operations_available` | A provider admission owner is selected with this exact SQL target owner; false in the current unqualified runtime profile |
 | `target_aware_execution_available` | `false`; nonoriginal job intake is not enabled |
 
 With no loaded approved policy, registration refuses503/HFAPI023 while existing
@@ -1341,8 +1341,7 @@ Neither refusal commits a target or changes the allowlist.
 | POST `/api/v3/storage-targets/{target_id}/bind` | `expected_version`, `expected_spec_version`, approved `binding_id`; bind only the unbound original target |
 | POST `/api/v3/storage-targets/default` | Default-selection `expected_version`, `target_id`, `expected_target_version`; return the updated default and targets |
 
-For example, with `archive-b` already approved by protected deployment policy,
-the complete registration body is:
+This example registers `archive-b` after approval by protected deployment policy.
 
 ```json
 {
@@ -1365,11 +1364,59 @@ version refuses409 rather than overwriting another edit. Target IDs and archive
 UUIDs remain stable; rename/default changes preserve accepted work and locators.
 Binding the original target requires its exact protected original binding and
 drained work. A bound binding is immutable. Lifecycle is enabled, draining,
-disabled or retired. Drain closes new admission; disable/retire guards accepted
-or uncertain jobs and provider operations. Neither action deletes referenced
-identities, publications or old copies. No unmount endpoint exists in this
-resource package. See [Storage targets](storage-targets.md) for the complete
-lifecycle, provider and consumer boundary.
+disabled or retired. The selected default must remain enabled. Choose a different
+enabled default before draining that target. Drain closes new admission. Disable
+and retirement guard accepted or uncertain jobs and provider operations and
+preserve referenced identities, publications and old copies. Unmount is a
+separately admitted provider action.
+See [Storage targets](storage-targets.md#disable-or-retire-a-destination).
+
+### Provider admission and observation
+
+| Method/path | Request/result |
+| --- | --- |
+| POST `/api/v3/storage-targets/{target_id}/operations` | Required principal-scoped `Idempotency-Key`; exact `expected_version`, `expected_spec_version`, `action` and optional initialization confirmation; return202 with an operation observation and `Location` |
+| GET `/api/v3/storage-operations/{operation_id}` | Current durable operation observation; config-read permission |
+
+Admission requires config-write before receiving a body. These handlers perform
+only bounded local SQL work; they never open a target, call the storage provider,
+mount, inspect NFS or wait for realization. The separately selected provider
+controller executes accepted work outside HTTP workers. With no selected provider
+admission owner, both endpoints refuse503/HFAPI023; target reads and edits remain
+usable. Exposing these source routes alone does not activate schema15 or qualify
+an installed native/rootless provider.
+
+The action is `validate`, `realize`, `initialize` or `unmount`. With
+`provider_operations_available: true`, take both versions from the current
+target detail. This body requests a check of an existing mount for a target
+at resource version 2 and spec version 1.
+
+```json
+{"expected_version": 2, "expected_spec_version": 1, "action": "validate"}
+```
+
+Use `realize` to establish and then validate an approved managed mount. For either
+action, submit `Idempotency-Key` with the request. Follow `Location` to observe the
+operation and read the target detail for observed health and its timestamp.
+Initialization alone requires the full target/spec/digest/archive UUID
+confirmation in the
+[provider submission contract](schemas.md#storage-authority-and-placement-resources).
+Unknown fields, client policy bodies, host paths and commands refuse. Unmount
+requires a disabled and drained target; it cannot unmount the original archive.
+Native unmount admission requires current readiness for that action from the
+protected provider. General provider availability alone does not establish
+unmount readiness. Without it, the action refuses503/HFAPI023.
+The response uses `ReadResponse`; its data is the schema1 provider operation
+observation, including the exact target/spec/provider-policy/product-policy
+versions, publication mode and lifecycle. It never returns private policy bodies,
+host paths or native proof contents. Running and uncertain are nonterminal.
+
+The same principal and key replay the original immutable request before consulting
+mutable target versions, names, defaults or policy heads. A different body with
+that key refuses409. Other principals have separate key scopes. A successful
+admission does not report Ready: only observed storage checks plus independently
+stopped/fenced execution can support its later terminal result. A lost HTTP reply
+or timeout never cancels the accepted work.
 
 ### Desired Library destination
 

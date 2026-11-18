@@ -7,6 +7,7 @@ if TYPE_CHECKING:
 
 STORAGE_AUTHORITY_VERSION = 13
 JOB_STORAGE_VERSION = 14
+STORAGE_PROVIDER_VERSION = 15
 
 
 def has_storage_authority(snapshot: ReadSnapshot) -> bool:
@@ -20,4 +21,12 @@ def has_storage_authority(snapshot: ReadSnapshot) -> bool:
 def has_job_storage(snapshot: ReadSnapshot) -> bool:
     return bool(
         snapshot.query("SELECT 1 FROM read_index_schema WHERE version=?", (JOB_STORAGE_VERSION,))
+    )
+
+
+def has_storage_provider(snapshot: ReadSnapshot) -> bool:
+    return bool(
+        snapshot.query(
+            "SELECT 1 FROM read_index_schema WHERE version=?", (STORAGE_PROVIDER_VERSION,)
+        )
     )

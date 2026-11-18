@@ -202,6 +202,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
                     "storage_targets": "/api/v3/storage-targets",
                 }.get(module, "/api/v2/library"),
                 "LIBRARY_ROOT": "/api/v3/library",
+                "PROVIDER_ROOT": "/api/v3/storage-operations",
                 "SYNC": "/api/v2/jobs/syncs",
                 "PLAN": "/api/v2/jobs/plans",
                 "VERIFY": "/api/v2/jobs/verifications",

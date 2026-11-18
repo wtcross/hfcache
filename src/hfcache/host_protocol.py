@@ -8,6 +8,7 @@ this transport. No received descriptor ever confers authority.
 from __future__ import annotations
 
 import array
+import fcntl
 import json
 import math
 import os
@@ -15,13 +16,15 @@ import re
 import select
 import socket
 import struct
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from types import TracebackType
 
 MAX_FRAME_BYTES = 2 * 1024 * 1024
@@ -457,6 +460,8 @@ class LivePeer:
     """Own only the socket's original peer pidfd, never a numeric-PID replacement."""
 
     def __init__(self, connection: socket.socket, *, allow_projected_root: bool = False) -> None:
+        self._lock = threading.RLock()
+        self._borrowed = False
         self.credentials = PeerCredentials.from_socket(connection)
         self.pidfd = -1
         try:
@@ -474,6 +479,10 @@ class LivePeer:
             raise HostProtocolError(_PEER_REFUSED) from None
 
     def check(self) -> None:
+        with self._lock:
+            self._check_original()
+
+    def _check_original(self) -> None:
         _need(self.pidfd >= 0, "peer-refused")
         try:
             poller = select.poll()
@@ -489,9 +498,24 @@ class LivePeer:
             raise HostProtocolError(_PEER_REFUSED) from None
 
     def close(self) -> None:
-        if self.pidfd >= 0:
-            descriptor, self.pidfd = self.pidfd, -1
-            os.close(descriptor)
+        with self._lock:
+            _need(not self._borrowed, _PEER_REFUSED)
+            if self.pidfd >= 0:
+                descriptor, self.pidfd = self.pidfd, -1
+                os.close(descriptor)
+
+    @contextmanager
+    def borrow_original_pidfd(self) -> Iterator[int]:
+        """Pin the exact socket-derived descriptor while one native send uses it."""
+        with self._lock:
+            _need(not self._borrowed, _PEER_REFUSED)
+            self._check_original()
+            self._borrowed = True
+            try:
+                yield self.pidfd
+                self._check_original()
+            finally:
+                self._borrowed = False
 
 
 def configure_listener(listener: socket.socket) -> None:
@@ -621,6 +645,7 @@ class Exchange:
     ) -> None:
         self.connection, self.authenticate, self.budget = connection, authenticate, budget
         self.peer = LivePeer(connection)
+        self._rootless_custody: RootlessCustodyOffer | None = None
         self.dispatched = self.responded = False
         self._dispatch_complete = False
         try:
@@ -672,6 +697,19 @@ class Exchange:
     def close(self) -> None:
         self.peer.close()
 
+    def retain_rootless_custody(
+        self, context: object, *, observation_deadline_ns: int
+    ) -> RootlessCustodyOffer:
+        """Available only to the protected daemon after its own exact role check."""
+        _need(context is self.context and self._rootless_custody is None and not self.responded)
+        _need(
+            type(observation_deadline_ns) is int and observation_deadline_ns > time.monotonic_ns()
+        )
+        self.peer.check()
+        offer = RootlessCustodyOffer(self, context, observation_deadline_ns, _key=_CUSTODY_KEY)
+        self._rootless_custody = offer
+        return offer
+
     def __enter__(self) -> Exchange:
         return self
 
@@ -704,3 +742,324 @@ def client_exchange(
     send_frame(connection, request.wire(), deadline=deadline)
     connection.shutdown(socket.SHUT_WR)
     return reply_body(receive_frame(connection, deadline=deadline, expected=expected), request)
+
+
+# This is not a HostRequest operation. The only bridge name remains outside
+# the rootless API's projected `api` subdirectory. Installation is separate.
+_CUSTODY_ADDRESS = "/run/hfcache-host-helper/provider-custody.sock"
+_CUSTODY_CHALLENGE_BYTES = 32
+_CUSTODY_REQUEST = struct.Struct("!4s32s")
+_CUSTODY_REPLY = struct.Struct("!4s32sQ")
+_CUSTODY_REQUEST_TAG = b"HPC1"
+_CUSTODY_REPLY_TAG = b"HPR1"
+_CUSTODY_MAX_CONTROL = socket.CMSG_SPACE(_CREDENTIALS.size) + socket.CMSG_SPACE(4 * 4)
+_CUSTODY_KEY = object()
+_SO_PEERSEC = 31
+_CUSTODY_LABEL_BYTES = 1024
+_PROC_START_TICKS = 19
+
+
+@dataclass(frozen=True, slots=True)
+class RootlessCustodyPeer:
+    """Expected fixed actor from protected startup, never from the wire."""
+
+    pid: int
+    start_ticks: int
+    cgroup: str
+    security_label: bytes
+
+    def __post_init__(self) -> None:
+        _need(type(self.pid) is int and self.pid >= _MIN_PROCESS_ID, _PEER_REFUSED)
+        _need(type(self.start_ticks) is int and self.start_ticks > 0, _PEER_REFUSED)
+        _need(
+            type(self.cgroup) is str
+            and self.cgroup.startswith("/")
+            and ".." not in self.cgroup.split("/")
+            and "\n" not in self.cgroup
+            and len(self.cgroup) < _PROC_BYTES,
+            _PEER_REFUSED,
+        )
+        _need(
+            type(self.security_label) is bytes
+            and 0 < len(self.security_label) <= _CUSTODY_LABEL_BYTES
+            and not any(char in self.security_label for char in (b"\0", b"\n")),
+            _PEER_REFUSED,
+        )
+
+
+def _require_custody_root(peer: PeerCredentials) -> None:
+    _need(os.getresuid() == (0, 0, 0) and (peer.uid, peer.gid) == (0, 0), _PEER_REFUSED)
+
+
+def configure_rootless_custody_listener(listener: socket.socket) -> None:
+    """Ensure accepted frames have native creds even before the receiver runs."""
+    _need(listener.family == socket.AF_UNIX and listener.type == socket.SOCK_SEQPACKET)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+    _need(listener.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED) == 1, _PEER_REFUSED)
+
+
+def wait_rootless_custody_disconnect(channel: socket.socket, *, deadline: float) -> None:
+    """Keep the original observation until the one private connection closes."""
+    poller = select.poll()
+    poller.register(channel, select.POLLHUP | select.POLLERR | select.POLLNVAL)
+    events = poller.poll(math.ceil(remaining(deadline) * 1000))
+    _need(events == [(channel.fileno(), select.POLLHUP)], _PEER_REFUSED)
+    body, controls, flags, _ = channel.recvmsg(
+        1, _CUSTODY_MAX_CONTROL, socket.MSG_DONTWAIT | socket.MSG_CMSG_CLOEXEC
+    )
+    credentials = _ancillary(controls, flags)
+    _need(not body and not credentials, _PEER_REFUSED)
+    remaining(deadline)
+
+
+def _custody_name(address: object) -> bool:
+    if address == _CUSTODY_ADDRESS:
+        return True
+    # The protected listener binds relative to its own held directory via procfd.
+    # Never use a peer's advertised descriptor number to open anything here.
+    return isinstance(address, str) and bool(
+        re.fullmatch(
+            r"/proc/self/fd/[1-9][0-9]{0,9}/" + re.escape(Path(_CUSTODY_ADDRESS).name), address
+        )
+    )
+
+
+def _custody_proc(pid: int, name: str) -> bytes:
+    with Path(f"/proc/{pid}/{name}").open("rb") as handle:
+        raw = handle.read(_PROC_BYTES + 1)
+    _need(0 < len(raw) <= _PROC_BYTES, _PEER_REFUSED)
+    return raw
+
+
+class _CustodyChannel:
+    def __init__(
+        self, channel: socket.socket, expected: RootlessCustodyPeer, *, server: bool
+    ) -> None:
+        _need(type(expected) is RootlessCustodyPeer, _PEER_REFUSED)
+        expected.__post_init__()
+        _need(channel.family == socket.AF_UNIX and channel.type == socket.SOCK_SEQPACKET)
+        address = channel.getsockname() if server else channel.getpeername()
+        _need(_custody_name(address))
+        if not server:
+            channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        _need(channel.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED) == 1, _PEER_REFUSED)
+        self.channel, self.expected = channel, expected
+        self.peer = LivePeer(channel)
+        try:
+            self.check()
+        except BaseException:
+            self.peer.close()
+            raise
+
+    def check(self) -> None:
+        self.peer.check()
+        credentials = PeerCredentials.from_socket(self.channel)
+        _require_custody_root(credentials)
+        _need(
+            credentials == self.peer.credentials and credentials.pid == self.expected.pid,
+            _PEER_REFUSED,
+        )
+        label = self.channel.getsockopt(socket.SOL_SOCKET, _SO_PEERSEC, _CUSTODY_LABEL_BYTES)
+        _need(label.rstrip(b"\0") == self.expected.security_label, _PEER_REFUSED)
+        raw = _custody_proc(credentials.pid, "stat")
+        fields = raw.rpartition(b") ")[2].split()
+        _need(raw.startswith(f"{credentials.pid} (".encode()) and len(fields) > _PROC_START_TICKS)
+        _need(fields[_PROC_START_TICKS] == str(self.expected.start_ticks).encode(), _PEER_REFUSED)
+        _need(
+            _custody_proc(credentials.pid, "cgroup")
+            == ("0::" + self.expected.cgroup + "\n").encode(),
+            _PEER_REFUSED,
+        )
+        self.peer.check()
+
+    def close(self) -> None:
+        self.peer.close()
+
+
+@contextmanager
+def _custody_packet(
+    link: _CustodyChannel, count: int, *, rights: int, deadline: float
+) -> Iterator[tuple[bytes, list[int]]]:
+    """Keep all actual received slots until the caller validates and adopts one."""
+    link.check()
+    link.channel.settimeout(remaining(deadline))
+    data, controls, flags, _ = link.channel.recvmsg(
+        count, _CUSTODY_MAX_CONTROL, socket.MSG_CMSG_CLOEXEC
+    )
+    credentials, descriptors = [], []
+    unexpected = False
+    try:
+        for level, kind, value in controls:
+            if level == socket.SOL_SOCKET and kind in {socket.SCM_RIGHTS, SCM_PIDFD}:
+                body = array.array("i")
+                body.frombytes(value[: len(value) - len(value) % body.itemsize])
+                descriptors.extend(body)
+                unexpected |= kind != socket.SCM_RIGHTS or len(value) != len(body) * body.itemsize
+            elif level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS:
+                if len(value) == _CREDENTIALS.size:
+                    credentials.append(PeerCredentials(*_CREDENTIALS.unpack(value)))
+                else:
+                    unexpected = True
+            else:
+                unexpected = True
+        _need(not unexpected and not flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC))
+        _need(len(data) == count and len(descriptors) == rights)
+        _need(credentials == [link.peer.credentials], _PEER_REFUSED)
+        link.check()
+        remaining(deadline)
+        yield data, descriptors
+    finally:
+        failure = None
+        for descriptor in descriptors:
+            try:
+                os.close(descriptor)
+            except OSError as error:
+                failure = error
+        if failure is not None:
+            raise HostProtocolError(_PEER_REFUSED) from failure
+
+
+class RootlessCustodyOffer:
+    """One export attempt from a still-authenticated original helper exchange."""
+
+    def __init__(
+        self, exchange: Exchange, context: object, observation_deadline_ns: int, *, _key: object
+    ) -> None:
+        _need(_key is _CUSTODY_KEY and type(exchange) is Exchange)
+        self._exchange, self._context, self._original = exchange, context, exchange.peer
+        self._pid = os.getpid()
+        self._inspection_deadline = observation_deadline_ns / 10**9
+        self._lock = threading.Lock()
+        self._spent = False
+
+    def export(
+        self, channel: socket.socket, expected: RootlessCustodyPeer, *, deadline: float
+    ) -> None:
+        """Transfer only the original live API peer fd to the fixed protected actor."""
+        _need(os.getpid() == self._pid, _PEER_REFUSED)
+        link = _CustodyChannel(channel, expected, server=True)
+        try:
+            with self._lock:
+                exchange = self._exchange
+                _need(exchange.context is self._context and exchange.peer is self._original)
+                _need(
+                    exchange._rootless_custody is self  # noqa: SLF001 - exact owner and lifetime
+                    and not exchange.responded
+                    and not self._spent
+                )
+                expires = min(
+                    deadline,
+                    self._inspection_deadline,
+                    exchange.budget.deadline,
+                    time.monotonic() + WRITE_SECONDS,
+                )
+                with _custody_packet(link, _CUSTODY_REQUEST.size, rights=0, deadline=expires) as (
+                    request,
+                    _,
+                ):
+                    tag, challenge = _CUSTODY_REQUEST.unpack(request)
+                    _need(tag == _CUSTODY_REQUEST_TAG)
+                with self._original.borrow_original_pidfd() as descriptor:
+                    _need(not exchange.responded)
+                    link.check()
+                    channel.settimeout(remaining(expires))
+                    payload = _CUSTODY_REPLY.pack(
+                        _CUSTODY_REPLY_TAG, challenge, int(expires * 10**9)
+                    )
+                    self._spent = True  # Even an ambiguous native send is never attempted again.
+                    sent = channel.sendmsg(
+                        [payload],
+                        [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [descriptor]))],
+                    )
+                    _need(sent == len(payload))
+                    link.check()
+                    remaining(expires)
+        finally:
+            link.close()
+
+
+class HeldRootlessCustody:
+    """Task-local received owner, valid only alongside its actual API socket pin."""
+
+    def __init__(
+        self, descriptor: int, api_peer: LivePeer, expires_ns: int, *, _key: object
+    ) -> None:
+        _need(_key is _CUSTODY_KEY and type(api_peer) is LivePeer)
+        self._pid, self._descriptor, self._api_peer = os.getpid(), descriptor, api_peer
+        self._expires_ns = expires_ns
+        self._lock = threading.RLock()
+        self._borrowed = False
+
+    def _validate(self) -> None:
+        _need(os.getpid() == self._pid and time.monotonic_ns() < self._expires_ns, _PEER_REFUSED)
+        _need(self._descriptor >= 0, _PEER_REFUSED)
+        self._api_peer.check()
+        _need(fcntl.fcntl(self._descriptor, fcntl.F_GETFD) == fcntl.FD_CLOEXEC, _PEER_REFUSED)
+        with Path(f"/proc/self/fdinfo/{self._descriptor}").open("rb") as handle:
+            raw = handle.read(_PROC_BYTES + 1)
+        _need(0 < len(raw) <= _PROC_BYTES, _PEER_REFUSED)
+        pid = self._api_peer.credentials.pid
+        _need(
+            [line for line in raw.splitlines() if line.startswith(b"Pid:")]
+            == [f"Pid:\t{pid}".encode()],
+            _PEER_REFUSED,
+        )
+        first, second = os.fstat(self._descriptor), os.fstat(self._api_peer.pidfd)
+        _need((first.st_dev, first.st_ino) == (second.st_dev, second.st_ino), _PEER_REFUSED)
+        poll = select.poll()
+        poll.register(self._descriptor, select.POLLIN | select.POLLHUP | select.POLLERR)
+        _need(not poll.poll(0), _PEER_REFUSED)
+        self._api_peer.check()
+
+    @contextmanager
+    def borrow(self) -> Iterator[int]:
+        with self._lock:
+            _need(not self._borrowed, _PEER_REFUSED)
+            self._validate()
+            self._borrowed = True
+            try:
+                yield self._descriptor
+                self._validate()
+            finally:
+                self._borrowed = False
+
+    def close(self) -> None:
+        _need(os.getpid() == self._pid, _PEER_REFUSED)
+        with self._lock:
+            _need(not self._borrowed, _PEER_REFUSED)
+            if self._descriptor >= 0:
+                descriptor, self._descriptor = self._descriptor, -1
+                os.close(descriptor)
+
+
+def request_rootless_custody(
+    channel: socket.socket, expected: RootlessCustodyPeer, api_peer: LivePeer, *, deadline: float
+) -> HeldRootlessCustody:
+    """Offer no inputs beyond one fresh challenge; require the genuine pidfd loan."""
+    _need(type(api_peer) is LivePeer)
+    api_peer.check()
+    deadline = min(deadline, time.monotonic() + WRITE_SECONDS)
+    link = _CustodyChannel(channel, expected, server=False)
+    retiring_link = False
+    try:
+        challenge = os.urandom(_CUSTODY_CHALLENGE_BYTES)
+        request = _CUSTODY_REQUEST.pack(_CUSTODY_REQUEST_TAG, challenge)
+        link.check()
+        channel.settimeout(remaining(deadline))
+        _need(channel.send(request) == len(request))
+        with _custody_packet(link, _CUSTODY_REPLY.size, rights=1, deadline=deadline) as (
+            reply,
+            fds,
+        ):
+            tag, response, expires_ns = _CUSTODY_REPLY.unpack(reply)
+            _need(tag == _CUSTODY_REPLY_TAG and response == challenge)
+            expires = min(expires_ns, int(deadline * 10**9))
+            result = HeldRootlessCustody(fds[0], api_peer, expires, _key=_CUSTODY_KEY)
+            result._validate()  # noqa: SLF001 - validate before removing actual received slot
+            retiring_link = True  # Any link close error keeps the right in packet cleanup.
+            link.close()
+            fds.clear()
+        return result
+    finally:
+        if not retiring_link:
+            link.close()

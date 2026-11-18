@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
     from starlette.types import Receive, Scope, Send
 
+    from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.server_config import ListenerConfig, ServerConfig
 
 _ACTIVATION_START = 3
@@ -359,8 +360,33 @@ def build_server(application: FastAPI, policy: ServerConfig) -> ListenerServer:
 def run(path: Path, *, hub_token_file: Path | None = None) -> None:
     """Serve an explicitly configured daemon; no archive mutation at startup."""
     policy = load_server_config(path)
+    _run_policy(policy, hub_token_file=hub_token_file)
+
+
+def _run_policy(
+    policy: ServerConfig,
+    *,
+    hub_token_file: Path | None = None,
+    _fixture_startup: HeldNativeIssuerFixtureStartup | None = None,
+) -> None:
+    """Shared existing loop; fixture identity is an actual held owner, never a path."""
     try:
-        server = build_server(create_app(policy, hub_token_file=hub_token_file), policy)
+        if _fixture_startup is None:
+            application = create_app(policy, hub_token_file=hub_token_file)
+        else:
+            from hfcache.native_issuer_fixture import (  # noqa: PLC0415 - fixture-only dependency
+                HeldNativeIssuerFixtureStartup,
+                NativeIssuerFixtureError,
+            )
+
+            if type(_fixture_startup) is not HeldNativeIssuerFixtureStartup:
+                raise NativeIssuerFixtureError
+            _fixture_startup.validate()
+            _fixture_startup.require_acquired()
+            if policy is not _fixture_startup.policy or hub_token_file is not None:
+                raise NativeIssuerFixtureError(_fixture_startup)
+            application = create_app(policy, _native_issuer_fixture_startup=_fixture_startup)
+        server = build_server(application, policy)
         with listeners(policy.listener) as channels:
             server.run(sockets=channels)
         if not server.started:
@@ -371,3 +397,16 @@ def run(path: Path, *, hub_token_file: Path | None = None) -> None:
     except (OSError, ValueError) as exc:
         message = "server listener or TLS setup failed"
         raise SafetyError.single(message, code="HFAPI009") from exc
+
+
+def run_native_issuer_fixture(startup: HeldNativeIssuerFixtureStartup) -> None:
+    """Start only the protected paused fixture, with separate live registration."""
+    from hfcache.native_issuer_fixture import (  # noqa: PLC0415
+        HeldNativeIssuerFixtureStartup,
+        NativeIssuerFixtureError,
+    )
+
+    if type(startup) is not HeldNativeIssuerFixtureStartup:
+        raise NativeIssuerFixtureError
+    with startup.acquire_original():
+        _run_policy(startup.policy, _fixture_startup=startup)

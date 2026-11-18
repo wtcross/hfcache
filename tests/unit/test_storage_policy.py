@@ -1,12 +1,16 @@
 """INV-026: protected policy parsing never creates mount or HTTP authority."""
 
+import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from hfcache.errors import ConfigurationError
+from hfcache.models import dump
 from hfcache.server_config import StorageTargetsConfig, validate_server_config_mapping
+from hfcache.storage_models import StorageProviderPolicy
 from hfcache.storage_policy import MAX_STORAGE_POLICY_BYTES, load_storage_provider_policy
 
 
@@ -121,3 +125,97 @@ def test_storage_resource_profile_is_explicit_and_never_a_qualification_override
     for path in ("relative.json", "/etc/../tmp/policy.json", "/etc/policy.json\n"):
         with pytest.raises(ValidationError):
             StorageTargetsConfig.model_validate({"profile": "database", "policy_file": path})
+
+
+def test_original_policy_bytes_and_digests_are_unchanged_by_optional_root_controls():
+    """ADR175: no default insertion changes an accepted immutable policy identity."""
+    raw = (Path(__file__).parents[1] / "fixtures/schemas/storage-provider-policy.json").read_bytes()
+    policy = StorageProviderPolicy.model_validate_json(raw)
+    assert dump(policy) == raw
+    assert policy.digest == hashlib.sha256(b"hfcache-storage-policy-v1\0" + raw).hexdigest()
+    value = policy.model_dump(mode="json")
+    for binding in value["bindings"]:
+        binding.update(archive_subdirectory=None, allow_initialization=False)
+    explicit_defaults = StorageProviderPolicy.model_validate(value)
+    assert dump(explicit_defaults) == raw
+    assert explicit_defaults.digest == policy.digest
+
+
+def test_relative_archive_root_and_initialization_are_independent_frozen_policy():
+    value = policy_payload()
+    original = StorageProviderPolicy.model_validate(value)
+    value["version"] = 2
+    value["bindings"][1]["archive_subdirectory"] = ".owned-stage3-fixture/archive"
+    selected = StorageProviderPolicy.model_validate(value)
+    assert selected.digest != original.digest
+    assert selected.binding("second").allow_initialization is False
+    assert selected.binding("second").archive_subdirectory == ".owned-stage3-fixture/archive"
+    assert "allow_initialization" not in selected.model_dump(mode="json")["bindings"][1]
+    value["version"] = 3
+    value["bindings"][1]["allow_initialization"] = True
+    initialized = StorageProviderPolicy.model_validate(value)
+    assert initialized.digest != selected.digest
+    assert initialized.binding("second").allow_initialization is True
+    assert original.binding("second").archive_subdirectory is None
+    assert not original.binding("second").allow_initialization
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        "",
+        "/archive",
+        ".",
+        "..",
+        "a/../b",
+        "a/./b",
+        "a//b",
+        "a/",
+        "a b",
+        "a\nb",
+        "a\\b",
+        "é",
+        "a" * 513,
+        1,
+        True,
+    ],
+)
+def test_protected_archive_child_refuses_noncanonical_paths(root):
+    value = policy_payload()
+    value["bindings"][1]["archive_subdirectory"] = root
+    with pytest.raises(ValidationError):
+        StorageProviderPolicy.model_validate(value)
+
+
+@pytest.mark.parametrize("flag", [0, 1, "true", "false", None, [], {}])
+def test_initialization_permission_is_a_strict_protected_boolean(flag):
+    value = policy_payload()
+    value["bindings"][1]["allow_initialization"] = flag
+    with pytest.raises(ValidationError):
+        StorageProviderPolicy.model_validate(value)
+
+
+@pytest.mark.parametrize(
+    "controls", [{"archive_subdirectory": "child"}, {"allow_initialization": True}]
+)
+def test_original_archive_cannot_be_relocated_or_initialized_by_binding_policy(controls):
+    value = policy_payload()
+    value["bindings"][0].update(controls)
+    with pytest.raises(ValidationError):
+        StorageProviderPolicy.model_validate(value)
+
+
+def test_resolved_client_export_and_each_relative_component_remain_bounded():
+    value = policy_payload()
+    value["bindings"][1]["nfs"] = {
+        "server": "nas.example.com",
+        "export": "/" + "a" * 800,
+        "mount_options": ["hard", "nodev", "noexec", "nosuid", "rw"],
+    }
+    value["bindings"][1]["archive_subdirectory"] = "b" * 250
+    with pytest.raises(ValidationError, match="resolved archive client export"):
+        StorageProviderPolicy.model_validate(value)
+    value = policy_payload()
+    value["bindings"][1]["archive_subdirectory"] = "b" * 256
+    with pytest.raises(ValidationError, match="canonical relative path"):
+        StorageProviderPolicy.model_validate(value)

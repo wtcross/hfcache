@@ -41,3 +41,10 @@ separate provider boundary, retaining their protected legacy profile requirement
 Contracts: [provider and trust](../storage-targets.md#provider-and-trust-boundary),
 [storage requirements](../storage-requirements.md), [security](../security.md).
 Pure request identity: [target contracts](../../src/hfcache/target_contract.py).
+
+[Decision175](decision-175.md) specifies protected relative archive roots and
+separate initialization permission while retaining the deterministic target mount
+domain and all existing policy/spec digests at their defaults.
+
+[Decision176](decision-176.md) specifies the separate sealed provider lane,
+native global exclusion, reserved outcome capacity and stopped-custody seam.

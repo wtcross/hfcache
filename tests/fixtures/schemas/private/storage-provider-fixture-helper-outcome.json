@@ -1,0 +1,14 @@
+{
+  "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "attempt_id": "11111111111111111111111111111111",
+  "binding_index": 0,
+  "errno": null,
+  "kind": "operator-fixture-helper-outcome",
+  "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "mounted_root_fd": 23,
+  "phase": "mount-export",
+  "plan_id": "012345abcdef",
+  "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "schema_version": 1,
+  "status": "returned-ok"
+}

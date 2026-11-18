@@ -1,0 +1,572 @@
+"""Registered actor, real effect child OMP1 and unopened writer custody."""
+
+import hashlib
+import os
+import stat
+import subprocess
+import time
+from concurrent.futures import Future
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
+
+import pytest
+
+from hfcache import storage_provider_helper_effect_launch as launches
+from hfcache import storage_provider_helper_effect_stage as verifier
+from hfcache import storage_provider_helper_executor as local_executor
+from hfcache import storage_provider_helper_ordinary_mount_stage as stage
+from hfcache import storage_provider_manager_mounted as mounted_module
+from hfcache import storage_provider_manager_ordinary as ordinary_manager
+from hfcache.storage_mounts import MountRecord
+from hfcache.storage_provider_broker import CoordinatorState, ProviderCoordinatorError
+from hfcache.storage_provider_cgroup import PayloadCohortFence, ProviderCgroupError
+from hfcache.storage_provider_context_manifest import decode_context_manifest
+from hfcache.storage_provider_executor import ProviderExecutorError, ProviderPayloadExecution
+from hfcache.storage_provider_helper_effect_launch import (
+    ORDINARY_EFFECT_POSSIBLE,
+    OrdinaryMountPreparationError,
+    ProtectedOrdinaryMountPreparation,
+)
+from hfcache.storage_provider_helper_effect_result import (
+    OrdinaryMountReturned,
+    OrdinaryMountReturnHeld,
+)
+from hfcache.storage_provider_helper_executor import HelperExecutorError
+from hfcache.storage_provider_helper_ordinary_mount_program import (
+    ProtectedOrdinaryMountEffectProgram,
+)
+from hfcache.storage_provider_helper_target import ProtectedHelperMountTarget
+from hfcache.storage_provider_manager import ManagerAdapterError
+from hfcache.storage_provider_protocol import decode_reply, encode_reply
+from tests.unit.test_storage_provider_archive_lease_custody import contender
+from tests.unit.test_storage_provider_helper_effect_program import _SOURCES, _raw
+from tests.unit.test_storage_provider_helper_ordinary_executor import _await, _local_target_codec
+from tests.unit.test_storage_provider_helper_ordinary_mount_stage import (
+    _LOCAL_ENTRY,
+    _profile_for,
+)
+from tests.unit.test_storage_provider_transport import reply
+
+pytest_plugins = [
+    "tests.unit.test_storage_provider_helper_ordinary_executor",
+    "tests.unit.test_storage_provider_manager_ordinary",
+]
+
+
+@pytest.fixture
+def effect_program(owned_parent, tmp_path, monkeypatch):
+    wire, _program, target, _group, _lock, owner, _store = owned_parent
+    bootstrap = owner.bootstrap
+    directory = tmp_path / "mount-effect"
+    directory.mkdir(mode=0o700)
+    names = (
+        stage.EFFECT_STAGE_FILENAME,
+        *(
+            name + ".py"
+            for name in (
+                *verifier.ORDINARY_EFFECT_HELPERS,
+                *stage._EFFECT_ONLY_ROLES,
+                stage._VERIFIER_ROLE,
+            )
+        ),
+    )
+    for name in names:
+        path = directory / name
+        path.write_bytes((_SOURCES / name).read_bytes())
+        path.chmod(0o400)
+    libc = directory / "libc.so.6"
+    libc.write_bytes(b"owned fixture bytes, never loaded by the dynamic linker")
+    libc.chmod(0o444)
+    config = _profile_for(directory, controller_id=wire.received.message.controller_id)
+    config.update(
+        libc_sha256=hashlib.sha256(libc.read_bytes()).hexdigest(),
+        selection_digest=bootstrap.settings.selection_digest,
+        profile=bootstrap.settings.profile,
+    )
+    approval = directory / "effect-program.json"
+    approval.write_bytes(_raw(config))
+    approval.chmod(0o400)
+
+    def resolve(server):
+        assert server == target.operation.server
+        return "192.0.2.12"
+
+    monkeypatch.setattr(launches, "_resolve_ipv4", resolve)
+    return ProtectedOrdinaryMountEffectProgram(bootstrap, approval), libc
+
+
+def _child_subprocess(group, libc, *, simulated=None):
+    def spawn(argv, **kwargs):
+        assert argv[:4] == ["/usr/bin/python3.12", "-I", "-S", "-B"]
+        assert tuple(argv[5::2]) == stage._FLAGS
+        flags = dict(zip(argv[5::2], argv[6::2], strict=True))
+        assert argv[4] == f"/proc/self/fd/{flags['--stage-fd']}"
+        inherited = kwargs["pass_fds"]
+        assert len(inherited) == len(set(inherited)) == 23
+        assert group._gate_write not in inherited
+        assert group._gate_custody._anchors[group._gate_write] not in inherited
+        if simulated is not None:
+            kwargs["env"] = dict(kwargs["env"], HFCACHE_TEST_ORDINARY_FFI=simulated)
+        return subprocess.Popen(
+            [*argv[:4], "-c", _LOCAL_ENTRY, flags["--stage-fd"], str(libc), *argv[5:]],
+            **kwargs,
+        )
+
+    return SimpleNamespace(Popen=spawn, DEVNULL=subprocess.DEVNULL)
+
+
+def _run_child(owner, preparation, libc, monkeypatch, *, simulated=None):
+    with monkeypatch.context() as shim:
+        shim.setattr(
+            local_executor,
+            "subprocess",
+            _child_subprocess(preparation._group, libc, simulated=simulated),
+        )
+        return owner.start_ordinary_prepared(preparation)
+
+
+def _claim(boundary, execution, group, wire, reservation):
+    if boundary == "recheck-collision":
+        with pytest.raises(ManagerAdapterError, match="unit-collision"):
+            execution._claim_ordinary_effect()
+        assert reservation._facts is None
+    elif boundary == "recheck-stop":
+        with pytest.raises(OrdinaryMountPreparationError):
+            execution._claim_ordinary_effect()
+        assert reservation._facts is None
+    elif boundary == "stop":
+        wire.harness.coordinator.request_stop(wire.received.message.operation_id)
+        with pytest.raises(HelperExecutorError):
+            execution._claim_ordinary_effect()
+    elif boundary == "journal":
+        wire.journal.append_native(reply(wire.received.message), expected_sequence=0)
+        with pytest.raises(HelperExecutorError):
+            execution._claim_ordinary_effect()
+    else:
+        execution._claim_ordinary_effect()
+        assert group._ordinary_release is execution
+        with pytest.raises(HelperExecutorError):
+            execution._claim_ordinary_effect()
+        return
+    assert group._ordinary_release is None
+
+
+def _abort_without_dispatch(execution, owner, group, lock):
+    assert not group._gate_released
+    assert not contender(lock)
+    execution.abort()  # Original writer and private alias close, no effect byte.
+    stopped = _await(execution, lambda row: row.cohort_fenced)
+    assert stopped.process_exited
+    assert execution._result_eof
+    execution.finish_aborted()
+    assert owner._current is None
+    assert not contender(lock)
+
+
+@pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)
+@pytest.mark.parametrize(
+    "boundary", ["clean", "recheck-collision", "recheck-stop", "stop", "journal", "no-manager"]
+)
+def test_registered_ordinary_effect_reserves_one_actual_unopened_writer(
+    owned_parent, effect_program, local_commands, monkeypatch, boundary
+):
+    wire, _old_program, target, group, lock, owner, store = owned_parent
+    program, libc = effect_program
+    configure, manager_children, _held_writers, _scopes = local_commands
+    configure(boundary)
+    receiver = wire.harness.coordinator
+    finished: Future[None] = Future()
+
+    def begin(item):
+        receiver._state(item, CoordinatorState.CHECKING)
+        prep = ProtectedOrdinaryMountPreparation(
+            receiver,
+            item,
+            program=program,
+            target=target,
+            group=group,
+            _key=receiver._context_key,
+        )
+        if boundary == "no-manager":
+            with pytest.raises(OrdinaryMountPreparationError):
+                owner.start_ordinary_prepared(prep)
+            assert owner._current is None
+            assert group._leader is None
+            assert group._ordinary_release is None
+            assert not store._manifests
+            return
+        reservation = prep._reserve_manager(timeout=3)
+        execution = _run_child(owner, prep, libc, monkeypatch)
+        observed = _await(execution, lambda row: row.prepared or row.failure is not None)
+        assert observed.prepared, (observed, execution._errors)
+        assert execution._ready_eof
+        assert execution._readiness.startswith(b"OMP1")
+        assert not execution._result_eof
+        writer = group._gate_write
+        custody = group._gate_custody
+        assert custody is not None
+        custody.prove(writer)
+        with pytest.raises(ProviderCgroupError):
+            group._retain_ordinary_release(prep, execution, manager_check=object())
+        _claim(boundary, execution, group, wire, reservation)
+        refreshed = boundary in {"clean", "recheck-collision", "recheck-stop"}
+        assert len(manager_children) == (4 if refreshed else 2)
+        _abort_without_dispatch(execution, owner, group, lock)
+
+    def actor(item):
+        try:
+            begin(item)
+        except BaseException as exc:  # noqa: BLE001 - carry exact actor error to test runner
+            finished.set_exception(exc)
+        else:
+            receiver._state(item, CoordinatorState.REQUIRES_MANAGER)
+            finished.set_result(None)
+
+    monkeypatch.setattr(receiver, "_begin", actor)
+    receiver.start()
+    finished.result(timeout=10)
+
+
+def _returned(execution):
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        row = execution._observe_ordinary_effect()
+        if not isinstance(row, OrdinaryMountReturnHeld) or row.reason != "awaiting-result-eof":
+            return row
+        time.sleep(0.002)
+    pytest.fail("Owned local effect result did not reach a bounded observation")
+
+
+def _dispatch_verified(boundary, execution, group, wire, monkeypatch):
+    custody = group._gate_custody
+    assert custody is not None
+    write, writer = custody.write, group._gate_write
+    dispatched = []
+
+    def check_record(fd, body):
+        assert not dispatched
+        assert fd == writer
+        assert body == b"H"
+        record = wire.journal.lookup(execution.message.operation_id)
+        assert record.events[-1] == execution._dispatch_event
+        assert record.events[-1].receipt.message == ORDINARY_EFFECT_POSSIBLE
+        assert group._gate_released
+        assert execution._effect_possible
+        dispatched.append(writer)
+        write(fd, body)
+        if boundary == "ambiguous":
+            message = "owned local write-then-raise"
+            raise OSError(message)
+
+    monkeypatch.setattr(custody, "write", check_record)
+    if boundary == "ambiguous":
+        with pytest.raises(ProviderCgroupError, match="provider-helper-release-unknown"):
+            execution._dispatch_ordinary_effect()
+    else:
+        execution._dispatch_ordinary_effect()
+    with pytest.raises(HelperExecutorError):
+        execution._dispatch_ordinary_effect()
+    assert dispatched == [writer]
+    assert group._gate_write == group._gate_read == -1
+
+
+@pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)
+@pytest.mark.parametrize("boundary", ["ok", "errno", "unknown", "held", "ambiguous"])
+def test_real_gate_and_child_hold_with_owned_inert_ffi(
+    owned_parent, effect_program, local_commands, monkeypatch, boundary
+):
+    wire, _previous, target, group, lock, owner, _store = owned_parent
+    program, libc = effect_program
+    local_commands[0]("clean")
+    receiver = wire.harness.coordinator
+    finished: Future[None] = Future()
+
+    def actor(item):
+        try:
+            receiver._state(item, CoordinatorState.CHECKING)
+            preparation = ProtectedOrdinaryMountPreparation(
+                receiver,
+                item,
+                program=program,
+                target=target,
+                group=group,
+                _key=receiver._context_key,
+            )
+            preparation._reserve_manager(timeout=3)
+            simulation = "ok" if boundary == "ambiguous" else boundary
+            execution = _run_child(owner, preparation, libc, monkeypatch, simulated=simulation)
+            ready = _await(execution, lambda row: row.prepared or row.failure is not None)
+            assert ready.prepared, (ready, execution._errors)
+            _dispatch_verified(boundary, execution, group, wire, monkeypatch)
+            if boundary == "held":
+                execution._deadline = time.monotonic() - 1
+            result = _returned(execution)
+            _assert_still_held(execution, result, lock, boundary)
+        except BaseException as exc:  # noqa: BLE001 - exact error from owned actor
+            finished.set_exception(exc)
+        else:
+            receiver._state(item, CoordinatorState.REQUIRES_MANAGER)
+            finished.set_result(None)
+
+    monkeypatch.setattr(receiver, "_begin", actor)
+    receiver.start()
+    finished.result(timeout=12)
+
+
+def _assert_still_held(execution, result, lock, boundary):
+    if boundary in {"ok", "errno"}:
+        assert type(result) is OrdinaryMountReturned
+        assert result.result.status == ("returned-ok" if boundary == "ok" else "returned-error")
+        assert execution._result_eof
+    else:
+        assert type(result) is OrdinaryMountReturnHeld
+        assert (
+            result.reason
+            == {
+                "ambiguous": "release-unverified",
+                "held": "observation-overdue",
+                "unknown": "syscall-return-unknown",
+            }[boundary]
+        )
+    group = execution._group
+    assert execution._owner._current is execution
+    assert group._parent._active is group
+    assert execution._process.poll() is None
+    assert not contender(lock)
+    execution.abort()
+    with pytest.raises(HelperExecutorError):
+        execution.request_stop()
+    with pytest.raises(HelperExecutorError):
+        execution.finish_aborted()
+
+
+@contextmanager
+def _fixture_installed_owners(receiver, target, lease, group, monkeypatch):
+    """Retain actual local owners while substituting installed bootstrap/creation."""
+
+    @contextmanager
+    def acquire():
+        assert not contender(receiver.bootstrap.settings.archive_lock)
+        yield lease
+
+    targets = []
+    native_init = ProtectedHelperMountTarget.__init__
+
+    def target_init(self, bootstrap, message, phase, active_lease):
+        assert bootstrap is receiver.bootstrap
+        assert message == target.operation.message
+        assert phase is target.phase
+        assert active_lease is lease
+        native_init(self, bootstrap, message, phase, active_lease)
+        targets.append(self)
+        _local_target_codec(self, monkeypatch)
+
+    def prepare_group(message, *, phase, lease):
+        assert message == group.message
+        assert phase is group.scope.phase
+        assert lease is group._lease
+        return group
+
+    monkeypatch.setattr(receiver.bootstrap, "mutation_lock", acquire)
+    monkeypatch.setattr(ProtectedHelperMountTarget, "__init__", target_init)
+    monkeypatch.setattr(group._parent, "prepare_helper", prepare_group)
+    try:
+        yield
+    finally:
+        for held in targets:
+            held.close()
+
+
+def _fixture_mount_tables(target, monkeypatch, present):
+    underlay = target.validate_before_effect().host_mount
+    operation = target.operation
+    sample = MountRecord(
+        underlay.mount_id + 1000000,
+        underlay.mount_id,
+        (0, 511),
+        PurePosixPath("/"),
+        PurePosixPath(operation.mountpoint),
+        "nfs4",
+        f"{operation.server}:{operation.export}",
+        ("rw", "nosuid", "nodev", "noexec"),
+        ("rw", "hard", "vers=4.2", "proto=tcp", "addr=192.0.2.12"),
+        (),
+    )
+
+    def table(_reader, path):
+        assert path in {"/proc/1/mountinfo", "/proc/self/mountinfo"}
+        # Owned local data. No NAS, host-manager or mount operation occurs.
+        return (underlay, sample) if present else (underlay,)
+
+    monkeypatch.setattr(mounted_module._KernelReader, "_table", table)
+    return sample
+
+
+@pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)
+@pytest.mark.parametrize(
+    "mounted", ["mounted-root", "mounted-root-terminal", "missing-root", "missing-manager"]
+)
+def test_coordinator_normal_route_retains_raw_and_native_projection(
+    owned_parent, effect_program, local_commands, monkeypatch, mounted
+):
+    wire, _previous, target, group, lock, owner, _store = owned_parent
+    program, libc = effect_program
+    configure, children, _writers, _scopes = local_commands
+    configure("native-observed")
+    receiver = wire.harness.coordinator
+    receiver._ordinary_runtime = owner, program
+    message = wire.received.message
+    item = receiver._ledger.work[message.operation_id]
+    lease = item.lease
+    item.lease = item.lease_context = None
+    manager_present = mounted != "missing-manager"
+    root_present = mounted.startswith("mounted-root")
+    sample = _fixture_mount_tables(target, monkeypatch, manager_present)
+    staged = []
+    if root_present:
+        _fixture_root_view(item, sample, target.validate_before_effect().host_mount, monkeypatch)
+
+        def hold_before_unprivileged_launch(inputs):
+            staged.append(inputs)
+            assert inputs._lease is lease
+            manifest = decode_context_manifest(inputs._raw)
+            assert manifest.mounted_id == sample.mount_id
+            assert manifest.intake == wire.received.intake
+            if mounted == "mounted-root-terminal":
+                _require_detached_terminal_tail(receiver, item, lease, wire)
+            raise ProviderExecutorError  # No installed program or payload cohort fixture.
+
+        monkeypatch.setattr(receiver.executor, "_start_prepared", hold_before_unprivileged_launch)
+        store = receiver.executor.store
+        capacity = store._capacity
+
+        def qualify_capacity(additional, *, files=1):
+            if files == 1:
+                return capacity(additional)
+            return _owned_manifest_capacity(store, additional, files=files)
+
+        monkeypatch.setattr(store, "_capacity", qualify_capacity)
+    simulation = "mounted" if root_present else "ok"
+    monkeypatch.setattr(
+        local_executor, "subprocess", _child_subprocess(group, libc, simulated=simulation)
+    )
+    reason = (
+        "ordinary-validation-launch-unverified"
+        if root_present
+        else "ordinary-native-mount-unverified"
+    )
+    with _fixture_installed_owners(receiver, target, lease, group, monkeypatch):
+        receiver.start()
+        state = _await_reason(receiver, message.operation_id, reason)
+        _assert_actor_result(state, item, sample, owner, children, mounted=mounted)
+        assert len(staged) == int(root_present)
+        for inputs in staged:
+            inputs.close()
+    assert group._gate_released
+    assert not contender(lock)
+
+
+def _require_detached_terminal_tail(receiver, item, lease, wire):
+    # The isolated mount fixture has genuine helper ownership and a journal.
+    # Supply typed stand-ins for the separate unavailable payload cohort.
+    payload = ProviderPayloadExecution(receiver.executor, item.message, lease, -1, 5)
+    body = {
+        "schema_version": 1,
+        "controller_id": item.message.controller_id,
+        "operation_id": item.message.operation_id,
+        "owner_id": item.message.owner_id,
+        "request_digest": item.message.request_digest,
+        "command": "execute",
+        "phase": "refused",
+        "observed_at": "2026-11-17T00:00:00Z",
+        "error_code": "HFMNT018",
+    }
+    receipt = decode_reply(encode_reply(body))
+    wire.journal.append_native(receipt, expected_sequence=1)
+    payload._receipt, payload._detached = receipt, True
+    payload._fence = object.__new__(PayloadCohortFence)
+    item.execution = payload
+    try:
+        with item.qualification._ordinary_guard() as current:
+            assert current.root._root >= 0
+        wrong = decode_reply(encode_reply(body | {"error_code": "HFMNT016"}))
+        payload._receipt = wrong
+        with (
+            pytest.raises((ManagerAdapterError, ProviderCoordinatorError)),
+            item.qualification._ordinary_guard(),
+        ):
+            pytest.fail("a different terminal receipt acquired mounted custody")
+    finally:
+        item.execution = None
+
+
+def _owned_manifest_capacity(store, additional, *, files):
+    # The controller's capacity gate requires Root. Preserve actual local
+    # owner/mode/input custody and bounded count for this login-UID fixture.
+    store.require_known()
+    store._custody.prove(store._descriptor)
+    entries = tuple(path.stat(follow_symlinks=False) for path in store.path.iterdir())
+    assert len(entries) == 1
+    assert files == 2
+    assert 0 < additional < 2**24
+    assert stat.S_IMODE(entries[0].st_mode) == 0o400
+    assert entries[0].st_uid == os.geteuid()
+    assert entries[0].st_nlink == 1
+
+
+def _fixture_root_view(item, sample, underlay, monkeypatch):
+    fdinfo = ordinary_manager._root_fdinfo
+
+    def matches_mounted_fixture(proc, descriptor):
+        facts = fdinfo(proc, descriptor)
+        link = Path(f"{proc}/fd/{descriptor}").readlink()
+        original_in_child = proc != "/proc/self" and descriptor == item.ordinary_target._target_fd
+        if (
+            not original_in_child
+            and link == sample.mount_point
+            and facts.mount_id == underlay.mount_id
+        ):
+            return replace(facts, mount_id=sample.mount_id)
+        return facts
+
+    # The fdinfo stream, process identity and magiclink are actual. Replace
+    # only the owned fixture mount ID to match the synthetic NFS projection.
+    monkeypatch.setattr(ordinary_manager, "_root_fdinfo", matches_mounted_fixture)
+
+
+def _await_reason(receiver, operation, reason):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        state = receiver.snapshot(operation)
+        if state.reason == reason:
+            return state
+        time.sleep(0.01)
+    pytest.fail(f"Owned actor did not observe {reason!r}: {state!r}")
+
+
+def _assert_actor_result(state, item, sample, owner, children, *, mounted):  # noqa: PLR0913
+    assert state.state is CoordinatorState.ORDINARY_EFFECT, state
+    assert state.native_receipt is None
+    assert type(item.ordinary_result) is OrdinaryMountReturned
+    assert item.ordinary_mount is not None
+    reservation = item.ordinary_mount._manager_reservation
+    assert reservation is not None
+    assert reservation._native_attempted
+    if mounted.startswith("mounted-root"):
+        native = reservation._native
+        assert native.view.mount == sample
+        assert native.execution._process.poll() is not None
+        assert native.execution._group._fenced
+        assert native.execution._group._removed
+        assert item.ordinary_helper_fence is native.execution._fence
+        assert owner._current is None
+        assert len(children) >= 8
+        native.root._require_root(mountpoint=str(sample.mount_point), mount_id=sample.mount_id)
+        native.root.close(native.root._root)  # Owned fixture teardown only.
+    else:
+        assert reservation._native is None
+        assert owner._current._process.poll() is None
+        assert item.ordinary_helper_fence is None
+        assert len(children) == (6 if mounted == "missing-root" else 4)

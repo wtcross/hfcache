@@ -10,8 +10,12 @@ structure cannot affect another test, and so a model whose validators reject a
 value fails inside the test that asked for it.
 """
 
+import json
+import stat
+from dataclasses import asdict
 from datetime import UTC, datetime
 from hashlib import sha256
+from typing import Any
 
 from hfcache.api.auth import CredentialClass
 from hfcache.api.basic import ProtectedAdministratorRecord
@@ -102,7 +106,9 @@ from hfcache.models import (
     RevisionSummary,
     TransactionJournal,
     dump,
+    serialize,
 )
+from hfcache.preflight import CHECK_ORDER
 from hfcache.reporting import (
     CatalogRevision,
     CurrentRevision,
@@ -121,8 +127,26 @@ from hfcache.reporting import (
     VerificationScope,
 )
 from hfcache.scheduled_client import ScheduledObservation
-from hfcache.storage_models import ApprovedStorageBinding, StorageProviderPolicy
-from hfcache.target_contract import NfsBinding
+from hfcache.storage_models import (
+    ApprovedStorageBinding,
+    BoundStorageSpec,
+    StorageProviderPolicy,
+    storage_spec_digest,
+)
+from hfcache.storage_provider_contract import (
+    StorageInitializationConfirmation,
+    StorageProviderObservation,
+    StorageProviderOperationView,
+    StorageProviderRequest,
+)
+from hfcache.storage_provider_protocol import (
+    ProviderMessage,
+    decode_reply,
+    decode_request,
+    encode_reply,
+    encode_request,
+)
+from hfcache.target_contract import NfsBinding, TargetSnapshot
 from tests.fixtures.database_admin_examples import (
     database_root_proposal,
     database_service_proposal,
@@ -133,6 +157,9 @@ from tests.fixtures.job_recovery_examples import job_recovery_examples
 from tests.fixtures.ui_examples import ui_asset_manifest, ui_bootstrap
 
 ARCHIVE_ID = "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90"
+PROVIDER_INVENTORY_CONTROLLER = "11111111-1111-4111-8111-111111111111"
+PROVIDER_INVENTORY_BOOT = "22222222-2222-4222-8222-222222222222"
+PROVIDER_INVENTORY_AT = "2027-01-01T00:00:00.000000Z"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 PUBLICATION = "9f14c0b7a2d4423fa0e6b1c8d95e3f27"
@@ -1273,6 +1300,405 @@ def storage_provider_policy() -> StorageProviderPolicy:
     )
 
 
+def storage_provider_subdirectory_policy() -> StorageProviderPolicy:
+    value = storage_provider_policy().model_dump(mode="json")
+    value["version"] = 2
+    value["bindings"][0].update(
+        archive_subdirectory=".owned-development-archive", allow_initialization=True
+    )
+    return StorageProviderPolicy.model_validate(value)
+
+
+def storage_provider_request(*, initialize: bool = False) -> StorageProviderRequest:
+    policy = storage_provider_subdirectory_policy() if initialize else storage_provider_policy()
+    binding = policy.bindings[0]
+    spec = BoundStorageSpec(
+        kind="host-nfs-v1",
+        binding_id=binding.binding_id,
+        snapshot=TargetSnapshot(
+            target_id="development-archive",
+            spec_version=1,
+            archive_id="2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+            provider="host-nfs-v1",
+            provider_version=1,
+            provider_policy_version=policy.version,
+            provider_policy_digest=policy.digest,
+            binding=binding.nfs,
+            capacity_domain=binding.capacity_domain,
+            capacity_policy_version=binding.capacity_policy_version,
+        ),
+    )
+    confirmation = (
+        StorageInitializationConfirmation(
+            target_id=spec.target_id,
+            spec_version=spec.spec_version,
+            spec_digest=storage_spec_digest(spec),
+            archive_id=spec.archive_id,
+            confirm_empty_owned_root=True,
+        )
+        if initialize
+        else None
+    )
+    return StorageProviderRequest(
+        schema_version=1,
+        operation_id="1" * 32,
+        target_id=spec.target_id,
+        spec_version=spec.spec_version,
+        spec_digest=storage_spec_digest(spec),
+        provider_policy_version=policy.version,
+        provider_policy_digest=policy.digest,
+        product_policy_version=1,
+        product_policy=ProductPolicy(),
+        publication_mode="hardlink",
+        action="initialize" if initialize else "validate",
+        spec=spec,
+        policy=policy,
+        initialize_confirmation=confirmation,
+    )
+
+
+def storage_provider_initialization_request() -> StorageProviderRequest:
+    return storage_provider_request(initialize=True)
+
+
+def storage_created_child():
+    """Deterministic private creation facts; never actual initialization permission."""
+    from hfcache.storage_provider_initialize import (  # noqa: PLC0415 - private fixture only
+        CreatedArchiveChild,
+        storage_initialization_control_mountpoint,
+    )
+
+    request = storage_provider_initialization_request()
+    binding = request.policy.binding(request.spec.binding_id)
+    assert binding.archive_subdirectory is not None
+    return CreatedArchiveChild(
+        operation_id=request.operation_id,
+        request_digest=request.digest,
+        target_id=request.target_id,
+        archive_id=request.spec.archive_id,
+        parent_mountpoint=str(storage_initialization_control_mountpoint(request)),
+        parent_source=binding.nfs.server + ":" + binding.nfs.export,
+        archive_subdirectory=binding.archive_subdirectory,
+        creation_nonce="a" * 64,
+        endpoint="192.0.2.10",
+        filesystem_id="0x1234",
+        parent_device=42,
+        parent_inode=100,
+        child_inode=101,
+        child_uid=1000,
+        child_gid=1000,
+        child_ctime_ns=1700000000000000000,
+        child_mtime_ns=1700000000000000000,
+        parent_host_mount_id=10,
+        parent_executor_mount_id=11,
+    )
+
+
+def storage_provider_launch() -> dict[str, object]:
+    """Internal sandboxed launch example, never public or stopped authority."""
+    return {
+        "schema_version": 2,
+        "uid": 1000,
+        "gid": 1000,
+        "interpreter": "/opt/hfcache/.venv/bin/python3.14",
+        "manifest_fd": 10,
+        "lock_fd": 11,
+        "parent_pidfd": 12,
+        "read_paths": ["/opt/hfcache/.venv", "/usr"],
+        "helpers": {
+            "storage_provider_protocol": {"fd": 13, "sha256": "a" * 64},
+            "storage_mounts": {"fd": 14, "sha256": "b" * 64},
+            "storage_provider_sandbox": {"fd": 15, "sha256": "c" * 64},
+        },
+    }
+
+
+def storage_provider_helper_launch() -> dict[str, object]:
+    """Private privileged launch grammar; descriptor facts confer no authority."""
+    import json  # noqa: PLC0415 - private stdlib example only
+
+    from hfcache.storage_provider_protocol import (  # noqa: PLC0415
+        decode_provider_request,
+        decode_request,
+        encode_request,
+    )
+
+    request = storage_provider_request().model_copy(update={"action": "realize"})
+    raw = dump(request)
+    body = json.loads(raw)
+    native = decode_provider_request(raw)
+    message = decode_request(
+        encode_request(
+            {
+                "schema_version": 1,
+                "controller_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+                "operation_id": native.operation_id,
+                "owner_id": "a" * 32,
+                "request_digest": native.digest,
+                "command": "execute",
+                "request": body,
+            }
+        )
+    )
+    names = (
+        "authority_guard",
+        "storage_mounts",
+        "storage_provider_protocol",
+        "storage_provider_bootstrap",
+        "storage_provider_cgroup",
+        "storage_provider_helper_cgroup",
+        "storage_provider_helper_filter",
+        "storage_provider_nfs4_arguments",
+    )
+    return {
+        "schema_version": 1,
+        "phase": "mount-archive",
+        "message_json": message.canonical_bytes.decode(),
+        "bootstrap_path": "/etc/hfcache/storage-provider.json",
+        "bootstrap_sha256": "a" * 64,
+        "program_fd": 3,
+        "program_sha256": "b" * 64,
+        "stage_fd": 4,
+        "pin_fd": 5,
+        "donor": {"pid": 12345, "start_ticks": 101, "pidfd": 6, "lock_fd": 7},
+        "target": {
+            "fd": 8,
+            "path": str(body["policy"]["managed_mount_base"]) + "/" + native.target_id,
+            "identity": [1, 100, 0o40755, 0, 0],
+            "parent_identity": [1, 50, 0o40755, 0, 0],
+            "mount_id": 10,
+        },
+        "cgroup": "/system.slice/hfcache-storage-provider.service/helper-"
+        + native.operation_id
+        + "-mount-archive",
+        "helpers": {
+            name: {"fd": number + 9, "sha256": str(number) * 64}
+            for number, name in enumerate(names)
+        },
+    }
+
+
+def storage_provider_identity_document(
+    request=None, *, owner_id="2" * 32, physical=("0x22", "10"), ready=True, inventory=None
+) -> tuple[dict[str, Any], ProviderMessage]:
+    """Synthetic private format data; never native custody or a publication capability."""
+    request = request or storage_provider_request()
+    message = decode_request(
+        encode_request(
+            {
+                "schema_version": 1,
+                "controller_id": PROVIDER_INVENTORY_CONTROLLER,
+                "operation_id": request.operation_id,
+                "owner_id": owner_id,
+                "request_digest": request.digest,
+                "command": "execute",
+                "request": request.model_dump(mode="json"),
+            }
+        )
+    )
+    native = message.request
+    assert native is not None
+    export = native.parent_export
+    if native.archive_subdirectory is not None:
+        export = export.rstrip("/") + "/" + native.archive_subdirectory
+    identity = {
+        "request_digest": native.digest,
+        "target_id": native.target_id,
+        "archive_id": native.archive_id,
+        "endpoint": "192.0.2.4",
+        "filesystem_id": physical[0],
+        "root_inode": physical[1],
+        "device": "42",
+        "sentinel_sha256": "3" * 64,
+        "host_mount_id": 41,
+        "executor_mount_id": 41,
+        "source": native.server + ":" + export,
+        "mount_root": "/",
+        "host_options": ["rw", "nosuid", "nodev", "noexec"],
+        "host_super_options": ["rw", "vers=4.2", "hard", "proto=tcp", "sec=sys", "addr=192.0.2.4"],
+        "executor_options": ["rw", "nosuid", "nodev", "noexec"],
+        "executor_super_options": [
+            "rw",
+            "vers=4.2",
+            "hard",
+            "proto=tcp",
+            "sec=sys",
+            "addr=192.0.2.4",
+        ],
+    }
+    policy = {
+        "version": native.product_policy_version,
+        "policy": json.loads(native.product_policy_bytes),
+    }
+    spec = request.spec.snapshot
+    inventory = inventory if inventory is not None else []
+    body: dict[str, Any] = {
+        "schema_version": 1,
+        "operation_id": native.operation_id,
+        "request_digest": native.digest,
+        "target_id": native.target_id,
+        "spec_version": native.spec_version,
+        "spec_digest": native.spec_digest,
+        "provider_policy_version": native.provider_policy_version,
+        "provider_policy_digest": native.provider_policy_digest,
+        "capacity_domain": spec.capacity_domain,
+        "capacity_policy_version": spec.capacity_policy_version,
+        "validation_policy": policy,
+        "validation_policy_digest": sha256(
+            b"hfcache-storage-validation-policy-v1\0" + serialize(policy).encode()
+        ).hexdigest(),
+        "publication_mode": native.publication_mode,
+        "minimum_free_space_gib": policy["policy"]["minimum_free_space_gib"],
+        "minimum_free_space_percent": policy["policy"]["minimum_free_space_percent"],
+        "needed_bytes": 0,
+        "probe_scope_entered": True,
+        "inventory": inventory,
+        "inventory_digest": sha256(
+            b"hfcache-storage-validation-inventory-v1\0" + serialize(inventory).encode()
+        ).hexdigest(),
+        "identity": identity,
+        "checks": [
+            {
+                "name": name,
+                "outcome": "pass",
+                "problem_codes": [],
+                "warning_codes": [],
+                "blocking_code": None,
+            }
+            for name in CHECK_ORDER[1:12]
+        ],
+        "identity_current": True,
+        "completed_revalidations": 3,
+        "error_codes": [] if ready else ["HFDEP008"],
+        "ready": ready,
+    }
+    evidence = serialize(body).encode()
+    if not ready:
+        body["checks"][-1].update(outcome="fail", problem_codes=["HFDEP008"])
+        evidence = serialize(body).encode()
+    receipt = decode_reply(
+        encode_reply(
+            {
+                "schema_version": 1,
+                "controller_id": PROVIDER_INVENTORY_CONTROLLER,
+                "operation_id": native.operation_id,
+                "owner_id": owner_id,
+                "request_digest": native.digest,
+                "command": "execute",
+                "phase": "observed",
+                "observed_at": PROVIDER_INVENTORY_AT,
+                "observation": {
+                    "observed_at": PROVIDER_INVENTORY_AT,
+                    "status": "ready" if ready else "unavailable",
+                    "archive_id": native.archive_id,
+                    "evidence_digest": sha256(
+                        b"hfcache-storage-validation-v1\0" + evidence
+                    ).hexdigest(),
+                },
+                "evidence_json": evidence.decode(),
+                "evidence_digest": sha256(evidence).hexdigest(),
+            }
+        )
+    )
+    return {
+        "schema_version": 1,
+        "receipt_json": receipt.canonical_bytes.decode(),
+        "selection_digest": "4" * 64,
+        "epoch_digest": "5" * 64,
+        "boot_id": PROVIDER_INVENTORY_BOOT,
+    }, message
+
+
+def storage_provider_context_document() -> tuple[dict[str, Any], ProviderMessage]:
+    _, message = storage_provider_identity_document()
+    request = message.request
+    assert request is not None
+    facts = [
+        {
+            "target_id": "default",
+            "archive_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "endpoint": "192.0.2.4",
+            "filesystem_id": "0x11",
+            "root_inode": "9",
+        }
+    ]
+    return {
+        "schema_version": 1,
+        "controller_id": PROVIDER_INVENTORY_CONTROLLER,
+        "selection_digest": "4" * 64,
+        "epoch_digest": "5" * 64,
+        "operation_id": message.operation_id,
+        "owner_id": message.owner_id,
+        "request_digest": message.request_digest,
+        "owners": [
+            {
+                "target_id": "default",
+                "archive_id": facts[0]["archive_id"],
+                "original": True,
+                "spec_version": 2,
+                "spec_digest": "a" * 64,
+                "possibly_realized": True,
+                "identity": {
+                    "endpoint": "192.0.2.4",
+                    "filesystem_id": "0x11",
+                    "root_inode": "9",
+                    "evidence_digest": "b" * 64,
+                },
+            },
+            {
+                "target_id": request.target_id,
+                "archive_id": request.archive_id,
+                "original": False,
+                "spec_version": request.spec_version,
+                "spec_digest": request.spec_digest,
+                "possibly_realized": False,
+                "identity": None,
+            },
+        ],
+        "inventory_digest": sha256(
+            b"hfcache-storage-validation-inventory-v1\0" + serialize(facts).encode()
+        ).hexdigest(),
+    }, message
+
+
+def storage_provider_identity_evidence() -> dict[str, Any]:
+    """Canonical private identity-evidence1 example, without live authority."""
+    return storage_provider_identity_document()[0]
+
+
+def storage_provider_execution_context() -> dict[str, Any]:
+    """Canonical private context1 example, without completeness authority."""
+    return storage_provider_context_document()[0]
+
+
+def storage_provider_operation() -> StorageProviderOperationView:
+    request = storage_provider_request()
+    return StorageProviderOperationView(
+        schema_version=1,
+        operation_id=request.operation_id,
+        target_id=request.target_id,
+        archive_id=request.spec.archive_id,
+        spec_version=request.spec_version,
+        spec_digest=request.spec_digest,
+        provider_policy_version=request.provider_policy_version,
+        provider_policy_digest=request.provider_policy_digest,
+        product_policy_version=request.product_policy_version,
+        publication_mode=request.publication_mode,
+        action=request.action,
+        state="succeeded",
+        created_at=at("2026-11-16T00:00:00.000000Z"),
+        started_at=at("2026-11-16T00:00:01.000000Z"),
+        updated_at=at("2026-11-16T00:00:02.000000Z"),
+        completed_at=at("2026-11-16T00:00:02.000000Z"),
+        observation=StorageProviderObservation(
+            observed_at=at("2026-11-16T00:00:02.000000Z"),
+            status="ready",
+            archive_id=request.spec.archive_id,
+            evidence_digest="2" * 64,
+        ),
+    )
+
+
 def database_upgrade_root_proposal() -> UpgradeRootProposal:
     """Inert grammar fixture; hashes are examples, not a qualified SQL image."""
     selection = authority_marker().selection
@@ -1354,6 +1780,10 @@ def database_restore_prepared() -> RestorePrepared:
 
 EXAMPLES = {
     "storage-provider-policy": storage_provider_policy,
+    "storage-provider-policy-subdirectory": storage_provider_subdirectory_policy,
+    "storage-provider-request": storage_provider_request,
+    "storage-provider-initialize-request": storage_provider_initialization_request,
+    "storage-provider-operation": storage_provider_operation,
     "database-upgrade-root-proposal": database_upgrade_root_proposal,
     "database-upgrade-service-proposal": database_upgrade_service_proposal,
     "database-source-backup-manifest": database_source_backup_manifest,
@@ -1457,3 +1887,1121 @@ def rootless_release_manifest() -> dict[str, object]:
             "e" * 64,
         ),
     }
+
+
+def storage_provider_fixture_plan() -> dict[str, object]:
+    """ADR181 inert plan1 grammar; candidate NAS paths confer no mount proof."""
+    options = ["hard", "nodev", "noexec", "nosuid", "rw", "vers=4.2"]
+    return {
+        "schema_version": 1,
+        "plan_id": "012345abcdef",
+        "boot_id": "11111111-2222-4333-8444-555555555555",
+        "backend_profile": "linux-nfs4.2-tcp-sys-v1",
+        "program_profile_sha256": "a" * 64,
+        "service_uid": 1000,
+        "service_gid": 1000,
+        "bindings": [
+            {
+                "server": "nas.lab.cross.solutions",
+                "export": "/mnt/tank/huggingface-archive-test-" + str(index),
+                "mount_options": list(options),
+                "capacity_domain": "shared-test-nas",
+                "capacity_policy_version": 1,
+            }
+            for index in (1, 2)
+        ],
+        "limits": {
+            "max_bytes": 64 * 1024 * 1024,
+            "max_files": 1024,
+            "max_attempts": 32,
+            "max_custody_bytes": 16 * 1024 * 1024,
+        },
+    }
+
+
+def storage_provider_fixture_admission() -> dict[str, Any]:
+    """Private admission1 data; no current plan, lease or admission capability."""
+    from hfcache.storage_provider_fixture_journal import (  # noqa: PLC0415 - data only
+        ATTEMPT_RESERVATION,
+        MAX_EVENT_BYTES,
+        MAX_EVENTS,
+    )
+
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-admission",
+        "plan_id": "0123456789ab",
+        "plan_sha256": "a" * 64,
+        "program_profile_sha256": "b" * 64,
+        "boot_id": "33333333-3333-4333-8333-333333333333",
+        "attempt_id": "1" * 32,
+        "binding_index": 0,
+        "binding": {
+            "server": "nas.lab.cross.solutions",
+            "export": "/mnt/tank/huggingface-archive-test-1",
+            "mount_options": ["hard", "nodev", "noexec", "nosuid", "rw", "vers=4.2"],
+            "capacity_domain": "development-nas",
+            "capacity_policy_version": 1,
+        },
+        "target": "/run/hfcache-stage3-fixture-0123456789ab/managed/binding-0",
+        "child_name": ".hfcache-stage3-0123456789ab-" + "2" * 32,
+        "archive_id": "44444444-4444-4444-8444-444444444444",
+        "owner": {"pid": 101, "start_ticks": 202},
+        "lease": {
+            "device": 1,
+            "inode": 2,
+            "mode": stat.S_IFREG | 0o600,
+            "uid": 1000,
+            "gid": 1000,
+            "nlink": 1,
+            "descriptor": 9,
+            "fdinfo_sha256": "c" * 64,
+            "parent_identity": [1, 3, stat.S_IFDIR | 0o700, 0, 0],
+        },
+        "event_limit": MAX_EVENTS,
+        "event_bytes": MAX_EVENT_BYTES,
+        "reservation_bytes": ATTEMPT_RESERVATION,
+    }
+
+
+def storage_provider_fixture_event() -> dict[str, Any]:
+    """Private event1 data; a phase never proves dispatch, stop or reconciliation."""
+    from hfcache.storage_provider_fixture_journal import (  # noqa: PLC0415 - data only
+        FixtureAction,
+        FixturePhase,
+        FixturePhaseFacts,
+        decode_fixture_admission,
+        encode_fixture_admission,
+    )
+
+    admission = decode_fixture_admission(
+        encode_fixture_admission(storage_provider_fixture_admission())
+    )
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-event",
+        "attempt_id": admission.attempt_id,
+        "sequence": 1,
+        "previous_sha256": admission.digest,
+        "facts": asdict(FixturePhaseFacts(FixturePhase.PLANNED, FixtureAction.MOUNT, 1)),
+    }
+
+
+def storage_provider_fixture_helper_outcome() -> dict[str, object]:
+    return {
+        "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "attempt_id": "11111111111111111111111111111111",
+        "binding_index": 0,
+        "errno": None,
+        "kind": "operator-fixture-helper-outcome",
+        "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "mounted_root_fd": 23,
+        "phase": "mount-export",
+        "plan_id": "012345abcdef",
+        "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "schema_version": 1,
+        "status": "returned-ok",
+    }
+
+
+def storage_provider_fixture_helper_prepared_address() -> dict[str, object]:
+    return {
+        "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "attempt_id": "11111111111111111111111111111111",
+        "binding_index": 0,
+        "kind": "operator-fixture-helper-prepared-address",
+        "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "phase": "mount-export",
+        "plan_id": "012345abcdef",
+        "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "prepared_ipv4": "192.0.2.12",
+        "schema_version": 1,
+    }
+
+
+def storage_provider_fixture_program() -> dict[str, Any]:
+    """Private profile1 data, never protected plan, source custody or program grant."""
+    from hfcache.storage_provider_fixture_program import (  # noqa: PLC0415 - data only
+        FIXTURE_BACKEND_PROFILE,
+        FIXTURE_HELPERS,
+    )
+
+    return {
+        "schema_version": 1,
+        "backend_profile": FIXTURE_BACKEND_PROFILE,
+        "libc_sha256": "b" * 64,
+        "stage_sha256": "a" * 64,
+        "helpers": {name: sha256(name.encode()).hexdigest() for name in FIXTURE_HELPERS},
+    }
+
+
+def storage_provider_fixture_wrong_sentinel() -> dict[str, Any]:
+    """Closed inert negative evidence with a single deterministically changed UUID bit."""
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-wrong-sentinel-refusal",
+        "archive_id": "836c0a87-2f37-4984-a23c-a59958b48819",
+        "expected_archive_id": "836c0a87-2f37-4984-a23c-a59958b48818",
+        "sentinel_sha256_before": "a" * 64,
+        "sentinel_sha256_after": "a" * 64,
+        "refusal_code": "HFMNT007",
+        "skipped_writable_checks": [
+            "directory_writability",
+            "hardlink_capability",
+            "atomic_directory_rename",
+            "reference_replacement",
+        ],
+    }
+
+
+def storage_provider_fixture_launch() -> dict[str, Any]:
+    """Closed fixture launch1 facts only; FD numbers grant no actual custody."""
+    import json  # noqa: PLC0415 - deterministic inert fixture construction
+
+    from hfcache.storage_provider_fixture_journal import encode_fixture_admission  # noqa: PLC0415
+    from hfcache.storage_provider_fixture_program import FIXTURE_HELPERS  # noqa: PLC0415
+
+    body = storage_provider_fixture_admission()
+    admission = encode_fixture_admission(body)
+    flags = 0o12600000  # Linux O_PATH|DIRECTORY|NOFOLLOW|CLOEXEC parent facts.
+    mode = stat.S_IFDIR | 0o755
+    names = [
+        "/",
+        "/run",
+        "/run/hfcache-stage3-fixture-0123456789ab",
+        "/run/hfcache-stage3-fixture-0123456789ab/managed",
+    ]
+    ancestry = [
+        {
+            "name": name.rsplit("/", 1)[-1] or "/",
+            "identity": [1, index + 10, mode, 0, 0],
+            "mount_id": 10,
+            "flags": flags,
+        }
+        for index, name in enumerate(names)
+    ]
+    target = {
+        "name": "binding-0",
+        "identity": [1, 14, mode, 0, 0],
+        "mount_id": 10,
+        "flags": flags,
+    }
+    mount = {
+        "mount_id": 10,
+        "parent_id": 9,
+        "device": [0, 1],
+        "root": "/",
+        "mount_point": "/",
+        "filesystem_type": "ext4",
+        "source": "/dev/vda1",
+        "options": ["rw"],
+        "super_options": ["rw"],
+        "optional_fields": [],
+    }
+    record = (10, 9, [0, 1], "/", "/", "ext4", "/dev/vda1", ["rw"], ["rw"], [])
+    geometry = sha256(
+        b"hfcache-fixture-target-geometry-v1\0"
+        + json.dumps([[record], [record]], separators=(",", ":")).encode()
+    ).hexdigest()
+    admission_digest = json.loads(admission)["sha256"]
+    facts = {
+        "plan_id": body["plan_id"],
+        "plan_sha256": body["plan_sha256"],
+        "attempt_id": body["attempt_id"],
+        "admission_sha256": admission_digest,
+        "binding_index": body["binding_index"],
+        "mountpoint": body["target"],
+        "managed_base": names[-1],
+        "ancestry": ancestry,
+        "target": target,
+        "target_metadata": [1, 14, mode, 0, 0, 2, 4096, 1, 1],
+        "host_mount": mount,
+        "executor_mount": dict(mount),
+        "geometry_digest": geometry,
+        "process_root_identity": [1, 10, mode, 0, 0, 10],
+    }
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-helper-launch",
+        "phase": "mount-export",
+        "admission_json": admission.decode(),
+        "plan_fd": 29,
+        "plan_sha256": body["plan_sha256"],
+        "program_fd": 30,
+        "program_sha256": body["program_profile_sha256"],
+        "stage_fd": 31,
+        "pin_fd": 24,
+        "donor": {"pid": 101, "start_ticks": 202, "pidfd": 23, "lock_fd": 9},
+        "target": {"fd": 25, "facts": facts},
+        "cgroup": (
+            f"/system.slice/hfcache-storage-provider-test-{body['plan_id']}.service/"
+            f"fixture-{body['attempt_id']}-mount-export"
+        ),
+        "helpers": {
+            name: {"fd": index + 40, "sha256": sha256(name.encode()).hexdigest()}
+            for index, name in enumerate(FIXTURE_HELPERS)
+        },
+    }
+
+
+def storage_provider_fixture_launch_unmount() -> dict[str, Any]:
+    """Inert fixture launch2 cleanup projection; no live claim/drain authority."""
+    import json  # noqa: PLC0415 - deterministic inert fixture construction
+
+    row = storage_provider_fixture_launch()
+    original = json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    body = json.loads(row["admission_json"])["body"]
+    scope = {name: body[name] for name in ("plan_id", "plan_sha256", "attempt_id", "binding_index")}
+    scope.update(
+        admission_sha256=row["target"]["facts"]["admission_sha256"],
+        launch_sha256=sha256(original + b"\n").hexdigest(),
+        phase="mount-export",
+    )
+    execution_id = "3" * 32
+    row.update(schema_version=2, phase="unmount-export")
+    row["cgroup"] = row["cgroup"].removesuffix("mount-export") + "unmount-export-" + execution_id
+    row["unmount"] = {
+        "scope": scope,
+        "capture_sha256": "c" * 64,
+        "execution_id": execution_id,
+        "prepared_ipv4": "192.0.2.45",
+        "mount": {
+            "mount_id": 20,
+            "parent_id": 10,
+            "device": [0, 2],
+            "root": "/",
+            "mount_point": body["target"],
+            "filesystem_type": "nfs4",
+            "source": body["binding"]["server"] + ":" + body["binding"]["export"],
+            "options": ["rw", "nosuid", "nodev", "noexec"],
+            "super_options": ["rw", "vers=4.2", "hard", "proto=tcp", "addr=192.0.2.45"],
+            "optional_fields": [],
+        },
+        "root": {"flags": 0o12200000, "mount_id": 20, "inode": 300},
+    }
+    return row
+
+
+def storage_provider_fixture_launch_reconciled() -> dict[str, Any]:
+    """Inert launch3 reconciliation facts; no captured root or actual ticket."""
+    row = storage_provider_fixture_launch_unmount()
+    row["schema_version"] = 3
+    cleanup = row["unmount"]
+    del cleanup["capture_sha256"]
+    cleanup.update(resource_kind="reconciled-mount", custody_sha256="d" * 64, root=None)
+    row["cgroup"] = row["cgroup"].removesuffix(cleanup["execution_id"]) + "4" * 32
+    cleanup["execution_id"] = "4" * 32
+    return row
+
+
+def storage_provider_fixture_mounted_capture() -> dict[str, object]:
+    return {
+        "child_fdinfo": {"flags": 2818048, "inode": 9876, "mount_id": 42},
+        "host_mountinfo_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "kind": "operator-fixture-mounted-capture",
+        "mount": {
+            "device": [0, 42],
+            "filesystem_type": "nfs4",
+            "mount_id": 42,
+            "mount_point": "/run/hfcache-stage3-fixture-012345abcdef/managed/binding-0",
+            "optional_fields": [],
+            "options": ["rw", "nosuid", "nodev", "noexec"],
+            "parent_id": 1,
+            "root": "/",
+            "source": "nas.example.test:/approved/export",
+            "super_options": [
+                "rw",
+                "vers=4.2",
+                "hard",
+                "proto=tcp",
+                "port=2049",
+                "sec=sys",
+                "addr=192.0.2.12",
+            ],
+        },
+        "outcome_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+        "parent_fdinfo": {"flags": 2686976, "inode": 9876, "mount_id": 42},
+        "parent_mountinfo_sha256": "7777777777777777777777777777777777777777777777777777777777777777",  # noqa: E501 - fixed SHA256 fixture bytes
+        "prepared_ipv4": "192.0.2.12",
+        "prepared_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+        "process": {"pid": 12345, "start_ticks": 700},
+        "root_descriptor": 34,
+        "schema_version": 1,
+        "scope": {
+            "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "attempt_id": "11111111111111111111111111111111",
+            "binding_index": 0,
+            "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "phase": "mount-export",
+            "plan_id": "012345abcdef",
+            "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        },
+    }
+
+
+def storage_provider_fixture_helper_fence() -> dict[str, Any]:
+    """Inert fence1 data; no native helper, joined process or stopped proof."""
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-helper-fence",
+        "scope": {
+            "plan_id": "012345abcdef",
+            "plan_sha256": "a" * 64,
+            "attempt_id": "b" * 32,
+            "admission_sha256": "c" * 64,
+            "launch_sha256": "d" * 64,
+            "binding_index": 0,
+            "phase": "mount-export",
+        },
+        "process": {"pid": 1234, "start_ticks": 5678},
+        "cohort": {
+            "path": "/system.slice/hfcache-storage-provider-test-012345abcdef.service/fixture-"
+            + "b" * 32
+            + "-mount-export",
+            "identity": [1, 2, stat.S_IFDIR | 0o700, 0, 0],
+            "parent_identity": [1, 3, stat.S_IFDIR | 0o755, 0, 0],
+        },
+        "returncode": -9,
+        "ready_eof": True,
+        "result_eof": True,
+    }
+
+
+def storage_provider_fixture_resource_reconciliation() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-resource-reconciliation",
+        "scope": {
+            "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "attempt_id": "11111111111111111111111111111111",
+            "binding_index": 0,
+            "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "phase": "mount-export",
+            "plan_id": "012345abcdef",
+            "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        },
+        "prepared_sha256": "fb8f2d7e7b89a5a3af7c2fb220616a1ef89dd7a258d5e3129dd796e25cc4c9f3",
+        "prepared_ipv4": "192.0.2.12",
+        "outcome": {
+            "status": "returned-ok",
+            "errno": None,
+            "mounted_root_fd": None,
+            "sha256": "e8d6da33ef8d99d6429fd01e5a5b0eccc3c58f70914f08bd6b4973f7745a2e8c",
+        },
+        "process": {"pid": 12345, "start_ticks": 700},
+        "cohort": "/unit-only/fixture",
+        "state": "bound",
+        "underlay": {"flags": 2818048, "mount_id": 3, "inode": 1234},
+        "mount": {
+            "device": [0, 42],
+            "filesystem_type": "nfs4",
+            "mount_id": 42,
+            "mount_point": "/run/hfcache-stage3-fixture-012345abcdef/managed/binding-0",
+            "optional_fields": [],
+            "options": ["rw", "nosuid", "nodev", "noexec"],
+            "parent_id": 1,
+            "root": "/",
+            "source": "nas.example.test:/approved/export",
+            "super_options": [
+                "rw",
+                "vers=4.2",
+                "hard",
+                "proto=tcp",
+                "port=2049",
+                "sec=sys",
+                "addr=192.0.2.12",
+            ],
+        },
+        "host_mountinfo_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "parent_mountinfo_sha256": "7777777777777777777777777777777777777777777777777777777777777777",  # noqa: E501 - fixed SHA256 fixture bytes
+    }
+
+
+def storage_provider_fixture_resource_drain() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-resource-drain",
+        "scope": {
+            "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "attempt_id": "11111111111111111111111111111111",
+            "binding_index": 0,
+            "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "phase": "mount-export",
+            "plan_id": "012345abcdef",
+            "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        },
+        "capture_sha256": "738440fb56af5ab782dc9cc72e465cdc1820d44ec4e25d3cc2b5554e1cd38347",
+        "process": {"pid": 12345, "start_ticks": 700},
+        "cohort": "/unit-only/fixture",
+        "root": {"flags": 2686976, "inode": 9876, "mount_id": 42},
+        "underlay": {"flags": 2818048, "inode": 1234, "mount_id": 3},
+    }
+
+
+def storage_provider_fixture_resource_absence() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-resource-absence",
+        "scope": {
+            "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "attempt_id": "11111111111111111111111111111111",
+            "binding_index": 0,
+            "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "phase": "mount-export",
+            "plan_id": "012345abcdef",
+            "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        },
+        "custody_kind": "reconciled-mount",
+        "custody_sha256": "a16ca77f85d19674186865ebb77011f3a78896b9d3acbd183175073828c192c0",
+        "cleanup_scope": {
+            "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "attempt_id": "11111111111111111111111111111111",
+            "binding_index": 0,
+            "launch_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "phase": "unmount-export",
+            "plan_id": "012345abcdef",
+            "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        },
+        "execution_id": "99999999999999999999999999999999",
+        "prepared_ipv4": "192.0.2.12",
+        "outcome": None,
+        "process": {"pid": 456, "start_ticks": 8765},
+        "cohort": "/unit-only/cleanup",
+        "underlay": {"flags": 2818048, "inode": 1234, "mount_id": 3},
+        "host_mountinfo_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+        "parent_mountinfo_sha256": "8888888888888888888888888888888888888888888888888888888888888888",  # noqa: E501 - fixed SHA256 fixture bytes
+    }
+
+
+def storage_provider_execution_intake() -> dict[str, Any]:
+    """Private intake2 data, without live controller or native qualification."""
+    from hfcache.storage_provider_inventory_codec import (  # noqa: PLC0415 - additive private factory
+        encode_execution_context,
+    )
+
+    context, message = storage_provider_context_document()
+    return {
+        "schema_version": 2,
+        "message_json": message.canonical_bytes.decode(),
+        "context_json": encode_execution_context(context).decode(),
+    }
+
+
+def storage_provider_fixture_recovery_approval() -> dict[str, object]:
+    """Closed recovery approval1 data; no native transfer/freeze authority."""
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-recovery-approval",
+        "plan_id": "012345abcdef",
+        "recovery_id": "a" * 32,
+        "plan_sha256": "1" * 64,
+        "capture_sha256": "2" * 64,
+        "attempt_id": "b" * 32,
+        "admission_sha256": "3" * 64,
+        "old_pid": 1234,
+        "old_start_ticks": 5678,
+        "program_sha256": "4" * 64,
+        "libc_sha256": "5" * 64,
+    }
+
+
+def storage_provider_fixture_recovery_event() -> dict[str, Any]:
+    """Private ledger1 facts including the complete bounded prepared frame."""
+    from hfcache.storage_provider_fixture_recovery_stage import (  # noqa: PLC0415 - inert grammar
+        encode_recovery_prepared,
+    )
+
+    old = {
+        "plan_id": "012345abcdef",
+        "plan_sha256": "1" * 64,
+        "attempt_id": "b" * 32,
+        "admission_sha256": "3" * 64,
+        "launch_sha256": "6" * 64,
+        "binding_index": 0,
+        "phase": "mount-export",
+    }
+    scope = {
+        "old_scope": old,
+        "recovery_id": "a" * 32,
+        "execution_id": "c" * 32,
+        "cleanup_number": 2,
+    }
+    frame = encode_recovery_prepared(scope, "7" * 64, "192.0.2.10")
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-recovery-event",
+        "recovery_id": "a" * 32,
+        "approval_sha256": "8" * 64,
+        "old_scope": old,
+        "sequence": 2,
+        "previous_sha256": "9" * 64,
+        "phase": "prepared",
+        "facts": {
+            "scope": scope,
+            "prepared_sha256": sha256(frame).hexdigest(),
+            "prepared_frame_hex": frame.hex(),
+            "process": {"pid": 2345, "start_ticks": 6789},
+            "cohort": "/system.slice/hfcache-storage-provider-test-012345abcdef.service/recovery-"
+            + "a" * 32
+            + "-"
+            + "c" * 32,
+            "cohort_identity": [28, 123, stat.S_IFDIR | 0o700, 0, 0],
+            "parent_identity": [28, 456, stat.S_IFDIR | 0o755, 0, 0],
+            "program_sha256": "4" * 64,
+            "launch_sha256": "7" * 64,
+        },
+    }
+
+
+def storage_provider_fixture_recovery_absence() -> dict[str, Any]:
+    """Distinct absent ledger1 data, never an actual absence capability."""
+    row = storage_provider_fixture_recovery_event()
+    scope = row["facts"]["scope"]
+    row.update(sequence=6, phase="absent", previous_sha256="d" * 64)
+    row["facts"] = {
+        "scope": scope,
+        "mountinfo_sha256": "e" * 64,
+        "known_mount_id": 850,
+        "device": [0, 114],
+        "inventory_sha256": "f" * 64,
+    }
+    return row
+
+
+def storage_provider_fixture_recovery_controller_fence() -> dict[str, Any]:
+    """Old actor pidfd/generation facts, never a joined helper/SQL proof."""
+    import json  # noqa: PLC0415 - deterministic inert digest
+
+    absence = storage_provider_fixture_recovery_absence()
+    raw = (
+        json.dumps(absence, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
+    ).encode()
+    row = storage_provider_fixture_recovery_event()
+    row.update(sequence=8, phase="old-fenced", previous_sha256="0" * 64)
+    row["facts"] = {
+        "old_owner": {"pid": 1234, "start_ticks": 5678},
+        "parent_identity": [28, 456, stat.S_IFDIR | 0o755, 0, 0],
+        "broker_identity": [28, 789, stat.S_IFDIR | 0o700, 0, 0],
+        "parent_state": "removed",
+        "broker_state": "removed",
+        "absence_sha256": sha256(raw).hexdigest(),
+    }
+    return row
+
+
+def storage_provider_fixture_recovery_release() -> dict[str, Any]:
+    """Release authorization data; only actual owner closes original OFDs."""
+    import json  # noqa: PLC0415 - deterministic inert digests
+
+    absence = storage_provider_fixture_recovery_absence()
+    fence = storage_provider_fixture_recovery_controller_fence()
+    absent_raw = (
+        json.dumps(absence, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
+    ).encode()
+    fence_raw = (
+        json.dumps(fence, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
+    ).encode()
+    row = storage_provider_fixture_recovery_event()
+    row.update(
+        sequence=9,
+        phase="release-authorized",
+        previous_sha256=sha256(b"hfcache-fixture-recovery-ledger-v1\0" + fence_raw).hexdigest(),
+    )
+    row["facts"] = {
+        "absence_sha256": sha256(absent_raw).hexdigest(),
+        "old_fence_sha256": sha256(fence_raw).hexdigest(),
+    }
+    return row
+
+
+def storage_provider_fixture_recovery_program() -> dict[str, Any]:
+    """Closed recovery-program1 data only; no source or two-lock custody."""
+    row = storage_provider_fixture_program()
+    row["kind"] = "operator-fixture-recovery-program"
+    row["helpers"]["storage_provider_fixture_recovery_filter"] = "e" * 64
+    return row
+
+
+def storage_provider_fixture_recovery_launch() -> dict[str, Any]:
+    """Inert recovery launch1; no old-controller, lock or native helper authority."""
+    import json  # noqa: PLC0415 - deterministic inert fixture
+
+    from hfcache.storage_provider_fixture_program import FIXTURE_HELPERS  # noqa: PLC0415
+
+    old = storage_provider_fixture_launch_unmount()
+    body = json.loads(old["admission_json"])["body"]
+    mode = stat.S_IFDIR | 0o755
+    parent = "/system.slice/hfcache-storage-provider-test-" + body["plan_id"] + ".service"
+    scope = {
+        "old_scope": old["unmount"]["scope"],
+        "recovery_id": "9" * 32,
+        "execution_id": "8" * 32,
+        "cleanup_number": 2,
+    }
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-recovery-launch",
+        "scope": scope,
+        "old_admission_json": old["admission_json"],
+        "approval_fd": 10,
+        "approval_sha256": "d" * 64,
+        "plan_fd": 3,
+        "plan_sha256": body["plan_sha256"],
+        "program_fd": 4,
+        "program_sha256": "e" * 64,
+        "helpers": {
+            name: {"fd": 30 + index, "sha256": sha256(name.encode()).hexdigest()}
+            for index, name in enumerate(
+                (*FIXTURE_HELPERS, "storage_provider_fixture_recovery_filter")
+            )
+        },
+        "original_pin_fd": 5,
+        "recovery_pin_fd": 6,
+        "old_owner_pidfd": 7,
+        "old_owner": {
+            "pid": body["owner"]["pid"],
+            "start_ticks": body["owner"]["start_ticks"],
+            "flock_creator_pid": body["owner"]["pid"],
+            "broker_cgroup": parent + "/broker",
+            "broker_identity": [1, 11, mode, 0, 0],
+            "parent_cgroup": parent,
+            "parent_identity": [1, 10, mode, 0, 0],
+        },
+        "supervisor": {
+            "pid": body["owner"]["pid"] + 1,
+            "start_ticks": 777,
+            "original_pin_fd": 5,
+            "recovery_pin_fd": 6,
+            "pidfd": 9,
+        },
+        "target": {"fd": 8, "facts": old["target"]["facts"]},
+        "mount": old["unmount"]["mount"],
+        "prepared_ipv4": old["unmount"]["prepared_ipv4"],
+        "cgroup": parent + "/recovery-" + scope["recovery_id"] + "-" + scope["execution_id"],
+    }
+
+
+def storage_provider_fixture_recovery_prepared() -> dict[str, Any]:
+    """Private prepared1 data; readiness alone never opens an effect gate."""
+    launch = storage_provider_fixture_recovery_launch()
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-recovery-prepared",
+        "scope": launch["scope"],
+        "launch_sha256": "a" * 64,
+        "prepared_ipv4": launch["prepared_ipv4"],
+    }
+
+
+def storage_provider_fixture_recovery_outcome() -> dict[str, Any]:
+    """Raw recovery unmount1 result only, never a fence or absence proof."""
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-recovery-outcome",
+        "scope": storage_provider_fixture_recovery_launch()["scope"],
+        "launch_sha256": "a" * 64,
+        "status": "returned-ok",
+        "errno": None,
+    }
+
+
+def storage_provider_fixture_initial_capture_transition() -> dict[str, Any]:
+    """Inert transition1 example; none of these facts supplies native custody."""
+    prior = storage_provider_fixture_resource_reconciliation()
+    directory = stat.S_IFDIR | 0o700
+    lock = stat.S_IFREG | 0o600
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-initial-capture-transition",
+        "recovery_id": "a" * 32,
+        "approval_sha256": "b" * 64,
+        "old_scope": prior["scope"],
+        "original_process": {"pid": 1234, "start_ticks": 5678},
+        "failed_process": {"pid": 2345, "start_ticks": 6789},
+        "transition_process": {"pid": 3456, "start_ticks": 7890},
+        "failed_source": {
+            "capture_sha256": "1" * 64,
+            "runner_sha256": "2" * 64,
+            "owner_sha256": "3" * 64,
+            "program_sha256": "4" * 64,
+            "unit": "hfcache-storage-provider-test-012345abcdef.service",
+        },
+        "failed_cgroup": {
+            "path": "/system.slice/hfcache-recovery-unit-example.service",
+            "identity": [1, 21, directory, 0, 0],
+            "parent_identity": [1, 20, directory, 0, 0],
+            "state": "removed",
+            "fence_evidence_sha256": "5" * 64,
+        },
+        "physical_parent_identity": [1, 10, directory, 0, 0],
+        "partial_record": {
+            "sequence": 1,
+            "ledger_sha256": "6" * 64,
+            "body_sha256": "7" * 64,
+            "size": 2345,
+            "identity": [1, 30, stat.S_IFREG | 0o400, 0, 0, 2],
+            "names": ["00000001.json", "00000001.json.pending"],
+        },
+        "original_pin": {
+            "identity": [1, 40, lock, 1000, 1000, 1],
+            "creator_pid": 1234,
+            "fdinfo_sha256": "8" * 64,
+        },
+        "inherited_recovery_pin": {
+            "identity": [1, 41, lock, 0, 0, 1],
+            "creator_pid": 2345,
+            "fdinfo_sha256": "9" * 64,
+        },
+        "transition_lock": {
+            "identity": [1, 42, lock, 0, 0, 1],
+            "creator_pid": 3456,
+            "fdinfo_sha256": "a" * 64,
+        },
+        "old_broker": {
+            "identity": [1, 11, directory, 0, 0],
+            "disposition": "retained-one",
+            "before_frozen": 1,
+            "after_frozen": 1,
+            "hold_source_sha256": "c" * 64,
+        },
+        "mount": prior["mount"],
+        "views": {"host_sha256": "d" * 64, "self_sha256": "e" * 64},
+        "fd_census": {"failed_sha256": "f" * 64, "original_sha256": "0" * 64},
+        "counters": {
+            "ledger_events_used": 1,
+            "max_ledger_events": 32,
+            "recovery_helpers_used": 0,
+            "max_recovery_helpers": 2,
+        },
+    }
+
+
+def storage_provider_fixture_initial_capture_recaptured() -> dict[str, Any]:
+    """Inert recaptured1 example; cross-record and actual-handle joins stay native."""
+    prior = storage_provider_fixture_initial_capture_transition()
+    body = (
+        json.dumps(prior, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-initial-capture-recaptured",
+        "recovery_id": prior["recovery_id"],
+        "approval_sha256": prior["approval_sha256"],
+        "old_scope": prior["old_scope"],
+        "transition_sha256": sha256(
+            b"hfcache-fixture-initial-capture-transition-v1\0" + body
+        ).hexdigest(),
+        "process": prior["transition_process"],
+        "source": prior["failed_source"],
+        "old_head": {"sequence": 1, "ledger_sha256": prior["partial_record"]["ledger_sha256"]},
+        "new_head": {
+            "sequence": 2,
+            "ledger_sha256": "1" * 64,
+            "body_sha256": "2" * 64,
+            "inventory_sha256": "3" * 64,
+        },
+        "original_pin": prior["original_pin"],
+        "recovery_pin": {
+            "identity": prior["inherited_recovery_pin"]["identity"],
+            "creator_pid": prior["transition_process"]["pid"],
+            "fdinfo_sha256": "4" * 64,
+        },
+        "transition_lock": prior["transition_lock"],
+        "mount": prior["mount"],
+        "views": prior["views"],
+        "counters": {
+            "ledger_events_used": 2,
+            "max_ledger_events": 32,
+            "recovery_helpers_used": 0,
+            "max_recovery_helpers": 2,
+        },
+    }
+
+
+def storage_provider_context_sidecar() -> dict[str, Any]:
+    """Private linked native history data; not live peer/SQL/effect custody."""
+    from hfcache.storage_provider_context_sidecar import (  # noqa: PLC0415
+        ProviderJournalReceiver,
+        encode_context_sidecar,
+    )
+    from hfcache.storage_provider_intake import (  # noqa: PLC0415
+        decode_execution_intake,
+        encode_execution_intake,
+    )
+    from hfcache.storage_provider_inventory_codec import (  # noqa: PLC0415
+        canonical,
+        decode_execution_context,
+        encode_execution_context,
+    )
+
+    document, message = storage_provider_context_document()
+    selection = {
+        "controller_id": message.controller_id,
+        "archive_id": message.controller_id,
+        "lock_inode": "100",
+        "bootstrap_digest": "b" * 64,
+        "verification_digest": "c" * 64,
+        "generation": "e" * 32,
+        "schema_version": 15,
+    }
+    selected = canonical(
+        {
+            "schema_version": 1,
+            "phase": "selected",
+            "selection": selection,
+            "transition_id": "d" * 32,
+            "restore_id": None,
+            "execution_id": "f" * 32,
+        }
+    )
+    selection_digest = sha256(canonical(selection).rstrip(b"\n")).hexdigest()
+    document.update(selection_digest=selection_digest, epoch_digest=sha256(selected).hexdigest())
+    context = decode_execution_context(encode_execution_context(document))
+    intake = decode_execution_intake(encode_execution_intake(message, context))
+    boot = "33333333-3333-4333-8333-333333333333"
+    names = ("cgroup", "ipc", "mnt", "net", "pid", "user", "uts")
+    peer = canonical(
+        {
+            "profile": "native",
+            "qualification_digest": "a" * 64,
+            "controller_id": message.controller_id,
+            "selection_digest": selection_digest,
+            "epoch_digest": context.scope.epoch_digest,
+            "boot_id": boot,
+            "pid": 111,
+            "start_ticks": 1,
+            "uid": 1000,
+            "gid": 1000,
+            "groups": [1000],
+            "cgroup": "/example.service",
+            "namespaces": [[name, 1, index + 1] for index, name in enumerate(names)],
+            "security_label_base64": "dGVzdF91OnRlc3Rfcjp0ZXN0X3Q6czA=",
+            "endpoint_identity": [1, 2, 0o140660, 0, 1000, 1],
+            "receiver_process": [222, 2],
+            "receiver_namespaces": [[name, 2, index + 1] for index, name in enumerate(names)],
+        }
+    )
+    admission = {
+        "schema_version": 1,
+        "message": json.loads(message.canonical_bytes),
+        "selected_epoch": selected.decode(),
+        "selection_digest": selection_digest,
+        "boot_id": boot,
+        "process_id": 222,
+        "process_start": 2,
+        "event_limit": 32,
+    }
+    admission_digest = sha256(canonical(admission).rstrip(b"\n")).hexdigest()
+    return json.loads(
+        encode_context_sidecar(
+            admission_digest=admission_digest,
+            intake=intake,
+            peer_binding=peer,
+            receiver=ProviderJournalReceiver(
+                222, 2, boot, selection_digest, context.scope.epoch_digest
+            ),
+        )
+    )
+
+
+def storage_provider_context_manifest_document() -> dict[str, object]:
+    """Private manifest3 example data; no Root/SQL issuer or inherited guard."""
+    from hfcache import (  # noqa: PLC0415 - additive private data factory
+        storage_provider_inventory_codec as native_codec,
+    )
+
+    _, message = storage_provider_context_document()
+    request = message.request
+    assert request is not None
+    policy = {
+        "version": request.product_policy_version,
+        "policy": json.loads(request.product_policy_bytes),
+    }
+    return {
+        "schema_version": 3,
+        "intake_json": native_codec.canonical(storage_provider_execution_intake()).decode(),
+        "validation_policy": policy,
+        "validation_policy_digest": sha256(
+            b"hfcache-storage-validation-policy-v1\0" + native_codec._native(policy)
+        ).hexdigest(),
+        "parent": {
+            "pid": 123,
+            "start_ticks": 45,
+            "boot_id": "11111111-1111-4111-8111-111111111111",
+            "pid_namespace_device": 4,
+            "pid_namespace_inode": 5,
+        },
+        "child": {"uid": 1000, "gid": 1000},
+        "lock": {
+            "path": "/run/hfcache/authority/archive.lock",
+            "device": 6,
+            "inode": 7,
+            "uid": 1000,
+            "gid": 1000,
+            "parent_device": 8,
+            "parent_inode": 9,
+            "parent_mode": 448,
+            "parent_uid": 1000,
+            "parent_gid": 1000,
+        },
+        "phase": "validate",
+        "creation": None,
+    }
+
+
+def storage_provider_context_launch() -> dict[str, Any]:
+    """Private launch3 data; no issuer, lease or effect authority."""
+    value: dict[str, Any] = dict(storage_provider_launch())
+    value["schema_version"] = 3
+    names = (
+        "storage_provider_protocol",
+        "storage_mounts",
+        "storage_provider_sandbox",
+        "storage_provider_inventory_codec",
+        "storage_provider_intake",
+        "storage_provider_creation",
+        "storage_provider_context_manifest",
+    )
+    value["helpers"] = {
+        name: {"fd": 13 + index, "sha256": "abcdef0"[index] * 64}
+        for index, name in enumerate(names)
+    }
+    return value
+
+
+def storage_provider_context_program() -> dict[str, Any]:
+    """Private program2 profile data; actual protected custody stays separate."""
+    launch = storage_provider_context_launch()
+    base = "/opt/hfcache/provider-context/"
+    return {
+        "schema_version": 2,
+        "controller_id": "11111111-1111-4111-8111-111111111111",
+        "selection_digest": "b" * 64,
+        "profile": "native",
+        "stage": {"path": base + "stage.py", "sha256": "f" * 64},
+        "interpreter": launch["interpreter"],
+        "read_paths": launch["read_paths"],
+        "helpers": {
+            name: {"path": base + name + ".py", "sha256": row["sha256"]}
+            for name, row in launch["helpers"].items()
+        },
+    }
+
+
+def storage_provider_fixture_initial_capture_before() -> dict[str, Any]:
+    """Inert pre-stop native evidence; never a live owner/fence/continuation."""
+    prior = storage_provider_fixture_initial_capture_transition()
+    names = (
+        "schema_version",
+        "recovery_id",
+        "approval_sha256",
+        "old_scope",
+        "original_process",
+        "failed_process",
+        "transition_process",
+        "physical_parent_identity",
+        "partial_record",
+        "original_pin",
+        "inherited_recovery_pin",
+        "transition_lock",
+        "mount",
+        "views",
+        "counters",
+    )
+    value = {name: prior[name] for name in names}
+    value["kind"] = "operator-fixture-initial-capture-before"
+    plan_id, recovery_id = value["old_scope"]["plan_id"], value["recovery_id"]
+    failed_unit = f"hfcache-storage-recovery-test-{plan_id}-{recovery_id}-r3.service"
+    value["failed_source"] = {**prior["failed_source"], "unit": failed_unit}
+    value["source"] = {
+        **value["failed_source"],
+        "unit": f"hfcache-storage-initial-transition-test-{plan_id}-{recovery_id}.service",
+    }
+    value["failed_cgroup"] = {
+        "path": "/system.slice/" + failed_unit,
+        "identity": prior["failed_cgroup"]["identity"],
+        "parent_identity": prior["failed_cgroup"]["parent_identity"],
+        "frozen": 1,
+    }
+    value["old_broker"] = {
+        "identity": prior["old_broker"]["identity"],
+        "frozen": 1,
+        "hold_source_sha256": prior["old_broker"]["hold_source_sha256"],
+    }
+    value["underlay"] = {"identity": [1, 50, 16877, 0, 0], "mount_id": 1, "flags": 2818048}
+    value["fd_census"] = {**prior["fd_census"], "maps_sha256": "9" * 64}
+    return value
+
+
+def storage_provider_issuer_artifact_manifest() -> dict[str, Any]:
+    """Private native artifact declaration data, not installed file custody."""
+    roles = ("libc", "libdl", "libgcc_s", "libm", "libpthread", "librt", "libutil", "loader")
+    return {
+        "schema_version": 1,
+        "kind": "storage-provider-issuer-artifact",
+        "runtime_profile": "cpython-3.14.6-cs10-x86_64-c-v1",
+        "wheel_sha256": "d" * 64,
+        "lock_sha256": "e" * 64,
+        "entries": [
+            {"path": "bin", "mode": 0o755},
+            {"path": "bin/python3.14", "mode": 0o555, "bytes": 1024, "sha256": "d" * 64},
+        ],
+        "os_loader": {
+            "profile": "cs10-x86_64-c-v1",
+            "files": {
+                role: {"bytes": 1024, "sha256": "01234567"[index] * 64}
+                for index, role in enumerate(roles)
+            },
+            "links": {"lib64": "usr/lib64", "libgcc_s": "libgcc_s-14-20260629.so.1"},
+            "cache": {"bytes": 12, "sha256": "f" * 64},
+        },
+    }
+
+
+def storage_provider_issuer_artifact_approval() -> dict[str, Any]:
+    """Private approval data; cannot construct a protected artifact owner."""
+    manifest = storage_provider_issuer_artifact_manifest()
+    raw = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    return {
+        "schema_version": 1,
+        "kind": "storage-provider-issuer-artifact-approval",
+        "controller_id": "11111111-1111-4111-8111-111111111111",
+        "selection_digest": "b" * 64,
+        "profile": "native",
+        "artifact_sha256": sha256(raw).hexdigest(),
+    }
+
+
+def storage_provider_original_checkpoint_input() -> dict[str, Any]:
+    """Inert original inspection input; no live issuer, lock or claim authority."""
+    request = storage_provider_request()
+    value = request.model_dump(mode="json")
+    value["action"] = "validate"
+    spec, policy = value["spec"], value["policy"]
+    policy["original_binding_id"] = spec["binding_id"]
+    spec["original_root"] = "/srv/example/adopted"
+    value["target_id"] = spec["snapshot"]["target_id"] = "default"
+    digest = StorageProviderPolicy.model_validate(policy).digest
+    value["provider_policy_digest"] = spec["snapshot"]["provider_policy_digest"] = digest
+    value["spec_digest"] = storage_spec_digest(type(request.spec).model_validate(spec))
+    request = StorageProviderRequest.model_validate(value)
+    identity, message = storage_provider_identity_document(request)
+    metadata = storage_provider_context_manifest_document()
+    parent = metadata["parent"]
+    assert isinstance(parent, dict)
+    parent["boot_id"] = identity["boot_id"]
+    return {
+        "schema_version": 1,
+        "kind": "storage-provider-original-checkpoint-input",
+        "message_json": message.canonical_bytes.decode(),
+        "selection_digest": identity["selection_digest"],
+        "epoch_digest": identity["epoch_digest"],
+        **{key: metadata[key] for key in ("parent", "child", "lock")},
+    }
+
+
+def storage_provider_original_checkpoint_launch() -> dict[str, Any]:
+    """Inert launch4 data; only the future qualified live producer can seal it."""
+    value = storage_provider_context_launch()
+    value["schema_version"] = 4
+    return value

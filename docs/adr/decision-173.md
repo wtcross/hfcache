@@ -1,5 +1,10 @@
 # Add storage authority beside the legacy target projection
 
+Protected optional archive-root resolution is amended by
+[decision175](decision-175.md), preserving existing canonical policy/spec digests.
+Provider admission, ownership and outcome sidecars are specified by
+[decision176](decision-176.md), without rewriting the accepted migration chain.
+
 - Decision identity: 173.
 - Status: Accepted design; activation requires matching implementation and checks.
 - Date: 2026-11-14.

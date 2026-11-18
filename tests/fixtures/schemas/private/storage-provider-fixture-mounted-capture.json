@@ -1,0 +1,61 @@
+{
+  "child_fdinfo": {
+    "flags": 2818048,
+    "inode": 9876,
+    "mount_id": 42
+  },
+  "host_mountinfo_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+  "kind": "operator-fixture-mounted-capture",
+  "mount": {
+    "device": [
+      0,
+      42
+    ],
+    "filesystem_type": "nfs4",
+    "mount_id": 42,
+    "mount_point": "/run/hfcache-stage3-fixture-012345abcdef/managed/binding-0",
+    "optional_fields": [],
+    "options": [
+      "rw",
+      "nosuid",
+      "nodev",
+      "noexec"
+    ],
+    "parent_id": 1,
+    "root": "/",
+    "source": "nas.example.test:/approved/export",
+    "super_options": [
+      "rw",
+      "vers=4.2",
+      "hard",
+      "proto=tcp",
+      "port=2049",
+      "sec=sys",
+      "addr=192.0.2.12"
+    ]
+  },
+  "outcome_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+  "parent_fdinfo": {
+    "flags": 2686976,
+    "inode": 9876,
+    "mount_id": 42
+  },
+  "parent_mountinfo_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+  "prepared_ipv4": "192.0.2.12",
+  "prepared_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+  "process": {
+    "pid": 12345,
+    "start_ticks": 700
+  },
+  "root_descriptor": 34,
+  "schema_version": 1,
+  "scope": {
+    "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "attempt_id": "11111111111111111111111111111111",
+    "binding_index": 0,
+    "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "phase": "mount-export",
+    "plan_id": "012345abcdef",
+    "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  }
+}

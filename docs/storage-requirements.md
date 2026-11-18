@@ -27,6 +27,11 @@ file modes or client goodwill (`docs/architecture.md` §2.1).
   mount and then proves the semantics it needs directly — hardlink, atomic
   rename over an existing file, reference replacement — rather than trusting
   a version number.
+- Prove the expected sentinel UUID before any writable probe. A wrong,
+  unreadable, malformed or unsupported sentinel blocks create/link/rename/
+  replacement probes even when the NFS mount itself is correct. Nonwriting
+  diagnostics may still report their own results. Read-only checks never gain
+  write authority from a mount or sentinel observation.
 - Snapshots, replication, and scrubs are the server's job, and worth having:
   the archive is designed to be restored from a snapshot
   (`docs/recovery.md` §7). See [data protection](#data-protection).

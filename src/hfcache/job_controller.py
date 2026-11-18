@@ -68,7 +68,7 @@ from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
 from hfcache.redaction import register_secret
-from hfcache.storage_sql import has_job_storage
+from hfcache.storage_sql import has_job_storage, has_storage_provider
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -192,7 +192,9 @@ class JobController:
         # The validated schema is fixed for this owner's lifetime; amounts are
         # evaluated afresh inside each write transaction (INV-025/026).
         with self.index.snapshot() as view:
-            self._usage_sql = job_usage_sql(storage_owned=has_job_storage(view))
+            self._usage_sql = job_usage_sql(
+                storage_owned=has_job_storage(view), provider_owned=has_storage_provider(view)
+            )
         self.limits = limits if limits is not None else ControllerLimits()
         self._secret, self._authorize = worker_secret, authorize
         self._fencing, self._authorize_scheduled = fencing, authorize_scheduled

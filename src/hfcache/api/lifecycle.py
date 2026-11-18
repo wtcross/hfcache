@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from hfcache.authority_owner_loans import OwnerLoanError, _OriginalOFDCustody
 from hfcache.errors import SafetyError
 from hfcache.logging import submit_with_context
 
@@ -18,6 +19,8 @@ _INSTANCE_KEY = object()
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
+
+    from hfcache.authority_guard import AuthorityBarrier
 
 
 def unavailable() -> SafetyError:
@@ -32,12 +35,16 @@ def instance_lock(path: Path) -> Iterator[HeldInstanceLock]:
     held = None
     try:
         parent = open_directory(path.parent)
+        held = HeldInstanceLock(path, -1, _key=_INSTANCE_KEY)
+        held._custody.adopt_metadata(parent)  # noqa: SLF001 - retain before first metadata
         descriptor = os.open(
             path.name,
             os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
             0o600,
             dir_fd=parent,
         )
+        held._descriptor = descriptor  # noqa: SLF001 - actual newly allocated original
+        held._custody.adopt_original(descriptor)  # noqa: SLF001 - context owns the original slot
         info = os.fstat(descriptor)
         if (
             not stat.S_ISREG(info.st_mode)
@@ -47,7 +54,7 @@ def instance_lock(path: Path) -> Iterator[HeldInstanceLock]:
         ):
             raise OSError  # noqa: TRY301 - classify invalid inode and flock failures together
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        held = HeldInstanceLock(path, descriptor, info, _key=_INSTANCE_KEY)
+        held._custody.acquired()  # noqa: SLF001 - prove original acquired OFD
     except OSError, ValueError:
         message = "daemon instance lock is unsafe, unavailable or already held"
         raise SafetyError.single(message, code="HFAPI011") from None
@@ -55,23 +62,29 @@ def instance_lock(path: Path) -> Iterator[HeldInstanceLock]:
         yield held
     finally:
         if held is not None:
-            held._revoke()  # noqa: SLF001 - capability lifetime is owned by this context
-        if descriptor >= 0:
-            os.close(descriptor)
-        if parent >= 0:
-            os.close(parent)
+            try:
+                held._revoke()  # noqa: SLF001 - revoke refuses active loans/unknown custody
+            finally:
+                held._custody.retire_metadata(parent)  # noqa: SLF001 - drain known siblings
+            held._custody.close_original()  # noqa: SLF001 - never close an uncertain number
+        else:
+            if descriptor >= 0:
+                os.close(descriptor)
+            if parent >= 0:
+                os.close(parent)
 
 
 class HeldInstanceLock:
     """Borrow the daemon's original flock; closing the lifetime revokes every token."""
 
-    def __init__(self, path: Path, descriptor: int, info: os.stat_result, *, _key: object) -> None:
+    def __init__(self, path: Path, descriptor: int, *, _key: object) -> None:
         if _key is not _INSTANCE_KEY:
             raise unavailable()
         self._path, self._descriptor = path, descriptor
-        self._device, self._inode = info.st_dev, info.st_ino
         self._pid, self._active = os.getpid(), True
         self._mutex = threading.RLock()
+        self._custody = _OriginalOFDCustody(self, path)
+        self._loan: StartupOFDLoan | None = None
 
     @property
     def path(self) -> Path:
@@ -83,31 +96,102 @@ class HeldInstanceLock:
 
     @property
     def device(self) -> int:
-        return self._device
+        identity = self._custody.identity
+        if identity is None:
+            raise OwnerLoanError(self)
+        return identity[0]
 
     @property
     def inode(self) -> int:
-        return self._inode
+        identity = self._custody.identity
+        if identity is None:
+            raise OwnerLoanError(self)
+        return identity[1]
 
     @contextmanager
     def _validity(self) -> Iterator[None]:
+        self._require_known()
         with self._mutex:
-            if not self._active or self._pid != os.getpid():
+            if not self._active:
                 raise unavailable()
             yield
 
     def validate(self) -> None:
-        from hfcache.locking import borrow_exclusive_lock  # noqa: PLC0415 - no lock-module cycle
-
         with self._validity():
-            info = os.fstat(self._descriptor)
-            if (info.st_dev, info.st_ino) != (self._device, self._inode):
-                raise unavailable()
-            borrow_exclusive_lock(self.path, self.descriptor, validity=self._validity)
+            self._custody.prove_original()
+
+    def _require_known(self) -> None:
+        self._custody.require_known()  # PID proof precedes the inherited owner mutex.
+
+    @contextmanager
+    def borrow_original(self, selection: AuthorityBarrier) -> Iterator[StartupOFDLoan]:
+        """Loan the original startup OFD; selection data grants no issuer authority."""
+        self._require_known()
+        with self._mutex:
+            if not self._active or self._loan is not None:
+                raise OwnerLoanError(self)
+            loan = StartupOFDLoan(self, selection, _key=_INSTANCE_KEY)
+            self._loan = loan
+        try:
+            loan.validate()
+            yield loan
+            loan.validate()
+        finally:
+            self._custody.require_process()
+            with self._mutex:
+                if self._loan is loan:
+                    self._loan = None
+
+    def _require_loan(self, loan: StartupOFDLoan) -> None:
+        self._require_known()
+        if self._loan is not loan or not self._active:
+            raise OwnerLoanError(self)
+
+    def _validate_loan(self, loan: StartupOFDLoan) -> None:
+        self._require_loan(loan)
+        with self._mutex:
+            self._require_loan(loan)
+            self._custody.prove_original()
+            self._custody.selected(loan.selection)
 
     def _revoke(self) -> None:
+        self._custody.require_process()
         with self._mutex:
+            if self._loan is not None:
+                self._custody.retain()
+                raise OwnerLoanError(self)
             self._active = False
+        self._require_known()
+
+
+class StartupOFDLoan:
+    """Exact active native loan, never a serializable or closing lock owner."""
+
+    def __init__(
+        self, owner: HeldInstanceLock, selection: AuthorityBarrier, *, _key: object
+    ) -> None:
+        if _key is not _INSTANCE_KEY or type(owner) is not HeldInstanceLock:
+            raise OwnerLoanError(owner)
+        self._owner, self._selection = owner, selection
+
+    @property
+    def owner(self) -> HeldInstanceLock:
+        return self._owner
+
+    @property
+    def selection(self) -> AuthorityBarrier:
+        return self._selection
+
+    @property
+    def descriptor(self) -> int:
+        self.require_known()
+        return self._owner.descriptor
+
+    def require_known(self) -> None:
+        self._owner._require_loan(self)  # noqa: SLF001 - exact native owner registry join
+
+    def validate(self) -> None:
+        self._owner._validate_loan(self)  # noqa: SLF001 - original owner validates its loan
 
 
 def open_directory(path: Path) -> int:

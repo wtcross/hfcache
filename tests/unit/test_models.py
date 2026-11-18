@@ -68,6 +68,7 @@ from hfcache.reporting import (
     VerificationReport,
 )
 from hfcache.storage_models import StorageProviderPolicy
+from hfcache.storage_provider_contract import StorageProviderOperationView, StorageProviderRequest
 from hfcache.ui_models import UiAssetManifest, UiBootstrap
 from tests.fixtures import examples
 from tests.fixtures.examples import EXAMPLES, at
@@ -76,6 +77,10 @@ FIXTURES = Path(__file__).parent.parent / "fixtures" / "schemas"
 
 MODEL_FOR = {
     "storage-provider-policy": StorageProviderPolicy,
+    "storage-provider-policy-subdirectory": StorageProviderPolicy,
+    "storage-provider-request": StorageProviderRequest,
+    "storage-provider-initialize-request": StorageProviderRequest,
+    "storage-provider-operation": StorageProviderOperationView,
     "database-upgrade-root-proposal": UpgradeRootProposal,
     "database-upgrade-service-proposal": UpgradeServiceProposal,
     "database-source-backup-manifest": SourceBackupManifest,

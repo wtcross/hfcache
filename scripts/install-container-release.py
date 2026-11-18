@@ -395,15 +395,20 @@ def _template_names(release):
     )
 
 
-def _host_helper_enabled(source, release):
+def _host_helper_options(source, release):
     """Require the complete captured closure before any enabled staging effects."""
     if _HOST_HELPER_INPUT not in release["files"]:
-        return False
-    options = tomllib.loads(
-        read_file(source / _HOST_HELPER_INPUT, maximum=_MAX_HOST_HELPER_INPUT).decode("utf-8")
-    )
+        return False, False
+    raw = read_file(source / _HOST_HELPER_INPUT, maximum=_MAX_HOST_HELPER_INPUT)
+    if hashlib.sha256(raw).hexdigest() != release["files"][_HOST_HELPER_INPUT]:
+        refuse("source artifact changed")
+    options = tomllib.loads(raw.decode("utf-8"))
+    provider = "provider_api_projection" in options
+    fields = {"schema_version", "enabled"}
+    if provider:
+        fields.add("provider_api_projection")
     if (
-        set(options) != {"schema_version", "enabled"}
+        set(options) != fields
         or type(options["schema_version"]) is not int
         or options["schema_version"] != 1
         or type(options["enabled"]) is not bool
@@ -411,7 +416,18 @@ def _host_helper_enabled(source, release):
         refuse("unknown host helper build input")
     if options["enabled"] and not _HOST_HELPER_COPIES.issubset(release["files"]):
         refuse("incomplete captured host helper closure")
-    return options["enabled"]
+    if provider and (
+        options["provider_api_projection"] is not True
+        or not options["enabled"]
+        or release["schema_version"] != MODE_SCHEMA
+        or release["archive_mode"] != "manual-writer"
+    ):
+        refuse("storage provider projection requires a protected manual-writer helper release")
+    return options["enabled"], provider
+
+
+def _host_helper_enabled(source, release):
+    return _host_helper_options(source, release)[0]
 
 
 def _web_assets(source, release):
@@ -487,7 +503,8 @@ def _rendered(source, release, base):
         if target in output or target in _DERIVED:
             refuse("colliding rendered artifact")
         output[target] = body.encode()
-    if _host_helper_enabled(source, release):
+    helper_enabled, provider_projection = _host_helper_options(source, release)
+    if helper_enabled:
         if "host_helper" in tomllib.loads(output["server.toml"].decode("utf-8")):
             refuse("ambiguous host helper server configuration")
         output["server.toml"] += (
@@ -515,6 +532,8 @@ def _rendered(source, release, base):
     }
     if release["schema_version"] == MODE_SCHEMA:
         runtime["archive_mode"] = release["archive_mode"]
+    if provider_projection:
+        runtime["provider_api_projection"] = True
     output["runtime.json"] = encoded(runtime)
     output["default-seccomp.json"] = base
     output["worker-seccomp.json"] = encoded(worker_seccomp(decode(base)))

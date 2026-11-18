@@ -141,6 +141,7 @@ from hfcache.storage_models import (
     StorageTargetsView,
     StorageTargetView,
 )
+from hfcache.storage_provider_contract import StorageProviderSubmission
 from hfcache.verification import VerificationEstimate
 from hfcache.wire_models import (
     IntentRetirement,
@@ -267,6 +268,18 @@ def request_samples() -> dict[str, dict[str, Any]]:
             "desired_target_id": "second",
             "expected_target_version": 2,
         },
+        "StorageProviderSubmission": {
+            "expected_version": 2,
+            "expected_spec_version": 1,
+            "action": "initialize",
+            "initialize_confirmation": {
+                "target_id": "owned-test-target",
+                "spec_version": 1,
+                "spec_digest": "a" * 64,
+                "archive_id": examples.ARCHIVE_ID,
+                "confirm_empty_owned_root": True,
+            },
+        },
     }
     bodies.update(recovery_request_bodies())
     result = {}
@@ -292,6 +305,7 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 BindStorageTarget,
                 SelectDefaultStorageTarget,
                 SavePlacementLibraryEntry,
+                StorageProviderSubmission,
             ),
         ):
             body = parsed.model_dump(mode="json")
@@ -1240,6 +1254,7 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     header = next(value for value in durable_samples if isinstance(value, JobHeader))
     for value in job_recovery_examples(header):
         model(value)
+    model(examples.storage_provider_operation())
     for authority in (JobCommand, JobState, ItemState, AttemptState):
         for value in authority:
             add(authority.__name__, TypeAdapter(authority).dump_python(value, mode="json"))
@@ -1375,6 +1390,11 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
         GuardedJobSubmission,
     ):
         request_model(authority.model_validate(library_requests["Request" + authority.__name__]))
+    provider_submission = StorageProviderSubmission.model_validate(
+        library_requests["RequestStorageProviderSubmission"]
+    )
+    assert provider_submission.initialize_confirmation is not None
+    request_model(provider_submission.initialize_confirmation)
     add("PlanResultPayload", examples.managed_assessment().model_dump(mode="json"))
     for name, report in (
         ("RunResultPayload", examples.run_report()),
@@ -1583,6 +1603,8 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "storage_edit",
         "storage_bind",
         "storage_default",
+        "storage_provider_submit",
+        "storage_provider_observe",
         "placement_library_entries",
         "placement_library_entry",
         "placement_library_save",
@@ -1651,6 +1673,7 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.job_recovery_models",
         "hfcache.job_schedule_models",
         "hfcache.storage_models",
+        "hfcache.storage_provider_contract",
     ):
         for value in vars(import_module(module)).values():
             if isinstance(value, type) and issubclass(value, BaseModel):
@@ -1768,11 +1791,33 @@ def _storage_malformed_candidates(name, value):
     yield value | {"mountpoint": "/tmp/untrusted-host-path"}
 
 
+def _provider_malformed_candidates(name, value):
+    """Mutate original provider result and confirmation examples."""
+    if not isinstance(value, dict):
+        return
+    if name == "StorageProviderOperationView":
+        yield value | {"completed_at": None}
+        yield value | {"action": "unmount"}
+    if name == "StorageProviderObservation":
+        yield value | {"archive_id": None, "evidence_digest": None}
+    if name in {"RequestStorageProviderSubmission", "StorageProviderSubmission"}:
+        yield value | {"initialize_confirmation": None}
+        confirmation = value.get("initialize_confirmation")
+        if isinstance(confirmation, dict):
+            for invalid in (
+                {"target_id": "default"},
+                {"confirm_empty_owned_root": False},
+                {"spec_version": value["expected_spec_version"] + 1},
+            ):
+                yield value | {"initialize_confirmation": confirmation | invalid}
+
+
 def _malformed_candidates(name, value):
     """Independent JSON type substitutions, without consulting the exported IR."""
     yield from _indexed_malformed_candidates(name, value)
     yield from _library_malformed_candidates(name, value)
     yield from _storage_malformed_candidates(name, value)
+    yield from _provider_malformed_candidates(name, value)
     yield from _job_malformed_candidates(name, value)
     yield from malformed_recovery_candidates(name, value)
     if name == "ClientOperation" and isinstance(value, dict):

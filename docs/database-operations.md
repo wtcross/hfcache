@@ -144,6 +144,22 @@ before an approved restart. Keep the original owner-lock inode. Use the
 index. For selected intent/jobs, follow [authority preservation and recovery](database-authority.md)
 and keep the selected state; publications cannot rebuild its intent or history.
 
+Preserving or verifying legal historical authority does not reapply today's
+admission ceiling to work accepted under larger finite limits. New admission may
+refuse capacity while that history remains valid and backupable. Provider records
+retain separate immutable request/claim/outcome graph checks; an inert legacy
+placeholder never becomes executable merely because its backup verifies.
+
+Provider graph validation includes bounded private native identity and frozen
+execution-context bodies, exact claim/spec references and stable retained
+physical cores. Both tables' UTF-8 bodies and fixed overhead count in shared
+actual usage and accepted future reservations. Accepted owners retain capacity
+for their exact outcomes during admission holds. Preserve this history across
+unmount, outage, disable, retirement and restore; never erase it to manufacture
+room or empty inventory. Older authority starts identity-unknown: migration may
+not invent physical facts from approved exports, names or health. SQL backup
+verification alone establishes neither current host custody nor a provider profile.
+
 If native close has an unknown result, retain the handle and original owner lock
 with admission closed. The normal serialized owner-close procedure can retry only
 the maintenance handle after its writer thread terminates. Main retains its
@@ -282,3 +298,31 @@ authority and actual stopped-owner/artifact evidence; a restored empty queue
 cannot authorize resume. The [authority runbook](database-authority.md) describes
 the supported release limits. Derived-index rebuild recipes must not touch an
 owned Library/job database.
+
+Keep the protected provider journal with the stopped-owner and artifact
+evidence. The SQLite backup covers the authoritative database. Its restore and
+retention procedures cannot rewrite or expire provider context sidecars, their
+paired admissions, or native events. Reconcile incomplete pairs and every
+provider effect newer than the restored snapshot before allowing execution.
+See [provider recovery](storage-provider.md) for the journal boundaries.
+
+## Upgrade a selected schema14 owner
+
+Use the protected freeze, prepare and publish procedure with the matching
+schema15 maintenance release. Root verifies the protected preimage and
+publishes the selected marker. The existing service SQL owner applies
+migration15 and preserves the original authority identity, work history and
+checksums for migrations 1–14. Keep the predecessor binary, selector, preimage
+and verified new backup for recovery review. Keep migrated schedules disabled.
+See the [selected schema upgrade contract](database-authority.md#selected-schema-upgrade-contract).
+
+If preparation fails before commit, verify the actual schema and frozen owner
+before retrying the same guarded proposal. An uncertain exit keeps the
+authority held until reconciliation. The old binary refuses a selected
+schema15 database before opening it. The verified schema14 preimage remains
+recovery evidence for the protected procedure.
+
+The metadata upgrade changes neither archive content nor the provider's
+installed qualification. Schema15 backups retain the original checkpoint,
+full identity evidence and active or uncertain claims. After restore, prove
+native executor and mount state before resuming work.

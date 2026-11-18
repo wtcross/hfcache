@@ -10,6 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from hfcache.json_encoding import JsonLimitError, bounded_json_bytes, bounded_json_size
+from hfcache.wire_schema import render_contracts
 from tests.web_wire_corpus import serialized_corpus
 
 
@@ -105,7 +106,8 @@ def test_optional_sorted_bytes_keep_native_comparison_rules():
 
 def test_every_original_wire_definition_and_fixture_uses_identical_bytes():
     corpus = serialized_corpus()
-    assert len({entry["definition"] for entry in corpus}) == 296
+    definitions = json.loads(render_contracts())["definitions"]
+    assert {entry["definition"] for entry in corpus} == set(definitions)
     for entry in corpus:
         expected = original(entry["value"])
         assert bounded_json_bytes(entry["value"], limit=len(expected)) == expected, entry["case_id"]

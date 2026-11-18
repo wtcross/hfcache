@@ -1734,6 +1734,13 @@ an already migrated image refuses; existing owned state requires fresh maintenan
 qualification to establish the row during its forward migration. Derived-only
 stage1 upgrade remains under the normal exclusive local owner.
 
+Controller lock loans come from the actual startup lock and the sole existing
+SQLite owner in the selected process. Current owner lineage is checked in a
+bounded read that ends before descriptor export. Custody checks reject fork
+copies before inherited mutexes. Observed descriptor loss retains the actual
+owner, holds new SQL admission and preserves truthful native transaction
+outcomes. See the [owner loan tests](../tests/unit/test_authority_owner_loans.py).
+
 Attempt replacement additionally freezes the approved unfinished-item selection;
 prior checkpoints cannot authorize a different attempt. A partial original domain
 result cannot become a whole-job original result, and aggregate reconciliation
@@ -1838,7 +1845,48 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
 
 Contract: [Storage targets](storage-targets.md), decisions
 [171](adr/decision-171.md), [172](adr/decision-172.md),
-[173](adr/decision-173.md) and [174](adr/decision-174.md).
+[173](adr/decision-173.md), [174](adr/decision-174.md) and
+[175](adr/decision-175.md), [176](adr/decision-176.md) and [177](adr/decision-177.md).
+[178](adr/decision-178.md) specifies additional per-process payload controls.
+[179](adr/decision-179.md) retains the authenticated manager epoch and atomic
+unit references without relaxing actual kernel/cgroup drain requirements.
+Both preserve the invariant's existing confinement and authority requirements.
+The original archive's initial read-only checkpoint supplies a retained
+physical identity anchor. The complete context includes that anchor and
+preserves the original claim. The ordinary outcome still requires full
+validation and independently proven stopped custody.
+[180](adr/decision-180.md) requires a distinct positively attached privileged
+helper cohort and original-lock survival through broker/supervisor failure;
+manager metadata alone supplies no containment or stopped capability.
+[181](adr/decision-181.md) separates protected pre-Library operator fixture
+provisioning from ordinary Library grants. Actual fixture lease, captured plan,
+shared kernel slot, durable effects and exclusive empty-owned creation are
+required; no fake original, empty inventory or privileged HTTP bypass follows.
+The physical parent slot/name ledger survives wrapper close/reopen and refuses
+recreated pathname generations; fork copies refuse before inherited mutexes.
+Fixture journal phases and copied proc/mount facts remain data. Unknown owned
+closes preserve unresolved ownership, and no current admission or stopped/mount
+custody can be reconstructed from history.
+Distinct native fixture recovery requires independently qualified old process
+and source, kernel-confirmed metadata-only freeze, transfer of the same original
+OFD, a second exclusive recovery pin shared across recovery IDs and the genuine
+local underlay. Its fixed helper uses the same physical parent and consumed
+cleanup budget. Actual new-helper fence/EOF and independent durable absence
+precede old-controller retirement. Recovery never reconstructs an original SDK
+completion or ordinary Library grant from parsed history.
+A failed native initial capture requires actual independent transition exclusion,
+same-OFD custody and failed-actor fence before a one-use native continuation may
+qualify its exact preserved first-record hardlink pair and fresh physical capture.
+Both numbered records count toward the unchanged event limit; the remaining
+helper budget stays bound to the original attempt. Inert sidecars, new wrappers
+and metadata-only retirement cannot grant or reset that authority.
+The original pin remains held through actual absence and original-controller fence.
+Post-effect reconciliation distinguishes an acquired NFS root from a remaining
+kernel mount and independently proven absence. Only original actual dispatch,
+joined/fenced helper, output EOF, known descriptor closure and retained pin
+permit this metadata work. Uncertain ownership remains held. No capture fact,
+Ready/adoption authority or cleanup budget is invented; captured and reconciled
+mounts share bounded cleanup and independent durable absence before pin release.
 Pure identity/lifecycle enforcement: [contracts](../src/hfcache/target_contract.py).
 SQL resources and immutable admission scope are enforced by
 [storage authority](../src/hfcache/storage_schema.py),
@@ -1847,7 +1895,39 @@ SQL resources and immutable admission scope are enforced by
 secondary legacy target identities/evidence without rewriting them; normal
 unselected original-target history remains preserved. For metadata disable, the
 stop witness is the joined accepted command and its exact native outcome, rather
-than exit of an idle worker process. Host unmount requires separate fresh cohort
-and companion-interlock proof. Each resource/provider/transport activation still
-requires corresponding implementation and observed integration acceptance; pure
-values and SQL records confer no host authority.
+than exit of an idle worker process. Host unmount requires a separate freshly
+fenced helper, the exact disabled-target drain and an absence check that confirms
+the original exposed local underlay. Ordinary managed unmount retains the
+original global archive lease through the durable selected SQL ACK, receipt
+retirement and removal of the old manager slot. A refused unmount may retire
+only its own receipts if the original gate stayed closed, no possible-effect
+event exists, the helper and its streams are fenced, and fresh mount and manager
+evidence proves the old binding remains owned. Each resource/provider/transport
+activation requires corresponding implementation and observed integration
+acceptance. Host authority remains in the protected current owners.
+
+Protected optional archive subdirectories never change the deterministic target
+mount domain or the original adopted root. Their policy version/digest is frozen
+into accepted work. Initialization requires distinct protected permission,
+target/spec/UUID confirmation and fresh empty-owned proof. All writable semantic
+probes require successful expected-sentinel validation first, including common
+preflight; failed identity cannot be followed by diagnostic writes.
+
+Provider requests use the same sole SQL authority and one global execution lane.
+Deferred seals retain complete principal-scoped immutable admission; legacy
+placeholders never become commands. Reserve bounded future outcome capacity at
+admission. Uncertain ownership remains active, and terminal updates require a
+live stopped-custody capability. Startup, maintenance, backup and restore must
+retain provider claims/effects before a matching migration/profile can activate.
+
+Retain private physical-owner history across unavailable, unmounted, disabled and
+retired targets. New execution binds a complete selected SQL owner snapshot
+atomically to its immutable claim; unknown original or possible effects never
+become empty inventory. Canonical data, approved bindings and readiness grant no
+host authority. Private native identity publication requires matching actual
+compound custody. Final identity, outcome, health and lane transition are atomic;
+held admission permits only exact retained-owner metadata completion.
+The [private codec](../src/hfcache/storage_provider_inventory_codec.py) and
+[SQL inventory](../src/hfcache/storage_provider_inventory.py) enforce the data
+boundary; [codec tests](../tests/unit/test_storage_provider_inventory_codec.py)
+and [SQLite tests](../tests/unit/test_storage_provider_inventory.py) exercise it.

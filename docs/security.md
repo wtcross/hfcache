@@ -1741,6 +1741,11 @@ independently authenticates and grants each request.
 
 ## Approved storage target boundary
 
+The [provider security reference](storage-provider.md) details approved bindings,
+exact request scope, bounded identity reads and blocked-work custody. Protected
+policy may select an archive subpath and distinct initialization permission;
+neither an ordinary HTTP field nor missing sentinel supplies that authority.
+
 The [target provider](storage-targets.md#provider-and-trust-boundary) is separate
 from unprivileged HTTP and the existing confined host-administration helper. Its
 protected server/export/option allowlist and deterministic mountpoints constrain

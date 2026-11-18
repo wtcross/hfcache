@@ -1,0 +1,44 @@
+{
+  "bindings": [
+    {
+      "allow_initialization": true,
+      "archive_subdirectory": ".owned-development-archive",
+      "binding_id": "test-1",
+      "capacity_domain": "shared-nas",
+      "capacity_policy_version": 1,
+      "name": "Development 1",
+      "nfs": {
+        "export": "/archive-test-1",
+        "mount_options": [
+          "hard",
+          "nodev",
+          "noexec",
+          "nosuid",
+          "rw"
+        ],
+        "server": "nas.example.test"
+      }
+    },
+    {
+      "binding_id": "test-2",
+      "capacity_domain": "shared-nas",
+      "capacity_policy_version": 1,
+      "name": "Development 2",
+      "nfs": {
+        "export": "/archive-test-2",
+        "mount_options": [
+          "hard",
+          "nodev",
+          "noexec",
+          "nosuid",
+          "rw"
+        ],
+        "server": "nas.example.test"
+      }
+    }
+  ],
+  "managed_mount_base": "/var/lib/hfcache/storage-targets",
+  "original_binding_id": null,
+  "schema_version": 1,
+  "version": 2
+}

@@ -688,8 +688,8 @@ class JobObservations:
     def outcome(self, job_id: str) -> JobAggregateOutcome:  # noqa: PLR0912 - detached exact provenance union
         """Detach compact provenance; absence of original bytes never invents one."""
         job_id = _identifier(job_id)
-        detail = self.jobs.get(job_id)
         with self.index.snapshot() as view:
+            detail_rows = self.jobs._read_detail(view, job_id)  # noqa: SLF001 - same trusted DAO owner
             sources = view.query("SELECT retry_source_job_id FROM jobs WHERE job_id=?", (job_id,))
             rows = view.query(
                 (
@@ -725,6 +725,7 @@ class JobObservations:
                 ("SELECT outcome_json,digest,byte_count FROM job_aggregate_results WHERE job_id=?"),
                 (job_id,),
             )
+        detail = self.jobs._decode_detail(*detail_rows)  # noqa: SLF001 - decode after SQL lease release
         try:
             attempts = []
             for row in rows:

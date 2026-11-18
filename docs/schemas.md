@@ -2550,7 +2550,13 @@ The protected provider-policy JSON is an independently validated schema1 allowli
 described in [configuration](configuration.md#protected-approved-binding-policy).
 Its canonical versioned digest identifies the policy frozen into a bound spec;
 neither possession of that digest nor a recorded health observation grants host
-authority. Complete SQL backups contain resource references and history, not NFS
+authority. Optional binding fields `archive_subdirectory` and
+`allow_initialization` select a protected relative archive child and distinct
+initialization permission. Their defaults (`null` and `false`) are omitted during
+serialization, preserving all pre-extension canonical policy/spec identities.
+Nondefault values are covered by the policy digest and require a new immutable
+policy version. The original binding permits neither extension. See decision
+[175](adr/decision-175.md). Complete SQL backups contain resource references and history, not NFS
 bytes, mounts, provider privileges or NAS configuration. A selected schema upgrade
 retains the protected drained transition and exact-checksum barrier in the
 [authority runbook](database-authority.md); opening a newer binary cannot bypass it.
@@ -2567,3 +2573,1113 @@ Boolean, floating, omitted and unsupported format identities refuse. Preserve al
 original and partial proposals/images after interruption. Their golden examples,
 like the [provider policy](../tests/fixtures/schemas/storage-provider-policy.json),
 illustrate strict grammar only and grant no installed or storage capability.
+
+Provider schema1 examples additionally cover an approved
+[subdirectory policy](../tests/fixtures/schemas/storage-provider-policy-subdirectory.json),
+an exact [validation request](../tests/fixtures/schemas/storage-provider-request.json),
+a separately confirmed
+[initialization request](../tests/fixtures/schemas/storage-provider-initialize-request.json)
+and an [operation observation](../tests/fixtures/schemas/storage-provider-operation.json).
+The private request freezes target/spec and provider-policy identities plus the
+complete product-policy body, its version and explicit publication mode. Every
+nested product-policy field is required in this private format; defaults and
+coercion cannot replace admitted values. HTTP submissions carry
+expected resource/spec versions and action, never a policy body or host path.
+Their scoped initialization confirmation must match target/spec/digest/UUID and
+cannot override protected permission. Running/uncertain observations are
+nonterminal; a successful observation requires matching outcome evidence.
+
+The private provider transport frames bounded canonical JSON with a four-byte
+big-endian length: at most2MiB per request and64KiB per reply. Closed commands are
+`execute`, `observe` and `drain`. Controller/operation/owner/request-digest scope is
+explicit. `execute` carries the exact frozen request; observation/drain cannot
+supply replacement effect inputs. Duplicate keys, nonfinite/nonnumeric coercions,
+unknown fields and malformed/oversized frames refuse before effects.
+
+Native receipt phases are `accepted`, `running`, `uncertain`, `observed` and
+`refused`; they are distinct from SQL operation states. Optional canonical private
+evidence is bounded to32KiB and has an exact transport SHA256; the observation's
+evidence digest retains its separate semantic domain. A receipt contains no
+serialized stopped capability. Internal initialization-control purpose and derived
+parent mount paths cannot enter through any wire field. See
+[provider custody](storage-provider.md#keep-blocked-work-owned).
+
+Private [new-child creation facts](../tests/fixtures/schemas/private/storage-created-child.json)
+have required integer `schema_version=1`. The closed canonical object binds exact
+operation/request/target/archive identity, approved parent source/mountpoint and
+subdirectory, creation nonce, observed endpoint/FSID, root/child inode identity,
+child owner and creation timestamps, and both mount-view IDs. Its domain-separated
+digest protects retained provenance; neither the bytes nor a parsed object grant
+initialization permission. The final initializer additionally requires live
+creator-drain/control-release custody and the same still-empty created inode.
+
+The private [payload launch document](../tests/fixtures/schemas/private/storage-provider-launch.json)
+has independent integer `schema_version=2` and exactly `uid`, `gid`,
+`interpreter`, `manifest_fd`, `lock_fd`, `parent_pidfd`, `read_paths` and `helpers`.
+Version1 component-launch records remain historical and are refused by the new
+stage; they cannot select an unsandboxed fallback. Its own canonical
+representation uses sorted compact JSON with one newline. Identities and distinct
+descriptor numbers are strict positive integers; the protected launcher supplies
+the approved absolute interpreter. Public provider requests cannot supply these
+fields. Root captures this single-link0400/0440 local file and passes a readonly
+descriptor. FD numbers are process-local; retained JSON cannot reconstruct a
+launch, guard, original lock or stopped capability. The fixed stage waits for
+cohort attachment before reading it, drops privileges before its second gate,
+and execs only the fixed payload worker with an isolated interpreter and clean
+environment. Sorted unique approved code/runtime paths are mandatory. `helpers`
+has exactly the native protocol, mount parser and sandbox source names, each with
+a distinct inherited readonly descriptor and SHA256. The stage checks local,
+Root-owned single-link0400/0440 sources and captures every body before compiling
+any helper. It imports no application package as Root. Narrow kernel metadata
+reads and read-only entropy device1:9 are fixed controls; any archive write rule
+requires exact current NFS proof for the frozen target. Missing mounts grant no
+local-directory write rule. This internal format grants no new CLI/API surface.
+
+The separate protected program configuration has integer `schema_version=1`
+and exactly `controller_id`, `selection_digest`, `profile`, `stage`, `interpreter`,
+`read_paths` and `helpers`. `profile` is `native` or `rootless` and must match the
+same selected bootstrap. `stage` has exactly `path` and lowercase `sha256`;
+`helpers` has the same three fixed source names, each with those two fields.
+Paths are canonical absolute approvals, with1–32 sorted unique read paths and
+distinct stage/helper locators. Local Root-owned single-link0400/0440 files and
+their exact bytes/metadata are retained before any source descriptor is lent.
+The fixed Root interpreter executes `/proc/self/fd/<stage_fd>` with the private
+`--stage-fd` argument; the stage verifies that inherited input and closes it before
+application exec. Public requests and SQL backups cannot create this approval or
+reconstruct its live descriptor custody. See [provider security](storage-provider.md).
+
+The distinct [privileged-helper program configuration](../tests/fixtures/schemas/private/storage-provider-helper-program.json) has integer
+`schema_version=1` and exactly `controller_id`, `selection_digest`, `profile`,
+`backend_profile`, `stage` and `helpers`. The fixed backend identity is
+`linux-nfs4.2-tcp-sys-v1`; no privileged interpreter field is accepted.
+`stage` has exactly absolute canonical `path` and lowercase SHA256 `sha256`.
+`helpers` has exactly `authority_guard`, `storage_mounts`,
+`storage_provider_protocol`, `storage_provider_bootstrap`,
+`storage_provider_cgroup`, `storage_provider_helper_cgroup`,
+`storage_provider_helper_filter` and `storage_provider_nfs4_arguments`, each with
+the same path/digest fields. Stage/helper paths and physical source inodes must
+be distinct. The exact selected bootstrap/controller/profile, Root-owned local
+single-link0400/0440 configuration and all source bytes/metadata are retained
+before any descriptor is lent. This is separate from the unprivileged launch2
+format and from any actual privileged launch, target/address custody or effect
+grant. Source approvals cannot be restored from SQL backup or reconstructed as
+live process/gate capabilities. [Decision180](adr/decision-180.md) retains the
+independent program, containment, pin-survival and backend qualification boundary.
+
+The separate [ordinary managed mount source profile](../src/hfcache/storage_provider_helper_effect_stage.py)
+has integer `schema_version=1`, `kind=storage-provider-ordinary-mount-program`,
+and `phase=mount-archive`. Its remaining fields are `controller_id`,
+`selection_digest`, `profile`, `backend_profile`, `libc_sha256`, `stage`
+and `helpers`. The profile is sorted compact JSON with one final newline.
+The fixed backend is `linux-nfs4.2-tcp-sys-v1`. The lowercase libc SHA256
+is approved for the fixed `/usr/lib64/libc.so.6`; installed library
+validation remains part of the later worker qualification.
+
+Each source has exactly an absolute canonical `path` and lowercase
+`sha256`. The stage is named `storage_provider_helper_effect_stage.py`
+and must match the distinct source identity fixed in the
+[protected parent](../src/hfcache/storage_provider_helper_effect_program.py).
+The helper map contains the eight helper-program1 roles and the exact
+`storage_provider_nfs4_syscall` and `storage_provider_helper_stage`
+roles, with matching source filenames for all entries. The selected
+parent captures the protected local single-link0400/0440 approval and
+source inodes, checks the exact bytes, and lends them read-only under
+the existing 16KiB/2MiB/8MiB capture limits. The ordinary profile has
+its own source owner. Launch and gate composition remain separate
+requirements. The prepared/abort executor continues to take only its
+original program owner. The ordinary preparation child has a separate
+document and preparation-only filter.
+
+The separate [privileged-helper launch document](../tests/fixtures/schemas/private/storage-provider-helper-launch.json) has integer `schema_version=1`
+and exactly `phase`, `message_json`, `bootstrap_path`, `bootstrap_sha256`,
+`program_fd`, `program_sha256`, `stage_fd`, `pin_fd`, `donor`, `target`, `cgroup`
+and `helpers`. Its bytes are sorted compact JSON with one newline. `message_json`
+retains the canonical unframed native message: sorted indented JSON with one
+newline. It is not a framed transport record; the stage reconstitutes and checks
+the exact native message before authorization. `donor` has
+exactly `pid`, `start_ticks`, `pidfd` and `lock_fd`; the last number belongs to the
+donor's descriptor table. `target` has exactly `fd`, `path`, `identity`,
+`parent_identity` and `mount_id`, binding the actual inherited local directory
+descriptor to its approved path and retained dev/inode/mode/uid/gid tuples.
+`helpers` has the same eight source names, each with exactly `fd` and `sha256`.
+All child descriptor slots are distinct, including program/stage/pin/pidfd/target;
+the external launch/attachment/effect/ready descriptors must also be distinct.
+The four private phases are `mount-archive`, `mount-control`, `unmount-control`
+and `unmount-archive`, retaining the exact canonical execute message and immutable
+intent. Grammar acceptance grants none of those actions. The producer and fixed
+stage must separately prove current protected bootstrap/program/source, exact
+phase/request, original pin/donor, target/address/inventory and all required drain
+custody. No public route or restored JSON can supply live descriptors or release
+a gate. Unprivileged payload launch2 remains a separate format.
+
+The ordinary preparation document is a Root-owned local readonly file of
+at most 4MiB. It has integer `schema_version=1`,
+`kind=storage-provider-ordinary-mount-preparation`, `launch`, `extra_helpers`,
+`boot_id`, `epoch_digest`, `intake_digest` and `admission_digest`.
+Its bytes are sorted compact JSON with a final newline. `launch` is the
+helper-launch1 object above, with `phase=mount-archive` and a managed
+`realize` request. `extra_helpers` contains only
+`storage_provider_nfs4_syscall` and `storage_provider_helper_stage` with
+the same `fd` and `sha256` role fields. The boot must match protected
+bootstrap and the epoch digest matches the exact selected epoch. The intake
+and admission digests are parent correlation facts. They carry no standalone
+complete-context or release authority.
+
+The fixed entry separately receives the launch, stage, attachment, effect
+and status descriptors in that order. The child holds each source role
+distinct from other inputs and checks the protected readonly capture before
+compiling the closed helper set. One attachment byte1 followed by EOF
+permits preparation, and attachment EOF alone exits without an observation.
+`P` reports checked inputs under the preparation-only filter. Effect
+EOF exits without an effect and every supplied effect byte refuses. Root
+must separately prove the exact stopped cohort before retiring custody.
+
+The separately captured mount-mode entry reports readiness with one exact
+104-byte frame. It contains ASCII `OMP1`, the 32-byte request, journal
+admission and protected launch SHA-256 digests in that order, and four
+bytes for the prepared IPv4 address. Accept the frame only with authentic
+ready-channel EOF, the exact expected scope and a nonzero address.
+Address approval, live registered authority and release still require
+independent proofs. The preparation-only entry continues to report `P`.
+
+An ordinary effect-capable stage has a separate private raw return frame.
+The exact 102 bytes are ASCII `OMR1`, the 32-byte request, journal
+admission and protected launch SHA-256 digests in that order, then an unsigned
+two-byte big-endian code. Code zero reports a raw successful return, 1–4095
+carry Linux errno, and 65535 reports unknown. All other codes refuse. The
+parent requires the single frame and EOF from its actual owned result reader.
+Incomplete, overlong, missing, mismatched and unknown results keep custody
+held. A matching frame contains no mounted physical identity, process fence,
+SQL receipt or permission to retry. This format is separate from `P`.
+
+The effect-mode readiness pipe carries `OMP1`, the same three digests and
+four bytes of approved IPv4 address. Its 104-byte frame and EOF must agree
+with the original frozen launch while the separate raw-result pipe remains
+open and empty. A matching address frame does not release the writer.
+Before an approved writer attempt, the parent appends one native
+`running` event with message `ordinary-mount-effect-possible` and canonical
+evidence containing integer `schema_version=1`, that exact `kind`,
+`admission_digest` and `launch_digest`. This event records possible effect
+and prevents dispatch replay across uncertain delivery.
+
+The scoped raw return carries the syscall result only. The ordinary native
+mount owner must join a separate actual worker `O_PATH` root through procfs.
+The saved mount ID, address, binding, child descriptor, private parent
+descriptor anchor and live process identity must agree with the dual mount
+views and retained manager reservation. Holding that descriptor does not
+add fields to `OMR1` or prove filesystem readiness.
+
+The distinct [operator fixture plan](../tests/fixtures/schemas/private/storage-provider-fixture-plan.json)
+has integer `schema_version=1` and exactly `plan_id`, `boot_id`,
+`backend_profile`, `program_profile_sha256`, `service_uid`, `service_gid`,
+`bindings` and `limits`. Plan ID is12lowercase hex characters, boot ID a lowercase
+UUID, profile the fixed `linux-nfs4.2-tcp-sys-v1`, and program approval a lowercase
+SHA256. Service IDs are nonroot unsigned32 identities excluding the sentinel ID.
+One or two bindings are sorted unique server/export pairs with no lexical
+same-server export overlap. Each has exactly `server`, `export`, sorted unique
+`mount_options`, `capacity_domain` and positive `capacity_policy_version`.
+Bindings share one capacity identity/version and require explicit4.2, rw, hard,
+nosuid, nodev and noexec, optionally nconnect4. Actual alias/binding proof remains
+separate. Positive `limits` has exactly `max_bytes`, `max_files`, `max_attempts`
+and `max_custody_bytes`, with ceilings64MiB/1024/32/16MiB. Plan bytes are bounded
+16KiB. `max_attempts` bounds logical fixture admissions; cleanup helpers retain
+the original admission and have their separate three-helper/step/event budgets.
+Paths, credentials, program/library selectors, Library IDs and test flags
+are forbidden. The canonical factory is `storage_provider_fixture_plan()` in
+`tests/fixtures/examples.py`.
+
+Private fixture plan schema 2 retains those fields and adds only
+`payload_artifact_sha256`. Its lowercase SHA-256 pins the independently bounded,
+immutable application runtime at `custody/artifacts/<digest>`. The application
+artifact manifest and inventory describe the exact interpreter, sources, and
+native loader closure. The digest conveys no launch or storage authority. A
+separate live reservation covers both bindings and every admitted phase before
+an effect. Schema 1 retains its control-only mount and cleanup scope.
+
+Protected fixture paths derive only from that plan identity: custody under
+`/var/tmp/hfcache-stage3-fixture-<plan_id>`, managed points under
+`/run/hfcache-stage3-fixture-<plan_id>/managed/binding-<index>`, and the preexisting
+service-owned0600 lock at `custody/fixture.lock`. Capturing the Root-local
+readonly plan and acquiring the distinct actual fixture OFD lease grant no
+execution, initialization, ordinary Library inventory or adoption capability.
+See [decision181](adr/decision-181.md); missing paths are never created as a fallback.
+
+Private [fixture admission](../tests/fixtures/schemas/private/operator-fixture-admission.json)
+and [fixture event](../tests/fixtures/schemas/private/operator-fixture-event.json)
+use a compact canonical JSON envelope with exactly `body` and `sha256`; the
+digest covers the canonical body. Each whole frame is bounded16KiB. Admission
+kind `operator-fixture-admission` binds schema1, exact plan/profile/boot,
+attempt/index, full approved binding/options/capacity-domain, derived target,
+preallocated unpredictable child/new archive UUID, actual owner PID/birth and
+original lease observations. Decoding uses the same closed binding grammar as
+the protected plan. Parsed records cannot construct current admission custody.
+
+Event kind `operator-fixture-event` binds schema1, exact attempt, sequence,
+previous canonical digest and closed typed phase facts. Actions are mount,
+create-child, initialize, inspect, validate, unmount or transfer. Phases are
+planned, attached, prepared, dispatching, returned, observed, fenced, retained
+or transfer. The twelve-step/ninety-six-event ledger permits each phase at
+most once per step. Whole-step process facts remain fixed; preparation and
+dispatch require the same nonzero IPv4 and preparation evidence digest even
+across retention. Retention also requires evidence. Unknown result data cannot
+invent a returned status or errno. Fenced/transfer facts are not capabilities.
+
+Reserve `16384 + 96*16384 = 1589248` bytes per admission before dispatch so
+return/observation/fence evidence still fits. The plan's32-attempt/16MiB limits
+are ceilings, not a promise that32 full reservations fit. One unreconciled
+admission blocks another; neither valid history nor a transfer fact clears that
+hold. Unknown, pending or partial files remain retained.
+Canonical factories are `storage_provider_fixture_admission()` and
+`storage_provider_fixture_event()` in `tests/fixtures/examples.py`.
+
+Same-plan completion has no new durable format. Only successful final closure
+of the exact actual SDK owner may mint `CompletedFixtureOwner`, joining the
+original plan, lease, journal, immutable admission, process/birth and private
+native key. All retained executions require real native fences, both output
+EOFs and known closed inputs; every resource must actually be cancelled or
+durably absent. Producer records/producer are known closed, original fixture
+lease remains held and source/namespace custody is known. Transfer to another
+owner is not an accepted shortcut. A current business hold may permit this
+retained completion; it grants no new effect or admission.
+
+The same journal retains a finite native completed-owner registry, maximum32,
+keyed by exact attempt/body identity. A next admission requires every prior
+history admission to match its actual registry owner and the current protected
+plan/lease to validate. Completed old admissions cannot restart work; their
+registry proofs remain valid independently of the mutable current-admission
+pointer. A new journal/store wrapper or process has no such native registry
+and cannot infer completion from FENCED/TRANSFER/absence JSON. No caller list,
+boolean, parsed token or new plan reconstructs this authority.
+
+Retain every historical admission/event/input byte and attempted name. Only
+actual completed owners permit charging historical actual bytes plus a fresh
+full future reservation, within unchanged logical-count, event/file and byte
+ceilings. A renewed producer accounts for all old input bytes before its new
+four-scope reservation. New event sequence/step initialization is scoped to the
+new immutable attempt; old events remain charged. Failed new publication holds
+its new history without deletion or replay. Repeat final closure returns the
+same actual completion owner and cannot complete another scope.
+
+The separate [protected fixture-program profile](../tests/fixtures/schemas/private/operator-fixture-program.json)
+has integer `schema_version=1`
+and exactly `backend_profile`, `libc_sha256`, `stage_sha256` and `helpers`.
+The backend is fixed `linux-nfs4.2-tcp-sys-v1`; all digests are lowercase SHA256.
+`helpers` maps exactly these fourteen names to source digests: `authority_guard`,
+`storage_mounts`, `storage_provider_protocol`, `storage_provider_bootstrap`,
+`storage_provider_cgroup`, `storage_provider_helper_cgroup`,
+`storage_provider_helper_filter`, `storage_provider_nfs4_arguments`,
+`storage_provider_nfs4_syscall`, `storage_provider_fixture_plan`,
+`storage_provider_journal`, `storage_provider_fixture_journal`,
+`storage_provider_fixture_outcome` and `storage_provider_helper_stage`.
+No path, interpreter, command, credential, Library identity or plan digest is
+selectable. The plan binds the exact whole profile bytes by its captured
+`program_profile_sha256`; the profile omits the plan digest to avoid a hash cycle.
+Profile, stage and source locations derive from the protected plan custody:
+`program.json`, `sources/fixture-stage.py` and `sources/<helper-name>.py`.
+The interpreter and libc locations remain fixed `/usr/bin/python3.12` and
+`/usr/lib64/libc.so.6`. Limits are16KiB for profile bytes,2MiB per source and8MiB
+total captured bytes. Source approval supplies neither qualified installed OS
+closure nor a process/effect grant; every actual source is captured before any
+future compilation. Ordinary helper-program1 remains independent.
+The canonical factory is `storage_provider_fixture_program()` in
+`tests/fixtures/examples.py`. Its concrete source owner loans all seventeen
+actual readonly plan/profile/stage/helper descriptors in one tracked context,
+including exact captured plan bytes, original pathname, full file stamp and
+ancestry. A nested loan refuses while preserving its outer loan. Unqualified
+descriptor identities and ambiguous closes retain uncertainty without closing
+or retrying their numeric slots; repeated close cannot become healthy disposal.
+
+Distinct native fixture recovery preserves all original plan, admission,
+source, event and input bytes. Its private approval has integer
+`schema_version=1`, `kind=operator-fixture-recovery-approval` and exactly
+`plan_id`, `recovery_id`, `plan_sha256`, `capture_sha256`, `attempt_id`,
+`admission_sha256`, `old_pid`, `old_start_ticks`, `program_sha256` and
+`libc_sha256`. The plan ID has12 lowercase hex characters; recovery/attempt
+IDs have32; digests have64. PID/birth are strict positive integers identifying
+the expected original owner, never arbitrary process selectors. Compact sorted
+JSON ends with one newline and is bounded16KiB. Duplicate/extra keys,
+noncanonical bytes and scalar coercions refuse. Decoding grants no freezer,
+descriptor-transfer, stopped, effect, absence or ordinary SDK authority.
+
+Approval, program, inputs, ledger and captured recovery sources derive only
+from the original custody root's `recovery/<recovery_id>/`. The one exclusive
+`recovery.lock` instead resides directly under the original custody root,
+independent of recovery ID. Separate IDs must contend on the same preexisting
+Root-owned0600 inode. Original service-owned `fixture.lock` is never replaced
+or reopened as a substitute for its actual original OFD. An actual qualified
+kernel transfer preserves that OFD and its old flock creator separately from
+the recovery supervisor. The additional recovery pin stays held in supervisor
+and helper. No approval path or parsed field reconstructs either live owner.
+
+Recovery program1 has exactly integer `schema_version=1`,
+`kind=operator-fixture-recovery-program`, `backend_profile`, `libc_sha256`,
+`stage_sha256` and `helpers`. Backend and interpreter/libc locations retain the
+fixed ordinary fixture values. Helpers are exactly the fourteen fixture names
+above plus `storage_provider_fixture_recovery_filter`. The original plan,
+actual recovery approval, program, stage and fifteen helpers are captured as
+nineteen distinct readonly descriptors before compilation. Approval bytes,
+digest, full file stamp and ancestry are included in this actual source loan;
+the approval's program/libc digests must match the captured profile. Bounds
+remain16KiB per profile,2MiB per source and the smaller of8MiB or the original
+plan's custody limit for the complete capture. Nested loans, unknown identities
+and ambiguous closes refuse without closing or retrying an unknown numeric FD.
+Source capture grants no effect or qualified installed OS dependency closure.
+
+Recovery launch1 is a separate compact sorted JSON document with one newline,
+bounded256KiB. It has exactly `schema_version=1`,
+`kind=operator-fixture-recovery-launch`, `scope`, `old_admission_json`,
+`approval_fd`, `approval_sha256`, `plan_fd`, `plan_sha256`, `program_fd`,
+`program_sha256`, `helpers`, `original_pin_fd`, `recovery_pin_fd`,
+`old_owner_pidfd`, `old_owner`, `supervisor`, `target`, `mount`,
+`prepared_ipv4` and `cgroup`. Scope has exactly the original seven-field
+mount-export `old_scope`, `recovery_id`, fresh `execution_id` and
+`cleanup_number`2or3. The original consumed first cleanup is never reset;
+failure to prove its exact count refuses recovery. `old_admission_json`
+preserves the complete unchanged original canonical envelope. Helpers each
+have exactly `fd` and `sha256`; the fixed fifteen names match the profile.
+
+Old owner has exactly `pid`, `start_ticks`, `flock_creator_pid`,
+`broker_cgroup`, `broker_identity`, `parent_cgroup` and `parent_identity`.
+Supervisor has exactly its distinct `pid`, `start_ticks`, `original_pin_fd`,
+`recovery_pin_fd` and `pidfd`. Target retains the original local underlay's
+`fd` and complete `facts`; mount is the exact original full NFS4 mount row.
+Endpoint is the original qualified IPv4, never new DNS. Cgroup derives under
+the same original unit as `recovery-<recovery_id>-<execution_id>`. All child
+descriptor roles are distinct, including the separate numeric launch/stage/
+attachment/effect/ready/result arguments. The child captures actual approval,
+plan, profile, stage and helper bytes before compiling any captured helper.
+Copied descriptors, birth data or source hashes grant no native release.
+
+Recovery prepared/outcome frames retain the four-byte network-order length,
+compact sorted JSON plus newline and2048/2052-byte body/frame bounds. Both
+have exactly integer `schema_version=1`, distinct
+`kind=operator-fixture-recovery-prepared` or
+`kind=operator-fixture-recovery-outcome`, `scope` and `launch_sha256`.
+Preparation adds only `prepared_ipv4`; outcome adds only `status` and `errno`,
+using returned-ok/returned-error/unknown and the ordinary errno rules. They
+never supply a mounted root, original fence, durable absence or completion.
+Actual parent custody and durable dispatch precede the single H+EOF. The
+fixed child retains both pins and enters HOLD after raw unmount outcome.
+Actual helper stop/join/pidfd exit, both output EOFs and empty cohort removal
+remain separate prerequisites to independent durable absence and subsequent
+old metadata-controller retirement; no timeout supplies those facts.
+
+Recovery ledger1 uses compact sorted JSON plus newline, bounded16KiB per
+record and32 records total. Each record has exactly integer
+`schema_version=1`, `kind=operator-fixture-recovery-event`, `recovery_id`,
+`approval_sha256`, original seven-field `old_scope`, positive `sequence`,
+`previous_sha256`, `phase` and closed phase-specific `facts`. Its digest is
+SHA256 of `hfcache-fixture-recovery-ledger-v1\0` followed by those exact bytes;
+the first previous digest is64 zeroes. Publish each immutable numbered record
+through exclusive pending creation, file fsync, no-clobber hardlink, directory
+fsync and known pending-name retirement. Partial or ambiguous publication holds
+the actual owner and never resets sequence, custody limits or cleanup budget.
+
+Recovery's ledger and input publication directories use actual retained
+readonly directory OFDs capable of fsync. Obtain each relative to its qualified
+O_PATH directory, register before metadata, verify exact mount ID/inode/core
+identity/ancestry and closed access flags, and retain known descriptor custody.
+An O_PATH metadata descriptor itself is insufficient for directory fsync.
+O_PATH metadata/cgroup/underlay roles retain their existing distinct semantics.
+
+The protected initial-capture transition extension is limited to the exact
+known first-event publication pair, no recovery helper/effect, and an actual
+failed-actor fence. Both `00000001.json` and `00000001.json.pending` remain
+unchanged aliases of the same Root0400 inode with precisely nlink2. A current
+native one-use continuation may qualify that exact exception and existing
+head/counter; no general hardlink, nonempty-ledger or history-to-capability
+exception exists. Current ledger phases and32-event maximum are unchanged.
+After actual fresh physical proof, retain sequence1/domain head and append
+captured2 with the current inventory. Count both records and retain all prior
+input/source/ledger history. New wrappers/processes cannot infer continuation.
+
+Two sidecars use compact sorted UTF-8 JSON plus one newline, strict duplicate
+and unknown-field refusal, exact runtime types and at most16,384 bytes each:
+`initial-capture-transition.json` and `initial-capture-recaptured.json`.
+Each is exclusive Root0400, single-link, file+directory fsynced. They are data
+records, never a native owner/fence/lease/continuation or effect constructor.
+Their hashes are domain-separated as specified below. No booleans or wire data
+grant capability. Native publishers must compare their bounded bodies against
+actual owner/token/kernel custody before publication; a codec cannot do so.
+
+Reserve43 conservative future names/1,110,040 bytes before native acquisition,
+including one16KiB temporary pending-name peak, plus three16KiB sidecars and
+transition-lock name. Charge all existing roles once and actual retained
+history; do not raise16MiB/1024 or reset event/helper counts. At most32 ledger
+records and the original two remaining recovery helper numbers remain.
+
+The additional file `initial-capture-transition-before.json` records the exact
+pre-stop custody. It has the same 16 KiB canonical, exclusive Root0400 and
+file/directory sync rules. Its digest domain is
+`hfcache-fixture-initial-capture-before-v1\0`. Its 22 keys are
+`schema_version` (integer 1), `kind` (`operator-fixture-initial-capture-before`),
+`recovery_id`, `approval_sha256`, `old_scope`, `original_process`,
+`failed_process`, `transition_process`, `failed_source`, `source`,
+`failed_cgroup`, `physical_parent_identity`, `partial_record`,
+`original_pin`, `inherited_recovery_pin`, `transition_lock`, `old_broker`,
+`mount`, `underlay`, `views`, `fd_census` and `counters`.
+
+`approval_sha256` in the before-stop file identifies the separate transition
+approval. The two sidecars below retain the original recovery approval digest.
+The before-stop file records the preserved pair as observed. Its publication
+does not complete the earlier failed ledger-directory sync.
+
+`failed_cgroup` contains `path`, `identity`, `parent_identity` and integer
+`frozen: 1`. `old_broker` contains its `identity`, integer `frozen: 1`
+and `hold_source_sha256`. `underlay` contains `identity`, `mount_id`
+and `flags`. `views` contains `host_sha256` and `self_sha256`.
+`fd_census` contains `failed_sha256`, `original_sha256` and `maps_sha256`.
+Other projections use the existing sidecar shapes below. This is pre-stop
+evidence and does not assert that a stop or effect occurred.
+
+#### Initial-capture sidecar fields
+
+- `old_scope`: existing exact7-field original mount-export outcome scope.
+- `process`: exact `{pid,start_ticks}`, positive exact integers; no bools.
+- `core5`: existing `[device,inode,mode,uid,gid]` Root-protected directory tuple.
+- `pin`: exact `{identity,creator_pid,fdinfo_sha256}`; identity is existing
+ 6-tuple `[device,inode,mode,uid,gid,nlink]` of regular lock file, nlink1,
+ mode0600. Original identity remains the approved service-owned inode; recovery
+ and transition lock identities require Root ownership.
+- `source`: exact `{capture_sha256,runner_sha256,owner_sha256,program_sha256,unit}`.
+ Unit is bounded256-byte ASCII `.service` identifier derived by the native
+ source profile; it is inert evidence, not a manager selector.
+- `mount`: existing exact bounded full MountRecord projection.
+- `views`: exact `{host_sha256,self_sha256}` of stable complete live tables.
+- `counters`: exact `{ledger_events_used,max_ledger_events,recovery_helpers_used,max_recovery_helpers}`.
+ Maxima are32 and2; helper use remains0 for these sidecars.
+
+`initial-capture-transition.json` exact keys:
+
+1. `schema_version` exact integer1.
+2. `kind` exact `operator-fixture-initial-capture-transition`.
+3. `recovery_id` existing32lowerhex, unchanged original recovery ID.
+4. `approval_sha256` existing approved recovery bytes digest.
+5. `old_scope` as above.
+6. `original_process` actual original controller process.
+7. `failed_process` actual failed recovery actor process.
+8. `transition_process` actual long-lived replacement supervisor process.
+9. `failed_source` as above.
+10. `failed_cgroup` exact `{path,identity,parent_identity,state,fence_evidence_sha256}`.
+ Path bounded256-byte derived unit cgroup; identities core5; state only
+ `empty|removed`, with actual non-child pidfd/generation proof held separately.
+11. `physical_parent_identity` core5 of unchanged original helper parent.
+12. `partial_record` exact `{sequence,ledger_sha256,body_sha256,size,identity,names}`.
+ Sequence1; first digest is existing ledger-domain digest; body digest is raw
+ complete canonical event SHA; size1..16384; identity6 with Root0400/nlink2;
+ names exactly `["00000001.json","00000001.json.pending"]` in that order.
+13. `original_pin` pin whose creator is original_process.pid.
+14. `inherited_recovery_pin` pin whose creator is failed_process.pid.
+15. `transition_lock` pin whose creator is transition_process.pid.
+16. `old_broker` exact `{identity,disposition,before_frozen,after_frozen,hold_source_sha256}`.
+ Core5; before_frozen exact1; disposition `restored-zero|retained-one`;
+ after_frozen exact0 or1 matching disposition. Facts never authorize a write.
+17. `mount` unchanged exact retained bound mount.
+18. `views` stable full-table digests.
+19. `fd_census` exact `{failed_sha256,original_sha256}`.
+20. `counters` with ledger_events_used1/helper use0/max32/max2.
+
+Its digest is SHA256 of
+`hfcache-fixture-initial-capture-transition-v1\0` followed by its exact canonical
+bytes. Decoder only returns frozen inert body/digest/projection data.
+
+`initial-capture-recaptured.json` exact keys:
+
+1. `schema_version` exact integer1.
+2. `kind` exact `operator-fixture-initial-capture-recaptured`.
+3. `recovery_id`, unchanged.
+4. `approval_sha256`, unchanged.
+5. `old_scope`, unchanged.
+6. `transition_sha256`, the first sidecar's typed domain digest.
+7. `process`, equal to the actual transition supervisor process.
+8. `source`, the freshly qualified physical-capture source profile.
+9. `old_head` exact `{sequence,ledger_sha256}` with sequence1/first domain head.
+10. `new_head` exact `{sequence,ledger_sha256,body_sha256,inventory_sha256}`;
+ sequence2, strict existing captured record domain/raw digests, current census.
+11. `original_pin`, same exact original identity/creator.
+12. `recovery_pin`, newly opened OFD whose creator is process.pid.
+13. `transition_lock`, same retained independent identity/creator.
+14. `mount`, same bound mount.
+15. `views`, fresh stable complete table digests.
+16. `counters`, ledger_events_used2/helper use0/max32/max2.
+
+Its digest is SHA256 of
+`hfcache-fixture-initial-capture-recaptured-v1\0` plus exact canonical bytes.
+The pure codec requires closed shapes, bounded strings, exact int/enum/hash
+grammar, internal process/creator/counter equalities and canonical roundtrip.
+Cross-record/body/actual-handle joins are mandatory in the native owner, not
+implemented by parsing. The inert [transition golden](../tests/fixtures/schemas/private/initial-capture-transition.json)
+and [recaptured golden](../tests/fixtures/schemas/private/initial-capture-recaptured.json)
+match the [codec](../src/hfcache/storage_provider_fixture_initial_transition.py)
+and its [grammar tests](../tests/unit/test_storage_provider_fixture_initial_transition.py).
+These data checks supply no native qualification.
+
+Phases are captured, abandoned-removed, reserved, prepared, dispatching,
+returned, fenced, bound, absent, old-stop-requested, old-fenced and
+release-authorized. Captured records bind the stable old FD census digest;
+abandoned-removed binds its exact old directory identity; reserved binds the
+new native execution scope. Prepared/dispatching facts include scope, complete
+prepared frame as lowercase hex and its digest, actual helper PID/birth,
+cohort/parent identities, program and launch digests. Returned substitutes the
+complete outcome frame/digest. Fenced records retain those native identities,
+actual returncode, both true output EOFs and nullable actual prepared/outcome
+frames; missing output is never fabricated. Frame decoding must match exact
+scope/launch and recorded digests.
+
+Bound facts contain scope and full live mount-table digest. Absent facts add
+the known original mount ID/device and stable old census digest. The absence
+golden is an absent ledger record, never a live absence constructor.
+Old-stop-requested names only the original PID/birth. Old-fenced adds exact
+parent/broker identities, each observed empty/removed generation state and the
+absence-record digest. The controller-fence golden is this ledger phase,
+never a Popen join or native stopped capability. Release-authorized binds
+absence and old-fence record digests before finite known descriptor closure,
+with both pins last. Its golden is permission history, never evidence that
+every close succeeded. Actual owner tokens remain distinct from all records.
+
+One native owner retains the full immutable ledger/input history. Any other
+recovery-ID directory, nonempty current ledger/inputs or unresolved prior owner
+refuses fresh capture. A new process, wrapper or ID cannot reset the remaining
+cleanup count. Local-only kernel qualification outside the old scope grants
+no recovery authority and consumes no old cleanup number. Actual prepared
+EOF/fence qualification consumes number2; only the same actual owner with a
+fresh bound proof may reserve the final number3. Known business refusal and
+unknown descriptor ownership remain distinct; physical uncertainty forbids
+fresh proc opens and numeric-slot repair or close retries.
+
+The inert factories in `tests/fixtures/examples.py` generate the private
+[approval](../tests/fixtures/schemas/private/operator-fixture-recovery-approval.json),
+[program](../tests/fixtures/schemas/private/storage-provider-fixture-recovery-program.json),
+[launch](../tests/fixtures/schemas/private/storage-provider-fixture-recovery-launch.json),
+[prepared](../tests/fixtures/schemas/private/storage-provider-fixture-recovery-prepared.json)
+and [outcome](../tests/fixtures/schemas/private/storage-provider-fixture-recovery-outcome.json)
+goldens. The ledger examples are
+[dispatch](../tests/fixtures/schemas/private/operator-fixture-recovery-event.json),
+[absence](../tests/fixtures/schemas/private/operator-fixture-recovery-absence.json),
+[old-controller fence](../tests/fixtures/schemas/private/operator-fixture-recovery-controller-fence.json)
+and [release authorization](../tests/fixtures/schemas/private/operator-fixture-recovery-release.json).
+They are data-only examples; parsing them never creates native ownership.
+
+The private fixture helper
+[prepared-address](../tests/fixtures/schemas/private/storage-provider-fixture-helper-prepared-address.json)
+and [outcome](../tests/fixtures/schemas/private/storage-provider-fixture-helper-outcome.json)
+frames have integer `schema_version=1`, distinct closed `kind` values and exact
+shared fields `plan_id`, `plan_sha256`, `attempt_id`, `admission_sha256`,
+`launch_sha256`, `binding_index` and `phase`. The phase is exactly `mount-export`,
+`mount-archive`, `unmount-export` or `unmount-archive`; index is integer0or1.
+Each canonical ASCII JSON body has sorted keys, two-space indentation and one
+final newline, prefixed by a four-byte network-order length. Body/frame bounds
+are2048/2052bytes. Extra/trailing/noncanonical frames, duplicate keys and scalar
+coercions refuse. Neither parser authenticates its sender or performs I/O.
+
+Prepared-address kind `operator-fixture-helper-prepared-address` adds exactly
+`prepared_ipv4`, a nonzero canonical IPv4 claim. The actual parent authenticates
+its scoped child/program, verifies address approval and durably records that
+exact preparation before releasing an effect gate. Unmount uses the retained
+qualified endpoint, never new DNS. A readiness byte alone supplies no address.
+Outcome kind `operator-fixture-helper-outcome` adds exactly `status`, `errno`
+and `mounted_root_fd`. Status is `returned-ok`, `returned-error` or `unknown`;
+only returned-error has positive errno1–4095. The FD is null or integer3–1048575;
+nonnull is legal only for a successful mount. Successful return with a null FD
+preserves syscall success while mounted-resource custody remains unavailable.
+These frames have separate domain digests; data, raw success and copied proc
+metadata cannot construct a live resource owner, Ready, stop or transfer proof.
+Ordinary helperlaunch1 and its readiness grammar are unchanged.
+
+The distinct private [fixture launch document](../tests/fixtures/schemas/private/storage-provider-fixture-launch.json)
+has integer `schema_version=1`
+and exactly `kind=operator-fixture-helper-launch`, `phase`, `admission_json`,
+`plan_fd`, `plan_sha256`, `program_fd`, `program_sha256`, `stage_fd`, `pin_fd`,
+`donor`, `target`, `cgroup` and `helpers`. Canonical compact sorted JSON ends
+with one newline, has no length prefix and is bounded256KiB. `admission_json`
+preserves the complete unchanged canonical admission envelope, without adding
+a newline or recreating its body. Plan/profile digests and donor PID/birth/lock
+slot must match it. Donor has exactly `pid`, `start_ticks`, `pidfd`, `lock_fd`.
+Helpers are the fourteen fixed names, each exactly `fd` and `sha256`.
+
+Target has exactly `fd` and `facts`. Its closed facts bind actual plan/admission/
+attempt/index, derived mountpoint/managed base, local ancestry/target descriptor
+facts and full target metadata, host/executor local mount records, geometry
+digest and process-root identity. Directory `name` preserves the actual basename
+(root `/`, then each derived path component). It is not a second supplied host
+locator. All descriptor roles are distinct. The stage's numeric-only arguments
+are launch/stage/attachment/effect/ready/result/ack FDs; attachment/effect/ack are
+read-only Root FIFOs and ready/result are write-only Root FIFOs. Five control
+channels are distinct from all inherited sources, donor pidfd, pin and underlay.
+Data roles alone prove neither actual descriptor ownership nor program authority.
+
+Host UID-map/root/namespace checks and actual Root-local plan/profile/stage/
+helper capture precede helper compilation. Capture includes the plan/profile in
+the minimum of8MiB and the plan custody limit, with remaining-byte checks before
+each subsequent read. Local target mount identities precede directory getattr.
+Launch1 entry supports mount-export only. Launch2 adds the separately guarded
+unmount-export entry described below; archive phases remain inert until their
+actual creation/drain/resource prerequisites are implemented. An accepted codec
+phase never authorizes its execution.
+
+After actual preparation, one scoped prepared-address frame precedes exact R.
+Effect requires exact H followed by EOF on the exclusive parent writer; no
+alternate or trailing bytes are accepted. The stage marks irreversible ownership
+before the single syscall invocation. A successful mount reports raw success
+and its held O_PATH candidate; the parent must acquire and durably record actual
+root and original-pin custody before exact A followed by EOF. Post-effect EOF,
+nonexact acknowledgement, donor death or failure enters a low-CPU retained hold
+with no new opens, effects or retries until actual owned kill/recovery. Pre-effect
+EOF is abort, never proof of process stop. Closed F+phase diagnostics cannot
+become readiness or echo source/path/native text. Mounted-root absence, actual
+executor stop and ordinary unmount remain separate concrete qualifications.
+Its canonical factory is `storage_provider_fixture_launch()` in
+`tests/fixtures/examples.py`; the fixture is inert data and proves no mount.
+
+Fixture launch2 preserves launch1 and adds required nullable `unmount` to the
+same fourteen fields. Version2 mount-export requires null. Version2
+unmount-export requires exactly `scope`, `capture_sha256`, `prepared_ipv4`,
+`mount`, `root` and `execution_id`. Scope is the original authenticated mount
+scope; capture digest is the committed original capture record. Mount is the
+exact retained NFS4 mount row, and root is its original parent O_PATH fdinfo
+(`flags`, `mount_id`, `inode`) after actual root-FD closure. Those copied facts
+do not claim a fresh root getattr or construct drained custody. Endpoint is
+the original canonical nonzero IPv4, never new DNS. Execution ID is fresh
+32-character lowercase hex allocated by an actual private cleanup claim.
+
+The exact derived unmount cohort is
+`fixture-<admission-attempt>-unmount-export-<execution_id>` and immutable launch
+name is `<admission-attempt>.unmount-export.<execution_id>.launch`. Actual
+`FixtureCleanupClaim` custody requires the prior real helper fence/output EOF,
+drained resource/original pin, fresh exact local mount metadata and current
+approved plan/program. It is consumed once by unmount preparation. A parsed ID
+or projection grants none of those rights. One monotonic resource/executor
+ledger caps initial plus two cleanup helpers, also bounded by plan attempts and
+journal steps; wrapper reopen never resets it. Frozen admission, destination
+and binding remain unchanged; a nonce does not authorize replay.
+
+Unmount validates retained local underlay and protected ancestors, stopping
+before the covered leaf; live host/executor mount records must exactly match
+the retained mount without descendants, replacements or stacking. It performs
+no NFS getattr/leaf open/listing or DNS and uses only the derived protected real
+path with UMOUNT_NOFOLLOW8. Force, lazy, expire and proc-FD unmount are forbidden.
+The actual typed drained authority remains parent-only. Changed/poisoned source
+or plan denies new preparation/H while existing resource/pin and retained
+metadata kill/fence remain owned; no healthy-wrapper or cached-byte override.
+
+After the single unmount syscall, raw outcome always enters retained HOLD;
+unmount does not reuse the mount's capture-A meaning. The parent explicitly
+requests actual kill, proves real fence/output EOF, then independently observes
+and durably records exact absence under the original pin before releasing it.
+Neither syscall return, timeout, killed process, fence nor `absent` JSON alone
+constructs absence. A failed/unknown unmount keeps ownership. Another bounded
+cleanup requires a fresh actual claim after prior fencing and fresh retained
+mount proof, never a same-name retry or fabricated success.
+
+The inert [launch2 unmount golden](../tests/fixtures/schemas/private/storage-provider-fixture-launch-unmount.json)
+is constructed by `storage_provider_fixture_launch_unmount()` in
+`tests/fixtures/examples.py`. It proves neither a real cleanup claim nor mount
+absence; the original launch1 golden and factory retain their exact bytes.
+
+The private [fixture mounted-capture record](../tests/fixtures/schemas/private/storage-provider-fixture-mounted-capture.json)
+has integer `schema_version=1`,
+`kind=operator-fixture-mounted-capture` and exactly `scope`, `prepared_sha256`,
+`prepared_ipv4`, `outcome_sha256`, `process`, `root_descriptor`, `parent_fdinfo`,
+`child_fdinfo`, `mount`, `host_mountinfo_sha256` and `parent_mountinfo_sha256`.
+Scope is the original seven-field mount scope; process is exactly `pid` and
+`start_ticks`. Each fdinfo has exactly `flags`, `mount_id`, `inode`; parent flags
+are O_PATH|O_DIRECTORY|O_CLOEXEC, child flags additionally include O_NOFOLLOW.
+Both identify the same actual NFS mount/inode. Mount is the complete exact
+NFS4 mount row. Canonical sorted indent2 ASCII JSON ends with one newline and
+is bounded8192bytes. Its digest is SHA256 of
+`hfcache-fixture-resource-capture-v1\0` followed by those exact bytes. Descriptor
+numbers and copied records are history, never actual resource constructors.
+Its canonical factory is `storage_provider_fixture_mounted_capture()` in
+`tests/fixtures/examples.py`.
+
+Post-effect [reconciliation](../tests/fixtures/schemas/private/storage-provider-fixture-resource-reconciliation.json)
+has a separate private record with integer
+`schema_version=1`, `kind=operator-fixture-resource-reconciliation` and exactly
+`scope`, `prepared_sha256`, `prepared_ipv4`, `outcome`, `process`, `cohort`,
+`state`, `underlay`, `mount`, `host_mountinfo_sha256`, `parent_mountinfo_sha256`.
+Scope is the original seven-field mount-export scope. Process is exactly `pid`
+and `start_ticks`; cohort is the original actual helper path. Underlay is the
+original local descriptor's `flags`, `mount_id`, `inode`, never an NFS root.
+State is `absent` with null mount or `bound` with the complete exact NFS4 mount
+row. Outcome is null when no complete authenticated original result exists;
+otherwise it is exactly `status`, `errno`, `mounted_root_fd`, `sha256`, preserving
+the original raw values and scoped outcome digest. Missing output must never
+be fabricated as an unknown-result frame. Preparation retains its original
+authenticated endpoint/frame digest. Canonical sorted indent2 ASCII JSON plus
+newline is bounded8192bytes; its domain is
+`hfcache-fixture-resource-reconciliation-v1\0`. No captured-root inode or capture
+digest is invented. These bytes reconstruct no live owner or stopped authority.
+Its canonical factory is `storage_provider_fixture_resource_reconciliation()`
+in `tests/fixtures/examples.py`.
+
+Actual reconciliation requires the original accepted dispatch, real associated
+helper fence, joined process, both output EOFs, final known SDK closure and
+retained original pin/underlay. All known owned NFS references close before the
+observation; uncertain source, descriptor, close or surviving executor retains
+ownership and refuses fresh proc opens. Complete host/self local mount tables
+must agree before and after local pin/underlay checks. Bound observations retain
+the exact approved source/root/options/endpoint and reject changed lineage,
+descendants, stacks and aliases. Absence independently proves any known original
+mount ID gone everywhere and no replacement or overlapping mount, without
+covered-leaf traversal or NFS getattr. Durable publication precedes either the
+constructor-only reconciled-mount ticket or finite known absent-owner retirement.
+Publication, syscall return or a parsed absent record alone grants neither.
+
+The private fixture [drain record](../tests/fixtures/schemas/private/storage-provider-fixture-resource-drain.json)
+has integer `schema_version=1`,
+`kind=operator-fixture-resource-drain` and exactly `scope`, `capture_sha256`,
+`process`, `cohort`, `root`, `underlay`. Scope is the original seven-field mount
+scope, process is exactly `pid`, `start_ticks`, and cohort is the original actual
+helper path. Root preserves the captured parent fdinfo (`flags`, `mount_id`,
+`inode`) after actual NFS-root closure; underlay records those same three fields
+for the retained original local descriptor. The capture digest names the actual
+committed capture record. Canonical sorted indent2 ASCII JSON plus newline is
+bounded8192bytes; its digest domain is `hfcache-fixture-resource-drain-v1\0`.
+The actual associated helper fence, both output EOFs and known owned-reference
+closure precede publication. Durable publication precedes a cleanup-eligible
+drained ticket; copied root facts never establish a live root or drain authority.
+Its canonical factory is `storage_provider_fixture_resource_drain()` in
+`tests/fixtures/examples.py`.
+
+The separate terminal [cleanup-absence record](../tests/fixtures/schemas/private/storage-provider-fixture-resource-absence.json)
+has integer `schema_version=1`,
+`kind=operator-fixture-resource-absence` and exactly `scope`, `custody_kind`,
+`custody_sha256`, `cleanup_scope`, `execution_id`, `prepared_ipv4`, `outcome`,
+`process`, `cohort`, `underlay`, `host_mountinfo_sha256`,
+`parent_mountinfo_sha256`. Original scope is the seven-field mount-export scope;
+cleanup scope is seven-field unmount-export with the same frozen plan, attempt,
+admission and binding, plus the actual cleanup launch digest. Execution ID is
+the actual claim's lowercase32hex nonce. Custody kind is `captured` with the
+actual capture digest or `reconciled-mount` with the bound reconciliation digest.
+Process/cohort name the actual cleanup helper, not the original mount helper.
+Endpoint is the original authenticated IPv4; underlay is the retained local
+fdinfo. Required nullable outcome is null when no complete authenticated cleanup
+result exists; otherwise it is exactly `status`, `errno`, `mounted_root_fd=null`,
+`sha256` and preserves the actual scoped result. Canonical sorted indent2 ASCII
+JSON plus newline is bounded8192bytes; its domain is
+`hfcache-fixture-resource-absence-v1\0`.
+Its canonical factory is `storage_provider_fixture_resource_absence()` in
+`tests/fixtures/examples.py`.
+
+Only the exact actual cleanup execution and matching real joined/empty/removed
+fence, both output EOFs and known descriptor closure permit terminal absence
+observation. Stable complete host/self tables, original local geometry and
+pin/underlay checks must prove all known mount IDs gone everywhere, with no
+replacement, descendant, stack or alias. Known IDs/verified rows from a partial
+capture remain retained before root-FD closure even if capture never completed.
+No NFS leaf traversal/getattr is permitted. Durable terminal publication precedes
+finite once-only pin retirement; failed publication or uncertain close remains
+owned. Record bytes and apparently successful unmount cannot grant completion.
+If the same actual cleanup guard instead observes the unchanged exact bound
+mount, absence observation returns no absence capability and preserves healthy
+retained pin/ticket custody. Normal guard postchecks still run; no absence record
+is published or pin retired. A new cleanup still requires a fresh bounded actual
+claim. Changed, moved, aliased or uncertain observations remain held/refused.
+
+Launch3 preserves launch1/2 byte grammar and is operational only for
+unmount-export. Its required `unmount` has exactly `scope`,
+`resource_kind=reconciled-mount`, `custody_sha256`, `prepared_ipv4`, `mount`,
+`root=null`, `execution_id`. Custody digest names the actual committed bound
+reconciliation record; scope remains the original mount scope. The exact actual
+ticket type chooses this version inside the SDK, with no caller version/kind
+selector. Original underlay, one-use cleanup claim, current source, derived
+cohort/name, ordinary NOFOLLOW syscall, retained HOLD and independent post-fence
+absence requirements are unchanged. Captured and reconciled tickets share the
+same monotonic three-helper ledger; conversion does not replenish it.
+Its inert [launch3 golden](../tests/fixtures/schemas/private/storage-provider-fixture-launch-reconciled.json)
+is constructed by `storage_provider_fixture_launch_reconciled()` in
+`tests/fixtures/examples.py`; it proves no actual reconciliation or cleanup claim.
+
+The confined archive-worker observation has version1 for ordinary initialization
+or validation. Version2 uses the same closure and adds the required
+`wrong_sentinel` object only after every ordinary validation check passes.
+The nested [wrong-sentinel evidence](../tests/fixtures/schemas/private/storage-provider-fixture-wrong-sentinel.json)
+is its own closed version1 kind, `operator-fixture-wrong-sentinel-refusal`.
+It includes the actual canonical `archive_id`, its alternate
+`expected_archive_id` with the lowest UUID bit changed, equal
+`sentinel_sha256_before` and `sentinel_sha256_after` tied to the positive
+validation digest, `refusal_code=HFMNT007`, and the four ordered
+`skipped_writable_checks`. No positive result, mount control or readiness can
+be constructed from this negative record. Version1 remains readable and
+supplies no wrong-sentinel evidence. Version2 is bounded by the original
+4096-byte observation limit.
+
+Before H, reserve four8192byte resource roles: capture, one reconciliation,
+drain and terminal absence. Capture may already exist after a failed ACK.
+Per-helper inputs/outcomes and three cleanup identities must also fit the
+existing reserved source/journal/file budgets. No post-effect limit increase,
+unbounded observation record or replacement-name replay is permitted.
+
+Each actual fixture [helper fence](../tests/fixtures/schemas/private/storage-provider-fixture-helper-fence.json)
+has separate bounded history: integer
+`schema_version=1`, `kind=operator-fixture-helper-fence` and exactly `scope`,
+`process`, `cohort`, `returncode`, `ready_eof`, `result_eof`. Scope is the exact
+seven-field helper scope; process is exactly `pid`, `start_ticks`. Cohort has
+exactly `path`, `identity`, `parent_identity`, where each identity preserves the
+original five local cgroup fields (device, inode, mode, uid, gid). Returncode is
+the actual signed32 process status. Both EOF fields require literal true.
+Canonical sorted indent2 ASCII JSON plus newline is bounded2052bytes; its domain
+is `hfcache-fixture-helper-fence-v1\0`. It supplies no actual stopped authority.
+Its canonical factory is `storage_provider_fixture_helper_fence()` in
+`tests/fixtures/examples.py`.
+
+Publish that immutable `.fence` input only after real join/pidfd exit, original
+empty cgroup removal, both output EOFs and known execution/input-FD closure.
+Append its evidence digest in the once-only native FENCED journal transition
+before another PLANNED step. An unknown native result remains unknown/retained;
+never invent RETURNED to advance the journal. Reserve all four future fence
+records (initial mount plus three bounded cleanup helpers) and their file slots
+before the original H. Claim admission checks plan attempts and journal steps
+before exposing the actual one-use claim, including the complete retained
+logical-admission count and presence of the exact original record. It does not
+reinterpret logical attempts as helper executions. Wrapper reopen, new nonces or copied
+fence bytes replenish no limit or authority.
+
+The private [identity-evidence document](../tests/fixtures/schemas/private/storage-provider-identity-evidence.json)
+has integer `schema_version=1` and exactly `receipt_json`, `selection_digest`,
+`epoch_digest` and `boot_id`. Sorted compact JSON ends with one newline.
+`receipt_json` retains the exact canonical unframed native validation receipt.
+Decoding also requires the separately retained exact native request; intent is
+not duplicated. Request/spec/policy scope, expected UUID, native identity and
+validation evidence, observation and domain hashes must agree. This version
+represents validation results, not a new readonly inspection phase. Its UTF-8
+bound is `2*MAX_REPLY_BYTES+4096`. Parsed data grants no publication capability.
+
+The private [execution context](../tests/fixtures/schemas/private/storage-provider-execution-context.json)
+has integer `schema_version=1` and exactly `controller_id`, `selection_digest`,
+`epoch_digest`, `operation_id`, `owner_id`, `request_digest`, `owners` and
+`inventory_digest`, with the same compact encoding and a512KiB bound. `owners`
+contains1–256 sorted unique entries, each exactly `target_id`, `archive_id`,
+`original`, `spec_version`, `spec_digest`, `possibly_realized` and `identity`.
+The two booleans are strict facts, never authority flags. Known `identity` has
+exactly canonical `endpoint`, `filesystem_id`, decimal-text unsigned64
+`root_inode` and private `evidence_digest`. Null identity is allowed only for a
+proved unmaterialized nonoriginal owner. The original and every possibly-realized
+owner require established identity. Missing observations never imply empty
+inventory. Its domain digest and validation-inventory digest remain data until
+the actual SQL/controller/journal boundary is qualified. Canonical inert
+factories live in `tests/fixtures/examples.py`; no public context input exists.
+
+Private inherited payload manifests retain schema1 for validation/realization
+only. Schema2 adds exactly `phase` and required nullable `creation` to the same
+message/policy/inventory/donor/lock fields. Its phases are `initialize-parent`,
+`initialize-archive` and `initialize-validate`; all retain the exact confirmed
+initialize request and digest. Parent creation requires `creation: null`. Later
+phases require exactly `evidence_json` and `digest`, binding the canonical existing
+schema1 created-child evidence and its `hfcache-storage-created-child-v1` digest.
+This serialized context is inert: only a Root producer with live creator/control
+custody can issue the final-phase input. Legacy schema1 cannot authorize initialize
+or accept a phase override. The separate launch document stays schema2.
+
+The existing initialization evidence remains the exact six-key canonical object
+`phase`, `request_digest`, `creation_digest`, `creation`, `identity` and
+`created_directories`, without a new outer schema field. Its
+`hfcache-storage-initialization-v1` digest, created-child bytes, physical identity,
+source/root/options and fresh-layout directory set are checked by the stdlib
+[evidence codec](../src/hfcache/storage_provider_creation.py). These bytes contain
+neither an observed mountpoint nor filesystem type and cannot prove those facts;
+actual phase execution and fresh final validation supply their separate proofs.
+Parsed or bound evidence grants no process, mount, initialization or Ready custody.
+
+The private execution-intake2 envelope preserves existing message1, context1 and
+reply1 bytes. It has exactly integer `schema_version: 2`, `message_json` and
+`context_json`. The two values are UTF-8 text containing the exact canonical
+unframed message1 and context1 documents; only execute/request and matching
+controller/selection/epoch/operation/owner/request/spec scope are valid. Its
+canonical outer bytes use sorted compact JSON and one final newline, preceded
+by a four-byte network-order payload length. The limit is
+`2*(2097152+524288)+4096 = 5246976` payload bytes. A flat lexical scan admits
+only the two bounded string tokens and fixed version before JSON allocation;
+unknown/duplicate keys, nesting, malformed strings, extra bytes or noncanonical
+inner/outer representations refuse. The digest domain is
+`hfcache-storage-provider-execution-intake-v2\0`. The canonical factory is
+`storage_provider_execution_intake()` in `tests/fixtures/examples.py`.
+
+These bytes grant no authenticated peer, complete physical inventory, Root
+journal admission, effect, stopped custody, Ready or SQL outcome. Actual sole-SQL
+peer/artifact/epoch qualification, retained native process/pin ownership and
+durable context binding remain separate requirements. An observation receipt or
+fresh wrapper cannot replace them. Existing message1 observe/drain and reply1
+remain compatible. The protected provider requires these live qualifications
+in addition to the schema15 metadata and parsed intake.
+
+### Provider context sidecar and sealed input
+
+The [private context sidecar](../tests/fixtures/schemas/private/storage-provider-context-sidecar.json)
+is stored as `<operation_id>.context.json` beside its immutable admission. It
+uses canonical compact sorted UTF-8 JSON with no trailing newline. The envelope
+has exactly `body` and `sha256`, the latter hashing the canonical body. The body
+has nine keys:
+
+- `schema_version` is integer `1`, and `kind` is `storage-provider-context-sidecar`.
+- `admission_digest` is the original admission body SHA-256.
+- `intake_digest` is the execution-intake2 domain digest.
+- `context_digest` is the execution-context1 domain digest, and `context_json`
+  holds the exact canonical context text including its final newline.
+- `peer_json` holds the closed 17-key canonical peer binding, bounded to 16 KiB.
+  `peer_digest` hashes its exact UTF-8 bytes with the
+  `hfcache-storage-provider-received-peer-v1\0` domain.
+- `receiver` contains exactly `process_id`, `process_start`, `boot_id`,
+  `selection_digest` and `epoch_digest`. The epoch digest hashes the exact
+  selected-epoch bytes.
+
+The sidecar limit is `2*(512 KiB + 16 KiB) + 16 KiB`. The decoder checks the
+admission, receiver, peer, and complete request/context scope. It reconstructs
+the canonical intake from the original admission message and recorded context to
+verify its digest. Sidecar history records evidence of admission. Reconnecting
+native ownership requires actual retained handles. The journal publishes the
+sidecar first and preserves an incomplete pair for reconciliation. Existing
+admission and event encodings are unchanged.
+
+The [private context manifest](../tests/fixtures/schemas/private/storage-provider-context-manifest.json)
+has exactly nine keys: `schema_version` (integer `3`), `intake_json`,
+`validation_policy`, `validation_policy_digest`, `parent`, `child`, `lock`,
+`phase` and `creation`. The native manifest encoding uses sorted, indented
+UTF-8 JSON with one final newline and a 4 MiB limit. The intake string retains
+the exact canonical execution-intake2 payload, including its final newline,
+without the four-byte frame header. The intake supplies the request and the
+complete inventory. Schema3 has no separate message or inventory fields.
+An ordinary managed realization adds `mounted_id`, a positive integer that
+binds the root already owned by the current parent to the confined validate
+phase. The stage allows a writable target rule only when the approved binding's
+current native mount ID matches. The unprivileged worker checks the current
+host and execution views at every inherited validation guard. The existing
+adopted and initialization forms keep their exact field sets.
+
+The scoped ordinary stopped report preserves the existing stopped-outcome1
+fields and adds `ordinary`. It holds the exact possible-effect
+`dispatch_digest`, positive integer `mount_id` and `helper` with process PID,
+start ticks and exact same-operation `helper-…-mount-archive` cgroup under
+the protected provider service. The payload process must be distinct. The
+ordinary dispatch event must be the one immediately preceding the stopped
+payload event recorded by the acknowledgement. The adopted stopped report
+form has no `ordinary` member. Reports and acknowledgement files preserve
+facts. Live release and closure still require their actual owners.
+
+For ordinary managed unmount the stopped-outcome1 envelope uses `unmount`
+in place of `payload`. It holds exactly `mount_id`, `realization_operation_id`,
+`realization_ack_digest`, `drain_digest`, `dispatch_digest`, `launch_digest`
+and `helper`. The helper supplies its PID, start ticks and exact same-operation
+`helper-…-unmount-archive` cgroup under the protected provider service.
+The last three native events bind the exact accepted drain, possible dispatch
+with that same helper identity, and terminal absence. The public
+`unmounted` projection carries the digest of the canonical private absence
+evidence under the domain `hfcache-storage-unmount-absence-v1\0`. The projected
+archive UUID is null. The existing SQL result and ACK digests cover the
+unmounted result without extending or rewriting physical identity history.
+
+The private read-only completion query uses the same four-byte length framing.
+Its sole member `completion_ack_json` holds the exact canonical stopped ACK
+body. It uses the ACK's existing observation scope and authenticates the same
+peer. An observed completion has canonical `kind` equal to
+`storage-provider-stopped-completion` and the exact `ack_digest` in its reply
+evidence. Root supplies it only after comparing the durable journal ACK and
+stopped report with the live completed operation. Running or uncertain replies
+keep the selected driver occupied. This query does not accept an ACK or
+authorize another operation on its own.
+
+The private native readiness query uses the existing `observe` envelope and
+the reserved all-zero operation identifier. The owner identifier carries one
+fresh nonce. The request digest binds the exact owner-registration bytes and
+the approved policy version and digest. A current receiving actor returns an
+observed `storage-provider-native-receiver-ready` evidence kind. The authenticated
+reply echoes the nonce and scope. This observation grants no operation, effect,
+archive readiness or mounted identity.
+
+The policy is the exact `{version, policy}` from the request with the existing
+validation-policy digest. The parent, child and lock preserve the existing
+sealed PID/birth/boot/namespace, UID/GID and original-lock identity fields.
+The `validate` phase accepts validate or realize intent with null `creation`.
+The three initialization phases retain the same initialize intent and the
+schema2 creation rules. The child compares the complete intake and verifies
+the actual inherited manifest, parent pidfd and original flock before storage
+I/O. Schema1/2 input and the separate launch format retain their prior encoding.
+The normal Root producer remains held until it can qualify the SQL issuer and
+original identity checkpoint.
+
+The [protected program2 example](../tests/fixtures/schemas/private/storage-provider-context-program.json)
+and [private launch3 example](../tests/fixtures/schemas/private/storage-provider-context-launch.json)
+retain the fields and canonical encoding of program1 and launch2 respectively.
+Their seven exact helper names, in capture order, are
+`storage_provider_protocol`, `storage_mounts`, `storage_provider_sandbox`,
+`storage_provider_inventory_codec`, `storage_provider_intake`,
+`storage_provider_creation` and `storage_provider_context_manifest`.
+Preserve the protected path/digest and inherited descriptor/digest formats.
+Every source is at most 2 MiB, and the stage plus seven sources total at most
+8 MiB. The program and launch limits remain 256 KiB and 16 KiB. Program2 and
+launch3 take only normal manifest3. Program1 and launch2 take only manifest1/2.
+The fixed stage compares the exact child principal and frozen binding before
+deriving sandbox permissions.
+
+### Selected SQL owner registration
+
+The [private owner registration](../tests/fixtures/schemas/private/storage-provider-owner-registration.json)
+is one Unix sequenced packet with a 512-byte limit. Use sorted compact UTF-8
+JSON with one final newline. The six fields are integer `schema_version: 1`,
+`kind: storage-provider-owner-registration`, `controller_id`, `selection_digest`,
+`epoch_digest` and `boot_id`. The selection and epoch are SHA-256 digests of the
+canonical selected identity and the exact selected marker bytes, respectively.
+
+Require exact kernel sender credentials and one ancillary rights record with
+exactly two close-on-exec descriptors. The first is the original API startup
+flock. The second is the original SQLite owner flock. Compare each open file
+description to the fixed named local inode and the live issuer's exclusive
+FLOCK on that description. The SQL owner inode must also match the selected
+marker. Registration carries no host paths, credential data, provider request or
+effect authority. The ordinary execution and control transports reject rights.
+
+### Original archive identity checkpoint
+
+The [private original checkpoint](../tests/fixtures/schemas/private/storage-provider-original-checkpoint.json)
+records the first read-only inspection of the adopted target. Its closed
+schema has integer `schema_version: 1`, `kind: storage-provider-original-checkpoint`,
+`controller_id`, `selection_digest`, `epoch_digest`, `boot_id`, `operation_id`,
+`owner_id`, `request_digest`, `observed_at`, `identity` and `inspection`.
+Use canonical compact sorted UTF-8 JSON with one final newline and a 16 KiB
+limit. The digest domain is `hfcache-storage-provider-original-checkpoint-v1\0`.
+
+Decode the checkpoint against the separately retained exact validation request
+for `default`. The `identity` object uses the existing native identity fields,
+including both mount views, expected UUID, exact NFS source, endpoint, FSID,
+root inode and sentinel digest. Mount options must satisfy the request in both
+views. The `inspection` object has exactly `cgroup`, `pid` and `start_ticks`.
+Its cohort is the protected provider service's per-operation `original-checkpoint`
+child. A live qualified provider must prove actual child stop, cohort removal
+and output closure before publishing these facts. The codec grants no publication
+authority and has no health, probe, result or stop fields.
+
+Schema15 stores this initial original fact in
+`storage_provider_original_checkpoints`. The original target ID is the
+primary key. Its operation ID uniquely binds the exact owner, request digest,
+target spec version and controller. The row retains the canonical record, its
+digest, the native custody digest and physical identity fields used by the
+inventory. Both the initial checkpoint and subsequent full validation must
+agree on physical identity. The backup and restore graph validates both row
+families and charges the checkpoint to the existing evidence reservation.
+
+The separate sealed input for this inspection uses schema version `1` and kind
+`storage-provider-original-checkpoint-input`. Its other six keys are
+`message_json`, `selection_digest`, `epoch_digest`, `parent`, `child` and `lock`.
+Use the same sorted, indented encoding and 4 MiB bound as sealed validation
+inputs. The message string holds the exact unframed canonical validation claim
+for the original target, including the final newline. The input carries donor,
+child principal, original lock and selection information in the existing field
+shapes. It carries no inventory or creation data. This format is reserved for
+the dedicated read-only launcher. The normal provider manifest decoder refuses
+it, and a bare execute message cannot select the read-only launcher.
+
+The inspection child returns one four-byte length-prefixed document using
+canonical compact UTF-8 JSON with a final newline and a 16 KiB payload limit.
+Its four fields are integer `schema_version: 1`, `input_sha256` over the exact
+sealed input bytes, `observed_at` and `identity`. The supervisor binds these
+bytes to the exact retained input and actual child PID, birth and cohort. It
+publishes the final checkpoint only after the separate native stop and EOF
+proofs. Child exit alone does not establish those proofs.
+
+Private launch4 is reserved for the original checkpoint. It uses launch3's
+closed field and seven-source set and accepts only the separate checkpoint
+input. The fixed worker entry is `hfcache.storage_provider_checkpoint_worker`.
+After binding verification, the target is granted read access only. Launch4
+uses the dedicated read-only syscall restrictions and cannot select the normal
+writable worker. It remains unavailable until the qualified Root producer is
+connected to the live controller claim.

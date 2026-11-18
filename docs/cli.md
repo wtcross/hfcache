@@ -129,6 +129,14 @@ and both doctor modes contact the Hub. Metadata reads, synchronous validation,
 initialization inspection and verification estimates submit no job. Local exceptions and
 remote execution are described above; apply always retains writer-side guards.
 
+### Storage destinations
+
+On the database storage resource profile, archive commands and CLI jobs-v1
+submissions stay pinned to the original adopted archive across database default
+changes. Use authenticated v3 REST for target registration, Library destination
+selection and lifecycle edits. Provider tests require the separate provider
+capability. See [Storage targets](storage-targets.md).
+
 ### `jobs`
 
 These commands use the controller-owned SQL job service. A server without that
@@ -173,6 +181,10 @@ not accepted. Save the desired revision first. Omission selects all enabled entr
 within the100-entry bound. Saved-intent Plan has a global execution record rather
 than transfer items. A separately requested Sync can resolve a new upstream head;
 an existing job's versions and once-resolved SHAs remain frozen.
+
+On the database storage resource profile, fresh jobs-v1 submissions refuse
+nonoriginal or mixed destinations. An existing accepted job retains its exact
+target and spec across default, name and Library destination changes.
 
 List loads one bounded page and reports its next cursor. Show/history/lookup are
 GET-only; their JSON output preserves the server's metadata Envelope. A successful
@@ -331,6 +343,10 @@ mode with no credential remains HFARG008. It can validate the writer's bootstrap
 policy without an API, but ordinary reader commands never need that file.
 
 ### `archive init`
+
+This legacy command applies only to the configured single writer archive.
+Managed destination registration and testing use the v3 REST workflow.
+See [Register and test a destination](storage-targets.md#register-and-test-a-destination).
 
 ```text
 hfcache [CLIENT OPTIONS] archive init --archive-root PATH --confirm [--archive-id UUID]
@@ -989,6 +1005,9 @@ result and does not override a domain Envelope's application exit classification
 | `HFMNT013` | Atomic directory rename or atomic ref replacement unavailable |
 | `HFMNT014` | Initialization target already initialized, non-empty, or unknown |
 | `HFMNT015` | Symlink or unexpected file type at an application-owned path |
+| `HFMNT016` | Exact target mount source/root, namespace or retained filesystem identity is unproved or changed |
+| `HFMNT017` | Duplicate, overlapping or physically aliased target roots cannot be excluded |
+| `HFMNT018` | Storage provider payload launch, output or execution is unavailable; retain original custody until actual drain and effect reconciliation |
 | `HFTXN001` | Transaction journal of an unknown schema version |
 | `HFTXN002` | Checkpoint combination that no valid execution can produce |
 | `HFTXN003` | Journal evidence contradicts the filesystem |

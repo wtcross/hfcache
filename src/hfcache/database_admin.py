@@ -76,6 +76,7 @@ from hfcache.job_models import SchemaOne  # noqa: TC001 - runtime Pydantic field
 from hfcache.models import RunIdField, Sha256  # noqa: TC001 - runtime Pydantic fields
 from hfcache.read_database import ReadIndex, Statement
 from hfcache.server_config import validate_server_config_mapping
+from hfcache.storage_sql import STORAGE_PROVIDER_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -992,7 +993,7 @@ def _open_index(
 ) -> ReadIndex:
     """Only initial cutover and the explicit upgrade handler admit migrations."""
     settings.role(root=False)
-    return ReadIndex(
+    index = ReadIndex(
         settings.server.read_index,
         archive_root=settings.bootstrap.storage.archive_root,
         archive_id=settings.bootstrap.storage.archive_id,
@@ -1001,6 +1002,17 @@ def _open_index(
         migration_guard=live,
         checkpoint=settings.checkpoint,
     )
+    try:
+        if cast("int", index.runtime["schema_version"]) >= STORAGE_PROVIDER_VERSION:
+            from hfcache.storage_provider_state import (  # noqa: PLC0415 - private SQL proof
+                validate_storage_provider_state,
+            )
+
+            validate_storage_provider_state(index)
+    except BaseException:
+        index.close()
+        raise
+    return index
 
 
 def _check_root_marker(settings: _Settings, proposal: RootProposal) -> AuthorityMarker:

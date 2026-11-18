@@ -878,6 +878,21 @@ field or permission to mount there. Actual native/rootless provider qualificatio
 is a separate requirement. The shared capacity domain in this example deliberately
 does not count the two exports as independent physical capacity.
 
+An approved binding may additionally select `archive_subdirectory`, a canonical
+relative path within that export, and `allow_initialization`, a strict boolean
+which defaults to false. Both fields are protected deployment policy, never HTTP
+registration inputs. Omitted/default fields retain the exact prior canonical
+policy bytes and digest. A nondefault value requires a new policy version; old
+accepted requests retain their complete original policy. The deterministic mount
+is `managed_mount_base/<target_id>`; when selected, the canonical export/subdirectory
+client source is mounted there so the archive remains a proven NFS mount root.
+Creating a new owned child requires proving the parent export and safe no-follow
+ancestry separately; there is no local-directory fallback. The binding selected by
+`original_binding_id` cannot specify either a subdirectory or initialization
+permission: the adopted original root and UUID remain the protected bootstrap
+pair. An explicit confirmation and fresh empty-owned inspection are still
+required for initialization; this flag alone creates no files or sentinel.
+
 The original root/UUID remain the installed bootstrap pair. If its export binding
 is unknown, migration records unbound adoption and unchecked health. An explicit
 bind can save the approved original specification after drain; it does not rewrite
@@ -888,3 +903,13 @@ entries, accepted jobs or retries. Old clients remain original-target pinned.
 The current resource profile advertises provider operations and target-aware
 execution as unavailable; registration and Save perform no filesystem, Hub,
 initialization, move or deletion effect.
+
+The separate provider bootstrap is independently protected root authority. Its
+closed settings pin the controller/original archive, approved policy version/hash
+pairs, service UID/GID, selected SQL identity digest, host/boot namespace identities
+and exact original local archive-lock device/inode. Runtime and effect-state paths
+come from that protected bootstrap, never registration or provider submissions.
+Changed/missing authority, holding epochs, substituted lock ancestry or an
+unqualified namespace refuse work. The bootstrap foundation's host-view check
+does not qualify an installed native/rootless launch or authorize weakening its
+confinement. See [provider security](storage-provider.md) for the separate proofs.

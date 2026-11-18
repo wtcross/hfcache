@@ -1,0 +1,45 @@
+{
+  "backend_profile": "linux-nfs4.2-tcp-sys-v1",
+  "bindings": [
+    {
+      "capacity_domain": "shared-test-nas",
+      "capacity_policy_version": 1,
+      "export": "/mnt/tank/huggingface-archive-test-1",
+      "mount_options": [
+        "hard",
+        "nodev",
+        "noexec",
+        "nosuid",
+        "rw",
+        "vers=4.2"
+      ],
+      "server": "nas.lab.cross.solutions"
+    },
+    {
+      "capacity_domain": "shared-test-nas",
+      "capacity_policy_version": 1,
+      "export": "/mnt/tank/huggingface-archive-test-2",
+      "mount_options": [
+        "hard",
+        "nodev",
+        "noexec",
+        "nosuid",
+        "rw",
+        "vers=4.2"
+      ],
+      "server": "nas.lab.cross.solutions"
+    }
+  ],
+  "boot_id": "11111111-2222-4333-8444-555555555555",
+  "limits": {
+    "max_attempts": 32,
+    "max_bytes": 67108864,
+    "max_custody_bytes": 16777216,
+    "max_files": 1024
+  },
+  "plan_id": "012345abcdef",
+  "program_profile_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "schema_version": 1,
+  "service_gid": 1000,
+  "service_uid": 1000
+}

@@ -1,0 +1,24 @@
+{
+  "backend_profile": "linux-nfs4.2-tcp-sys-v1",
+  "helpers": {
+    "authority_guard": "d8e1115c9c1fd3b1fe0999801ea620701f5c3b7fec0255c89a0d4cfc2503e395",
+    "storage_mounts": "afe49bcff784f0bd29581c147d5983e1751c267e84801e898006558009cc7819",
+    "storage_provider_bootstrap": "3249ce87a017441df4a9e7489635c5ce1908b12cf3251bd9282df4ed7dca13c4",
+    "storage_provider_cgroup": "929b7c8e14890e86c77621cb1b6b4e795c8e9a02bf30ea65bdfee96c4634fa86",
+    "storage_provider_fixture_journal": "078aeb81b31934c90447c7e24c1ae7c4cd1902a9d7df38522d062eb97c42f248",
+    "storage_provider_fixture_outcome": "98581820d2de6dca0d07f3d9bc79451cd83c41fa6a160fc0d23ad55461a4c422",
+    "storage_provider_fixture_plan": "fa1d82100e020bd90a73f4d2da8af3a39405435f857cff32633a657230f210ad",
+    "storage_provider_fixture_recovery_filter": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "storage_provider_helper_cgroup": "71158439e0f08e19ab6a9af22d08b52e358201baa6f6f65e920fc12786a0f646",
+    "storage_provider_helper_filter": "238ad7b6dbaefb7febed14cfe01234d7a13ed2d878f1342fb7cccefef553ba13",
+    "storage_provider_helper_stage": "fc9f8e0c41ea48998a13af3faa48a885d61c3467266126dc06d58c186bb7522b",
+    "storage_provider_journal": "193af34933b6f271b48b5cf0ba08f0d17963d10a0bfac50c409217b449979600",
+    "storage_provider_nfs4_arguments": "bb715f650fd8469131c9c3f83d2d3c563a00d744a8452aa316164d868b49cafc",
+    "storage_provider_nfs4_syscall": "f05f20c95be02429f961134fc5f1a22bf403fef9fb90284cf53f0b9465675797",
+    "storage_provider_protocol": "6c992ca114ce984a2394c87ea790ee16d8f22351085b7af08fa1641571f11912"
+  },
+  "kind": "operator-fixture-recovery-program",
+  "libc_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "schema_version": 1,
+  "stage_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

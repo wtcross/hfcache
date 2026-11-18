@@ -36,6 +36,7 @@ import socket
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, final
 
 from hfcache import __version__
@@ -56,8 +57,7 @@ from hfcache.storage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
-    from pathlib import Path
+    from collections.abc import Callable, Iterable, Sequence
 
     from hfcache.metadata import MetadataReader
     from hfcache.paths import ArchiveLayout
@@ -578,6 +578,7 @@ def initialize_archive(
     *,
     archive_id: str,
     table: Sequence[MountEntry] | None = None,
+    set_directory_mode: Callable[[Path, int], None] | None = None,
 ) -> InitializationResult:
     """Create the archive layout and write its sentinel, once (`FS-21`, `FS-23`).
 
@@ -597,7 +598,12 @@ def initialize_archive(
         raise SafetyError.single(message, code="HFMNT014", location=str(layout.root))
 
     try:
-        return _create(layout, inspection, archive_id=archive_id)
+        return _create(
+            layout,
+            inspection,
+            archive_id=archive_id,
+            set_directory_mode=set_directory_mode or Path.chmod,
+        )
     except OSError as exc:
         # A write can still fail after every check passed — a server-side
         # read-only export presents `rw` client options, a quota can be reached,
@@ -612,7 +618,11 @@ def initialize_archive(
 
 
 def _create(
-    layout: ArchiveLayout, inspection: ArchiveInspection, *, archive_id: str
+    layout: ArchiveLayout,
+    inspection: ArchiveInspection,
+    *,
+    archive_id: str,
+    set_directory_mode: Callable[[Path, int], None],
 ) -> InitializationResult:
     """Perform the mutation itself, once every check has passed."""
     specs = layout.required_directories()
@@ -633,7 +643,7 @@ def _create(
         # already existed is what repairs a crash between the two calls on an
         # earlier attempt; every directory here is empty and application-owned,
         # and nothing is consumer-visible until the sentinel exists.
-        spec.path.chmod(spec.mode)
+        set_directory_mode(spec.path, spec.mode)
 
     removed: list[str] = []
     for leftover in inspection.leftover_temporaries:

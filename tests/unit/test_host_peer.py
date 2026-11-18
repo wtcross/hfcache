@@ -313,7 +313,7 @@ def install_rootless_fixture(monkeypatch, fixture):
     monkeypatch.setattr(
         module, "_engine_inspect", lambda *_args, **_kwargs: json.dumps([info]).encode()
     )
-    monkeypatch.setattr(module, "_expected_container", lambda *_: expected)
+    monkeypatch.setattr(module, "_expected_container", lambda *_: (expected, None))
     monkeypatch.setattr(
         module,
         "_process",

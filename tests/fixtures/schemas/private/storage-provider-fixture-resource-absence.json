@@ -1,0 +1,39 @@
+{
+  "cleanup_scope": {
+    "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "attempt_id": "11111111111111111111111111111111",
+    "binding_index": 0,
+    "launch_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "phase": "unmount-export",
+    "plan_id": "012345abcdef",
+    "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "cohort": "/unit-only/cleanup",
+  "custody_kind": "reconciled-mount",
+  "custody_sha256": "a16ca77f85d19674186865ebb77011f3a78896b9d3acbd183175073828c192c0",
+  "execution_id": "99999999999999999999999999999999",
+  "host_mountinfo_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+  "kind": "operator-fixture-resource-absence",
+  "outcome": null,
+  "parent_mountinfo_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+  "prepared_ipv4": "192.0.2.12",
+  "process": {
+    "pid": 456,
+    "start_ticks": 8765
+  },
+  "schema_version": 1,
+  "scope": {
+    "admission_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "attempt_id": "11111111111111111111111111111111",
+    "binding_index": 0,
+    "launch_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "phase": "mount-export",
+    "plan_id": "012345abcdef",
+    "plan_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "underlay": {
+    "flags": 2818048,
+    "inode": 1234,
+    "mount_id": 3
+  }
+}

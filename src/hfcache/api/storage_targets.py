@@ -1,7 +1,7 @@
 """SQL-only versioned storage and placement resources (INV-026, ADR173).
 
-Registration saves approved intent. No handler owns provider, mount, Hub or archive
-initialization capability; those operations are unavailable in this resource profile.
+Registration and provider admission save approved intent. No handler owns mount,
+Hub or archive initialization capability; selected provider work runs separately.
 """
 
 import re
@@ -17,7 +17,7 @@ from hfcache.api.auth import (
     require_admin_capability,
     require_capability,
 )
-from hfcache.api.commands import _no_query, offload_command
+from hfcache.api.commands import _key, _no_query, offload_command
 from hfcache.api.models import ReadResponse
 from hfcache.errors import HfcacheError, OperationError, RequestError
 from hfcache.identity import RepositoryIdentity, parse_run_id, parse_selector
@@ -34,6 +34,10 @@ from hfcache.storage_models import (
     SelectDefaultStorageTarget,
     StorageResourceProfileView,
 )
+from hfcache.storage_provider_contract import (
+    StorageProviderSubmission,  # noqa: TC001 - FastAPI resolves the request body annotation
+)
+from hfcache.url_paths import uri_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,18 +47,21 @@ if TYPE_CHECKING:
     from hfcache.api.commands import Render
     from hfcache.library_state import LibraryState
     from hfcache.server_config import ServerConfig
+    from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
+    from hfcache.storage_provider_state import StorageProviderState
     from hfcache.storage_state import TargetState
 
 ROOT = "/api/v3/storage-targets"
+PROVIDER_ROOT = "/api/v3/storage-operations"
 LIBRARY_ROOT = "/api/v3/library"
 LIBRARY_MUTATIONS = frozenset({LIBRARY_ROOT + "/entries/save", LIBRARY_ROOT + "/entries/remove"})
 MUTATIONS = frozenset({ROOT, ROOT + "/default"}) | LIBRARY_MUTATIONS
 _TARGET = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
 # Authorize with the router's single-segment grammar before receiving a body.
 # The handler's _target validator enforces the strict resource ID separately.
-_TARGET_MUTATION = re.compile(re.escape(ROOT) + r"/[^/]+/(?:edit|bind)\Z")
+_TARGET_MUTATION = re.compile(re.escape(ROOT) + r"/[^/]+/(?:edit|bind|operations)\Z")
 _CANONICAL_TARGET_MUTATION = re.compile(
-    re.escape(ROOT) + r"/[a-z0-9][a-z0-9-]{0,63}/(?:edit|bind)\Z"
+    re.escape(ROOT) + r"/[a-z0-9][a-z0-9-]{0,63}/(?:edit|bind|operations)\Z"
 )
 
 
@@ -110,6 +117,34 @@ def _library(request: Request, *, write: bool = False) -> LibraryState:
     if state is None:
         raise OperationError(code="HFAPI009", status_code=503)
     return cast("LibraryState", state)
+
+
+def _provider_lane(request: Request) -> SelectedNativeProviderLane | None:
+    runtime = getattr(request.app.state, "authority_runtime", None)
+    if runtime is not None:
+        return runtime.storage_provider_lane
+    return getattr(request.app.state, "storage_provider_lane", None)
+
+
+def _provider_available(request: Request, targets: TargetState) -> bool:
+    lane = _provider_lane(request)
+    return lane is not None and lane.state.targets is targets and lane.can_admit(lane.state)
+
+
+def _provider(
+    request: Request, *, write: bool = False
+) -> tuple[StorageProviderState, SelectedNativeProviderLane]:
+    targets = _state(request, write=write)
+    lane = _provider_lane(request)
+    if (
+        lane is None
+        or lane.state.targets is not targets
+        or not (lane.can_admit(lane.state) if write else lane.can_observe(lane.state))
+    ):
+        raise OperationError(
+            code="HFAPI023", status_code=503, message="Storage provider authority is not selected"
+        )
+    return lane.state, lane
 
 
 def _complete(state: TargetState) -> None:
@@ -190,7 +225,7 @@ def install_storage_routes(  # noqa: PLR0915 - closed versioned SQL resource reg
                 original_target_id="default",
                 registration_available=policy is not None,
                 library_destinations_available=True,
-                provider_operations_available=False,
+                provider_operations_available=_provider_available(request, state),
                 target_aware_execution_available=False,
                 provider_policy_version=policy.version if policy is not None else None,
             )
@@ -273,6 +308,47 @@ def install_storage_routes(  # noqa: PLR0915 - closed versioned SQL resource reg
                 state.bind(identifier, body, request.state.principal).model_dump(mode="json"),
             ),
         )
+
+    @app.post(ROOT + "/{target_id}/operations", response_model=ReadResponse, status_code=202)
+    async def provider_submit(
+        request: Request, target_id: str, body: StorageProviderSubmission
+    ) -> Response:
+        _no_query(request)
+        provider, lane = _provider(request, write=True)
+        identifier, key = _target(target_id), _key(request)
+
+        def work() -> _PreparedStorage:
+            _complete(provider.targets)
+            with lane.admission(provider, identifier, body.action):
+                value = provider.admit(identifier, body, request.state.principal, key)
+            prepared = rendered(request, "storage provider admit", value.model_dump(mode="json"))
+            prepared.response.status_code = 202
+            prefix = request.scope.get("root_path", "")
+            prepared.response.headers["Location"] = uri_path(
+                prefix + PROVIDER_ROOT + "/" + value.operation_id
+            )
+            return prepared
+
+        return await _publish(request, work)
+
+    @app.get(PROVIDER_ROOT + "/{operation_id}", response_model=ReadResponse)
+    async def provider_observe(request: Request, operation_id: str) -> Response:
+        _no_query(request)
+        provider, _ = _provider(request)
+        try:
+            identifier = parse_run_id(operation_id)
+        except HfcacheError:
+            raise RequestError from None
+
+        def work() -> _PreparedStorage:
+            _complete(provider.targets)
+            return rendered(
+                request,
+                "storage provider operation",
+                provider.get(identifier).model_dump(mode="json"),
+            )
+
+        return await _publish(request, work)
 
     @app.get(LIBRARY_ROOT + "/entries", response_model=ReadResponse)
     async def library_listing(request: Request) -> Response:

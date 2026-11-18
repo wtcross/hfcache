@@ -109,6 +109,7 @@ STORAGE_ADMIN_READ_PATHS = (
     "/api/v3/storage-targets/profile",
     "/api/v3/storage-targets",
     "/api/v3/storage-targets/{target_id}",
+    "/api/v3/storage-operations/{operation_id}",
     "/api/v3/library/entries",
     "/api/v3/library/entry",
 )
@@ -117,6 +118,7 @@ STORAGE_ADMIN_POST_PATHS = (
     "/api/v3/storage-targets",
     "/api/v3/storage-targets/{target_id}/edit",
     "/api/v3/storage-targets/{target_id}/bind",
+    "/api/v3/storage-targets/{target_id}/operations",
     "/api/v3/storage-targets/default",
     "/api/v3/library/entries/save",
     "/api/v3/library/entries/remove",
@@ -270,7 +272,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (96 if docs_enabled else 95)
+    assert len(actual) == (98 if docs_enabled else 97)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -312,6 +314,12 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
     assert len(targets_documented) == 7
+    section = document.split("### Provider admission and observation\n", 1)[1].split("\n### ", 1)[0]
+    provider_documented = {
+        tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1))
+        for line in section.splitlines()
+        if line.startswith(("| GET ", "| POST "))
+    }
     section = document.split("### Desired Library destination\n", 1)[1].split("\n### ", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("| ")]
     assert lines[0] == "| Method/path | Request/result |"
@@ -329,6 +337,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
         | observations_documented
         | schedules_documented
         | targets_documented
+        | provider_documented
         | placements_documented
     ) == actual
     assert not archive.exists()
@@ -690,6 +699,10 @@ def test_storage_posts_have_independent_closed_models_and_no_host_authority_fiel
             "BindStorageTarget",
             {"expected_version", "expected_spec_version", "binding_id"},
         ),
+        "/api/v3/storage-targets/{target_id}/operations": (
+            "StorageProviderSubmission",
+            {"expected_version", "expected_spec_version", "action", "initialize_confirmation"},
+        ),
         "/api/v3/storage-targets/default": (
             "SelectDefaultStorageTarget",
             {"expected_version", "target_id", "expected_target_version"},
@@ -703,9 +716,9 @@ def test_storage_posts_have_independent_closed_models_and_no_host_authority_fiel
             {"expected_version", "repository_type", "repository_id"},
         ),
     }
-    assert len(models) == 6
+    assert len(models) == 7
     assert set(models) == set(STORAGE_ADMIN_POST_PATHS)
-    assert len(STORAGE_ADMIN_READ_PATHS) == 5
+    assert len(STORAGE_ADMIN_READ_PATHS) == 6
     assert len(STORAGE_READ_PATHS) == 1
     host_fields = {
         "archive_id",
@@ -736,7 +749,9 @@ def test_storage_posts_have_independent_closed_models_and_no_host_authority_fiel
         )
         request = schema["components"]["schemas"][model]
         assert request["additionalProperties"] is False
-        assert set(request["properties"]) == set(request["required"]) == fields
+        assert set(request["properties"]) == fields
+        optional = {"initialize_confirmation"} if model == "StorageProviderSubmission" else set()
+        assert set(request["required"]) == fields - optional
         assert fields.isdisjoint(host_fields)
     repository = schema["components"]["schemas"]["RepositoryConfig"]
     assert repository["additionalProperties"] is False

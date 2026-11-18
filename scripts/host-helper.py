@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import builtins
+import contextlib
 import ctypes
 import grp
 import hashlib
@@ -439,6 +440,186 @@ def notify_ready():
         refuse(notification.sendto(b"READY=1", target) == len(b"READY=1"))
 
 
+class RootlessCustodyListener:
+    """Private helper-owned bridge. Unknown ownership preserves the exact name."""
+
+    def __init__(self, protocol, expected):
+        refuse(type(expected) is protocol.RootlessCustodyPeer and expected.pid != os.getpid())
+        refuse(expected.security_label != _STARTUP_SELINUX_CONTEXT)
+        expected.__post_init__()
+        self.protocol, self.expected = protocol, expected
+        self.pid = os.getpid()
+        self.path = Path(protocol._CUSTODY_ADDRESS)  # noqa: SLF001 - fixed captured module address
+        self.parent, self.ancestry = custody_parent(self.path.parent)
+        self.listener = None
+        self.identity = None
+        self.mutex = threading.Lock()
+        self.held = False
+        try:
+            self._open()
+        except BaseException:
+            self.held = True
+            self.close()
+            raise
+
+    def _open(self):
+        """Bind only during protected startup, before any accepted worker exists."""
+        self.validate_parent()
+        with contextlib.suppress(FileNotFoundError):
+            os.stat(self.path.name, dir_fd=self.parent, follow_symlinks=False)
+            refuse(False)  # noqa: FBT003 - every unexplained existing entry is retained
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.protocol.configure_rootless_custody_listener(self.listener)
+        previous = os.umask(0o177)
+        try:
+            self.listener.bind(f"/proc/self/fd/{self.parent}/{self.path.name}")
+        finally:
+            os.umask(previous)
+        self.identity = self._identity()
+        self.validate()
+        self.listener.listen(1)
+        self.listener.setblocking(False)  # noqa: FBT003 - socket C API
+
+    def validate_parent(self):
+        refuse(os.getpid() == self.pid)
+        current, ancestry = custody_parent(self.path.parent)
+        try:
+            refuse(
+                ancestry == self.ancestry
+                and (*custody_directory(self.parent), custody_mount(self.parent)) == ancestry[-1]
+            )
+        finally:
+            os.close(current)
+
+    def _identity(self):
+        facts = os.stat(self.path.name, dir_fd=self.parent, follow_symlinks=False)
+        refuse(
+            stat.S_ISSOCK(facts.st_mode)
+            and custody_root(facts)
+            and facts.st_nlink == 1
+            and stat.S_IMODE(facts.st_mode) == _CUSTODY_SOCKET_MODE
+        )
+        address = f"/proc/self/fd/{self.parent}/{self.path.name}"
+        refuse(custody_label(address) == _CUSTODY_SOCKET_CONTEXT)
+        return (facts.st_dev, facts.st_ino, facts.st_ctime_ns)
+
+    def validate(self):
+        self.validate_parent()
+        refuse(self.identity is not None and self._identity() == self.identity)
+
+    def transfer(self, daemon, exchange, snapshot, first_peer):
+        """Consume at most one ready connection in the existing authenticated worker."""
+        refuse(os.getpid() == self.pid)
+        if not self.mutex.acquire(blocking=False):
+            return
+        try:
+            if self.held or daemon.stop.is_set():
+                return
+            try:
+                connection, _ = self.listener.accept()
+            except BlockingIOError:
+                return
+            except BaseException:
+                self.held = True
+                raise
+            try:
+                with connection:
+                    deadline = min(
+                        exchange.budget.deadline,
+                        snapshot.budget.deadline_ns / 10**9,
+                        time.monotonic() + self.protocol.WRITE_SECONDS,
+                    )
+                    self.validate()
+                    offer = daemon.retain_rootless_provider_peer(
+                        exchange, snapshot, first_peer, deadline=deadline
+                    )
+                    offer.export(connection, self.expected, deadline=deadline)
+                    self.protocol.wait_rootless_custody_disconnect(connection, deadline=deadline)
+                    exchange.peer.check()
+                    self.validate()
+            except BaseException:
+                self.held = True
+                raise
+        finally:
+            self.mutex.release()
+
+    def close(self):
+        """Run only after owned workers drain. Never retry uncertain close or unlink."""
+        refuse(os.getpid() == self.pid)
+        listener, self.listener = self.listener, None
+        try:
+            if listener is not None:
+                listener.close()
+            if self.identity is not None and not self.held:
+                self.validate()
+                os.unlink(self.path.name, dir_fd=self.parent)
+        finally:
+            self.identity = None
+            parent, self.parent = self.parent, -1
+            if parent >= 0:
+                os.close(parent)
+
+
+_CUSTODY_SOCKET_MODE = 0o600
+_CUSTODY_SOCKET_CONTEXT = b"system_u:object_r:hfcache_host_helper_provider_custody_t:s0"
+_CUSTODY_LOCAL_FILESYSTEMS = frozenset(
+    {b"btrfs", b"ext2", b"ext3", b"ext4", b"overlay", b"tmpfs", b"xfs"}
+)
+
+
+def custody_root(facts):
+    return facts.st_uid == facts.st_gid == 0
+
+
+def custody_label(address):
+    return os.getxattr(address, "security.selinux", follow_symlinks=False).removesuffix(b"\0")
+
+
+def custody_directory(descriptor):
+    facts = os.fstat(descriptor)
+    refuse(stat.S_ISDIR(facts.st_mode) and custody_root(facts) and not facts.st_mode & 0o022)
+    return (facts.st_dev, facts.st_ino, facts.st_mode, facts.st_uid, facts.st_gid)
+
+
+def custody_mount(descriptor):
+    # Verify the mount actually reached through this FD, including overmounts.
+    path = Path(f"/proc/thread-self/fdinfo/{descriptor}")
+    with path.open("rb") as handle:
+        info = handle.read(MAX_BINDING_BYTES + 1)
+    refuse(0 < len(info) <= MAX_BINDING_BYTES)
+    ids = [line.split()[1:] for line in info.splitlines() if line.startswith(b"mnt_id:")]
+    refuse(len(ids) == 1 and len(ids[0]) == 1 and ids[0][0].isdigit())
+    with Path("/proc/thread-self/mountinfo").open("rb") as handle:
+        raw = handle.read(MAX_MODULE_BYTES + 1)
+    refuse(0 < len(raw) <= MAX_MODULE_BYTES)
+    rows = [
+        line.partition(b" - ")[2].split()
+        for line in raw.splitlines()
+        if line.split(maxsplit=1)[0] == ids[0][0]
+    ]
+    refuse(len(rows) == 1 and rows[0] and rows[0][0] in _CUSTODY_LOCAL_FILESYSTEMS)
+    return ids[0][0]
+
+
+def custody_parent(path):
+    refuse(path.is_absolute())
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open("/", flags)
+    try:
+        ancestry = [custody_directory(descriptor)]
+        for part in path.parts[1:]:
+            child = os.open(part, flags, dir_fd=descriptor)
+            parent, descriptor = descriptor, child
+            os.close(parent)
+            ancestry.append(custody_directory(descriptor))
+        ancestry[-1] += (custody_mount(descriptor),)
+        result, descriptor = descriptor, -1
+        return result, tuple(ancestry)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
 class HostDaemon:
     """Eight reserved exchanges, no queued inspection jobs or arbitrary effects."""
 
@@ -463,6 +644,7 @@ class HostDaemon:
         self.deployment_sha256: str | None = None
         self.socket_identity: tuple[int, int] | None = None
         self.binding_identity: tuple[int, int] | None = None
+        self.provider_custody: RootlessCustodyListener | None = None
 
     def dispatch_operation(self, request, authority):
         effect = request.operation in {"config-apply", "schedule-change", "observer-stop"}
@@ -600,6 +782,7 @@ class HostDaemon:
 
             with connection:
                 with self.protocol.receive_exchange(connection, authenticate) as exchange:
+                    self._transfer_provider_custody(exchange, snapshot, first_peer)
                     try:
                         body = exchange.dispatch(dispatch)
                     except self.policy.InspectionError as error:
@@ -630,7 +813,59 @@ class HostDaemon:
             connection.close()
             self.capacity.release()
 
-    def serve(self):
+    def _transfer_provider_custody(self, exchange, snapshot, first_peer):
+        if self.provider_custody is None:
+            return
+        try:
+            self.provider_custody.transfer(self, exchange, snapshot, first_peer)
+        except Exception as error:  # noqa: BLE001 - hold private endpoint; ordinary API is independent
+            log_failure(error, "serve")
+
+    def retain_rootless_provider_peer(self, exchange, snapshot, first_peer, *, deadline=None):
+        """Private hook for a separately approved custody endpoint, never a host request."""
+        refuse(type(exchange) is self.protocol.Exchange and exchange.context is snapshot)
+        refuse(type(snapshot) is self.policy.AuthoritySnapshot)
+        refuse(type(first_peer) is self.peers.PeerProof)
+        refuse(snapshot.profile == first_peer.profile == "rootless")
+        refuse(snapshot.deployment["profile_evidence"]["archive_mode"] == "manual-writer")
+        refuse(self.deployment_sha256 == snapshot.deployment_sha256 == first_peer.deployment_sha256)
+        refuse(
+            snapshot.api_principal == (exchange.peer.credentials.uid, exchange.peer.credentials.gid)
+        )
+        refuse(first_peer.pid == exchange.peer.credentials.pid)
+        verify_bootstrap(snapshot, self.hashes)
+        self.policy.revalidate(snapshot)
+        exchange.budget.inspect(
+            lambda seconds: self.peers.revalidate(
+                first_peer,
+                snapshot,
+                exchange.peer,
+                remaining_seconds=min(
+                    seconds,
+                    snapshot.budget.remaining(15.0),
+                    self.protocol.remaining(deadline) if deadline is not None else seconds,
+                ),
+            )
+        )
+        exchange.peer.check()
+        return exchange.retain_rootless_custody(
+            snapshot, observation_deadline_ns=snapshot.budget.deadline_ns
+        )
+
+    def _start_provider_custody(self, startup, peer):
+        if peer is None:
+            return
+        refuse(
+            startup.profile == "rootless"
+            and startup.deployment["profile_evidence"]["archive_mode"] == "manual-writer"
+        )
+        self.provider_custody = RootlessCustodyListener(self.protocol, peer)
+
+    def _close_provider_custody(self):
+        if self.provider_custody is not None:
+            self.provider_custody.close()
+
+    def serve(self, *, provider_peer=None):
         refuse(os.getuid() == os.geteuid() == 0 and os.getgid() == os.getegid() == 0)
         startup = self.policy.inspect_authority(host_labels=self.labels)
         verify_bootstrap(startup, self.hashes)
@@ -640,6 +875,7 @@ class HostDaemon:
         parent = os.fstat(self.parent)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
+            self._start_provider_custody(startup, provider_peer)
             self.protocol.configure_listener(listener)
             original_gid = os.getegid()
             try:
@@ -690,14 +926,22 @@ class HostDaemon:
                     connection.close()
                     raise
         finally:
+            self._close_listeners(listener)
+
+    def _close_listeners(self, listener):
+        try:
             listener.close()
+        finally:
             # Timeout is not drainage. Leave the process/slot owned until every
             # read inspector actually exits; the unit has no forced stop limit.
             self.executor.shutdown(wait=True, cancel_futures=False)
-            remove_owned(self.parent, SOCKET_NAME, self.socket_identity)
-            remove_owned(self.parent, BINDING_NAME, self.binding_identity)
-            os.close(self.parent)
-            self.parent = -1
+            try:
+                self._close_provider_custody()
+            finally:
+                remove_owned(self.parent, SOCKET_NAME, self.socket_identity)
+                remove_owned(self.parent, BINDING_NAME, self.binding_identity)
+                os.close(self.parent)
+                self.parent = -1
 
 
 def failure_metadata(error, operation):

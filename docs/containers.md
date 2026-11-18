@@ -588,6 +588,45 @@ status read. Unsupported or stale policy/labels refuse. See the
 Owned nonsecret alias-denial and full installed API/helper proof remain required;
 earlier source/INFO checks alone do not close this requirement.
 
+### Rootless provider owner-registration projection
+
+An independently captured manual-writer bundle can include literal
+`provider_api_projection = true` alongside `enabled = true` in the existing
+indexed `packaging/containers/host-helper.toml` input. The installer derives the
+flag into the existing version2 runtime record. The selected artifact index,
+runtime SHA, installed renderer and API image remain protected by the existing
+deployment attestation. Releases without that captured opt-in keep their
+original command and mount set. No running profile or launch argument selects
+an alternate directory.
+
+The fixed API bind is `/run/hfcache-storage-provider/api` at the same container
+path, read-only and without a relabel option. Root must independently provide the
+dedicated local directory with exact service group and mode0710 or0750 and keep
+it exclusively for the original owner-registration socket. Its enclosing
+`/run/hfcache-storage-provider` remains the protected provider bootstrap runtime,
+so the ordinary managed-mount exclusion also covers the projected directory. The directory can
+start empty before the approved owner listener binds the socket. General
+provider runtime, privileged payloads, the Root-private helper custody socket,
+and provider state stay outside the API projection. Workers, Caddy and finite
+clients keep the previous arguments, mounts, and credential boundaries.
+
+The fixed launcher checks actual no-follow directory and local mount identity
+and records their digest in an exact container label. The existing confined
+observer reconstructs the same expected command from authenticated indexed
+sources. Its check includes the actual Podman bind, current API init and
+namespace, actual read-only mount row, same physical directory, mount-relative
+root, device, inode, ownership and mode. The digest identifies the compared
+launch facts and cannot create registration ownership.
+
+Actual enforcing policy, the projection and service-account metadata access
+must be qualified under the existing masked observer and rootless API roles.
+The observer uses bounded metadata reads of the exact init's proc root and
+mount view, without namespace entry. If its existing policy refuses those
+reads, leave the profile unqualified. The Root provider independently
+requalifies both directory views, the original socket inode and exact
+startup/SQLite owner lock custody. This source path adds no startup donor or
+installed effect activation.
+
 ### Read-only helper index preparation
 
 Install the reviewed root-protected helper bootstrap copies before running

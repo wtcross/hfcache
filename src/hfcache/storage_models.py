@@ -5,6 +5,7 @@ the original root/UUID honestly and grants no provider or execution capability.
 """
 
 import hashlib
+import re
 from pathlib import PurePosixPath
 from typing import Annotated, Literal, Self
 
@@ -55,12 +56,44 @@ def _absolute_root(value: object) -> str:
 BootstrapRoot = Annotated[str, BeforeValidator(_absolute_root)]
 
 
+def _archive_subdirectory(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value.encode()) <= 512  # noqa: PLR2004 - bounded protected path
+        or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", value) is None
+        or any(part in {".", ".."} for part in value.split("/"))
+        or any(len(part) > 255 for part in value.split("/"))  # noqa: PLR2004 - Linux NAME_MAX
+    ):
+        message = "archive subdirectory must be a canonical relative path within the export"
+        raise ValueError(message)
+    return value
+
+
+ArchiveSubdirectory = Annotated[str, BeforeValidator(_archive_subdirectory)]
+
+
 class ApprovedStorageBinding(JobModel):
     binding_id: TargetId
     name: str = Field(min_length=1, max_length=80)
     nfs: NfsBinding
     capacity_domain: TargetId
     capacity_policy_version: ResourceVersion
+    # Omitted defaults preserve every existing schema1 policy/spec digest (ADR175).
+    archive_subdirectory: ArchiveSubdirectory | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    allow_initialization: Annotated[bool, Field(strict=True)] = Field(
+        default=False, exclude_if=lambda value: value is False
+    )
+
+    @model_validator(mode="after")
+    def bounded_client_source(self) -> Self:
+        if self.archive_subdirectory is not None and (
+            len(self.nfs.export.encode()) + 1 + len(self.archive_subdirectory.encode()) > 1024  # noqa: PLR2004
+        ):
+            message = "resolved archive client export exceeds the approved source bound"
+            raise ValueError(message)
+        return self
 
 
 class StorageProviderPolicy(JobModel):
@@ -84,8 +117,16 @@ class StorageProviderPolicy(JobModel):
             len(set(identities)) != len(identities)
             or len(set(sources)) != len(sources)
             or (self.original_binding_id is not None and self.original_binding_id not in identities)
+            or any(
+                binding.binding_id == self.original_binding_id
+                and (binding.archive_subdirectory is not None or binding.allow_initialization)
+                for binding in self.bindings
+            )
         ):
-            message = "provider policy requires unique bindings and an exact original selection"
+            message = (
+                "provider policy requires unique bindings and an exact original selection "
+                "without a relative root or initialization permission"
+            )
             raise ValueError(message)
         return self
 

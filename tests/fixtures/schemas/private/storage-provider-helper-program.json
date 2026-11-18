@@ -1,0 +1,45 @@
+{
+  "backend_profile": "linux-nfs4.2-tcp-sys-v1",
+  "controller_id": "11111111-1111-4111-8111-111111111111",
+  "helpers": {
+    "authority_guard": {
+      "path": "/opt/hfcache/storage-provider/authority_guard.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "storage_mounts": {
+      "path": "/opt/hfcache/storage-provider/storage_mounts.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "storage_provider_bootstrap": {
+      "path": "/opt/hfcache/storage-provider/storage_provider_bootstrap.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "storage_provider_cgroup": {
+      "path": "/opt/hfcache/storage-provider/storage_provider_cgroup.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "storage_provider_helper_cgroup": {
+      "path": "/opt/hfcache/storage-provider/storage_provider_helper_cgroup.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "storage_provider_helper_filter": {
+      "path": "/opt/hfcache/storage-provider/storage_provider_helper_filter.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "storage_provider_nfs4_arguments": {
+      "path": "/opt/hfcache/storage-provider/storage_provider_nfs4_arguments.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "storage_provider_protocol": {
+      "path": "/opt/hfcache/storage-provider/storage_provider_protocol.py",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  },
+  "profile": "native",
+  "schema_version": 1,
+  "selection_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "stage": {
+    "path": "/opt/hfcache/storage-provider/helper-stage.py",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

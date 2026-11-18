@@ -14,7 +14,7 @@ from hfcache.job_identity import JobCommand
 from hfcache.job_models import JobEvent
 from hfcache.job_observation import JobObservations
 from hfcache.job_protocol import OutcomePayload, ResolvedPayload
-from hfcache.read_database import Statement
+from hfcache.read_database import ReadSnapshot, Statement
 from hfcache.reporting import Envelope, RepositoryRunResult
 from tests.fixtures import examples
 from tests.unit.test_job_controller import (
@@ -103,6 +103,35 @@ def test_snapshot_result_and_pages_are_detached_same_owner_observations(context)
     assert result.envelope == envelope
     assert result.archive_id == examples.ARCHIVE_ID
     assert result.config_fingerprint == lease.config_fingerprint
+    assert index.metrics()["active_readers"] == 0
+
+
+def test_aggregate_keeps_item_state_and_evidence_in_one_sql_snapshot(context, monkeypatch):
+    index, _library, jobs, controller, _path, _child, peer = context
+    lease = ready(context)
+    job_id = lease.scope.job_id
+    _report(controller, peer, lease, 3, progress("4"))
+    before = jobs.get(job_id)
+    query = ReadSnapshot.query
+    committed = False
+
+    def finish_during_read(snapshot, sql, parameters=()):
+        nonlocal committed
+        if sql.startswith("SELECT retry_source_job_id FROM jobs") and not committed:
+            committed = True
+            fail_after_progress(context, lease, 4)
+        return query(snapshot, sql, parameters)
+
+    monkeypatch.setattr(ReadSnapshot, "query", finish_during_read)
+    prior = jobs.outcome(job_id)
+    assert committed
+    assert prior.state == before.job.state
+    assert tuple(item.state for item in prior.items) == tuple(item.state for item in before.items)
+    assert prior.original_availability == "not_produced"
+    terminal = jobs.outcome(job_id)
+    assert terminal.state == "failed"
+    assert terminal.items[0].state == "failed"
+    assert terminal.original_availability == "whole_job"
     assert index.metrics()["active_readers"] == 0
 
 

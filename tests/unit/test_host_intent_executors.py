@@ -139,7 +139,9 @@ def executors(monkeypatch):
     monkeypatch.setattr(module, "_selected", lambda *_: Path("/opt/hfcache/releases/0.3.1"))
     monkeypatch.setattr(module, "_account_home", lambda *_: "/var/lib/hfcache")
     monkeypatch.setattr(
-        module, "_expected_container", lambda *_args, role="api": copy.deepcopy(expected[role])
+        module,
+        "_expected_container",
+        lambda *_args, role="api": (copy.deepcopy(expected[role]), None),
     )
     calls = []
 

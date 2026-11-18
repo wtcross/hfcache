@@ -22,6 +22,7 @@ RUN printf '%s  %s\n' '00411c197b16f659945fba3c2f970a26030f56eef5d445c913cb59a08
 RUN mkdir -p /prepared/etc /prepared/run/hfcache /prepared/var/lib/hfcache \
        /prepared/var/cache/hfcache /prepared/run/credentials /prepared/etc/credstore \
        /prepared/etc/credstore.encrypted /prepared/etc/hfcache/credentials \
+       /prepared/run/hfcache-storage-provider/api \
     && install -m0644 /etc/passwd /prepared/etc/passwd \
     && install -m0644 /etc/group /prepared/etc/group \
     && printf 'hfcache:x:981:981:hfcache:/nonexistent:/usr/sbin/nologin\n' >> /prepared/etc/passwd \

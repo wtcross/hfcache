@@ -27,6 +27,7 @@ from hfcache.job_bootstrap import bootstrap_digest as fingerprint_bootstrap
 from hfcache.job_models import JobEvent
 from hfcache.read_database import APPLICATION_ID, MIGRATIONS, ReadIndex, ReadSnapshot
 from hfcache.server_config import ReadIndexConfig
+from hfcache.storage_sql import STORAGE_PROVIDER_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -297,11 +298,33 @@ class _ImageIndex:
                 view._expire()  # noqa: SLF001 - this private owner expires its actual read capability
 
 
-def _owned_proofs(path: Path, bootstrap: ApplicationConfig, deadline: float) -> None:
-    from hfcache.job_state import JobState  # noqa: PLC0415 - no SQL worker/runtime dependency
-    from hfcache.library_state import LibraryState  # noqa: PLC0415
+def _structural_usage_sql(*, storage_owned: bool, provider_owned: bool) -> str:
+    """ADR-176: bound qualified authority without imposing new limits on old history."""
+    from hfcache.job_state import job_usage_sql  # noqa: PLC0415 - one operational accounting base
 
-    image = _ImageIndex(path, deadline)
+    usage = job_usage_sql(storage_owned=storage_owned, provider_owned=False)
+    if provider_owned:
+        from hfcache.storage_provider_schema import (  # noqa: PLC0415 - schema15-only tables
+            PROVIDER_QUALIFIED_USAGE_SQL,
+        )
+
+        return "(" + usage + "+" + PROVIDER_QUALIFIED_USAGE_SQL + ")"
+    return usage
+
+
+def _provider_proof(image: _ImageIndex) -> None:
+    """Prove bounded qualified provider authority even without a bootstrap (ADR-176)."""
+    if image.runtime["schema_version"] >= STORAGE_PROVIDER_VERSION:
+        from hfcache.storage_provider_state import (  # noqa: PLC0415 - SQL proof only
+            validate_storage_provider_state,
+        )
+
+        # Existing job history may have been admitted under larger finite limits.
+        # Backup preservation never retroactively imposes current admission caps.
+        validate_storage_provider_state(cast("ReadIndex", image))
+
+
+def _storage_proofs(image: _ImageIndex, bootstrap: ApplicationConfig) -> None:
     if image.runtime["schema_version"] >= _STORAGE_AUTHORITY_VERSION:
         from hfcache.storage_state import validate_storage_authority  # noqa: PLC0415
 
@@ -312,6 +335,15 @@ def _owned_proofs(path: Path, bootstrap: ApplicationConfig, deadline: float) -> 
         from hfcache.storage_job_scope import validate_job_storage_scopes  # noqa: PLC0415
 
         validate_job_storage_scopes(cast("ReadIndex", image))
+    _provider_proof(image)
+
+
+def _owned_proofs(path: Path, bootstrap: ApplicationConfig, deadline: float) -> None:
+    from hfcache.job_state import JobState  # noqa: PLC0415 - no SQL worker/runtime dependency
+    from hfcache.library_state import LibraryState  # noqa: PLC0415
+
+    image = _ImageIndex(path, deadline)
+    _storage_proofs(image, bootstrap)
     # This adapter supplies real read-only SQLite, never a simulated result/ACK.
     library = LibraryState(cast("ReadIndex", image), bootstrap)
     with image.snapshot() as view:
@@ -453,6 +485,8 @@ def verify_backup(
             raise unavailable()
         if bootstrap is not None:
             _owned_proofs(image, bootstrap, deadline)
+        elif actual.identity.schema_version >= STORAGE_PROVIDER_VERSION:
+            _provider_proof(_ImageIndex(image, deadline))
         if manifest.selection is not None:
             if bootstrap is None:
                 raise unavailable()
@@ -518,6 +552,8 @@ class DatabaseBackups:
             )
             if self.bootstrap is not None:
                 _owned_proofs(image.path, self.bootstrap, time.monotonic() + _VERIFY_SECONDS)
+            elif metadata.identity.schema_version >= STORAGE_PROVIDER_VERSION:
+                _provider_proof(_ImageIndex(image.path, time.monotonic() + _VERIFY_SECONDS))
             if self.selection is not None:
                 if self.bootstrap is None:
                     raise unavailable()

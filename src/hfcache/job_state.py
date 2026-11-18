@@ -48,7 +48,7 @@ from hfcache.job_schedule_models import ScheduledAdmission
 from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
-from hfcache.storage_sql import has_job_storage
+from hfcache.storage_sql import has_job_storage, has_storage_provider
 
 if TYPE_CHECKING:
     from hfcache.api.auth import Principal
@@ -156,18 +156,26 @@ _COALESCE = """SELECT j.job_id FROM jobs j JOIN job_specifications s USING(job_i
         AND s.specification=? ORDER BY j.job_number LIMIT 1"""
 
 
-def job_usage_sql(*, storage_owned: bool) -> str:
+def job_usage_sql(*, storage_owned: bool, provider_owned: bool = False) -> str:
     """One fixed operational budget expression for current or historical SQL.
 
     The caller obtains the schema witness from its existing validated owner or
-    snapshot. Historical schema12 images have no storage sidecar table.
+    snapshot. Historical schema12/14 expressions remain unchanged; schema15
+    includes both actual provider bytes and accepted future evidence reservations.
     """
-    if not storage_owned:
-        return _USAGE
-    return (
-        "(" + _USAGE + "+(SELECT COALESCE(SUM(1024+length(CAST(snapshot_json AS BLOB))),0) "
-        "FROM job_storage_scopes))"
-    )
+    usage = _USAGE
+    if storage_owned:
+        usage = (
+            "(" + _USAGE + "+(SELECT COALESCE(SUM(1024+length(CAST(snapshot_json AS BLOB))),0) "
+            "FROM job_storage_scopes))"
+        )
+    if provider_owned:
+        from hfcache.storage_provider_schema import (  # noqa: PLC0415 - schema15-only budget
+            PROVIDER_USAGE_SQL,
+        )
+
+        return "(" + usage + "+" + PROVIDER_USAGE_SQL + ")"
+    return usage
 
 
 def _json(value: object) -> str:
@@ -592,9 +600,10 @@ class JobState:
         # in this same transaction, before admission can be acknowledged.
         with self.index.snapshot() as snapshot:
             storage_owned = has_job_storage(snapshot)
+            provider_owned = has_storage_provider(snapshot)
         storage_capture = None
         coalesce_sql = _COALESCE
-        usage_sql = job_usage_sql(storage_owned=storage_owned)
+        usage_sql = job_usage_sql(storage_owned=storage_owned, provider_owned=provider_owned)
         if storage_owned:
             from hfcache.storage_job_scope import (  # noqa: PLC0415 - historical schema12 seam
                 capture_job_storage_scope,
@@ -846,20 +855,26 @@ class JobState:
             raise _missing(view=snapshot)
         return rows[0]
 
-    def get(self, job_id: str) -> JobDetail:
-        with self.index.snapshot() as snapshot:
-            header_row = self._job_row(snapshot, job_id)
-            specifications = snapshot.query(
-                "SELECT schema_version,command,intent_digest,specification FROM job_specifications "
-                "WHERE job_id=?",
-                (job_id,),
-            )
-            rows = snapshot.query(
-                "SELECT i.ordinal,r.repository_type,r.repository_id,i.configuration_version,"
-                "i.desired_revision,i.state,i.commit_sha FROM job_items i JOIN repositories r "
-                "USING(repository_key) WHERE i.job_id=? ORDER BY i.ordinal",
-                (job_id,),
-            )
+    def _read_detail(
+        self, snapshot: ReadSnapshot, job_id: str
+    ) -> tuple[SQLRow, tuple[SQLRow, ...], tuple[SQLRow, ...]]:
+        header_row = self._job_row(snapshot, job_id)
+        specifications = snapshot.query(
+            "SELECT schema_version,command,intent_digest,specification FROM job_specifications "
+            "WHERE job_id=?",
+            (job_id,),
+        )
+        rows = snapshot.query(
+            "SELECT i.ordinal,r.repository_type,r.repository_id,i.configuration_version,"
+            "i.desired_revision,i.state,i.commit_sha FROM job_items i JOIN repositories r "
+            "USING(repository_key) WHERE i.job_id=? ORDER BY i.ordinal",
+            (job_id,),
+        )
+        return header_row, specifications, rows
+
+    def _decode_detail(
+        self, header_row: SQLRow, specifications: tuple[SQLRow, ...], rows: tuple[SQLRow, ...]
+    ) -> JobDetail:
         header = _header(header_row)
         try:
             if len(specifications) != 1:
@@ -889,6 +904,11 @@ class JobState:
             return JobDetail(job=header, intent=intent, items=tuple(items))
         except ValidationError, ValueError, TypeError, IndexError:
             raise _unsafe() from None
+
+    def get(self, job_id: str) -> JobDetail:
+        with self.index.snapshot() as snapshot:
+            detail_rows = self._read_detail(snapshot, job_id)
+        return self._decode_detail(*detail_rows)
 
     def list(self, *, limit: int = 100, after: str | None = None) -> JobPage:
         from hfcache.database_restore import (  # noqa: PLC0415 - existing snapshot, no nested lease

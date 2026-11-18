@@ -326,15 +326,15 @@ def test_an_unreadable_sentinel_is_hfmnt006(initialized, table):
     assert codes(checks["sentinel"].problems) == ["HFMNT006"]
 
 
-def test_a_bad_sentinel_does_not_stop_the_checks_below_it(initialized, table):
-    # The report is a record of what was proven. A sentinel naming a different
-    # archive says nothing about whether this mount is writable.
+def test_a_bad_sentinel_skips_writes_but_retains_read_only_checks(initialized, table):
+    # FS-03 / INV-026: diagnostics may inspect another archive, never probe-write it.
     checks = named(
         storage_checks(initialized, storage=storage_config(OTHER_ARCHIVE_ID), table=table)
     )
 
-    assert checks["directory_writability"].outcome == "pass"
+    assert checks["directory_writability"].outcome == "skipped"
     assert checks["staging_filesystem"].outcome == "pass"
+    assert checks["free_space"].outcome == "pass"
 
 
 def test_the_gate_refuses_a_sentinel_that_names_another_archive(initialized, table):

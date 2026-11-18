@@ -466,7 +466,9 @@ or infers that a protected host/helper effect did not happen.
 The original-result resource retains its exact whole-job domain proof. A partial
 attempt's original result remains scoped to that attempt. A separate typed outcome
 resource presents the aggregate item evidence, attempt scopes and original-result
-availability: whole job, partial only, not produced, or expired. Cancellation
+availability (whole job, partial only, not produced, or expired). It reads job
+and item state with the corresponding evidence in one database snapshot, so a
+worker commit cannot combine earlier item states with later evidence. Cancellation
 before execution can have no original result. Reconciled aggregate completion
 records its own evidence and time, without inventing a domain exit, run timestamp
 or result digest. Ordinary original outcomes preserve their existing identities.

@@ -1,6 +1,16 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "hfcache.storage_provider_contract._confirmed":
+            "4f38341b55434ab5ff3ddd6028245e458c3e3f7052aaa9be3b29f9a37da1709a",
+        "hfcache.storage_provider_contract.StorageInitializationConfirmation.new_target":
+            "d93317b24a943fb75299563bed2db4852677748b6eec2a4d86a1b078e2bbb3b7",
+        "hfcache.storage_provider_contract.StorageProviderSubmission.confirmation_scope":
+            "7c1e66fe41898269a000134c598a75bb3fd4e2c2667bd17868b6093f173a59a9",
+        "hfcache.storage_provider_contract.StorageProviderObservation.known_identity":
+            "5af7c43f90a15e02c630dd882c08cbf94def26e8b3b844650ab0f1d09caa2b07",
+        "hfcache.storage_provider_contract.StorageProviderOperationView.lifecycle":
+            "2ce38776f833bcd9b67cd56566d042e88bf2c48962adb65131b22756f85b21e0",
         "library.resource":
             "7a17cf16e1f4ebf742640fa3a10272a371262a9687c6efdda1733dc5bd09249c",
         "hfcache.ui_models._two":
