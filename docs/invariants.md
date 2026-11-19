@@ -1848,6 +1848,9 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   an already identified original only after rechecking its named, held ancestry,
   sentinel and absent reserved name. The validation remains unavailable.
   Server read-only qualification requires separate matching server policy.
+  An independently installed portable fixture binds its package and NAS
+  installation receipt to a separate client observation of the exact direct
+  mount. Its storage identity, sentinel and executor drain require live proof.
 
 Contract: [Storage targets](storage-targets.md), decisions
 [171](adr/decision-171.md), [172](adr/decision-172.md),

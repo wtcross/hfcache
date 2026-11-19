@@ -20,6 +20,7 @@ from typing import Any, cast
 import pytest
 
 from hfcache import storage_provider_fixture_resource as module
+from hfcache import storage_provider_portable_original as portable_original
 from hfcache.storage_mounts import MountRecord
 from hfcache.storage_provider_bootstrap import _stamp
 from hfcache.storage_provider_fixture_cgroup import (
@@ -79,6 +80,11 @@ from hfcache.storage_provider_fixture_target import (
     FixtureTargetLoan,
     ProtectedOperatorFixtureTarget,
 )
+from hfcache.storage_provider_portable_original import (
+    PortableOriginalError,
+    observe_portable_control,
+)
+from hfcache.storage_provider_protocol import PORTABLE_EXPORT, PORTABLE_SERVER
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures"
 ROOT_CHECK = module._root
@@ -1740,3 +1746,76 @@ def test_terminal_absence_publication_failure_keeps_pin(finished_cleanup, monkey
         vector.resource.observe_absence(vector.cleanup, vector.cleanup_fence)
     assert vector.resource._pin >= 0
     assert not vector.resource._retired
+
+
+def test_portable_control_observation_needs_fence_and_keeps_only_exact_kernel_volume(
+    owned_runtime,
+    monkeypatch,
+):
+    """Actual helper/FD/fence with explicit synthetic NFS and proc volume rows."""
+    monkeypatch.setattr(portable_original, "_namespace_snapshot", lambda: ((1, 2), (1, 3)))
+
+    owned = owned_runtime
+    resource, execution = owned.resource, owned.execution
+    export = f"{PORTABLE_EXPORT}/.hfcache-stage3-portable-{'a' * 12}-{'e' * 32}"
+    binding = replace(execution.plan.approval.bindings[0], server=PORTABLE_SERVER, export=export)
+    compare = module.compare_fixture_mounted_metadata
+
+    def capture_direct(*args):
+        facts = compare(*args)
+        mount = replace(
+            facts.host_mount,
+            source=f"{PORTABLE_SERVER}:{export}",
+            super_options=(*facts.host_mount.super_options, "sec=sys"),
+        )
+        return replace(facts, host_mount=mount, parent_mount=mount)
+
+    monkeypatch.setattr(module, "compare_fixture_mounted_metadata", capture_direct)
+    execution._effect_attempted = True
+    capture = resource.capture(owned.dispatch)
+    with pytest.raises(PortableOriginalError):
+        observe_portable_control(resource)
+    assert owned.child.wait(timeout=5) == 0
+    owned.fence()
+    execution.plan._approval = replace(execution.plan.approval, bindings=(binding,))
+    monkeypatch.setattr(
+        resource,
+        "_reconcile_tables",
+        lambda _context: ("bound", resource._metadata.host_mount, b"", b""),
+    )
+    monkeypatch.setattr(
+        execution._executor.producer,
+        "validate_fenced_capture",
+        lambda publication: decode_fixture_resource_capture(publication.raw),
+    )
+    opened = resource._open_proc
+    pread = resource._pread
+    table = [b"NV SERVER PORT DEV FSID FSC\n" + b"v4 c000020c 801 0:42 ab:ab no\n"]
+    table[0] += b"v4 c000020d 801 0:43 ae:fe no\n"
+    volume_slot = []
+
+    def open_volume(path):
+        assert path == "/proc/self/net/nfsfs/volumes"
+        descriptor = opened("/proc/version")
+        volume_slot.append(descriptor)
+        return descriptor
+
+    def read_volume(descriptor, maximum):
+        if descriptor in volume_slot and os.path.samestat(
+            os.fstat(descriptor), Path("/proc/version").stat()
+        ):
+            return table[0]
+        return pread(descriptor, maximum)
+
+    monkeypatch.setattr(resource, "_open_proc", open_volume)
+    monkeypatch.setattr(resource, "_pread", read_volume)
+    observation = observe_portable_control(resource)
+    assert observation["capture_json"].encode() == capture
+    assert (
+        observation["volume_table"]
+        == "NV SERVER PORT DEV FSID FSC\nv4 c000020c 801 0:42 ab:ab no\n"
+    )
+    assert all(fd not in resource._owned for fd in volume_slot)
+    table[0] = table[0].replace(b"0:43", b"0:42")
+    with pytest.raises(ValueError, match="mount-volume"):
+        observe_portable_control(resource)

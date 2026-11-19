@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 import os
 import re
 import stat
@@ -32,7 +33,7 @@ from hfcache.storage_provider_helper_target import (
     _mount_tables,
     _protected_directory,
 )
-from hfcache.storage_provider_protocol import _canonical, _policy
+from hfcache.storage_provider_protocol import _canonical, _policy, portable_request
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -49,10 +50,16 @@ if TYPE_CHECKING:
         FixtureResourceDrained,
         OperatorFixtureMountResource,
     )
+    from hfcache.storage_provider_inventory_codec import ProviderExecutionContext
+    from hfcache.storage_provider_original_checkpoint import OriginalCheckpointEvidence
+    from hfcache.storage_provider_portable_original import PortableOriginalEvidence
+    from hfcache.storage_provider_program import ProtectedProviderProgram
+    from hfcache.storage_provider_protocol import CanonicalProviderRequest
 
 _APPROVAL_NAME = "selected-original-acquisition.json"
 _APPROVAL_VERSION = 2
 _EFFECT_APPROVAL_VERSION = 3
+_PORTABLE_APPROVAL_VERSION = 4
 _MAX_APPROVAL_BYTES = 64 * 1024
 _OPTIONS = ("hard", "nodev", "noexec", "nosuid", "rw", "vers=4.2")
 _DIRECTORY = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -81,8 +88,8 @@ class SelectedOriginalSource:
     export: str
     mount_options: tuple[str, ...]
     policy_digest: str
-    fixture_plan_digest: str
-    fixture_validation_digest: str
+    fixture_plan_digest: str | None
+    fixture_validation_digest: str | None
     sentinel_sha256: str
     endpoint: str
     filesystem_id: str
@@ -91,14 +98,50 @@ class SelectedOriginalSource:
     active_plan_id: str | None
     capacity_domain: str
     capacity_policy_version: int
+    portable: PortableOriginalEvidence | None = None
+
+
+def _prior_volume(value: object, source: str) -> tuple[dict[str, object], str, str]:
+    volume = value
+    _require(type(volume) is dict)
+    volume = cast("dict[str, object]", volume)
+    _require(
+        set(volume)
+        == {"source", "endpoint", "port", "filesystem_id", "capture_sha256", "comparison_sha256"}
+    )
+    _require(volume["source"] == source)
+    _require(type(volume["port"]) is int and volume["port"] == _NFS_PORT)
+    endpoint = volume["endpoint"]
+    _require(type(endpoint) is str)
+    endpoint = cast("str", endpoint)
+    address = ipaddress.IPv4Address(endpoint)
+    _require(str(address) == endpoint and not (address.is_unspecified or address.is_multicast))
+    fsid = volume["filesystem_id"]
+    _require(type(fsid) is str and re.fullmatch(r"nfs4:[0-9a-f]{16}:[0-9a-f]{16}", fsid))
+    return volume, endpoint, cast("str", fsid)
 
 
 def _source(raw: bytes, settings: ProviderBootstrapSettings) -> SelectedOriginalSource:
     _require(type(raw) is bytes and 0 < len(raw) <= _MAX_APPROVAL_BYTES)
     body = _json(raw)
     version = body.get("schema_version")
-    _require(type(version) is int and version in {_APPROVAL_VERSION, _EFFECT_APPROVAL_VERSION})
-    active = version == _EFFECT_APPROVAL_VERSION
+    _require(
+        type(version) is int
+        and version in {_APPROVAL_VERSION, _EFFECT_APPROVAL_VERSION, _PORTABLE_APPROVAL_VERSION}
+    )
+    portable = version == _PORTABLE_APPROVAL_VERSION
+    active = version != _APPROVAL_VERSION
+    provenance = (
+        {"package", "installation", "control_volume"}
+        if portable
+        else {
+            "fixture_plan_id",
+            "fixture_plan_sha256",
+            "fixture_validation_sha256",
+            "sentinel_sha256",
+            "volume",
+        }
+    )
     _require(
         set(body)
         == {
@@ -109,12 +152,8 @@ def _source(raw: bytes, settings: ProviderBootstrapSettings) -> SelectedOriginal
             "selection_digest",
             "original_archive_id",
             "policy",
-            "fixture_plan_id",
-            "fixture_plan_sha256",
-            "fixture_validation_sha256",
-            "sentinel_sha256",
-            "volume",
         }
+        | provenance
         | ({"active_plan_id"} if active else set())
     )
     _require(body["kind"] == "selected-disposable-original-acquisition")
@@ -134,7 +173,12 @@ def _source(raw: bytes, settings: ProviderBootstrapSettings) -> SelectedOriginal
             scope.original_archive_id,
         )
     )
-    plan = body["fixture_plan_id"]
+    installed = None
+    if portable:
+        from hfcache.storage_provider_portable_original import portable_evidence  # noqa: PLC0415
+
+        installed = portable_evidence(body)
+    plan = installed.package_id if installed is not None else body["fixture_plan_id"]
     _require(type(plan) is str and re.fullmatch(r"[0-9a-f]{12}", plan))
     plan = cast("str", plan)
     original = Path("/run") / ("hfcache-stage3-original-" + plan) / "archive"
@@ -157,25 +201,37 @@ def _source(raw: bytes, settings: ProviderBootstrapSettings) -> SelectedOriginal
     nfs = cast("dict[str, object]", binding["nfs"])
     export = cast("str", nfs["export"])
     child = export.rsplit("/", 1)[-1]
-    _require(re.fullmatch(r"\.hfcache-stage3-" + plan + r"-[0-9a-f]{32}", child))
     _require(nfs["mount_options"] == list(_OPTIONS))
-    volume = body["volume"]
-    _require(type(volume) is dict)
-    volume = cast("dict[str, object]", volume)
-    _require(
-        set(volume)
-        == {"source", "endpoint", "port", "filesystem_id", "capture_sha256", "comparison_sha256"}
-    )
     server = cast("str", nfs["server"])
-    _require(volume["source"] == server + ":" + export)
-    _require(type(volume["port"]) is int and volume["port"] == _NFS_PORT)
-    endpoint = volume["endpoint"]
-    _require(type(endpoint) is str)
-    endpoint = cast("str", endpoint)
-    address = ipaddress.IPv4Address(endpoint)
-    _require(str(address) == endpoint and not (address.is_unspecified or address.is_multicast))
-    fsid = volume["filesystem_id"]
-    _require(type(fsid) is str and re.fullmatch(r"nfs4:[0-9a-f]{16}:[0-9a-f]{16}", fsid))
+    if installed is not None:
+        _require(server + ":" + export == cast("dict[str, object]", body["installation"])["source"])
+        _require(child == installed.child and scope.original_archive_id == installed.archive_id)
+        _require(
+            (binding["capacity_domain"], binding["capacity_policy_version"])
+            == ("nas-lab-tank-test-shared", 1)
+        )
+        return SelectedOriginalSource(
+            plan,
+            original,
+            scope.original_archive_id,
+            server,
+            export,
+            _OPTIONS,
+            digest,
+            None,
+            None,
+            installed.sentinel_sha256,
+            installed.endpoint,
+            installed.filesystem_id,
+            installed.capture_sha256,
+            installed.comparison_sha256,
+            active_plan,
+            cast("str", binding["capacity_domain"]),
+            cast("int", binding["capacity_policy_version"]),
+            installed,
+        )
+    _require(re.fullmatch(r"\.hfcache-stage3-" + plan + r"-[0-9a-f]{32}", child))
+    volume, endpoint, fsid = _prior_volume(body["volume"], server + ":" + export)
     return SelectedOriginalSource(
         plan,
         original,
@@ -232,6 +288,68 @@ class ProtectedSelectedOriginalAcquisition:
         self._approval.validate()
         _require(self._bootstrap.admission_epoch() == self._epoch)
         _require(self.source == _source(self._approval.body, self._bootstrap.settings))
+
+    @classmethod
+    def portable_validation(
+        cls,
+        bootstrap: ProtectedProviderBootstrap,
+        request: CanonicalProviderRequest,
+        program: ProtectedProviderProgram,
+    ) -> ProtectedSelectedOriginalAcquisition:
+        """Pin the original protected file for one new portable validation."""
+        _require(portable_request(request))
+        owner = cls(bootstrap)
+        owner.require_portable_program(request, program)
+        return owner
+
+    def require_portable_program(
+        self, request: CanonicalProviderRequest, program: ProtectedProviderProgram
+    ) -> None:
+        from hfcache.storage_provider_program import (  # noqa: PLC0415 - concrete portable program
+            ORIGINAL_PROBE_PROGRAM_VERSION,
+            ProtectedProviderProgram,
+        )
+
+        _require(type(program) is ProtectedProviderProgram and program.bootstrap is self._bootstrap)
+        _require(program.approval.schema_version == ORIGINAL_PROBE_PROGRAM_VERSION)
+        source = self.source
+        _require(source.portable is not None)
+        _require(request.target_id == "default" and request.action == "validate")
+        _require(
+            request.archive_subdirectory is None
+            and request.original_root == str(source.original_root)
+        )
+        _require((request.server, request.parent_export) == (source.server, source.export))
+        _require(
+            (request.provider_policy_digest, request.archive_id)
+            == (source.policy_digest, source.archive_id)
+        )
+        program.validate()
+        probe = program.approval.original_probe
+        _require(probe is not None and probe[:2] == (source.archive_id, source.sentinel_sha256))
+
+    def require_portable_inventory(self, context: ProviderExecutionContext) -> None:
+        original = tuple(owner for owner in context.owners if owner.original)
+        _require(len(original) == 1)
+        identity = original[0].identity
+        if identity is None:
+            raise SelectedOriginalError
+        self.require_portable_physical((original[0].archive_id, *identity[:3]))
+
+    def require_portable_physical(self, core: tuple[str, str, str, str]) -> None:
+        self._current()
+        source = self.source
+        portable = source.portable
+        if portable is None:
+            raise SelectedOriginalError
+        _require(
+            core
+            == (source.archive_id, source.endpoint, source.filesystem_id, portable.client_inode)
+        )
+
+    def require_portable_checkpoint(self, facts: OriginalCheckpointEvidence) -> None:
+        self.require_portable_physical(facts.physical_core)
+        _require(json.loads(facts.identity_bytes)["sentinel_sha256"] == self.source.sentinel_sha256)
 
     def _require_plan(self, plan: ProtectedOperatorFixturePlan) -> None:
         from hfcache.storage_provider_fixture_plan import (  # noqa: PLC0415
@@ -462,6 +580,8 @@ class ProtectedSelectedOriginalAcquisition:
                 context.mountpoint == str(self.source.original_root)
                 and context.prepared_ipv4 == self.source.endpoint
             )
+            if self.source.portable is not None:
+                _require(str(capture.inode) == self.source.portable.client_inode)
             held = resource._held_identity(resource._root_fd, "root")
             _require(held == (meta.parent.flags, meta.parent.mount_id, meta.parent.inode))
             for _sample in range(2):

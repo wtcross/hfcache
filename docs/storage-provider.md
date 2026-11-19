@@ -1327,6 +1327,68 @@ client binding. The client-only result alone does not exercise that server
 policy or account for a server-side permission failure. Use a separately
 approved owned export for that check.
 
+### Prepare an empty read-only test export
+
+Keep the export read-only for the test client throughout preparation. An
+independent storage administrator can place a fresh, empty test archive on
+the NAS. Use a separate disposable Library for this drill if an ancestor of
+the test export is already registered in the other test Library. The target
+registry rejects overlapping exports on the same server.
+
+From a new local working directory, run the preparation script with the
+development environment's Python and the numeric owner and group that the NAS
+maps to the test service. The script produces a tar file and a JSON receipt.
+Record the generated directory name, archive UUID, package SHA-256 and sentinel
+SHA-256. The package contains the ordinary empty archive layout, including
+`.store/health`, and its new `.hfcache-root`. It contains no publications.
+
+```bash
+python /path/to/hfcache/scripts/prepare-readonly-fixture.py create \
+  --owner-uid "$mapped_uid" --owner-gid "$mapped_gid"
+python /path/to/hfcache/scripts/prepare-readonly-fixture.py verify "$package_name"
+```
+
+Have the storage administrator verify the package against the recorded hash
+and install its single generated directory beneath the approved export using
+NAS-local provisioning access. Preserve its relative names, numeric ownership,
+directory modes and sentinel bytes. Stop if that directory already exists.
+Keep the receipt outside the fixture. For the approved test export, have the
+administrator verify the installed directory on the NAS and return the JSON
+receipt through the deployment's trusted channel. The receiving script runs
+with Python's standard library.
+
+```bash
+python3 -I -B verify-installed-readonly-fixture.py \
+  --export-dir /mnt/tank/huggingface-archive-test-1/read-only-test \
+  --package "$package_path" --package-receipt "$receipt_path"
+```
+
+Use the direct NFS source ending in the generated directory for the client
+mount and identity checks. Obtain the client-side filesystem identity from
+that source, independently of the NAS directory's local device number.
+
+For an independently installed fixture, capture the direct client mount with
+a single-binding control-only fixture plan. After the mount helper has been
+fenced and the mount captured, `observe_portable_control(resource)` returns
+the kernel evidence for `control_volume`. Drain and ordinarily unmount this
+observation mount. Supply the package receipt as `package`, the trusted
+receiver receipt as `installation` and the client observation as
+`control_volume` in the protected version 4 `selected-original-acquisition.json`.
+Bind the matching package UUID and sentinel digest in the native validation
+program. The deployment still supplies the selected bootstrap, exact policy,
+manager and process credentials for this disposable Library. Capture the
+updated Root coordinator with its portable acquisition, selected-original
+and fixture-resource modules. Earlier sealed coordinators predate this
+approval format. [Acquisition
+contract](adr/decision-181.md#receive-an-independently-prepared-read-only-fixture)
+
+Preparation and installation do not establish an NFS result. On the writer,
+the qualified provider must still verify the direct source and both `rw`
+client mount views, match the observed filesystem and sentinel, and retain
+the native `EROFS` from the reserved operation. Drain the executor before
+ordinary unmount. A successful write, an access-permission error or a
+client-side `ro` mount leaves the server-refusal drill open.
+
 ### Verify isolation with two resident targets
 
 Use a disposable selected Library with two approved existing fixture archives.

@@ -31,6 +31,7 @@ from hfcache.storage_provider_cgroup import (
     PayloadCohortFence,
     PayloadCohortScope,
     ProtectedProviderCgroupParent,
+    ProviderCgroupError,
     ProviderPayloadCgroup,
     _identity,
     _KernelParentOwner,
@@ -58,8 +59,10 @@ class LocalGroup:
             cast("ProviderPayloadCgroup", self)
         )
 
-    def release_application(self):
-        ProviderPayloadCgroup.release_application(cast("ProviderPayloadCgroup", self))
+    def release_application(self, *, context=None):
+        ProviderPayloadCgroup.release_application(
+            cast("ProviderPayloadCgroup", self), context=context
+        )
 
     def __init__(self, parent, message, directory):
         self._parent = parent
@@ -69,6 +72,7 @@ class LocalGroup:
         self._gate_custody = descriptors.DescriptorCustody(self)
         self._gate_read, self._gate_write = self._gate_custody.pipe()
         self._gate_custody.blocking(self._gate_read, value=True)
+        self._portable_gate = False
         self._gate_released = self._gate_aborted = self._fenced = False
         self._confined, self._token = False, object()
         self._leader: subprocess.Popen[bytes] | None = None
@@ -357,6 +361,47 @@ def test_prepared_context_observation_never_releases_second_gate(local, monkeypa
             context=cast("broker.QualifiedProviderExecutionContext", inputs)
         )
     assert not execution._released
+
+
+def test_withdrawn_portable_approval_closes_unspent_native_gate(local, monkeypatch):
+    # The selected-original tests exercise the protected receipt. Here the
+    # controlled refusal reaches the real stage's second pipe after seal.
+    inputs = local.store.create_validation(local.message, lease=local.lease, inventory=())
+    launch_local(local, monkeypatch)
+    execution = local.executor._start_prepared(inputs)
+    deadline = time.monotonic() + 5
+    while bytes(execution._readiness) != b"R":
+        execution.observe()
+        assert time.monotonic() < deadline
+        time.sleep(0.001)
+    group = local.groups[0]
+    group._portable_gate = True
+    group.attest_unprivileged()
+    with pytest.raises(ProviderCgroupError):
+        group.release_application()
+    assert not group._gate_released
+    context = object.__new__(broker.QualifiedProviderExecutionContext)
+    context._lease = local.lease
+    context._item = broker._Work(
+        local.message, (), None, 0, broker.provider_workflow(local.message)
+    )
+    context._item.execution = execution
+    monkeypatch.setattr(context, "validate", lambda: None)
+
+    def withdrawn(actual):
+        assert actual is group
+        raise component.PortableReleaseRefusedError
+
+    monkeypatch.setattr(context, "_check_portable_release", withdrawn)
+    execution._release_prepared(context=context)
+    assert execution._failure == "provider-launch-unavailable"
+    assert not execution._released
+    assert group._gate_aborted
+    assert not group._gate_released
+    assert execution._process.wait(timeout=5) != 0
+    observed = execution.observe()
+    assert observed.cohort_fenced
+    assert observed.receipt.phase == "refused"
 
 
 @pytest.mark.parametrize("stop_first", [False, True])

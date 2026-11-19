@@ -37,6 +37,7 @@ from hfcache.storage_provider_first_mkdir_evidence import require_original_refus
 from hfcache.storage_provider_inventory_codec import encode_identity_evidence
 from hfcache.storage_provider_manifest import (
     FrozenProviderManifest,
+    PortableReleaseRefusedError,
     ProtectedProviderManifestStore,
     physical_inventory,
 )
@@ -568,7 +569,12 @@ class ProviderPayloadExecution:
             _need(self._prepared_inputs is self._manifest and self._awaiting_application_gate())
             if self._group is None:
                 raise ProviderExecutorError
-            self._release_application(self._group, context=context)
+            try:
+                self._release_application(self._group, context=context)
+            except PortableReleaseRefusedError:
+                _need(not self._released and not self._group._gate_released)
+                self._failure = "provider-launch-unavailable"
+                self._abort_gate()
 
     def _observe_output(self, process: subprocess.Popen[bytes]) -> None:
         _need(process is self._process)

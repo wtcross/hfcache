@@ -54,7 +54,12 @@ from hfcache.storage_provider_original_checkpoint import (
 )
 from hfcache.storage_provider_owner_registration import RegisteredOriginalInspection
 from hfcache.storage_provider_program import _capture_known
-from hfcache.storage_provider_protocol import ProviderMessage, decode_request, encode_request
+from hfcache.storage_provider_protocol import (
+    ProviderMessage,
+    decode_request,
+    encode_request,
+    portable_request,
+)
 from hfcache.storage_provider_stage import decode_launch
 
 if TYPE_CHECKING:
@@ -63,6 +68,7 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_broker import QualifiedProviderExecutionContext
     from hfcache.storage_provider_cgroup import ProviderPayloadCgroup
     from hfcache.storage_provider_program import ProviderProgramSources
+    from hfcache.storage_provider_selected_original import ProtectedSelectedOriginalAcquisition
 
 _PHASE = "original-checkpoint"
 _LAUNCH_VERSION = 4
@@ -541,6 +547,7 @@ class OriginalCheckpointExecution(_Descriptors):
         self._evidence: OriginalCheckpointEvidence | None = None
         self._retired_context: QualifiedProviderExecutionContext | None = None
         self._retired_proof: OriginalCheckpointReply | None = None
+        self._portable: ProtectedSelectedOriginalAcquisition | None = None
 
     def _hold_shared(self) -> None:
         self._owner.parent._kernel.failed = True
@@ -579,6 +586,17 @@ class OriginalCheckpointExecution(_Descriptors):
                 raise
 
     def _launch(self) -> None:
+        request = self.message.request
+        if request is None:
+            raise OriginalCheckpointExecutorError(self)
+        if portable_request(request):
+            from hfcache.storage_provider_selected_original import (  # noqa: PLC0415
+                ProtectedSelectedOriginalAcquisition,
+            )
+
+            self._portable = ProtectedSelectedOriginalAcquisition.portable_validation(
+                self._owner.bootstrap, request, self._owner.program
+            )
         self._before_metadata()
         with self._lease.borrow_descriptor(bootstrap=self._owner.bootstrap) as descriptor:
             self._pin = self._dup(descriptor)
@@ -712,13 +730,19 @@ class OriginalCheckpointExecution(_Descriptors):
             return
         if self._evidence is None and self._failure is None:
             _need(process.returncode == 0 and self._released and not self._stderr, self)
-            self._evidence = bind_original_checkpoint_result(
-                bytes(self._stdout),
-                sealed=self._inputs.sealed,
-                cgroup=group.scope.cgroup,
-                pid=process.pid,
-                start_ticks=self._birth,
-            )
+            self._evidence = self._bound_evidence(group.scope.cgroup, process.pid)
+
+    def _bound_evidence(self, cgroup: str, pid: int) -> OriginalCheckpointEvidence:
+        observed = bind_original_checkpoint_result(
+            bytes(self._stdout),
+            sealed=self._inputs.sealed,
+            cgroup=cgroup,
+            pid=pid,
+            start_ticks=self._birth,
+        )
+        if self._portable is not None:
+            self._portable.require_portable_checkpoint(observed)
+        return observed
 
     def observe(self) -> OriginalCheckpointObservation:
         self.require_known()
@@ -761,6 +785,8 @@ class OriginalCheckpointExecution(_Descriptors):
             _need(process is not None and fence is not None and facts is not None, self)
             if process is None or fence is None or facts is None:
                 raise OriginalCheckpointExecutorError(self)
+            if self._portable is not None:
+                self._portable.require_portable_checkpoint(facts)
             fence.validate()
             _need(self._failure is None and self._released and process.returncode == 0, self)
             _need(self._ready_eof and self._output_eof and self._errors_eof, self)

@@ -13,6 +13,7 @@ import pytest
 from hfcache import storage_provider_fixture_stage as stage
 from hfcache import storage_provider_helper_filter as helper_filter
 from hfcache import storage_provider_selected_original as original
+from hfcache.storage_models import StorageProviderPolicy
 from hfcache.storage_provider_bootstrap import ProviderBootstrapError, _capture
 from hfcache.storage_provider_fixture_executor import ProtectedOperatorFixtureExecutor
 from hfcache.storage_provider_fixture_manifest import ProtectedOperatorFixtureLaunchProducer
@@ -21,14 +22,25 @@ from hfcache.storage_provider_fixture_plan import (
     ProtectedOperatorFixturePlan,
     decode_operator_fixture_plan,
 )
-from hfcache.storage_provider_protocol import TrustedProviderScope
+from hfcache.storage_provider_original_checkpoint import (
+    decode_original_checkpoint,
+    encode_original_checkpoint,
+)
+from hfcache.storage_provider_program import ProtectedProviderProgram, decode_program
+from hfcache.storage_provider_protocol import TrustedProviderScope, portable_request
 from hfcache.storage_provider_selected_original import (
     ProtectedSelectedOriginalAcquisition,
     SelectedOriginalError,
 )
-from tests.fixtures.examples import storage_provider_fixture_launch, storage_provider_fixture_plan
+from tests.fixtures.examples import (
+    storage_provider_fixture_launch,
+    storage_provider_fixture_plan,
+    storage_provider_original_probe_formats,
+    storage_provider_portable_acquisition,
+)
 from tests.fixtures.storage_examples import policy
 from tests.unit.test_storage_provider_archive_lease_custody import contender
+from tests.unit.test_storage_provider_original_checkpoint import checkpoint_document
 
 pytest_plugins = ["tests.unit.test_storage_provider_archive_lease_custody"]
 _PLAN = "120012001200"
@@ -402,3 +414,175 @@ def test_missing_namespace_retires_known_pre_effect_owners(approval, monkeypatch
     with pytest.raises(OSError, match="Bad file descriptor"):
         os.fstat(held)
     assert contender(lock)
+
+
+def portable_scope(approval):
+    bootstrap, _, path, _ = approval
+    body = storage_provider_portable_acquisition()
+    policy_digest = StorageProviderPolicy.model_validate(body["policy"]).digest
+    point = "/run/hfcache-stage3-fixture-" + body["active_plan_id"] + "/managed/binding-0"
+    settings = bootstrap.settings
+    bootstrap.settings = replace(
+        settings,
+        boot_id=body["boot_id"],
+        selection_digest=body["selection_digest"],
+        scope=TrustedProviderScope(
+            body["controller_id"], point, body["original_archive_id"], ((1, policy_digest),)
+        ),
+    )
+    raw = (json.dumps(body, indent=2, sort_keys=True) + "\n").encode()
+    path.chmod(0o600)
+    path.write_bytes(raw)
+    path.chmod(0o400)
+    return bootstrap, path, body
+
+
+def test_portable_receipts_bind_verified_installed_tree_and_actual_client_capture(approval):
+    bootstrap, path, body = portable_scope(approval)
+    golden = (
+        Path(__file__).parents[1] / "fixtures/schemas/private/portable-original-acquisition.json"
+    )
+    assert path.read_bytes() == golden.read_bytes()
+    selected = ProtectedSelectedOriginalAcquisition(bootstrap)
+    source = selected.source
+    assert source.fixture_plan_digest is source.fixture_validation_digest is None
+    assert source.portable is not None
+    assert source.portable.server_inode == "654"
+    assert source.portable.client_inode == "9876"
+    assert source.filesystem_id == "nfs4:000000000000a123:000000000000beef"
+    assert source.portable.package_sha256 == body["package"]["package_sha256"]
+    core = (source.archive_id, source.endpoint, source.filesystem_id, "9876")
+    doc, message = checkpoint_document()
+    evidence = replace(
+        decode_original_checkpoint(
+            encode_original_checkpoint(doc, message=message), message=message
+        ),
+        archive_id=core[0],
+        endpoint=core[1],
+        filesystem_id=core[2],
+        root_inode=core[3],
+        identity_bytes=json.dumps({"sentinel_sha256": source.sentinel_sha256}).encode(),
+    )
+    selected.require_portable_checkpoint(evidence)
+    with pytest.raises(SelectedOriginalError):
+        selected.require_portable_physical((*core[:3], "654"))
+    evidence = replace(evidence, identity_bytes=b'{"sentinel_sha256":""}')
+    with pytest.raises(SelectedOriginalError):
+        selected.require_portable_checkpoint(evidence)
+    # The comparison rereads the original protected file, including its named inode.
+    path.chmod(0o600)
+    with pytest.raises(ProviderBootstrapError):
+        selected.require_portable_physical(core)
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "package",
+        "sentinel",
+        "source",
+        "inode",
+        "scope",
+        "readonly",
+        "volume",
+        "phase",
+        "target",
+        "legacy",
+        "plan",
+        "mapped",
+        "oversized_owner",
+        "multicast",
+    ],
+)
+def test_portable_provenance_refuses_unjoined_receipts(approval, variant):  # noqa: PLR0912 - independent receipt mutations
+    bootstrap, _, body = portable_scope(approval)
+    control = body["control_volume"]
+    capture = json.loads(control["capture_json"])
+    if variant == "package":
+        body["installation"]["package"]["package_sha256"] = "e" * 64
+    elif variant == "sentinel":
+        body["package"]["sentinel_sha256"] = "e" * 64
+    elif variant == "mapped":
+        body["package"]["owner_uid"] = body["installation"]["package"]["owner_uid"] = True
+    elif variant == "oversized_owner":
+        body["package"]["owner_uid"] = body["installation"]["package"]["owner_uid"] = 0o10000000
+    elif variant == "multicast":
+        capture["prepared_ipv4"] = "239.0.0.1"
+        capture["mount"]["super_options"][-1] = "addr=239.0.0.1"
+        control["volume_table"] = control["volume_table"].replace("c000020c", "ef000001")
+    elif variant == "inode":
+        body["installation"]["root_inode"] = "0"
+    elif variant == "source":
+        body["installation"]["source"] = body["installation"]["source"].removesuffix(
+            body["package"]["child_name"]
+        )
+    elif variant == "scope":
+        capture["mount"]["source"] = capture["mount"]["source"].replace("/read-only-test/", "/")
+    elif variant == "readonly":
+        capture["mount"]["options"][0] = "ro"
+    elif variant == "target":
+        capture["mount"]["mount_point"] += "/replacement"
+    elif variant == "volume":
+        control["volume_table"] = control["volume_table"].replace("0:42", "0:43")
+    elif variant == "phase":
+        capture["scope"]["phase"] = "mount-archive"
+    elif variant == "legacy":
+        body["fixture_validation_sha256"] = "f" * 64
+    else:
+        body["active_plan_id"] = capture["scope"]["plan_id"]
+    control["capture_json"] = json.dumps(capture, indent=2, sort_keys=True) + "\n"
+    with pytest.raises(ValueError, match=r"(unverified|mount-|invalid-)"):
+        original._source(json.dumps(body).encode(), bootstrap.settings)
+
+
+def test_portable_diagnostic_alone_selects_explicit_source_and_program(approval, monkeypatch):
+    bootstrap, _, body = portable_scope(approval)
+    source = ProtectedSelectedOriginalAcquisition(bootstrap).source
+    _, message = checkpoint_document()
+    assert message.request is not None
+    request = replace(
+        message.request,
+        server=source.server,
+        parent_export=source.export,
+        archive_subdirectory=None,
+        target_id="default",
+        action="validate",
+        original_root=str(source.original_root),
+        provider_policy_digest=source.policy_digest,
+        archive_id=source.archive_id,
+    )
+    program = object.__new__(ProtectedProviderProgram)
+    config, _, _ = storage_provider_original_probe_formats()
+    config["original_first_mkdir"] = {
+        "archive_id": source.archive_id,
+        "sentinel_sha256": source.sentinel_sha256,
+    }
+    program._approval = decode_program(json.dumps(config).encode())
+    program._bootstrap = bootstrap
+    monkeypatch.setattr(program, "validate", lambda: None)
+    assert ProtectedSelectedOriginalAcquisition.portable_validation(bootstrap, request, program)
+    for other in (
+        replace(request, server="nas.example.test"),
+        replace(request, parent_export=source.export + "-old"),
+        replace(request, parent_export="/other/" + body["package"]["child_name"]),
+    ):
+        assert not portable_request(other)
+    program._approval = replace(program.approval, original_probe=None)
+    with pytest.raises(SelectedOriginalError):
+        ProtectedSelectedOriginalAcquisition.portable_validation(bootstrap, request, program)
+    program._approval = replace(
+        program.approval, original_probe=(source.archive_id, "b" * 64, "a" * 64)
+    )
+    with pytest.raises(SelectedOriginalError):
+        ProtectedSelectedOriginalAcquisition.portable_validation(bootstrap, request, program)
+
+
+@pytest.mark.parametrize("role", ["owner_uid", "owner_gid"])
+def test_portable_receiver_matches_ustar_maximum(role, approval):
+    bootstrap, _, body = portable_scope(approval)
+    package, installed = body["package"], body["installation"]["package"]
+    package[role] = installed[role] = 0o7777777
+    assert original._source(json.dumps(body).encode(), bootstrap.settings).portable is not None
+    package[role] = installed[role] = 0o10000000
+    with pytest.raises(ValueError, match="portable-original-unverified"):
+        original._source(json.dumps(body).encode(), bootstrap.settings)

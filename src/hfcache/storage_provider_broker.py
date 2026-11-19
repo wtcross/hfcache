@@ -41,7 +41,12 @@ from hfcache.storage_provider_executor import ProtectedProviderExecutor, Provide
 from hfcache.storage_provider_failed_realization_stopped import _first_realization
 from hfcache.storage_provider_journal import ProviderEffectJournal, _process_start
 from hfcache.storage_provider_manager import SystemManagerMountAdapter
-from hfcache.storage_provider_manifest import ProviderPhysicalOwner, _canonical, physical_inventory
+from hfcache.storage_provider_manifest import (
+    PortableReleaseRefusedError,
+    ProviderPhysicalOwner,
+    _canonical,
+    physical_inventory,
+)
 from hfcache.storage_provider_original_checkpoint import (
     encode_original_checkpoint_reply,
     original_checkpoint_observation,
@@ -59,6 +64,7 @@ from hfcache.storage_provider_protocol import (
     decode_request,
     encode_reply,
     encode_request,
+    portable_request,
 )
 from hfcache.storage_provider_received_intake import ReceivedProviderIntake
 from hfcache.storage_provider_stopped_ack import (
@@ -633,6 +639,23 @@ class QualifiedProviderExecutionContext:
         )
         with held._guard(terminal=terminal) as witnessed:
             yield witnessed
+
+    def _check_portable_release(self, group: ProviderPayloadCgroup) -> None:
+        """Recheck the exact sealed portable approval at the final unspent grant."""
+        request = self._item.message.request
+        if request is None or not portable_request(request):
+            return
+        execution = self._item.execution
+        if execution is None or execution._group is not group or execution._released:
+            raise ProviderCoordinatorError
+        manifest = execution._prepared_inputs
+        if manifest is None or manifest is not execution._manifest or manifest._portable is None:
+            raise PortableReleaseRefusedError
+        _need(manifest.message == self._item.message and manifest._lease is self._lease)
+        try:
+            manifest._portable.require_portable_inventory(self.intake.context)
+        except (OSError, ValueError):
+            raise PortableReleaseRefusedError from None
 
     def _commit_application_gate(self, group: ProviderPayloadCgroup) -> None:
         """Choose between stop and possible release without metadata I/O."""

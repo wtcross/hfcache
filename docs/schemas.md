@@ -3681,6 +3681,19 @@ private examples preserve the [program](../tests/fixtures/schemas/private/storag
 [manifest](../tests/fixtures/schemas/private/storage-provider-original-probe-manifest.json)
 and [refusal](../tests/fixtures/schemas/private/storage-provider-first-mkdir-refusal.json).
 
+Private `selected-original-acquisition.json` schema 4 identifies an
+independently installed test fixture. It binds the native bootstrap, active
+plan, selected policy and original archive UUID to three records. `package`
+identifies the generated directory, package name and digest, UUID, sentinel
+digest and numeric ownership. `installation` records the NAS administrator's
+verification of that package, the exact direct client source and the NAS-local
+directory inode. `control_volume` contains the captured client mount and the
+matching NFSv4 volume row. The receiving client compares its own root inode
+and both filesystem-ID components again during acquisition. The schema 3
+validation program still binds the UUID and sentinel digest. See the [private
+example](../tests/fixtures/schemas/private/portable-original-acquisition.json)
+and [operator procedure](storage-provider.md#prepare-an-empty-read-only-test-export).
+
 The scoped ordinary stopped report preserves the existing stopped-outcome1
 fields and adds `ordinary`. It holds the exact possible-effect
 `dispatch_digest`, positive integer `mount_id` and `helper` with process PID,

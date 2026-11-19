@@ -85,9 +85,11 @@ HELP_MODES = {
     "install-container-release.py": "python",
     "install-release.sh": "bash",
     "prepare-host-helper.py": "python",
+    "prepare-readonly-fixture.py": "python",
     "provision-ui-administrator.py": "python",
     "release-functions.sh": "library",
     "release-profile.py": "python",
+    "verify-installed-readonly-fixture.py": "python",
     "web-release.py": "python",
     "setup-hfcache-consumer-model-store.sh": "bash",
 }

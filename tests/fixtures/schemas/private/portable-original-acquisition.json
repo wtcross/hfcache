@@ -1,0 +1,63 @@
+{
+  "active_plan_id": "bbbbbbbbbbbb",
+  "boot_id": "11111111-1111-4111-8111-111111111111",
+  "control_volume": {
+    "capture_json": "{\n  \"child_fdinfo\": {\n    \"flags\": 2818048,\n    \"inode\": 9876,\n    \"mount_id\": 42\n  },\n  \"host_mountinfo_sha256\": \"7777777777777777777777777777777777777777777777777777777777777777\",\n  \"kind\": \"operator-fixture-mounted-capture\",\n  \"mount\": {\n    \"device\": [\n      0,\n      42\n    ],\n    \"filesystem_type\": \"nfs4\",\n    \"mount_id\": 42,\n    \"mount_point\": \"/run/hfcache-stage3-fixture-012345abcdef/managed/binding-0\",\n    \"optional_fields\": [],\n    \"options\": [\n      \"rw\",\n      \"nosuid\",\n      \"nodev\",\n      \"noexec\"\n    ],\n    \"parent_id\": 1,\n    \"root\": \"/\",\n    \"source\": \"nas.lab.cross.solutions:/mnt/tank/huggingface-archive-test-1/read-only-test/.hfcache-stage3-portable-aaaaaaaaaaaa-cccccccccccccccccccccccccccccccc\",\n    \"super_options\": [\n      \"rw\",\n      \"vers=4.2\",\n      \"hard\",\n      \"proto=tcp\",\n      \"port=2049\",\n      \"sec=sys\",\n      \"addr=192.0.2.12\"\n    ]\n  },\n  \"outcome_sha256\": \"6666666666666666666666666666666666666666666666666666666666666666\",\n  \"parent_fdinfo\": {\n    \"flags\": 2686976,\n    \"inode\": 9876,\n    \"mount_id\": 42\n  },\n  \"parent_mountinfo_sha256\": \"7777777777777777777777777777777777777777777777777777777777777777\",\n  \"prepared_ipv4\": \"192.0.2.12\",\n  \"prepared_sha256\": \"5555555555555555555555555555555555555555555555555555555555555555\",\n  \"process\": {\n    \"pid\": 12345,\n    \"start_ticks\": 700\n  },\n  \"root_descriptor\": 34,\n  \"schema_version\": 1,\n  \"scope\": {\n    \"admission_sha256\": \"3333333333333333333333333333333333333333333333333333333333333333\",\n    \"attempt_id\": \"11111111111111111111111111111111\",\n    \"binding_index\": 0,\n    \"launch_sha256\": \"4444444444444444444444444444444444444444444444444444444444444444\",\n    \"phase\": \"mount-export\",\n    \"plan_id\": \"012345abcdef\",\n    \"plan_sha256\": \"2222222222222222222222222222222222222222222222222222222222222222\"\n  }\n}\n",
+    "volume_table": "NV SERVER PORT DEV FSID FSC\nv4 c000020c 801 0:42 a123:beef no\n"
+  },
+  "controller_id": "22222222-2222-4222-8222-222222222222",
+  "installation": {
+    "kind": "operator-portable-fixture-installation",
+    "package": {
+      "archive_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+      "child_name": ".hfcache-stage3-portable-aaaaaaaaaaaa-cccccccccccccccccccccccccccccccc",
+      "owner_gid": 981,
+      "owner_uid": 981,
+      "package_name": "hfcache-stage3-portable-aaaaaaaaaaaa-cccccccccccccccccccccccccccccccc.tar",
+      "package_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "sentinel_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "root_inode": "654",
+    "schema_version": 1,
+    "source": "nas.lab.cross.solutions:/mnt/tank/huggingface-archive-test-1/read-only-test/.hfcache-stage3-portable-aaaaaaaaaaaa-cccccccccccccccccccccccccccccccc"
+  },
+  "kind": "selected-disposable-original-acquisition",
+  "original_archive_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+  "package": {
+    "archive_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
+    "child_name": ".hfcache-stage3-portable-aaaaaaaaaaaa-cccccccccccccccccccccccccccccccc",
+    "owner_gid": 981,
+    "owner_uid": 981,
+    "package_name": "hfcache-stage3-portable-aaaaaaaaaaaa-cccccccccccccccccccccccccccccccc.tar",
+    "package_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "sentinel_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "policy": {
+    "bindings": [
+      {
+        "binding_id": "test-1",
+        "capacity_domain": "nas-lab-tank-test-shared",
+        "capacity_policy_version": 1,
+        "name": "Development 1",
+        "nfs": {
+          "export": "/mnt/tank/huggingface-archive-test-1/read-only-test/.hfcache-stage3-portable-aaaaaaaaaaaa-cccccccccccccccccccccccccccccccc",
+          "mount_options": [
+            "hard",
+            "nodev",
+            "noexec",
+            "nosuid",
+            "rw",
+            "vers=4.2"
+          ],
+          "server": "nas.lab.cross.solutions"
+        }
+      }
+    ],
+    "managed_mount_base": "/var/lib/hfcache/storage-targets",
+    "original_binding_id": "test-1",
+    "schema_version": 1,
+    "version": 1
+  },
+  "schema_version": 4,
+  "selection_digest": "4444444444444444444444444444444444444444444444444444444444444444"
+}

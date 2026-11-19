@@ -16,7 +16,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, cast
 
 from hfcache.api.auth import CredentialClass
 from hfcache.api.basic import ProtectedAdministratorRecord
@@ -3391,3 +3391,52 @@ def storage_provider_original_checkpoint_launch() -> dict[str, Any]:
     value = storage_provider_context_launch()
     value["schema_version"] = 4
     return value
+
+
+def storage_provider_portable_acquisition() -> dict[str, Any]:
+    """Inert protected v4 example. NAS and client inode namespaces differ."""
+    from hfcache.storage_provider_protocol import PORTABLE_EXPORT, PORTABLE_SERVER  # noqa: PLC0415
+
+    package_id, active = "a" * 12, "b" * 12
+    child = f".hfcache-stage3-portable-{package_id}-{'c' * 32}"
+    export = f"{PORTABLE_EXPORT}/{child}"
+    source = f"{PORTABLE_SERVER}:{export}"
+    package = {
+        "child_name": child,
+        "archive_id": ARCHIVE_ID,
+        "package_name": child[1:] + ".tar",
+        "package_sha256": "1" * 64,
+        "sentinel_sha256": "2" * 64,
+        "owner_uid": 981,
+        "owner_gid": 981,
+    }
+    policy = storage_provider_policy().model_dump(mode="json")
+    binding = policy["bindings"][0]
+    policy.update(original_binding_id=binding["binding_id"], bindings=[binding])
+    binding["capacity_domain"] = "nas-lab-tank-test-shared"
+    binding["nfs"].update(server=PORTABLE_SERVER, export=export)
+    binding["nfs"]["mount_options"].append("vers=4.2")
+    capture = storage_provider_fixture_mounted_capture()
+    cast("dict[str, object]", capture["mount"])["source"] = source
+    return {
+        "schema_version": 4,
+        "kind": "selected-disposable-original-acquisition",
+        "active_plan_id": active,
+        "policy": policy,
+        "boot_id": "11111111-1111-4111-8111-111111111111",
+        "controller_id": "22222222-2222-4222-8222-222222222222",
+        "selection_digest": "4" * 64,
+        "original_archive_id": ARCHIVE_ID,
+        "package": package,
+        "installation": {
+            "schema_version": 1,
+            "kind": "operator-portable-fixture-installation",
+            "source": source,
+            "root_inode": "654",
+            "package": dict(package),
+        },
+        "control_volume": {
+            "capture_json": json.dumps(capture, sort_keys=True, indent=2) + "\n",
+            "volume_table": "NV SERVER PORT DEV FSID FSC\nv4 c000020c 801 0:42 a123:beef no\n",
+        },
+    }

@@ -32,6 +32,7 @@ from hfcache.storage_provider_protocol import (
     ProviderMessage,
     decode_request,
     encode_request,
+    portable_request,
     valid_filesystem_id,
 )
 from hfcache.storage_provider_stage import decode_launch
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_executor import ProviderPayloadPhaseFence
     from hfcache.storage_provider_helper_manifest import FrozenHelperLaunch
     from hfcache.storage_provider_program import ProviderProgramSources
+    from hfcache.storage_provider_selected_original import ProtectedSelectedOriginalAcquisition
 
 _CONTEXT_PROGRAM_VERSION = 2
 _CONTEXT_MANIFEST_VERSION = 3
@@ -61,6 +63,10 @@ _UUID = r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"
 
 class ProviderManifestError(ValueError):
     """Fixed local refusal; never disclose protected values in public errors."""
+
+
+class PortableReleaseRefusedError(ProviderManifestError):
+    """A withheld validation gate could not requalify its original portable approval."""
 
 
 def _need(value: object) -> None:
@@ -332,6 +338,24 @@ class ProtectedProviderManifestStore:
         request = message.request
         if lease is None or request is None:
             raise ProviderManifestError
+        portable = None
+        if portable_request(request):
+            from hfcache.storage_provider_selected_original import (  # noqa: PLC0415 - portable diagnostic
+                ProtectedSelectedOriginalAcquisition,
+            )
+
+            _need(context._ordinary is None and context._managed is None)
+            program = context._receiver.executor.program
+            if context._execution is None:
+                portable = ProtectedSelectedOriginalAcquisition.portable_validation(
+                    self.bootstrap, request, program
+                )
+            else:
+                portable = context._execution._portable
+                if portable is None:
+                    raise ProviderManifestError
+                portable.require_portable_program(request, program)
+            portable.require_portable_inventory(received.context)
         mounted: dict[str, object] = {}
         if context._ordinary is not None:
             with context._ordinary_guard() as native:
@@ -368,7 +392,10 @@ class ProtectedProviderManifestStore:
                 }
             )
             context.validate()
-            return self._seal_prepared(message, lease=lease, raw=raw, phase="validate")
+            manifest = self._seal_prepared(message, lease=lease, raw=raw, phase="validate")
+            if portable is not None:
+                manifest._portable = portable
+            return manifest
 
     def create_initialization_parent(
         self,
@@ -471,8 +498,7 @@ class ProtectedProviderManifestStore:
             message = decode_request(encode_request(message))
             self.bootstrap.authorize(message)
             request = message.request
-            _need(request is not None)
-            if request is None:
+            if request is None or portable_request(request):
                 raise ProviderManifestError
             _need(
                 (phase == "validate" and request.action in {"validate", "realize"})
@@ -651,6 +677,7 @@ class FrozenProviderManifest:
         self._pid, self._active = os.getpid(), True
         self._launch: FrozenProviderLaunch | None = None
         self._phase = phase
+        self._portable: ProtectedSelectedOriginalAcquisition | None = None
 
     @property
     def phase(self) -> str:

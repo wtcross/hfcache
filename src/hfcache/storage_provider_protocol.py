@@ -409,6 +409,22 @@ class CanonicalProviderRequest:
     mount_options: tuple[str, ...]
 
 
+PORTABLE_SERVER = "nas.lab.cross.solutions"
+PORTABLE_EXPORT = "/mnt/tank/huggingface-archive-test-1/read-only-test"
+PORTABLE_CHILD = re.compile(r"\.hfcache-stage3-portable-([0-9a-f]{12})-[0-9a-f]{32}")
+
+
+def portable_request(request: CanonicalProviderRequest) -> bool:
+    """Identify only a portable fixture on its dedicated approved export (ADR181)."""
+    export = request.parent_export
+    if request.archive_subdirectory is not None:
+        export += "/" + request.archive_subdirectory
+    prefix = PORTABLE_EXPORT + "/"
+    if request.server != PORTABLE_SERVER or not export.startswith(prefix):
+        return False
+    return PORTABLE_CHILD.fullmatch(export[len(prefix) :].split("/", 1)[0]) is not None
+
+
 def decode_provider_request(data: bytes) -> CanonicalProviderRequest:
     """Match the canonical StorageProviderRequest model without app imports."""
     return _provider_request(_load_json(data, MAX_REQUEST_BYTES))

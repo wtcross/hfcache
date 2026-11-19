@@ -646,6 +646,14 @@ class ProviderPayloadCgroup:
         name: str,
         lease: ProviderArchiveLease,
     ) -> None:
+        # Parent-only admission. The captured child imports this module for procfs.
+        from hfcache.storage_provider_protocol import portable_request  # noqa: PLC0415
+
+        self._portable_gate = (
+            phase == "validate"
+            and message.request is not None
+            and portable_request(message.request)
+        )
         self._parent, self._name = parent, name
         self._lease = lease
         self._descriptor, self._ancestry = _directory(parent.path / name)
@@ -795,6 +803,7 @@ class ProviderPayloadCgroup:
             # Mark before the syscall: uncertainty is never treated as an
             # unreleased gate. Only the owned read end was ever lent to a child.
             if context is None:
+                _need(not self._portable_gate)
                 self._gate_released = True
             else:
                 from hfcache.storage_provider_broker import (  # noqa: PLC0415 - parent-only owner
@@ -802,6 +811,7 @@ class ProviderPayloadCgroup:
                 )
 
                 _need(type(context) is QualifiedProviderExecutionContext)
+                context._check_portable_release(self)
                 context._commit_application_gate(self)
             try:
                 self._gate_custody.write(self._gate_write, b"2")

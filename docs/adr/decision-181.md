@@ -161,6 +161,41 @@ pre-effect publication and current underlay and program custody. Parked mount
 ownership and subsequent withdrawal also need independent qualification.
 The startup, HTTP and managed-target grants retain their existing scope.
 
+## Receive an independently prepared read-only fixture
+
+A disposable NFS export can already enforce read-only access for the writer
+while still empty. An independent storage administrator may install a
+synthetic archive there, using the canonical empty layout and a fresh sentinel
+generated offline. A portable fixture has its own name prefix, UUID and
+package digest. Keep its installation receipt and observed client mount
+identity separate from the historical creation and validation receipts of a
+writer-provisioned fixture. The two origins establish different facts.
+
+Version 4 of `selected-original-acquisition.json` identifies this source by
+its generated `.hfcache-stage3-portable-<plan>-<nonce>` component. It joins
+the package identity, the administrator's installed-tree receipt and the
+control mount observation from the exact client source. Versions 2 and 3
+retain their original writer-provisioned fixture requirements. A NAS-local
+inode and an NFS file ID describe observations from distinct views. Retain
+both and compare the client file ID to the one observed again during parking
+and the selected Library's original checkpoint.
+
+Retain the protected acquisition approval through manifest sealing and check
+the same capture again at the application release gate. If the approval was
+withdrawn or replaced before that check, close the unspent gate and preserve
+the existing executor and reconciliation records. A payload that already
+received release still requires its ordinary stopped result and drain.
+
+The receiving administrator checks the installed files, modes, ownership and
+sentinel through the NAS-local filesystem. The selected native controller
+uses an independently protected approval for this fixture. The direct NFS
+mount must still establish its own endpoint, filesystem ID and root inode in
+the writer's view. The confined payload compares the sentinel and its named
+ancestry again before it attempts the reserved operation. The package and the
+receiver's receipt confer no authority to initialize an existing archive,
+change an export rule, select an overlapping target in the same Library or
+use the NAS dataset's parent export to modify the fixture.
+
 ## Consequences and alternatives
 
 This explicitly extends [180](decision-180.md)'s archive-lease, selected-authority

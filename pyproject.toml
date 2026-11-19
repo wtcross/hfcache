@@ -106,6 +106,7 @@ src = ["src", "tests"]
 "tests/unit/test_storage_provider_stage_context.py" = "py312"
 "tests/unit/test_storage_provider_program_context.py" = "py312"
 "src/hfcache/storage_provider_original_checkpoint.py" = "py312"
+"src/hfcache/storage_provider_portable_original.py" = "py312"
 "src/hfcache/storage_provider_owner_registration.py" = "py312"
 "src/hfcache/storage_provider_rootless_issuer.py" = "py312"
 "src/hfcache/storage_provider_rootless_donor.py" = "py312"
