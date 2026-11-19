@@ -1411,9 +1411,13 @@ observation, including the exact target/spec/provider-policy/product-policy
 versions, publication mode and lifecycle. It never returns private policy bodies,
 host paths or native proof contents. Running and uncertain are nonterminal.
 
-The same principal and key replay the original immutable request before consulting
-mutable target versions, names, defaults or policy heads. A different body with
-that key refuses409. Other principals have separate key scopes. A successful
+On the same writable, selected SQL owner with a qualified provider lane, a
+config-write caller can replay its key after readiness expires or new admissions
+close. The same target and body return the original operation's current
+observation and `Location`. Changing the target or body with that key returns
+409. Only a fresh key requires current readiness for the requested action and
+checks the current target versions and policies. Other principals have separate
+key scopes. A successful
 admission does not report Ready: only observed storage checks plus independently
 stopped/fenced execution can support its later terminal result. A lost HTTP reply
 or timeout never cancels the accepted work.

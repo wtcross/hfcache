@@ -346,11 +346,9 @@ def test_native_lane_qualifies_before_claim_and_retains_sql_on_busy_drain(select
         assert lane.can_observe(h.state)
         assert h.state.get(h.original.operation_id).state == "running"
         for target_id in ("default", h.second.target_id):
-            with (
-                pytest.raises(SafetyError, match="HFAPI023"),
-                lane.admission(h.state, target_id, "unmount"),
-            ):
-                pytest.fail("the unqualified native API lane accepted unmount")
+            target = h.state.targets.get(target_id)
+            with pytest.raises(SafetyError, match="HFAPI023"):
+                lane.submit(h.state, target_id, submission(target, "unmount"), ADMIN, "new-unmount")
         with pytest.raises(SafetyError, match="HFAPI023"):
             h.runtime.close()
         assert not lane.can_admit(h.state)
@@ -393,20 +391,17 @@ def test_negotiated_unmount_expires_and_downgrades_without_changing_claim_owners
     monkeypatch.setattr(lane._thread, "is_alive", lambda: True)
 
     assert driver.observe_readiness(policy)
-    with lane.admission(state, pending.target_id, "unmount"):
-        target = state.targets.get(pending.target_id)
-        assert (
-            state.admit(target.target_id, submission(target, "unmount"), ADMIN, "earlier-unmount")
-            == pending
-        )
-    with pytest.raises(SafetyError), lane.admission(state, "default", "unmount"):
-        pytest.fail("unmount readiness widened the adopted target scope")
+    target = state.targets.get(pending.target_id)
+    body = submission(target, "unmount")
+    assert lane.submit(state, target.target_id, body, ADMIN, "earlier-unmount") == pending
+    with pytest.raises(SafetyError, match="HFAPI023"):
+        lane.submit(state, "default", body, ADMIN, "new-unmount")
     assert driver.step() is Phase.OFFER_EXECUTION
     advertised = _NATIVE_READY_EVIDENCE
     assert driver.observe_readiness(policy)
     assert not driver.has_current_ordinary_unmount()
-    with pytest.raises(SafetyError), lane.admission(state, pending.target_id, "unmount"):
-        pytest.fail("baseline-only evidence retained unmount admission")
+    with pytest.raises(SafetyError, match="HFAPI023"):
+        lane.submit(state, pending.target_id, body, ADMIN, "new-unmount")
     assert driver.step() is Phase.IDLE
     assert state.get(pending.operation_id) == pending
     assert state._unclaimed_request(pending.operation_id, frozen.digest)

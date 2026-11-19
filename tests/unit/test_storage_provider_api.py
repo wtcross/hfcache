@@ -8,7 +8,10 @@ import httpx
 import pytest
 
 from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
-from hfcache.storage_provider_serial_driver import SelectedStorageProviderDriver
+from hfcache.storage_provider_serial_driver import (
+    SelectedStorageProviderDriver,
+    SelectedStorageProviderPhase,
+)
 from hfcache.storage_provider_state import StorageProviderState
 from tests.unit.test_durable_jobs_api import _tcp
 from tests.unit.test_durable_jobs_api import (
@@ -30,10 +33,12 @@ def _select_fixture_provider(app, library, jobs, monkeypatch):
     driver = object.__new__(SelectedStorageProviderDriver)
     driver._storage = state
     driver._pid = os.getpid()
+    driver._phase = SelectedStorageProviderPhase.IDLE
     driver._unmount_ready_until = 0.0
     lane = SelectedNativeProviderLane(driver, (1, "0" * 64))
     lane._qualified = True
-    monkeypatch.setattr(lane, "can_admit", lane.can_observe)
+    lane._ready_until = float("inf")
+    monkeypatch.setattr(lane._thread, "is_alive", lambda: True)
     app.state.storage_provider_lane = lane
     return state
 
@@ -87,6 +92,25 @@ def test_sql_admission_replay_and_uncertain_observation_never_touch_target(  # n
             return original(path, *args, **kwargs)
 
         return checked
+
+    async def check_closed_admission(client, path, body, current_version, pending):
+        app.state.storage_provider_lane.stop_admission()
+        headers = {"Idempotency-Key": "exact-provider"}
+        replay = await client.post(path, json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["envelope"]["data"] == pending
+        wrong_target = await client.post(
+            prefix + ROOT + "/default/operations", json=body, headers=headers
+        )
+        assert (wrong_target.status_code, wrong_target.json()["code"]) == (409, "HFAPI007")
+        fresh = await client.post(
+            path,
+            json=body | {"expected_version": current_version},
+            headers={"Idempotency-Key": "after-close"},
+        )
+        assert (fresh.status_code, fresh.json()["code"]) == (503, "HFAPI023")
+        with library.index.snapshot() as snapshot:
+            assert snapshot.query("SELECT COUNT(*) FROM storage_provider_operations") == ((1,),)
 
     async def journey(address):
         state = _select_fixture_provider(app, library, jobs, monkeypatch)
@@ -151,12 +175,13 @@ def test_sql_admission_replay_and_uncertain_observation_never_touch_target(  # n
                 assert replay.status_code == 202, replay.text
                 assert replay.json()["envelope"]["data"] == value
                 assert state.request(identifier).model_dump_json() == frozen
-                conflict = await client.post(
-                    path,
-                    json=body | {"action": "realize"},
-                    headers={"Idempotency-Key": "exact-provider"},
-                )
-                assert conflict.status_code == 409, conflict.text
+                for action in ("realize", "unmount"):
+                    conflict = await client.post(
+                        path,
+                        json=body | {"action": action},
+                        headers={"Idempotency-Key": "exact-provider"},
+                    )
+                    assert (conflict.status_code, conflict.json()["code"]) == (409, "HFAPI007")
                 stale = await client.post(
                     path, json=body, headers={"Idempotency-Key": "fresh-provider"}
                 )
@@ -169,18 +194,86 @@ def test_sql_admission_replay_and_uncertain_observation_never_touch_target(  # n
                 assert malformed.status_code == 422, malformed.text
                 no_key = await client.post(path, json=body)
                 assert no_key.status_code == 422, no_key.text
-                owner = "b" * 32
-                assert state.claim(identifier, owner, request.digest) == request
-                state.mark_uncertain(identifier, owner, request.digest)
+                assert state.claim(identifier, "b" * 32, request.digest) == request
+                state.mark_uncertain(identifier, "b" * 32, request.digest)
                 observed = await client.get(prefix + OPERATIONS + "/" + identifier)
                 assert observed.status_code == 200, observed.text
                 pending = observed.json()["envelope"]["data"]
                 assert pending["state"] == "uncertain"
                 assert pending["completed_at"] is None
                 assert pending["observation"]["status"] == "unavailable"
+                await check_closed_admission(
+                    client, path, body, renamed.json()["envelope"]["data"]["version"], pending
+                )
                 assert (await client.get(prefix + ROOT)).status_code == 200
                 assert (await client.get(prefix + "/api/v3/library/entries")).status_code == 200
                 assert target_accesses == []
                 assert app.state.operations.list() == ()
+
+    asyncio.run(_tcp(settings, app, journey))
+
+
+@pytest.mark.parametrize("general_ready", [True, False])
+def test_unmount_key_replays_after_readiness_expires(authority, monkeypatch, general_ready):
+    settings, app = _application(authority)
+
+    async def journey(address):
+        state = _select_fixture_provider(app, authority.library, authority.jobs, monkeypatch)
+        lane = app.state.storage_provider_lane
+        async with httpx.AsyncClient(
+            base_url=address, trust_env=False, headers=authority.basic
+        ) as client:
+            created = await client.post(
+                ROOT,
+                json={
+                    "name": "Second",
+                    "expected_archive_id": OTHER_ARCHIVE,
+                    "binding_id": "second",
+                },
+            )
+            assert created.status_code == 200, created.text
+            target = created.json()["envelope"]["data"]
+            path = ROOT + "/" + target["target_id"]
+            for desired in ("draining", "disabled"):
+                edited = await client.post(
+                    path + "/edit",
+                    json={
+                        "expected_version": target["version"],
+                        "desired_state": desired,
+                        "name": target["name"],
+                    },
+                )
+                assert edited.status_code == 200, edited.text
+                target = edited.json()["envelope"]["data"]
+            body = {
+                "expected_version": target["version"],
+                "expected_spec_version": target["spec_version"],
+                "action": "unmount",
+            }
+
+            async def submit(key):
+                return await client.post(
+                    path + "/operations", json=body, headers={"Idempotency-Key": key}
+                )
+
+            lane._driver._unmount_ready_until = float("inf")
+            accepted, concurrent = await asyncio.gather(submit("original"), submit("original"))
+            assert (accepted.status_code, concurrent.status_code) == (202, 202)
+            data = accepted.json()["envelope"]["data"]
+            assert concurrent.json()["envelope"]["data"] == data
+            assert concurrent.headers["Location"] == accepted.headers["Location"]
+            frozen = state.request(data["operation_id"])
+            lane._driver._unmount_ready_until = 0.0
+            if not general_ready:
+                lane._ready_until = 0.0
+            replay, fresh = await asyncio.gather(submit("original"), submit("fresh"))
+            assert (fresh.status_code, fresh.json()["code"]) == (503, "HFAPI023")
+            assert replay.status_code == 202, replay.text
+            assert replay.json()["envelope"]["data"] == data
+            assert replay.headers["Location"] == accepted.headers["Location"]
+            assert state.request(data["operation_id"]) == frozen
+            with state.index.snapshot() as snapshot:
+                assert snapshot.query("SELECT COUNT(*) FROM storage_provider_operations") == ((1,),)
+                assert snapshot.query("SELECT COUNT(*) FROM storage_provider_requests") == ((1,),)
 
     asyncio.run(_tcp(settings, app, journey))

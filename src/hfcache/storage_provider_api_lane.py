@@ -8,7 +8,6 @@ from __future__ import annotations
 import os
 import threading
 import time
-from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from hfcache.authority_selection import unavailable
@@ -20,8 +19,11 @@ from hfcache.storage_provider_serial_driver import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
+    from hfcache.api.auth import Principal
+    from hfcache.storage_provider_contract import (
+        StorageProviderOperationView,
+        StorageProviderSubmission,
+    )
     from hfcache.storage_provider_state import StorageProviderState
 
 _POLL_SECONDS = 0.05
@@ -71,18 +73,31 @@ class SelectedNativeProviderLane:
             and self._driver.phase is not SelectedStorageProviderPhase.HELD
         )
 
-    @contextmanager
-    def admission(
-        self, state: StorageProviderState, target_id: str, action: str
-    ) -> Generator[None]:
-        """A request may commit only through this still-open exact SQL admission."""
+    def submit(
+        self,
+        state: StorageProviderState,
+        target_id: str,
+        submission: StorageProviderSubmission,
+        principal: Principal,
+        key: str,
+    ) -> StorageProviderOperationView:
+        """Resolve the immutable key under the same lock that gates fresh SQL admission."""
         self._owner()
-        with self._admissions:
+
+        def require_new_admission() -> None:
             if not self.can_admit(state) or not supports_selected_provider_action(
-                target_id, action, ordinary_unmount=self._driver.has_current_ordinary_unmount()
+                target_id,
+                submission.action,
+                ordinary_unmount=self._driver.has_current_ordinary_unmount(),
             ):
                 raise unavailable()
-            yield
+
+        with self._admissions:
+            if not self.can_observe(state):
+                raise unavailable()
+            return state.admit(
+                target_id, submission, principal, key, require_new_admission=require_new_admission
+            )
 
     def _run(self) -> None:
         next_probe = 0.0

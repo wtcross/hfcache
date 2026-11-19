@@ -1,6 +1,6 @@
-/** Generated from source digest c45199c17a6b3a15488493991ad1aba37025f1582be9474c40bd86ae549fd63e. Run generate:wire; do not edit. */
+/** Generated from source digest 2a63c44548f27d9eea44ebf2a2988f79b74b90b36bc77c4ced5fab5b10714720. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "c45199c17a6b3a15488493991ad1aba37025f1582be9474c40bd86ae549fd63e";
+    "2a63c44548f27d9eea44ebf2a2988f79b74b90b36bc77c4ced5fab5b10714720";
 import {
     wireObject,
     wireRequestObject,

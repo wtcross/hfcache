@@ -170,6 +170,17 @@ def _key(value: str) -> str:
     return hashlib.sha256(b"hfcache-storage-provider-key-v1\0" + value.encode()).hexdigest()
 
 
+def _submission_identity(
+    target_id: str, submission: StorageProviderSubmission, principal: Principal, key: str
+) -> tuple[str, str, str]:
+    actor, keyed = _actor(principal), _key(key)
+    try:
+        digest = storage_provider_submission_digest(target_id, submission)
+    except ValidationError, ValueError:
+        raise RequestError(code="HFAPI006", status_code=422) from None
+    return actor, keyed, digest
+
+
 def _decode(raw: str, digest: str) -> StorageProviderRequest:
     try:
         request = StorageProviderRequest.model_validate_json(raw)
@@ -591,16 +602,16 @@ class StorageProviderState:
         submission: StorageProviderSubmission,
         principal: Principal,
         key: str,
+        *,
+        require_new_admission: Callable[[], None] | None = None,
     ) -> StorageProviderOperationView:
-        actor, keyed = _actor(principal), _key(key)
-        try:
-            digest = storage_provider_submission_digest(target_id, submission)
-        except ValidationError, ValueError:
-            raise RequestError(code="HFAPI006", status_code=422) from None
+        actor, keyed, digest = _submission_identity(target_id, submission, principal, key)
         # Immutable replay precedes every mutable target/default/policy lookup.
         replay = self._replay(actor, keyed, digest)
         if replay is not None:
             return replay
+        if require_new_admission is not None:
+            require_new_admission()
         current = self.targets.get(target_id)
         if (current.version, current.spec_version) != (
             submission.expected_version,

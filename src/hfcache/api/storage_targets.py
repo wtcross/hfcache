@@ -136,11 +136,7 @@ def _provider(
 ) -> tuple[StorageProviderState, SelectedNativeProviderLane]:
     targets = _state(request, write=write)
     lane = _provider_lane(request)
-    if (
-        lane is None
-        or lane.state.targets is not targets
-        or not (lane.can_admit(lane.state) if write else lane.can_observe(lane.state))
-    ):
+    if lane is None or lane.state.targets is not targets or not lane.can_observe(lane.state):
         raise OperationError(
             code="HFAPI023", status_code=503, message="Storage provider authority is not selected"
         )
@@ -319,8 +315,7 @@ def install_storage_routes(  # noqa: PLR0915 - closed versioned SQL resource reg
 
         def work() -> _PreparedStorage:
             _complete(provider.targets)
-            with lane.admission(provider, identifier, body.action):
-                value = provider.admit(identifier, body, request.state.principal, key)
+            value = lane.submit(provider, identifier, body, request.state.principal, key)
             prepared = rendered(request, "storage provider admit", value.model_dump(mode="json"))
             prepared.response.status_code = 202
             prefix = request.scope.get("root_path", "")
