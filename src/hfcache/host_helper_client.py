@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import hashlib
 import os
 import re
 import secrets
@@ -18,6 +19,7 @@ import threading
 import time
 import uuid
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -141,6 +143,14 @@ def _open_parent(profile: str, api_host_gid: int) -> int:
         return descriptor
 
 
+@dataclass(frozen=True, slots=True)
+class OwnerRegistrationEnrollment:
+    """A fixed archive and the original Root helper startup record (decision177)."""
+
+    archive_id: str
+    binding_digest: str
+
+
 class EndpointBinding:
     """An API-lifetime pinned directory established before any helper request."""
 
@@ -187,7 +197,14 @@ class EndpointBinding:
                 self.deployment_sha256 = expected_deployment or _digest(
                     startup["deployment_sha256"]
                 )
-            self._runtime_binding()
+            startup = self._runtime_binding()
+            self.owner_registration_enrollment: OwnerRegistrationEnrollment | None = None
+            if "provider_owner_registration" in startup:
+                enrolled = _record(startup["provider_owner_registration"])
+                self.owner_registration_enrollment = OwnerRegistrationEnrollment(
+                    _boot(enrolled["archive_id"]),
+                    hashlib.sha256(encode_object(startup)).hexdigest(),
+                )
         except BaseException:
             self.close()
             raise
@@ -262,6 +279,7 @@ class EndpointBinding:
 
     def _runtime_binding(self) -> dict[str, object]:
         value = self._read_binding()
+        enrolled = "provider_owner_registration" in value
         _need(
             set(value)
             == {
@@ -273,8 +291,18 @@ class EndpointBinding:
                 "parent",
                 "helper",
             }
+            | ({"provider_owner_registration"} if enrolled else set())
         )
-        _need(type(value["schema_version"]) is int and value["schema_version"] == 1)
+        _need(
+            type(value["schema_version"]) is int
+            and value["schema_version"] == (2 if enrolled else 1)
+        )
+        if enrolled:
+            _need(self.profile == "rootless")
+            approval = _record(value["provider_owner_registration"])
+            _need(set(approval) == {"archive_id", "runtime_profile_sha256"})
+            _boot(approval["archive_id"])
+            _digest(approval["runtime_profile_sha256"])
         _need(_boot(value["boot_id"]) == self.boot_id)
         _need(value["deployment_sha256"] == self.deployment_sha256)
         _digest(value["policy_sha256"])
@@ -297,8 +325,29 @@ class EndpointBinding:
         _need(type(helper["gid"]) is int and helper["gid"] == 0)
         return value
 
+    def require_owner_registration(self, enrollment: OwnerRegistrationEnrollment) -> None:
+        """Bind the same current named parent and original helper generation."""
+        _need(
+            type(enrollment) is OwnerRegistrationEnrollment
+            and self.owner_registration_enrollment is enrollment
+        )
+        parent = _open_parent(self.profile, self.api_host_gid)
+        try:
+            info = os.fstat(parent)
+            _need((info.st_dev, info.st_ino) == self.parent_identity)
+            _need(
+                hashlib.sha256(encode_object(self._runtime_binding())).hexdigest()
+                == enrollment.binding_digest
+            )
+        finally:
+            os.close(parent)
+
     def connect(
-        self, *, deadline: float, own_socket: Callable[[socket.socket], None]
+        self,
+        *,
+        deadline: float,
+        own_socket: Callable[[socket.socket], None],
+        enrollment: OwnerRegistrationEnrollment | None = None,
     ) -> tuple[socket.socket, LivePeer | None, PeerCredentials]:
         """Check both fixed pathname reachability and pinned-FD identity each time."""
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -316,6 +365,11 @@ class EndpointBinding:
             pinned = os.fstat(self._parent)
             _need((pinned.st_dev, pinned.st_ino) == self.parent_identity)
             binding = self._runtime_binding()
+            if enrollment is not None:
+                _need(enrollment is self.owner_registration_enrollment)
+                _need(
+                    hashlib.sha256(encode_object(binding)).hexdigest() == enrollment.binding_digest
+                )
             before = os.stat(_SOCKET, dir_fd=self._parent, follow_symlinks=False)
             expected_uid = _PROJECTED_UID if self.profile == "rootless" else 0
             expected_gid = _PROJECTED_GID if self.profile == "rootless" else self.api_host_gid
@@ -361,6 +415,7 @@ MAX_JOURNAL_EXCHANGES = 2
 class _Job:
     def __init__(self) -> None:
         self.journal = False
+        self.enrollment: OwnerRegistrationEnrollment | None = None
         self.deadline = time.monotonic() + CLIENT_SECONDS
         self.lock = threading.Lock()
         self.cancelled = False
@@ -444,10 +499,17 @@ class HostHelperClient:
                 )
                 request_id = registration_attempt.hex()
             request = HostRequest(request_id, operation, body or {})
-            connection, peer, credentials = self.binding.connect(
-                deadline=job.deadline, own_socket=job.own_socket
-            )
+            if job.enrollment is None:
+                connection, peer, credentials = self.binding.connect(
+                    deadline=job.deadline, own_socket=job.own_socket
+                )
+            else:
+                connection, peer, credentials = self.binding.connect(
+                    deadline=job.deadline, own_socket=job.own_socket, enrollment=job.enrollment
+                )
             with connection:
+                if registration_attempt is not None and job.enrollment is not None:
+                    self.binding.require_owner_registration(job.enrollment)
                 result = client_exchange(
                     connection, request, deadline=job.deadline, expected=credentials
                 )
@@ -479,11 +541,16 @@ class HostHelperClient:
         return self._execute(self._reserve(), "status")
 
     def _begin_registration_status(
-        self, attempt: bytes, *, deadline: float
+        self,
+        attempt: bytes,
+        *,
+        deadline: float,
+        enrollment: OwnerRegistrationEnrollment | None = None,
     ) -> concurrent.futures.Future[dict[str, object]]:
         """Use the existing bounded worker for one private startup status exchange."""
         _need(self.binding.profile == "rootless")
         job = self._reserve()
+        job.enrollment = enrollment
         job.deadline = min(job.deadline, deadline)
         try:
             return self._executor.submit(self._execute, job, "status", registration_attempt=attempt)

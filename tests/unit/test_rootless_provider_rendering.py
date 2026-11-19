@@ -47,6 +47,45 @@ def test_captured_manual_writer_optin_is_derived_into_existing_runtime(deploymen
         rendered(deployment)
 
 
+def test_registration_enrollment_requires_separate_indexed_input(deployment):
+    deployment.release.update(
+        schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
+    )
+    path = input_file(deployment, _OPTION)
+    assert "provider_owner_registration" not in json.loads(rendered(deployment)["runtime.json"])
+    path.write_bytes(_OPTION + b"provider_owner_registration=true\n")
+    with pytest.raises(ValueError, match="source artifact changed"):
+        rendered(deployment)
+    deployment.release["files"][installer._HOST_HELPER_INPUT] = hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest()
+    profile = json.loads(rendered(deployment)["runtime.json"])
+    assert profile["provider_owner_registration"] is True
+    assert (
+        host_peer._rootless_runtime_mode(profile)
+        == runtime.archive_mode(profile)
+        == "manual-writer"
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _OPTION + b"provider_owner_registration=false\n",
+        _OPTION + b'provider_owner_registration="true"\n',
+        _OPTION.replace(b"provider_api_projection=true", b"provider_owner_registration=true"),
+        _OPTION.replace(b"enabled=true", b"enabled=false") + b"provider_owner_registration=true\n",
+    ],
+)
+def test_all_registration_enrollment_prerequisites_precede_rendering(deployment, body):
+    deployment.release.update(
+        schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
+    )
+    input_file(deployment, body)
+    with pytest.raises(ValueError, match="protected"):
+        rendered(deployment)
+
+
 @pytest.mark.parametrize(
     ("mode", "body"),
     [

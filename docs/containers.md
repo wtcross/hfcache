@@ -618,6 +618,17 @@ namespace, actual read-only mount row, same physical directory, mount-relative
 root, device, inode, ownership and mode. The digest identifies the compared
 launch facts and cannot create registration ownership.
 
+A release that also sets `provider_owner_registration = true` in the same
+captured input enrolls the paused selected rootless API to offer its two
+original locks. The release must already enable the helper and the projection.
+The helper reconstructs the protected selected release and publishes its
+archive UUID and verified runtime digest in version 2 of the existing private
+startup binding. The API pins that binding generation and uses the confined
+helper and the dedicated socket for a single authenticated offer. The current
+SQL owner and receiving broker independently agree on the selection epoch.
+The private offer opens no admission lane. Releases that only request
+projection retain version 1 of the binding and never initiate the offer.
+
 Actual enforcing policy, the projection and service-account metadata access
 must be qualified under the existing masked observer and rootless API roles.
 The observer uses bounded metadata reads of the exact init's proc root and

@@ -27,6 +27,7 @@ from hfcache.host_models import HostStatus
 from hfcache.models import dump
 from hfcache.ui_models import UiAssetManifest
 from tests.fixtures.ui_examples import UI_BODIES, ui_asset_manifest
+from tests.unit.test_container_host_helper_rendering import input_file
 from tests.unit.test_container_release_installer import (
     deployment as deployment,  # noqa: PLC0414 - original indexed-stage fixture
 )
@@ -483,6 +484,48 @@ def test_rootless_web_reuses_captured_parser_and_bounded_indexed_reads(rootless_
     asset.write_bytes(b"changed after capture")
     with pytest.raises(policy.InspectionError):
         policy.revalidate(snapshot)
+
+
+@pytest.fixture
+def enrolled_rootless(
+    deployment,
+    tmp_path,
+    monkeypatch,
+):
+    deployment.release.update(
+        schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
+    )
+    input_file(
+        deployment,
+        b"schema_version=1\nenabled=true\nprovider_api_projection=true\nprovider_owner_registration=true\n",
+    )
+    selected = staged(deployment)
+    (deployment.prefix / "current").unlink()
+    (deployment.prefix / "current").symlink_to("releases/" + selected.name)
+    host = configure(selected, "rootless", monkeypatch, tmp_path, deployment=deployment)
+    host.index["release"].update(
+        selector_target="releases/" + selected.name, release_id=selected.name
+    )
+    host.index["profile_evidence"]["archive_mode"] = "manual-writer"
+    publish(host)
+    # Only the platform observations are supplied by this owned unit fixture.
+    # Real staged bytes and the separately protected release/policy are verified.
+    monkeypatch.setattr(policy._Inspection, "guard_state", lambda _self: "inactive")
+    return host
+
+
+def test_enrollment_requires_the_independent_release_index_and_selected_runtime(enrolled_rootless):
+    host = enrolled_rootless
+    selected = host.selected
+    snapshot = policy.inspect_authority()
+    assert snapshot.owner_registration_binding() == {
+        "archive_id": ARCHIVE_ID,
+        "runtime_profile_sha256": digest((selected / "rendered/runtime.json").read_bytes()),
+    }
+    host.index["profile_evidence"]["runtime_profile_sha256"] = "a" * 64
+    publish(host)
+    with pytest.raises(policy.InspectionError):
+        policy.inspect_authority()
 
 
 def test_rootless_empty_ordinary_authority_still_refuses(rootless):

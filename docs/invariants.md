@@ -1861,7 +1861,11 @@ Rootless original-lock donation binds a single protected startup attempt to
 the selected boot, controller, selection and epoch. Each projected phase
 requires the kernel sender pidfd of the original broker even when both
 process IDs are hidden in the API namespace. The confined helper lends the
-original API peer only to its independently selected broker generation.
+original API peer only to its independently selected broker generation. A paused
+selected rootless API offers its original locks only when the verified release
+enrolls the archive and the original private helper binding stays current.
+An ambiguous descriptor send keeps both original loans. Registration alone
+cannot start checkpoint or effect processing.
 Installed native issuer loader paths follow only the exact manifest pinned by
 protected approval. The July profile requires the named native test-unit approval
 and keeps eight fixed files, two exact aliases and the captured cache. Prior

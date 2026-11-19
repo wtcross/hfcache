@@ -411,6 +411,12 @@ def archive_mode(profile):
                 profile[PROVIDER_API_OPTION] is True
                 and profile.get("archive_mode") == "manual-writer"
             )
+        if "provider_owner_registration" in profile:
+            fields.add("provider_owner_registration")
+            _helper_need(
+                profile["provider_owner_registration"] is True
+                and profile.get(PROVIDER_API_OPTION) is True
+            )
     if set(profile) != fields:
         msg = "unknown protected runtime fields"
         raise ValueError(msg)
@@ -845,6 +851,7 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
         )
     finally:
         os.close(parent_fd)
+    enrolled = profile.get("provider_owner_registration") is True
     binding = _helper_object(
         _inspection_json(
             capture.read(
@@ -862,9 +869,19 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
             "policy_sha256",
             "parent",
             "helper",
-        },
+        }
+        | ({"provider_owner_registration"} if enrolled else set()),
     )
-    _helper_need(type(binding["schema_version"]) is int and binding["schema_version"] == 1)
+    _helper_need(
+        type(binding["schema_version"]) is int
+        and binding["schema_version"] == (2 if enrolled else 1)
+    )
+    if enrolled:
+        registration = _helper_object(
+            binding["provider_owner_registration"], {"archive_id", "runtime_profile_sha256"}
+        )
+        _helper_uuid(registration["archive_id"])
+        _helper_need(registration["runtime_profile_sha256"] == evidence["runtime_profile_sha256"])
     deployment_sha256 = hashlib.sha256(raw).hexdigest()
     _helper_need(binding["deployment_sha256"] == deployment_sha256)
     if "deployment_sha256" in helper:

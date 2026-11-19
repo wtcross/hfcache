@@ -398,13 +398,16 @@ def _template_names(release):
 def _host_helper_options(source, release):
     """Require the complete captured closure before any enabled staging effects."""
     if _HOST_HELPER_INPUT not in release["files"]:
-        return False, False
+        return False, False, False
     raw = read_file(source / _HOST_HELPER_INPUT, maximum=_MAX_HOST_HELPER_INPUT)
     if hashlib.sha256(raw).hexdigest() != release["files"][_HOST_HELPER_INPUT]:
         refuse("source artifact changed")
     options = tomllib.loads(raw.decode("utf-8"))
     provider = "provider_api_projection" in options
+    enrollment = "provider_owner_registration" in options
     fields = {"schema_version", "enabled"}
+    if enrollment:
+        fields.add("provider_owner_registration")
     if provider:
         fields.add("provider_api_projection")
     if (
@@ -423,7 +426,9 @@ def _host_helper_options(source, release):
         or release["archive_mode"] != "manual-writer"
     ):
         refuse("storage provider projection requires a protected manual-writer helper release")
-    return options["enabled"], provider
+    if enrollment and (not provider or options["provider_owner_registration"] is not True):
+        refuse("owner registration requires the protected provider projection")
+    return options["enabled"], provider, enrollment
 
 
 def _host_helper_enabled(source, release):
@@ -503,7 +508,7 @@ def _rendered(source, release, base):
         if target in output or target in _DERIVED:
             refuse("colliding rendered artifact")
         output[target] = body.encode()
-    helper_enabled, provider_projection = _host_helper_options(source, release)
+    helper_enabled, provider_projection, enrollment = _host_helper_options(source, release)
     if helper_enabled:
         if "host_helper" in tomllib.loads(output["server.toml"].decode("utf-8")):
             refuse("ambiguous host helper server configuration")
@@ -534,6 +539,8 @@ def _rendered(source, release, base):
         runtime["archive_mode"] = release["archive_mode"]
     if provider_projection:
         runtime["provider_api_projection"] = True
+    if enrollment:
+        runtime["provider_owner_registration"] = True
     output["runtime.json"] = encoded(runtime)
     output["default-seccomp.json"] = base
     output["worker-seccomp.json"] = encoded(worker_seccomp(decode(base)))

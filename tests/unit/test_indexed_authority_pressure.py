@@ -105,7 +105,7 @@ def test_real_http_load_borrows_same_native_owner_and_keeps_source_denial(
         for phase in ("baseline", "source_blocked"):
             for name in ("library", "library_technical", "detail", "files"):
                 row = result[phase][name]
-                assert row["error_count"] == 0
+                assert row["error_count"] == 0, (phase, name, row["errors"])
                 assert row["authority_pressure"]["same_database_owner"]
                 assert row["authority_pressure"]["errors"] == []
                 assert row["warmup_order"] == "after_native_ready_before_progress_and_CAS"

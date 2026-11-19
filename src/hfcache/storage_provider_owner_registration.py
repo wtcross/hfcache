@@ -48,7 +48,9 @@ from hfcache.storage_provider_transport import (
 )
 
 if TYPE_CHECKING:
-    from hfcache.host_helper_client import HostHelperClient
+    from collections.abc import Callable
+
+    from hfcache.host_helper_client import HostHelperClient, OwnerRegistrationEnrollment
     from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.storage_provider_protocol import ProviderMessage
     from hfcache.storage_provider_rootless_issuer import ProtectedRootlessIssuerService
@@ -177,7 +179,13 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
             self.close()
             raise
 
-    def _connect_projected(self, helper: HostHelperClient) -> None:
+    def _connect_projected(
+        self,
+        helper: HostHelperClient,
+        *,
+        enrollment: OwnerRegistrationEnrollment | None = None,
+        stopping: threading.Event | None = None,
+    ) -> None:
         """Open the separately approved, fixed read-only container projection once."""
         from hfcache.host_helper_client import HostHelperClient  # noqa: PLC0415
         from hfcache.storage_provider_rootless_donor import (  # noqa: PLC0415
@@ -188,11 +196,21 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
         _need(helper.binding.profile == "rootless")
         self._offered = False
         self._offered_packet = None
-        self._stopping = None
+        self._stopping = stopping
+        self._projected_enrollment = enrollment
+        self._projected_send_attempted = False
+        self._projected_pre_send: Callable[[], None] | None = None
         self._projected_helper = helper
         self._prepare_connection(_ROOTLESS_EXCHANGE_SECONDS)
         try:
-            connect_projected_registration(self)
+            if enrollment is None:
+                _need(stopping is None)
+                connect_projected_registration(self)
+            else:
+                _need(stopping is not None)
+                helper.binding.require_owner_registration(enrollment)
+                wait = _RegistrationWait(time.monotonic() + MAX_IO_SECONDS, stopping)
+                connect_projected_registration(self, wait=wait)
         except BaseException:
             self.close()
             raise
@@ -217,14 +235,28 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
 
         deadline = time.monotonic() + _ROOTLESS_EXCHANGE_SECONDS
         attempt = receive_projected_phase(self, packet, RegistrationPhase.QUEUED, deadline=deadline)
-        status = helper._begin_registration_status(attempt, deadline=deadline)
+        if self._projected_enrollment is None:
+            status = helper._begin_registration_status(attempt, deadline=deadline)
+        else:
+            helper.binding.require_owner_registration(self._projected_enrollment)
+            status = helper._begin_registration_status(
+                attempt, deadline=deadline, enrollment=self._projected_enrollment
+            )
         receive_projected_phase(
             self, packet, RegistrationPhase.QUALIFIED, deadline=deadline, expected_attempt=attempt
         )
         with self.borrow_server():
+            if self._projected_enrollment is not None:
+                if self._projected_pre_send is None:
+                    raise ProviderOwnerRegistrationError
+                self._projected_pre_send()
+                helper.binding.require_owner_registration(self._projected_enrollment)
+                _need(self._stopping is not None and not self._stopping.is_set())
             remaining = deadline - time.monotonic()
             _need(remaining > 0 and not status.done())
             self._socket.settimeout(remaining)
+            if self._projected_enrollment is not None:
+                self._projected_send_attempted = True
             _send_registration(self._socket, packet, startup, sql)
         # The helper keeps the original exchange until the broker releases its
         # bridge. Its ordinary response supplies no registration receipt. The

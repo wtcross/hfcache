@@ -376,14 +376,15 @@ def test_main_repairs_before_module_loading_and_preserves_original_budget_clock(
         }
         return modules, hashes, {"files": 7, "bytes": 100}
 
+    def served(*, bootstrap_work, started_at):
+        assert bootstrap_work == {"files": 13, "bytes": 344}
+        assert started_at == 12.0
+        events.append("served")
+
     monkeypatch.setattr(daemon, "clear_startup_capabilities", cleared)
     monkeypatch.setattr(daemon, "load_modules", loaded)
     monkeypatch.setattr(daemon.signal, "signal", lambda *_arguments: None)
-    monkeypatch.setattr(
-        daemon,
-        "HostDaemon",
-        lambda *_arguments: SimpleNamespace(serve=lambda: events.append("served")),
-    )
+    monkeypatch.setattr(daemon, "HostDaemon", lambda *_arguments: SimpleNamespace(serve=served))
     assert daemon.main() == 0
     assert events == [
         "clock",

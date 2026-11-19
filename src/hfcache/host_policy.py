@@ -22,7 +22,7 @@ import time
 import tomllib
 import uuid
 from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -102,6 +102,7 @@ KEY_BYTES = 32
 START_TICKS_FIELD = 19
 LOCK_MODE = 0o600
 SCHEDULE_HISTORY_MODE = 0o700
+_CUSTODY_POLICY_VERSION = 2
 ACTIONS = ("archive", "hub", "control", "schedule", "configuration", "observer")
 UNITS = (
     "hfcache-sync.service",
@@ -718,9 +719,61 @@ def native_web_files(capture: _Capture, selected: Path) -> set[str]:
     }
 
 
+def _policy_bytes(value: dict[str, Any]) -> bytes:
+    return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def _custody_declaration(raw: object) -> dict[str, Any]:
+    _need(type(raw) is dict)
+    value = cast("dict[str, Any]", raw)
+    fields = {"state", "archive_id"}
+    _need(
+        type(value.get("archive_id")) is str
+        and str(uuid.UUID(value["archive_id"])) == value["archive_id"]
+    )
+    if value.get("state") == "pending":
+        return _object(value, fields)
+    _object(
+        value,
+        fields
+        | {"pending_sha256", "boot_id", "helper", "broker", "attempt_id", "expires_boottime_ns"},
+    )
+    _need(value["state"] == "granted")
+    _digest(value["pending_sha256"])
+    _need(type(value["boot_id"]) is str and str(uuid.UUID(value["boot_id"])) == value["boot_id"])
+    _object(value["helper"], {"pid", "start_ticks", "generation"})
+    _object(value["broker"], {"pid", "start_ticks", "cgroup"})
+    for peer in (value["helper"], value["broker"]):
+        _need(type(peer["pid"]) is int and 1 < peer["pid"] <= MAX_ID)
+        _need(type(peer["start_ticks"]) is int and peer["start_ticks"] > 0)
+    group = value["broker"]["cgroup"]
+    _need(
+        type(group) is str
+        and 0 < len(group) < MAX_PATH_LENGTH
+        and group.startswith("/")
+        and str(PurePosixPath(group)) == group
+        and ".." not in PurePosixPath(group).parts
+        and all(ASCII_MIN <= ord(char) <= ASCII_MAX for char in group)
+    )
+    for token in (value["helper"]["generation"], value["attempt_id"]):
+        _need(type(token) is str and re.fullmatch(r"[a-f0-9]{32}", token) and int(token, 16) > 0)
+    _need(type(value["expires_boottime_ns"]) is int and 0 < value["expires_boottime_ns"] < 1 << 63)
+    return value
+
+
 def _policy(body: bytes) -> dict[str, Any]:
-    value = _object(_json(body), {"schema_version", "deployment_sha256", "permissions"})
-    _need(type(value["schema_version"]) is int and value["schema_version"] == 1)
+    value = _json(body)
+    fields = {"schema_version", "deployment_sha256", "permissions"}
+    version = value.get("schema_version")
+    _need(type(version) is int and version in {1, 2})
+    if (
+        version == _CUSTODY_POLICY_VERSION
+    ):  # The private handoff alone may change between two canonical policies.
+        _object(value, fields | {"provider_custody"})
+        _custody_declaration(value["provider_custody"])
+        _need(body == _policy_bytes(value))
+    else:
+        _object(value, fields)
     _digest(value["deployment_sha256"])
     permissions = _object(value["permissions"], set(ACTIONS))
     _need(all(type(item) is bool for item in permissions.values()))
@@ -952,6 +1005,65 @@ class AuthoritySnapshot:
                     value["permissions"]["observer"] = False
                     value["permission_reasons"]["observer"] = "profile-unproved"
         return value
+
+    def owner_registration_binding(self) -> dict[str, str] | None:
+        """Derived only from the runtime authenticated against the independent deployment."""
+        if self.profile != "rootless" or not self._inspection.provider_owner_registration:
+            return None
+        return {
+            "archive_id": self.archive_id,
+            "runtime_profile_sha256": self.deployment["profile_evidence"]["runtime_profile_sha256"],
+        }
+
+    def pending_provider_custody(self) -> bool:
+        declaration = self._inspection.policy.get("provider_custody")
+        return (
+            self.owner_registration_binding() is not None
+            and declaration is not None
+            and declaration == {"state": "pending", "archive_id": self.archive_id}
+        )
+
+    def provider_custody_grant(self) -> dict[str, Any] | None:
+        if self.owner_registration_binding() is None:
+            return None
+        grant = _json(self._inspection.policy_body).get("provider_custody")
+        return (
+            grant
+            if grant and grant["state"] == "granted" and grant["archive_id"] == self.archive_id
+            else None
+        )
+
+    def custody_policy_identity(self) -> tuple[int, ...]:
+        return self._inspection.capture.files[POLICY]
+
+    def pin_custody_policy(self) -> int:
+        """Keep this exact protected inode allocated until its consumer drains."""
+        capture = self._inspection.capture
+        capture.budget.consume(files=1)
+        parent = capture.parent(POLICY)
+        try:
+            descriptor = os.open(
+                POLICY.name,
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                dir_fd=parent,
+            )
+            try:
+                _need(_identity(os.fstat(descriptor)) == self.custody_policy_identity())
+            except BaseException:
+                os.close(descriptor)
+                raise
+            return descriptor
+        finally:
+            os.close(parent)
+
+    def require_custody_policy(self, digest: str, identity: tuple[int, ...]) -> None:
+        _need(self.policy_sha256 == digest and self.custody_policy_identity() == identity)
+        capture = self._inspection.capture
+        _need(
+            capture.read(POLICY, maximum=4096, mode=0o600, gid=OWNER_GID)
+            == self._inspection.policy_body
+        )
+        capture.label(POLICY, SELINUX_LABELS["configuration"])
 
     def status(self) -> dict[str, Any]:
         """Keep the original public enum closed while a oneshot is starting."""
@@ -1186,6 +1298,7 @@ class _Inspection:
         self.selected = PREFIX
         self.legacy: dict[str, Any] = {}
         self.guard = ""
+        self.provider_owner_registration = False
         self.schedule_files: tuple[bytes, bytes | None] | None = None
         self.package_files: set[str] | None = None
         self.unit_states: dict[str, dict[str, str]] = {}
@@ -1567,12 +1680,21 @@ class _Inspection:
             release["app_image"] == "sha256:" + evidence["app_image_sha256"]
             and release["caddy_image"] == "sha256:" + evidence["caddy_image_sha256"]
         )
-        _need(
-            hashlib.sha256(self.authority_read(self.selected / "rendered/runtime.json")).hexdigest()
-            == evidence["runtime_profile_sha256"]
-        )
+        self.inspect_owner_registration(release, evidence)
         account = pwd.getpwnam("hfcache")
         _need((account.pw_uid, account.pw_gid, account.pw_dir) == expected_account)
+
+    def inspect_owner_registration(self, release: dict[str, Any], evidence: dict[str, Any]) -> None:
+        runtime = self.authority_read(self.selected / "rendered/runtime.json")
+        _need(hashlib.sha256(runtime).hexdigest() == evidence["runtime_profile_sha256"])
+        profile = _json(runtime)
+        if "provider_owner_registration" in profile:
+            _need(
+                profile["provider_owner_registration"] is True
+                and profile.get("provider_api_projection") is True
+                and release.get("archive_mode") == "manual-writer"
+            )
+            self.provider_owner_registration = True
 
     def configuration(self) -> None:
         try:
@@ -2191,6 +2313,81 @@ def revalidate(snapshot: AuthoritySnapshot) -> None:
     except Exception:  # noqa: BLE001 - fixed unavailable reason, never a partial grant
         msg = "facts-unavailable"
         raise InspectionError(msg) from None
+
+
+class PendingProviderPolicy:
+    """Pin the original 0600 policy while one explicitly enrolled helper starts."""
+
+    def __init__(self, snapshot: AuthoritySnapshot) -> None:
+        _need(type(snapshot) is AuthoritySnapshot and snapshot.pending_provider_custody())
+        self.original = snapshot
+        capture = snapshot._inspection.capture  # noqa: SLF001 - original inspected parent and inode
+        self.parent = capture.parent(POLICY)
+        try:
+            self.fd = snapshot.pin_custody_policy()
+        except BaseException:
+            os.close(self.parent)
+            raise
+
+    def close(self) -> None:
+        try:
+            os.close(self.fd)
+        finally:
+            os.close(self.parent)
+
+    def replacement(self) -> AuthoritySnapshot | None:
+        original = self.original._inspection  # noqa: SLF001 - independently captured authority
+        original.capture.budget.consume(files=1)
+        current = os.stat(POLICY.name, dir_fd=self.parent, follow_symlinks=False)
+        before = self.original.custody_policy_identity()
+        if _identity(current) == before:
+            return None
+        # A held original cannot have been recycled. Refuse all in-place edits,
+        # hardlink swaps and changed content/owner/mode on the retired inode.
+        old = os.fstat(self.fd)
+        _need(_identity(current)[:2] != before[:2] and old.st_nlink == 0)
+        _need(_identity(old)[:5] == before[:5] and _identity(old)[6:8] == before[6:8])
+        original.capture.budget.consume(files=1, size=len(original.policy_body))
+        _need(os.pread(self.fd, 4097, 0) == original.policy_body)
+        inspection = copy(original)
+        capture = copy(original.capture)
+        inspection.capture = capture
+        capture.parents = original.capture.parents.copy()
+        capture.files = original.capture.files.copy()
+        capture.links = original.capture.links.copy()
+        capture.absent = original.capture.absent.copy()
+        capture.labels = original.capture.labels.copy()
+        capture.mounts = original.capture.mounts.copy()
+        del capture.files[POLICY]
+        del capture.labels[POLICY]
+        body = capture.read(POLICY, maximum=4096, mode=0o600, gid=OWNER_GID)
+        _need(capture.files[POLICY] == _identity(current))
+        policy = _policy(body)
+        _need("provider_custody" in policy)
+        grant = policy["provider_custody"]
+        _need(grant["state"] == "granted" and grant["archive_id"] == self.original.archive_id)
+        _need(grant["pending_sha256"] == self.original.policy_sha256)
+        _need(
+            _policy_bytes(policy | {"provider_custody": original.policy["provider_custody"]})
+            == original.policy_body
+        )
+        capture.label(POLICY, SELINUX_LABELS["configuration"])
+        _need(capture.labels[POLICY][1:] == original.capture.labels[POLICY][1:])
+        inspection.policy, inspection.policy_body = policy, body
+        inspection.legacy = inspection.legacy_namespace()
+        # All other captured sources remain pinned to the original bytes, inodes,
+        # labels and deployment. Charge this work to the original startup budget.
+        inspection.validate()
+        digest = hashlib.sha256(body).hexdigest()
+        status = _json(self.original._status_body)  # noqa: SLF001 - unchanged ordinary facts
+        status["binding"]["policy_sha256"] = digest
+        return replace(
+            self.original,
+            policy_sha256=digest,
+            _inspection=inspection,
+            base_revision=inspection.revision(b"host-config-base-v1", inspection.config_body),
+            _status_body=json.dumps(status, sort_keys=True).encode(),
+        )
 
 
 def confirm_configuration(

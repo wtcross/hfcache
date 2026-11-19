@@ -5,7 +5,7 @@ import hmac
 import os
 import socket
 import stat
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import TYPE_CHECKING
@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         TransitionGuard,
         TransitionInterlock,
     )
+    from hfcache.host_helper_client import HostHelperClient, OwnerRegistrationEnrollment
     from hfcache.job_identity import JobCommand
     from hfcache.job_models import JobPrincipal
     from hfcache.job_protocol import WorkerIdentity, WorkerRole
@@ -196,6 +197,8 @@ class AuthorityRuntime:
         self._storage_provider_registration_delivered = False
         self._storage_provider_driver: SelectedStorageProviderDriver | None = None
         self._storage_provider_lane: SelectedNativeProviderLane | None = None
+        self._rootless_registration: ProviderOwnerRegistrationSession | None = None
+        self._rootless_owner_loans: ExitStack | None = None
         self._provider_bootstrap: Thread | None = None
         self._provider_bootstrap_error: BaseException | None = None
         self._provider_stopping = Event()
@@ -305,19 +308,28 @@ class AuthorityRuntime:
         )
         with self._storage_provider_mutex:
             _require(self._storage_provider_registration is None)
-            with (
-                self.startup_lock.borrow_original(self.barrier) as startup,
-                index.borrow_original_owner(startup, self.barrier) as sql,
-            ):
+            with ExitStack() as loans:
+                startup = loans.enter_context(self.startup_lock.borrow_original(self.barrier))
+                sql = loans.enter_context(index.borrow_original_owner(startup, self.barrier))
                 boot_id = (
                     session._projected_helper.binding.boot_id  # noqa: SLF001 - captured host binding
                     if session._projected_helper is not None  # noqa: SLF001
                     else Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
                 )
                 self._storage_provider_registration = session
-                session.offer(
-                    ProviderOwnerRegistration(scope, boot_id), startup.descriptor, sql.descriptor
-                )
+                packet = ProviderOwnerRegistration(scope, boot_id)
+                if session is self._rootless_registration:
+                    # Keep the actual active loans on an ambiguous send. Both owners then
+                    # refuse independent close, including the enclosing ASGI startup lock.
+                    session._projected_pre_send = sql.validate  # noqa: SLF001
+                    try:
+                        session.offer(packet, startup.descriptor, sql.descriptor)
+                        sql.validate()
+                    finally:
+                        if session._projected_send_attempted:  # noqa: SLF001
+                            self._rootless_owner_loans = loans.pop_all()
+                else:
+                    session.offer(packet, startup.descriptor, sql.descriptor)
             self._storage_provider_registration_delivered = True
 
     def _bind_storage_provider_driver(
@@ -332,6 +344,7 @@ class AuthorityRuntime:
             registration = self._storage_provider_registration
             if (
                 registration is None
+                or registration is self._rootless_registration
                 or not self._storage_provider_registration_delivered
                 or self._storage_provider_driver is not None
             ):
@@ -402,6 +415,75 @@ class AuthorityRuntime:
 
         self._provider_bootstrap = Thread(
             target=bootstrap, name="hfcache-provider-bootstrap", daemon=False
+        )
+        self._provider_bootstrap.start()
+
+    def _start_rootless_provider_registration(
+        self, helper: HostHelperClient, enrollment: OwnerRegistrationEnrollment
+    ) -> None:
+        """Offer the two original OFDs once, without constructing a provider driver."""
+        from hfcache.host_helper_client import EndpointBinding, HostHelperClient  # noqa: PLC0415
+        from hfcache.host_protocol import HostProtocolError  # noqa: PLC0415
+        from hfcache.storage_mounts import MountProofError  # noqa: PLC0415
+        from hfcache.storage_provider_owner_registration import (  # noqa: PLC0415
+            ProviderOwnerRegistrationSession,
+        )
+        from hfcache.storage_provider_rootless_projection import (  # noqa: PLC0415
+            RootlessProviderProjectionError,
+        )
+        from hfcache.storage_provider_transport import (  # noqa: PLC0415
+            ProviderClientCustodyError,
+            ProviderTransportError,
+        )
+
+        identity = self.marker.selection
+        _require(
+            type(helper) is HostHelperClient
+            and type(helper.binding) is EndpointBinding
+            and helper.binding.profile == "rootless"
+            and helper.binding.owner_registration_enrollment is enrollment
+            and self.server.authority.execution_mode == "paused"
+            and self.server.storage_targets.profile == "database"
+            and self.marker.phase == "selected"
+            and self._opened
+            and not self._closed
+            and self._provider_bootstrap is None
+            and not self._provider_stopping.is_set()
+            and self._rootless_registration is None
+            and self._storage_provider_registration is None
+        )
+        if identity is None or identity.archive_id != enrollment.archive_id:
+            return
+        self.require_writable()
+        session = ProviderOwnerRegistrationSession.__new__(ProviderOwnerRegistrationSession)
+        self._rootless_registration = session
+
+        def register() -> None:
+            try:
+                session._connect_projected(  # noqa: SLF001 - single owned registration
+                    helper, enrollment=enrollment, stopping=self._provider_stopping
+                )
+                if not self._provider_stopping.is_set():
+                    self.offer_storage_provider_ownership(session)
+            except BaseException as error:  # noqa: BLE001 - the join owns every unexpected failure
+                if (
+                    isinstance(error, ProviderClientCustodyError)
+                    or getattr(session, "_projected_send_attempted", False)
+                    or not isinstance(
+                        error,
+                        (
+                            HostProtocolError,
+                            OSError,
+                            ProviderTransportError,
+                            MountProofError,
+                            RootlessProviderProjectionError,
+                        ),
+                    )
+                ):
+                    self._provider_bootstrap_error = error
+
+        self._provider_bootstrap = Thread(
+            target=register, name="hfcache-provider-registration", daemon=False
         )
         self._provider_bootstrap.start()
 
@@ -855,6 +937,11 @@ class AuthorityRuntime:
         if self._closed:
             return
         self.drain()
+        if self._rootless_registration is not None:
+            self._rootless_registration.close()
+            if self._rootless_owner_loans is not None:
+                self._rootless_owner_loans.close()
+                self._rootless_owner_loans = None
         if self.controller is not None:
             self.controller.close()
         for listener, path, parent, identity in reversed(self._listeners):

@@ -303,9 +303,24 @@ announces its queued private connection only to the authenticated expected API.
 It sends a second, identically scoped record after joining the original loan,
 API init and projection. The donor binds each record's kernel sender pidfd to
 the original socket peer and verifies the exact broker domain with its own
-MCS range. Unknown transfer or close holds the name for review. The installed helper entry point still omits the provider
-peer qualification and never activates the private listener. This registration
-path leaves checkpoint/effect gating to the separately qualified native issuer.
+MCS range. Unknown transfer or close holds the name for review. The normal helper entry
+accepts an explicit pending-to-granted transition of the fixed Root policy.
+The original verified policy, release and deployment remain pinned. A fresh
+public helper generation on the existing manager notification channel binds a
+private one-use grant to this helper birth and boot, an independently observed
+Root broker birth/cgroup, and a bounded boottime expiry. Only the grant field
+may change by atomic replacement before READY. The listener rechecks the
+protected grant immediately before transferring the original peer pidfd. A
+restarted helper needs a new pending transition. Independent manager and
+broker provisioning, installed MAC and continuing observation remain required. The independently
+indexed manual-writer release may enroll its paused selected API to offer its
+original locks. The protected helper conveys that decision only in its private
+startup binding, after reconstructing the approved release against the
+independent deployment index. Bind it to the archive and exact helper generation.
+The HPA exchange joins the current selected controller and epoch at runtime.
+The API retains the registration until drain and gains no provider admission.
+This registration path leaves checkpoint/effect gating to the separately
+qualified native issuer.
 The protected rootless release input can opt into one fixed read-only API
 projection of the owner-registration directory. The captured renderer and
 existing observer prove actual local source and live container bind identity.

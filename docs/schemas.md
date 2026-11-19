@@ -2120,8 +2120,19 @@ configuration-only evidence remains valid without new grants. See
 ### 18.9 Protected writer runtime schema 2
 
 The accepted [writer decision](adr/decision-165.md) requires independent runtime
-schema 2 with exactly `schema_version`, `service_uid`, `service_gid`, `app_image`,
-`caddy_image` and `archive_mode`. Existing field constraints remain; mode is
+schema 2 with required `schema_version`, `service_uid`, `service_gid`, `app_image`,
+`caddy_image` and `archive_mode`. Manual writer releases with a captured enabled
+host helper may also carry `provider_api_projection = true`. With that projection
+a separately indexed `provider_owner_registration = true` enrolls the selected
+API to offer its original startup and SQL locks. Both options accept only the
+literal boolean true when present. Other fields refuse. The enrolled helper
+startup binding uses integer schema version 2 and adds exactly one field to
+version 1. Its `provider_owner_registration` object contains the canonical
+`archive_id` UUID and the 64-character lowercase `runtime_profile_sha256` from
+the independently verified deployment index. Earlier releases retain their
+version 1 binding. See the [registration lifecycle](storage-provider.md#keep-blocked-work-owned).
+
+Existing field constraints remain; mode is
 exactly `guarded-readonly` or `manual-writer`. Existing runtime schema 1 remains
 readable only as guarded-readonly. The matching container-release manifest
 schema 2 retains every existing field and adds required `archive_mode` and

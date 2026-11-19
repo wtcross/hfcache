@@ -40,7 +40,11 @@ from hfcache.storage_provider_transport import (
 
 if TYPE_CHECKING:
     from hfcache.storage_provider_owner_registration import ProviderOwnerRegistration
-    from hfcache.storage_provider_transport import _ClientPin, _ProviderPeerSession
+    from hfcache.storage_provider_transport import (
+        _ClientPin,
+        _ProviderPeerSession,
+        _RegistrationWait,
+    )
 
 _PROJECTED_CREDENTIALS = (0, ROOTLESS_UNMAPPED_ID, ROOTLESS_UNMAPPED_ID)
 _WRITER = re.compile(rb"system_u:system_r:hfcache_archive_writer_t:(s0:c[0-9]+(?:,c[0-9]+)*)")
@@ -136,20 +140,35 @@ def _local_projected_label(custody: _ClientPin) -> bytes:
     return _BROKER + writer[1]
 
 
-def connect_projected_registration(session: _ProviderPeerSession) -> None:
+def connect_projected_registration(
+    session: _ProviderPeerSession, *, wait: _RegistrationWait | None = None
+) -> None:
     custody = session._custody
     _need(os.getpid() == 1 and os.getresuid() == (ROOTLESS_SERVICE_ID,) * 3)
     _need(os.getresgid() == (ROOTLESS_SERVICE_ID,) * 3)
     label = _local_projected_label(custody)
     endpoint = _ProjectedEndpoint(custody)
     session._endpoint = endpoint
-    name = endpoint.pin_name()
+    if wait is None:
+        name = endpoint.pin_name()
+    else:
+        session._await_registration_name(endpoint, wait)
+        name = endpoint._identity_fd
+        if name is None:
+            reason = "storage-provider-rootless-donor-unverified"
+            raise ProviderTransportError(reason)
+        endpoint.validate()
     sock = custody.create_socket(socket.SOCK_SEQPACKET)
     session._socket = sock
     sock.settimeout(session._timeout)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
     sock.setsockopt(socket.SOL_SOCKET, _SO_PASSPIDFD, 1)
-    sock.connect(f"/proc/self/fd/{name}")
+    destination = f"/proc/self/fd/{name}"
+    if wait is None:
+        sock.connect(destination)
+    else:
+        session._connect_registration_listener(endpoint, destination, wait)
+        sock.settimeout(session._timeout)
     session._credentials = _credentials(sock)
     _need(session._credentials == _PROJECTED_CREDENTIALS and _security(sock) == label)
     session._peerfd = custody.pin_socket_peer(sock)
@@ -223,9 +242,13 @@ def receive_projected_phase(
             _need((sender.st_dev, sender.st_ino) == (peer.st_dev, peer.st_ino))
             custody.require_socket_peer(original, 0)
             _need(_security(channel) == label and time.monotonic() < deadline)
-            return check_registration_frame(
-                body, registration, phase, expected_attempt=expected_attempt
-            )
+            try:
+                return check_registration_frame(
+                    body, registration, phase, expected_attempt=expected_attempt
+                )
+            except ValueError:
+                reason = "storage-provider-rootless-rendezvous-unverified"
+                raise ProviderTransportError(reason) from None
         finally:
             for descriptor in descriptors:
                 custody._retire(descriptor)

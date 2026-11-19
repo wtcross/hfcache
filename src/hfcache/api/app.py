@@ -1173,6 +1173,29 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                             selected_runtime._start_provider_bootstrap(  # noqa: SLF001 - exact fixture
                                 _native_issuer_fixture_startup, application.state.storage_state
                             )
+                        elif (
+                            selected_runtime is not None
+                            and selected_runtime.marker.phase == "selected"
+                            and server.authority.execution_mode == "paused"
+                            and server.storage_targets.profile == "database"
+                            and server.host_helper.enabled
+                            and server.host_helper.profile == "rootless"
+                            and host_helper is None
+                        ):
+                            from hfcache.host_helper_client import (  # noqa: PLC0415 - installed manual writer only
+                                EndpointBinding,
+                                HostHelperClient,
+                            )
+
+                            if (
+                                type(owned_helper) is HostHelperClient
+                                and type(owned_helper.binding) is EndpointBinding
+                            ):
+                                enrollment = owned_helper.binding.owner_registration_enrollment
+                                if enrollment is not None:
+                                    selected_runtime._start_rootless_provider_registration(  # noqa: SLF001
+                                        owned_helper, enrollment
+                                    )
                         yield
                     finally:
                         if selected_runtime is not None:

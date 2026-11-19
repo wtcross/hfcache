@@ -34,7 +34,8 @@ class UnixTestBinding(client_module.EndpointBinding):
         self.deployment_sha256 = DEPLOYMENT
         self.closed = False
 
-    def connect(self, *, deadline, own_socket):
+    def connect(self, *, deadline, own_socket, enrollment=None):
+        assert enrollment is None
         self.entered.set()
         if self.stall is not None:
             self.stall.wait(2)
@@ -444,6 +445,31 @@ def test_runtime_binding_cannot_change_startup_authority(monkeypatch, section, k
     target[key] = value
     binding = unit_binding(record, monkeypatch)
     with pytest.raises(protocol.HostProtocolError, match="deployment-unverified"):
+        binding._runtime_binding()
+
+
+@pytest.mark.parametrize("change", ["native", "legacy", "absent", "archive", "digest", "extra"])
+def test_enrollment_requires_closed_rootless_v2_binding(monkeypatch, change):
+    record = runtime_binding()
+    record["schema_version"] = 2
+    approval: dict[str, object] = {"archive_id": BOOT, "runtime_profile_sha256": DEPLOYMENT}
+    record["provider_owner_registration"] = approval
+    binding = unit_binding(record, monkeypatch)
+    binding.profile = "rootless"
+    assert binding._runtime_binding() == record
+    if change == "native":
+        binding.profile = "native"
+    elif change == "legacy":
+        record["schema_version"] = 1
+    elif change == "absent":
+        del record["provider_owner_registration"]
+    elif change == "archive":
+        approval["archive_id"] = 0
+    elif change == "digest":
+        approval["runtime_profile_sha256"] = "bad"
+    else:
+        approval["broker"] = 1
+    with pytest.raises(protocol.HostProtocolError):
         binding._runtime_binding()
 
 

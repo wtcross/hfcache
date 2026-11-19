@@ -787,15 +787,17 @@ class RootlessCustodyPeer:
             _PEER_REFUSED,
         )
 
-    def require_generation(self) -> None:
+    def require_generation(self, *, account: Callable[[bytes], None] | None = None) -> None:
         raw = _custody_proc(self.pid, "stat")
+        if account is not None:
+            account(raw)
         fields = raw.rpartition(b") ")[2].split()
         _need(raw.startswith(f"{self.pid} (".encode()) and len(fields) > _PROC_START_TICKS)
         _need(fields[_PROC_START_TICKS] == str(self.start_ticks).encode(), _PEER_REFUSED)
-        _need(
-            _custody_proc(self.pid, "cgroup") == ("0::" + self.cgroup + "\n").encode(),
-            _PEER_REFUSED,
-        )
+        group = _custody_proc(self.pid, "cgroup")
+        if account is not None:
+            account(group)
+        _need(group == ("0::" + self.cgroup + "\n").encode(), _PEER_REFUSED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -965,7 +967,12 @@ class RootlessCustodyOffer:
         self._spent = False
 
     def export(
-        self, channel: socket.socket, expected: RootlessCustodyPeer, *, deadline: float
+        self,
+        channel: socket.socket,
+        expected: RootlessCustodyPeer,
+        *,
+        deadline: float,
+        require_current: Callable[[], None] | None = None,
     ) -> None:
         """Transfer only the original live API peer fd to the fixed protected actor."""
         _need(os.getpid() == self._pid, _PEER_REFUSED)
@@ -994,6 +1001,8 @@ class RootlessCustodyOffer:
                 with self._original.borrow_original_pidfd() as descriptor:
                     _need(not exchange.responded)
                     link.check()
+                    if require_current is not None:
+                        require_current()
                     channel.settimeout(remaining(expires))
                     payload = _CUSTODY_REPLY.pack(
                         _CUSTODY_REPLY_TAG, challenge, int(expires * 10**9)

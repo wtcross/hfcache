@@ -1678,6 +1678,12 @@ def _rootless_runtime_mode(profile: dict[str, Any]) -> str:
         _need(
             profile[_PROVIDER_API_OPTION] is True and profile.get("archive_mode") == "manual-writer"
         )
+    if "provider_owner_registration" in profile:
+        fields.add("provider_owner_registration")
+        _need(
+            profile["provider_owner_registration"] is True
+            and profile.get(_PROVIDER_API_OPTION) is True
+        )
     _need(profile["schema_version"] == _RUNTIME_MODE_SCHEMA and set(profile) == fields)
     mode = profile["archive_mode"]
     _need(type(mode) is str and mode in {"guarded-readonly", "manual-writer"})
@@ -1707,7 +1713,13 @@ def _expected_container(
     )
     _need(profile["app_image"] == "sha256:" + deployment["profile_evidence"]["app_image_sha256"])
     _need(role in {"api", "worker", "caddy"})
-    projection = _helper_projection(deployment, budget) if role == "api" else None
+    projection = (
+        _helper_projection(
+            deployment, budget, enrolled=profile.get("provider_owner_registration") is True
+        )
+        if role == "api"
+        else None
+    )
     provider = None
     provider_argument = {}
     if role == "api" and profile.get(_PROVIDER_API_OPTION) is True:
@@ -1733,7 +1745,9 @@ def _expected_container(
     return argv, provider
 
 
-def _helper_projection(deployment: dict[str, Any], budget: _Budget) -> dict[str, Any]:
+def _helper_projection(
+    deployment: dict[str, Any], budget: _Budget, *, enrolled: bool = False
+) -> dict[str, Any]:
     parent = Path(HELPER_PARENT).lstat()
     gid = deployment["api_principal"]["host_gid"]
     _need(
@@ -1757,8 +1771,25 @@ def _helper_projection(deployment: dict[str, Any], budget: _Budget) -> dict[str,
             "parent",
             "helper",
         }
+        | ({"provider_owner_registration"} if enrolled else set())
     )
-    _need(type(runtime["schema_version"]) is int and runtime["schema_version"] == 1)
+    _need(
+        type(runtime["schema_version"]) is int
+        and runtime["schema_version"] == (2 if enrolled else 1)
+    )
+    if enrolled:
+        registration = runtime["provider_owner_registration"]
+        _need(
+            type(registration) is dict
+            and set(registration) == {"archive_id", "runtime_profile_sha256"}
+        )
+        archive_id = registration["archive_id"]
+        _need(type(archive_id) is str and re.fullmatch(r"[0-9a-f-]{36}", archive_id))
+        _need(str(uuid.UUID(archive_id)) == archive_id)
+        _need(
+            registration["runtime_profile_sha256"]
+            == deployment["profile_evidence"]["runtime_profile_sha256"]
+        )
     deployment_body = _read(DEPLOYMENT, budget, maximum=MAX_READ, protected=True)
     digest = hashlib.sha256(deployment_body).hexdigest()
     _need(_json(deployment_body) == deployment and runtime["deployment_sha256"] == digest)

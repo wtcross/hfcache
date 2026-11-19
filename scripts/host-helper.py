@@ -427,17 +427,22 @@ def remove_owned(parent, name, identity):
         os.fsync(parent)
 
 
-def notify_ready():
+def notify_manager(message, *, timeout):
     address = os.environ.get("NOTIFY_SOCKET")
     if address is None:
-        return
+        return False
     refuse(
         0 < len(address) <= MAX_NOTIFY_BYTES and "\0" not in address and address[0] in ("/", "@")
     )
     target = "\0" + address[1:] if address.startswith("@") else address
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
-        notification.settimeout(2)
-        refuse(notification.sendto(b"READY=1", target) == len(b"READY=1"))
+        notification.settimeout(timeout)
+        refuse(notification.sendto(message, target) == len(message))
+    return True
+
+
+def notify_ready(*, timeout=2):
+    notify_manager(b"READY=1", timeout=timeout)
 
 
 class RootlessCustodyListener:
@@ -458,6 +463,8 @@ class RootlessCustodyListener:
         self.mutex = threading.Lock()
         self.held = False
         self.spent = False
+        self.enrolled = None
+        self.policy_fd = -1
         self.status_request = protocol.HostRequest(launch.attempt_id.hex(), "status")
         try:
             self._open()
@@ -540,7 +547,27 @@ class RootlessCustodyListener:
                     offer = daemon.retain_rootless_provider_peer(
                         exchange, snapshot, first_peer, deadline=deadline
                     )
-                    offer.export(connection, self.expected, deadline=deadline)
+                    require_current = None
+                    if self.enrolled is not None:
+                        digest, identity, expires = self.enrolled
+                        snapshot.require_custody_policy(digest, identity)
+                        available = (expires - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) / 1e9
+                        refuse(available > 0)
+                        deadline = min(deadline, time.monotonic() + available)
+
+                        def require_current():
+                            snapshot.require_custody_policy(digest, identity)
+                            refuse(
+                                not daemon.stop.is_set()
+                                and time.clock_gettime_ns(time.CLOCK_BOOTTIME) < expires
+                            )
+
+                    offer.export(
+                        connection,
+                        self.expected,
+                        deadline=deadline,
+                        require_current=require_current,
+                    )
                     self.protocol.wait_rootless_custody_disconnect(connection, deadline=deadline)
                     exchange.peer.check()
                     self.validate()
@@ -563,8 +590,13 @@ class RootlessCustodyListener:
         finally:
             self.identity = None
             parent, self.parent = self.parent, -1
-            if parent >= 0:
-                os.close(parent)
+            policy_fd, self.policy_fd = self.policy_fd, -1
+            try:
+                if parent >= 0:
+                    os.close(parent)
+            finally:
+                if policy_fd >= 0:
+                    os.close(policy_fd)
 
 
 _CUSTODY_SOCKET_MODE = 0o600
@@ -873,17 +905,119 @@ class HostDaemon:
         if self.provider_custody is not None:
             self.provider_custody.close()
 
-    def serve(self, *, provider_launch=None):
+    def _enrolled_provider_startup(self, pending, generation):
+        """Observe one authorized publication before accepting any worker."""
+        if not pending.pending_provider_custody():
+            return pending
+        deadline = min(time.monotonic() + 2, pending.budget.deadline_ns / 1e9)
+        with contextlib.closing(self.policy.PendingProviderPolicy(pending)) as publication:
+            if not notify_manager(
+                b"STATUS=Provider enrollment " + generation.encode("ascii"),
+                timeout=pending.budget.remaining(2),
+            ):
+                self.policy.revalidate(pending)
+                return pending
+            while not self.stop.is_set() and time.monotonic() < deadline:
+                startup = publication.replacement()
+                if startup is not None:
+                    verify_bootstrap(startup, self.hashes)
+                    if not self.stop.is_set():
+                        self._arm_enrolled_broker(startup, generation)
+                        # An optional broker refusal must never downgrade a
+                        # concurrent policy replacement into a usable binding.
+                        startup.require_custody_policy(
+                            startup.policy_sha256, startup.custody_policy_identity()
+                        )
+                    return startup
+                self.stop.wait(min(0.05, max(0, deadline - time.monotonic())))
+            if not self.stop.is_set():
+                # A fully verified replacement that missed the private window can
+                # still supply its ordinary, unchanged administrative permissions.
+                fresh = publication.replacement()
+                if fresh is not None:
+                    return fresh
+                self.policy.revalidate(pending)
+        return pending
+
+    def _arm_enrolled_broker(self, startup, generation):
+        grant = startup.provider_custody_grant()
+        refuse(grant is not None and self.provider_custody is None)
+        measured = {"pid": os.getpid(), "start_ticks": own_start_ticks(), "generation": generation}
+        now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        if not (
+            grant["boot_id"] == current_boot()
+            and grant["helper"] == measured
+            and now < grant["expires_boottime_ns"] <= now + 60_000_000_000
+        ):
+            return
+        broker = grant["broker"]
+        try:
+            refuse(broker["pid"] != measured["pid"])
+            peer = self.protocol.RootlessCustodyPeer(
+                broker["pid"], broker["start_ticks"], broker["cgroup"], _PROVIDER_BROKER_CONTEXT
+            )
+
+            def account(body):
+                startup.budget.consume(files=1, size=len(body))
+
+            peer.require_generation(account=account)
+            status = startup_security_read(Path(f"/proc/{peer.pid}/status"), owner={0})
+            account(status)
+            for role in (b"Uid:", b"Gid:"):
+                values = [line.split()[1:] for line in status.splitlines() if line.startswith(role)]
+                refuse(values == [[b"0", b"0", b"0", b"0"]])
+            label = startup_security_read(Path(f"/proc/{peer.pid}/attr/current"), owner={0})
+            account(label)
+            refuse(label in {peer.security_label + tail for tail in (b"", b"\0", b"\n")})
+            peer.require_generation(account=account)
+            startup.require_custody_policy(startup.policy_sha256, startup.custody_policy_identity())
+            launch = self.protocol.RootlessCustodyLaunch(peer, bytes.fromhex(grant["attempt_id"]))
+            if (
+                self.stop.is_set()
+                or time.clock_gettime_ns(time.CLOCK_BOOTTIME) >= grant["expires_boottime_ns"]
+            ):
+                return
+            startup.budget.remaining()
+            private_policy = startup.pin_custody_policy()
+            try:
+                self._start_provider_custody(startup, launch)
+            except BaseException:
+                os.close(private_policy)
+                raise
+            self.provider_custody.policy_fd = private_policy
+            self.provider_custody.enrolled = (
+                startup.policy_sha256,
+                startup.custody_policy_identity(),
+                grant["expires_boottime_ns"],
+            )
+        except (OSError, ValueError, self.protocol.HostProtocolError) as error:
+            # Only private registration is unavailable. Ownership uncertainty in
+            # listener startup preserves its exact private socket for inspection.
+            log_failure(error, "serve")
+
+    def serve(self, *, provider_launch=None, started_at=None, bootstrap_work=None):  # noqa: PLR0915 - ordered startup and owned drain
         refuse(os.getuid() == os.geteuid() == 0 and os.getgid() == os.getegid() == 0)
-        startup = self.policy.inspect_authority(host_labels=self.labels)
+        started = time.monotonic() if started_at is None else started_at
+        budget = self.policy.InspectionBudget(
+            deadline_ns=int(started * 1e9) + self.policy.MAX_INSPECTION_NS
+        )
+        if bootstrap_work is not None:
+            budget.consume(files=bootstrap_work["files"], size=bootstrap_work["bytes"])
+        startup = self.policy.inspect_authority(budget=budget, host_labels=self.labels)
         verify_bootstrap(startup, self.hashes)
+        generation = uuid.uuid4().hex
         self.deployment_sha256 = startup.deployment_sha256
         gid = startup.api_principal[1]
         self.parent = parent_descriptor(gid)
         parent = os.fstat(self.parent)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            self._start_provider_custody(startup, provider_launch)
+            if provider_launch is None:
+                startup = self._enrolled_provider_startup(startup, generation)
+            else:
+                self._start_provider_custody(startup, provider_launch)
+            if self.stop.is_set():
+                return
             self.protocol.configure_listener(listener)
             original_gid = os.getegid()
             try:
@@ -898,7 +1032,7 @@ class HostDaemon:
             binding = {
                 "schema_version": 1,
                 "boot_id": current_boot(),
-                "helper_generation": uuid.uuid4().hex,
+                "helper_generation": generation,
                 "deployment_sha256": startup.deployment_sha256,
                 "policy_sha256": startup.policy_sha256,
                 "parent": {
@@ -915,10 +1049,14 @@ class HostDaemon:
                     "gid": 0,
                 },
             }
+            if startup.profile == "rootless" and (
+                enrollment := startup.owner_registration_binding()
+            ):
+                binding.update(schema_version=2, provider_owner_registration=enrollment)
             self.binding_identity = write_binding(self.parent, binding, gid)
             listener.listen(MAX_EXCHANGES)
             listener.settimeout(0.2)
-            notify_ready()
+            notify_ready(timeout=budget.remaining(2))
             while not self.stop.is_set():
                 try:
                     connection, _ = listener.accept()
@@ -1103,7 +1241,7 @@ def main():
         daemon = HostDaemon(modules, hashes)
         signal.signal(signal.SIGTERM, lambda _signum, _frame: daemon.stop.set())
         signal.signal(signal.SIGINT, lambda _signum, _frame: daemon.stop.set())
-        daemon.serve()
+        daemon.serve(started_at=started_at, bootstrap_work=bootstrap_work)
     except Exception as error:  # noqa: BLE001 - fixed redacted operator diagnostic only
         log_failure(error, operation)
         return 20

@@ -286,9 +286,12 @@ startup/SQL locks while the loan is current. A post-intake proof failure denies
 registration success while keeping acknowledged lock custody owned. Rootless
 checkpoint and effect activation require separate continuing proof.
 
-The protected helper has a startup seam for a separately qualified Root
-provider generation. Its existing entry point does not activate the private
-listener. The fixed socket binds exclusively through a held no-follow local
+The ordinary helper entry can arm its private listener for a separately
+qualified Root broker through a pending-to-granted
+[protected policy publication](host-administration.md#independent-policy-and-deployment-evidence).
+It requires both the indexed rootless release enrollment and the independent
+manager's grant for this helper generation. Default startup skips the listener.
+The fixed socket binds exclusively through a held no-follow local
 directory, starts Root-only with mode0600, and requires the distinct
 `hfcache_host_helper_provider_custody_t` socket label. A stale or replaced name
 is preserved. The protected launcher supplies the exact broker process in
@@ -300,6 +303,12 @@ at most one private connection and keeps its original observation alive until th
 disconnects or the original deadline expires. An uncertain transfer or close
 holds the private endpoint without replay. The ordinary helper wire and
 inspection capacity stay unchanged.
+
+The ordinary-entry test joins the staged release, notification, private
+publication, authenticated status request and transfer of the original kernel
+peer pidfd with modeled Root and MAC roles. An installed helper still requires
+a qualified manager and broker, their reciprocal private input, enforcing
+labels and the separately approved observations for subsequent provider work.
 
 On the dedicated API connection, the broker first authenticates the expected
 API process and queues its connection to the pinned helper. Its fixed-length
@@ -314,6 +323,15 @@ with the same scope. The original API offers its two locks once during the
 in-flight status exchange. Both records fit the accepted two-second deadline.
 An installed protected entry must supply the reciprocal launch and the broker's
 independently authorized kernel process and mount observation.
+
+The paused rootless API can enroll through its protected
+[release input](containers.md#rootless-provider-owner-registration-projection).
+After verifying the private startup binding it waits for the registration
+socket outside REST startup. The one-use offer requires the same binding
+generation, selected SQL owner and archive, and both authenticated HPA
+records. Shutdown joins the rendezvous before closing the session and its
+original owners. An uncertain descriptor transfer retains the original
+ownership for reconciliation. The sender alone cannot establish receipt.
 
 Installed launch and enforcing policy must establish both Root generations,
 the socket label and authorized cross-domain transfer. The helper's API

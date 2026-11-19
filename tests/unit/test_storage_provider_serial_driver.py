@@ -142,6 +142,7 @@ def selected(tmp_path, monkeypatch, request):
         runtime._opened, runtime._closed = True, False
         runtime._storage_provider_mutex, runtime._storage_provider_key = Lock(), object()
         runtime._storage_provider_driver = None
+        runtime._rootless_registration = None
         registration = object.__new__(ProviderOwnerRegistrationSession)
         monkeypatch.setattr(
             registration,

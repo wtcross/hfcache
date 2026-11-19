@@ -851,11 +851,52 @@ helper/API acceptance remains required after the final source gate.
 ## Independent policy and deployment evidence
 
 Fixed `/etc/hfcache/host-helper-policy.json` is a root-owned0600 single-link
-regular local file, at most4096 bytes. Its exact keys are `schema_version`,
+regular local file, at most4096 bytes. Version1 has the exact keys `schema_version`,
 `deployment_sha256`, `permissions`; version is integer1, digest is SHA256 of
 complete deployment-index bytes, and permissions contains exactly six strict
 booleans: `archive`, `hub`, `control`, `schedule`, `configuration`, `observer`.
 No omitted bit, default true, inferred grant or automatic provisioning is valid.
+
+Version2 adds exactly `provider_custody`. The whole file must be ASCII JSON
+with sorted keys, compact separators, and one final LF. A protected external
+manager can supply `{"state":"pending","archive_id":"<canonical UUID>"}`.
+Only the independently indexed, matching rootless manual-writer release with
+both provider API projection and owner registration enabled opens the handoff.
+Ordinary startup with version1, an existing granted file, or a different
+profile skips the handoff.
+
+Before READY, the pending helper reports `STATUS=Provider enrollment <generation>`
+on its systemd notify socket. The generation is the same fresh lower-case
+32-hex value later published in the helper binding. A manager already authorized
+to observe this unit must independently identify the current boot, helper
+PID/birth and broker PID/birth/cgroup. It provides one fresh, private, nonzero
+128-bit attempt to the separately qualified broker. It atomically replaces
+the fixed 0600 file, preserving its label and every original field except
+`provider_custody`. The granted object has exactly these fields:
+
+| Field | Required value |
+| --- | --- |
+| `state`, `archive_id` | `granted` and the original archive UUID |
+| `pending_sha256`, `boot_id` | Digest of all original pending bytes and canonical current boot UUID |
+| `helper` | Exact `pid`, `start_ticks` and notified `generation` |
+| `broker` | Exact `pid`, `start_ticks` and absolute unified `cgroup` |
+| `attempt_id` | The private attempt, 32 lower-case hexadecimal digits |
+| `expires_boottime_ns` | Absolute Linux `CLOCK_BOOTTIME` nanoseconds, future and within 60 seconds when checked |
+
+The helper pins the pending inode, observes for up to two seconds and validates
+the observed replacement against the original captured deployment, bootstrap,
+local file identities, permissions, unit facts and SELinux labels. All work
+shares the original bounded startup inspection. The broker must still have
+the approved birth, cgroup, Root UID/GID and fixed broker domain. An absent,
+late, expired or stale private grant leaves ordinary administration available
+under freshly validated permissions. A malformed or unauthorized replacement
+fails ordinary protected inspection. Stop interrupts the wait. Restart
+requires a new pending transition for the new helper generation. An active
+listener retains the exact granted policy inode and bytes, checks them again
+immediately before descriptor transfer, and spends its one matching request.
+Neither ordinary status nor the endpoint binding publishes the grant or its
+attempt. The manager, broker, protected publication and approved installed
+roles are independent deployment inputs. The helper never creates them.
 
 Fixed `/etc/hfcache/host-helper-deployment.json` is root-owned0644, single-link,
 at most1MiB. Exact common keys are `schema_version`, `profile`, `release`,
