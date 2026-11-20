@@ -2534,25 +2534,28 @@ fixtures use the same example artifact.
 
 The protected `issuer-artifacts/<artifact_sha256>/artifact.json` is canonical
 ASCII JSON with sorted keys, compact separators and a final newline, up to
-4 MiB. Both versions have exactly `schema_version`,
+4 MiB. All three versions have exactly `schema_version`,
 `kind="storage-provider-issuer-artifact"`,
 `runtime_profile="cpython-3.14.6-cs10-x86_64-c-v1"`, `wheel_sha256`,
 `lock_sha256`, `entries` and `os_loader`. The loader object has exactly
-`profile`, `files`, `links` and `cache`. Its eight file roles and cache each
+`profile`, `files`, `links` and `cache`. Its fixed file roles and cache each
 declare exactly `bytes` and lowercase `sha256`. The fixed cache path is
-`/etc/ld.so.cache`. Both versions require `/etc/ld.so.preload` to be absent.
+`/etc/ld.so.cache`. Each version requires `/etc/ld.so.preload` to be absent.
 
 Integer `schema_version=1` selects only `cs10-x86_64-c-v1`. Integer
 `schema_version=2` selects only `cs10-x86_64-c-20260724-v1` and requires a
-protected schema-2 native issuer approval. The separate operator payload fixture
-continues to require manifest schema 1. The two profiles name the following
-files and aliases.
+protected schema-2 native issuer approval. Integer `schema_version=3` selects
+only `cs10-x86_64-c-20260629-nss-systemd-v1` and requires the same named
+native test-service approval bound to its own manifest digest and epoch. The
+operator payload fixture continues to require manifest schema 1.
 
 | Role | Fixed path or alias | Schema-specific values |
 | --- | --- | --- |
-| `libc`, `libm`, `librt`, `libutil`, `libdl`, `libpthread`, `loader` | `/usr/lib64/libc.so.6`, `/usr/lib64/libm.so.6`, `/usr/lib64/librt.so.1`, `/usr/lib64/libutil.so.1`, `/usr/lib64/libdl.so.2`, `/usr/lib64/libpthread.so.0`, `/usr/lib64/ld-linux-x86-64.so.2` | Same paths in both schemas |
-| `libgcc_s` | Regular file in `/usr/lib64/` | Schema 1 `libgcc_s-14-20260629.so.1`, schema 2 `libgcc_s-14-20260724.so.1` |
-| `lib64` alias | `/lib64` | Relative target `usr/lib64` in both schemas |
+| `libc`, `libm`, `librt`, `libutil`, `libdl`, `libpthread`, `loader` | `/usr/lib64/libc.so.6`, `/usr/lib64/libm.so.6`, `/usr/lib64/librt.so.1`, `/usr/lib64/libutil.so.1`, `/usr/lib64/libdl.so.2`, `/usr/lib64/libpthread.so.0`, `/usr/lib64/ld-linux-x86-64.so.2` | Same paths in all three schemas |
+| `libgcc_s` | Regular file in `/usr/lib64/` | Schemas 1 and 3 `libgcc_s-14-20260629.so.1`, schema 2 `libgcc_s-14-20260724.so.1` |
+| `nss_systemd`, `libcap` | `/usr/lib64/libnss_systemd.so.2`, `/usr/lib64/libcap.so.2.69` | Schema 3 only |
+| `libcap` alias | `/usr/lib64/libcap.so.2` | Schema 3 only, relative target `libcap.so.2.69` |
+| `lib64` alias | `/lib64` | Relative target `usr/lib64` in all three schemas |
 | `libgcc_s` alias | `/usr/lib64/libgcc_s.so.1` | Relative target equal to the schema's `libgcc_s` basename |
 
 Approval pins the exact manifest bytes, including the loader profile, file
@@ -2560,9 +2563,10 @@ digests, alias targets and cache digest. The capture compares those bytes to
 the approved digest before using the profile for OS file custody. Unsupported
 versions, mixed profiles and aliases, and captured byte mismatches refuse.
 The manifest has no archive or SQL migration. Private
-[schema-1](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-manifest.json)
-and [schema-2](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-manifest-v2.json)
-examples exercise both versions.
+[schema-1](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-manifest.json),
+[schema-2](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-manifest-v2.json)
+and [schema-3](../tests/fixtures/schemas/private/storage-provider-issuer-artifact-manifest-v3.json)
+examples exercise the three versions.
 
 ### Storage authority and placement resources
 
@@ -2913,6 +2917,26 @@ artifact manifest and inventory describe the exact interpreter, sources, and
 native loader closure. The digest conveys no launch or storage authority. A
 separate live reservation covers both bindings and every admitted phase before
 an effect. Schema 1 retains its control-only mount and cleanup scope.
+
+Private [fixture plan schema 4](../tests/fixtures/schemas/private/storage-provider-fixture-export-probe-plan.json)
+retains the payload digest and adds `export_probe` with exactly `server_ipv4`,
+`client_ipv4`, `server_fsid` and `root_inode`. Both IPv4 addresses are canonical
+and nonzero. The NFSv4 filesystem ID carries both 16-digit lowercase hexadecimal
+components. The positive inode fits an unsigned 64-bit integer. One direct
+test binding, `max_attempts=1` and `max_bytes=1` are required. The reserved
+payload can issue one directory create and write zero bytes of file contents.
+
+The [export mkdir receipt](../tests/fixtures/schemas/private/storage-provider-fixture-export-mkdir.json)
+carries schema 1 and kind `operator-fixture-export-mkdir`. It binds the
+admission and control-capture digests, generated name, source, checked server
+and client addresses, full filesystem ID and parent identity. The recorded
+`mkdirat` requests mode 0750. A successful return of zero has errno zero and
+a six-field child identity. A return of -1 has the kernel errno and null child
+identity. Both forms record absence before the attempt and the observed
+absence or presence afterward. The CREATE_CHILD return and observation
+reference SHA-256 of the canonical receipt prefixed with
+`hfcache-fixture-export-mkdir-v1` and a NUL byte. Its fence retains the exact
+process and capture. Archive mount requires a separate creation record kind.
 
 Protected fixture paths derive only from that plan identity: custody under
 `/var/tmp/hfcache-stage3-fixture-<plan_id>`, managed points under

@@ -238,8 +238,8 @@ status and current-contract links before applying a historical choice.
 | 174 | [Requalify selected schema upgrades through frozen authority transitions](decision-174.md) |
 | 175 | [Freeze approved archive subdirectories and explicit initialization permission](decision-175.md) |
 | 176 | [Seal provider intent separately while retaining one execution lane](decision-176.md) |
-| 177 | [Retain system-manager mount custody beyond client deadlines](decision-177.md) |
+| 177 | [Retain system-manager mount custody beyond client deadlines](decision-177.md), including versioned native issuer loader profiles and read-only rootless helper generation evidence |
 | 178 | [Confine provider payloads with per-process filesystem and syscall controls](decision-178.md) |
 | 179 | [Retain the authenticated manager connection and atomic unit references](decision-179.md) |
 | 180 | [Gate privileged storage helpers in positively established cohorts](decision-180.md) |
-| 181 | [Provision owned NFS fixtures before Library adoption under separate custody](decision-181.md) |
+| 181 | [Provision owned NFS fixtures before Library adoption under separate custody](decision-181.md) and [observe a direct export from the writer](decision-181.md#observe-one-direct-export-creation-from-the-writer) |

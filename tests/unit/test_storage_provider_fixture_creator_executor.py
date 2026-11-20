@@ -1,7 +1,9 @@
 """Real owned creator control pipes. Root/cohort/journal policy sits outside this test."""
 
+import errno
 import os
 import signal
+import stat
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -12,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from hfcache.storage_provider_descriptors import DescriptorCustody
+from hfcache.storage_provider_fixture_creator import _decode_creator_input, _export_probe_body
 from hfcache.storage_provider_fixture_creator_executor import (
     FixtureCreatorExecutionError,
     FixturePayloadAbortFence,
@@ -28,6 +31,7 @@ from hfcache.storage_provider_fixture_journal import (
     FixtureRetentionReason,
     _FixtureJournalStore,
 )
+from tests.unit.test_storage_provider_fixture_export_probe import input_frame, sources
 from tests.unit.test_storage_provider_fixture_journal import owned_admission
 
 
@@ -219,7 +223,7 @@ def test_ambiguous_released_gate_close_never_qualifies_failed_dispatch(creator, 
 
 @pytest.fixture
 def payload_owner(creator, case, tmp_path, monkeypatch):
-    action, _, _ = case
+    action, _, mode = case
     owner = creator.owner
     owner._fence = owner._completed = owner._event_fenced = None
     owner._key = object()
@@ -249,8 +253,15 @@ def payload_owner(creator, case, tmp_path, monkeypatch):
     store = _FixtureJournalStore(
         journal_path, owner_uid=os.getuid(), max_attempts=1, max_bytes=MAX_JOURNAL_BYTES
     )
-    record = store.admit(owned_admission())
+    if mode == "released-frame":
+        plan, admission, capture = sources(owner=(store._pid, store._start))
+        owner._scope = _decode_creator_input(input_frame(plan, admission, capture))
+        record = store.admit(admission)
+    else:
+        record = store.admit(owned_admission())
     owner._admission = SimpleNamespace(record=record, validate_retained=lambda: None)
+    owner._admission.validate = lambda: None
+    owner._resource._execution = SimpleNamespace(admission=owner._admission)
     owner._executor.journal = SimpleNamespace(
         append=lambda admission, facts, expected_sequence: store.append(
             admission.record, facts, expected_sequence=expected_sequence
@@ -274,7 +285,7 @@ def payload_owner(creator, case, tmp_path, monkeypatch):
 
 
 @contextmanager
-def _local_payload_child(creator, *, prepared, mode):
+def _local_payload_child(creator, *, prepared, mode, frame=b""):
     owner = creator.owner
     owner._custody.blocking(creator.release, value=True)
     source = r"""
@@ -287,6 +298,12 @@ os.close(ready)
 expected = b'2' if mode.startswith('released') else b''
 if os.read(gate, 2) != expected or os.read(gate, 1):
     raise SystemExit(99)
+if mode == 'released-frame':
+    os.write(1, bytes.fromhex(sys.argv[5]))
+    os.close(1)
+    os.close(2)
+    sys.stdin.read()
+    raise SystemExit(0)
 if mode.endswith('partial'):
     os.write(1, b'\x00\x00')
 diagnostic = b'fixture-creator-stage-unavailable\n'
@@ -312,6 +329,7 @@ raise SystemExit(70)
             str(creator.ready),
             str(prepared),
             mode,
+            frame.hex(),
         ],
         pass_fds=(creator.release, creator.ready),
         stdin=subprocess.PIPE,
@@ -325,14 +343,15 @@ raise SystemExit(70)
         )
         owner._custody.close(owner._attach)
         owner._attach = -1
-        owner._facts = FixtureProcessFacts(child.pid, 1, "/owned", "a" * 64, "b" * 64, "c" * 64)
+        group = owner._scope.cgroup if frame else "/owned"
+        owner._facts = FixtureProcessFacts(child.pid, 1, group, "a" * 64, "b" * 64, "c" * 64)
         owner._event(FixturePhase.PLANNED)
         owner._attached_event = owner._event(FixturePhase.ATTACHED, process=owner._facts)
         if prepared:
             owner._ready_event = owner._event(
                 FixturePhase.PREPARED,
                 process=owner._facts,
-                address="192.0.2.4",
+                address=owner._scope.prepared_ipv4,
                 evidence=owner._launch.digest,
             )
         try:
@@ -343,6 +362,8 @@ raise SystemExit(70)
                 owner._custody.close(owner._release)
             child.stdin.close()
             expected = -signal.SIGTERM if mode.endswith("signal") else 70
+            if frame:
+                expected = 0
             assert child.wait(timeout=3) == expected
 
 
@@ -455,3 +476,32 @@ def _check_stopped_fence(payload_owner, tmp_path, finish, fence_type, reason):
     assert fenced.evidence_sha256 == sha256((tmp_path / "fence").read_bytes()).hexdigest()
     assert payload_owner.closed[0] is owner._launch
     assert [row.name for row in payload_owner.closed[1:]] == ["capture", "fence"]
+
+
+@pytest.mark.parametrize("case", [(FixtureAction.CREATE_CHILD, True, "released-frame")])
+def test_export_observation_waits_for_actual_creator_exit_and_retains_its_journal_result(
+    creator, case, payload_owner, tmp_path
+):
+    owner = payload_owner.owner
+    parent = (os.makedev(0, 42), 9876, stat.S_IFDIR | 0o755, 1000, 1000, 42)
+    body = _export_probe_body(owner._scope, parent, None, errno.EROFS, absent_after=True)
+    frame = len(body).to_bytes(4, "big") + body
+    with _local_payload_child(creator, prepared=True, mode=case[2], frame=frame):
+        owner.dispatch()
+        assert owner.finish() is None
+        assert owner._resource._payload_reservation is owner._reservation
+    fence = owner.finish()
+    observed = fence.observation()
+    assert observed.body == body == (tmp_path / "capture").read_bytes()
+    assert not payload_owner.group.exists()
+    assert not owner._custody._slots
+    assert owner._resource._payload_reservation is None
+    assert owner._parent._active is None
+    returned, observation, stopped = (
+        event.facts for event in payload_owner.store.inspect().events[-3:]
+    )
+    assert returned == observed.returned
+    assert observation == observed.observed
+    assert (returned.return_value, returned.errno) == (-1, errno.EROFS)
+    assert stopped.phase is FixturePhase.FENCED
+    assert stopped.evidence_sha256 == sha256((tmp_path / "fence").read_bytes()).hexdigest()

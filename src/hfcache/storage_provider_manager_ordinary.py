@@ -61,7 +61,7 @@ def _absent(facts: ManagerUnitFacts, handle: ManagerMountHandle) -> None:
         and facts.active_state == "inactive"
         and facts.sub_state == "dead"
         and not facts.transient
-        and not facts.description
+        and facts.description in {"", handle.unit}
         and facts.job_id is None
         and facts.job_path is None
         and facts.invocation_id is None

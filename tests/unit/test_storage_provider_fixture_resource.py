@@ -23,12 +23,14 @@ from hfcache import storage_provider_fixture_resource as module
 from hfcache import storage_provider_portable_original as portable_original
 from hfcache.storage_mounts import MountRecord
 from hfcache.storage_provider_bootstrap import _stamp
+from hfcache.storage_provider_fixture_archive_phase import FixtureArchivePhaseError
 from hfcache.storage_provider_fixture_cgroup import (
     FixtureCohortFence,
     FixtureCohortScope,
     FixtureHelperPhase,
     OperatorFixtureHelperCgroup,
 )
+from hfcache.storage_provider_fixture_creator_executor import ProtectedFixtureCreator
 from hfcache.storage_provider_fixture_executor import (
     FixtureEffectDispatch,
     OperatorFixtureExecution,
@@ -39,6 +41,7 @@ from hfcache.storage_provider_fixture_journal import (
     FixtureAdmissionRecord,
     FixtureProcessFacts,
     ProtectedOperatorFixtureJournal,
+    decode_fixture_admission,
 )
 from hfcache.storage_provider_fixture_manifest import (
     FrozenFixtureInput,
@@ -55,6 +58,7 @@ from hfcache.storage_provider_fixture_outcome import (
     encode_fixture_helper_outcome,
     encode_fixture_helper_prepared_address,
 )
+from hfcache.storage_provider_fixture_pipeline import FixturePipelineError, ProtectedFixturePipeline
 from hfcache.storage_provider_fixture_plan import (
     OperatorFixtureApproval,
     OperatorFixtureBinding,
@@ -80,11 +84,13 @@ from hfcache.storage_provider_fixture_target import (
     FixtureTargetLoan,
     ProtectedOperatorFixtureTarget,
 )
+from hfcache.storage_provider_issuer_artifact import ProtectedProviderIssuerArtifact
 from hfcache.storage_provider_portable_original import (
     PortableOriginalError,
     observe_portable_control,
 )
 from hfcache.storage_provider_protocol import PORTABLE_EXPORT, PORTABLE_SERVER
+from tests.unit.test_storage_provider_fixture_export_probe import sources
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures"
 ROOT_CHECK = module._root
@@ -599,6 +605,58 @@ def test_actual_typed_capture_records_before_ack_and_keeps_independent_pin(owned
     assert owned.resource._root_fd < 0
     assert owned.resource._pin >= 0
     assert not hasattr(ticket, "absent")
+
+
+@pytest.mark.parametrize("mismatch", ["root", "client", "spent"])
+def test_export_probe_refusal_before_creator_reservation_permits_ordinary_drain(
+    owned_runtime, monkeypatch, mismatch
+):
+    owned = owned_runtime
+    execution, resource = owned.execution, owned.resource
+    execution._effect_attempted = True
+    resource.capture(owned.dispatch)
+    assert owned.child.wait(timeout=5) == 0
+    fence = owned.fence()
+    plan, admission, capture = sources()
+    if mismatch == "root":
+        capture["parent_fdinfo"]["inode"] += 1
+        capture["child_fdinfo"]["inode"] += 1
+    elif mismatch == "client":
+        capture["mount"]["super_options"][-1] = "clientaddr=192.0.2.99"
+    # Substitute the protected input and captured NFS metadata on the actual
+    # fenced resource. The constructor must never register an unlaunchable borrower.
+    artifact = object.__new__(ProtectedProviderIssuerArtifact)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(os, "getresuid", lambda: (0, 0, 0))
+        scoped.setattr(artifact, "require_fixture", lambda _plan: None)
+        scoped.setattr(execution.plan, "_body", plan, raising=False)
+        scoped.setattr(
+            execution.plan, "_proof", SimpleNamespace(namespaces=(1, 2, 3)), raising=False
+        )
+        scoped.setattr(execution.admission, "_record", decode_fixture_admission(admission))
+        scoped.setattr(resource, "_capture_record", module._record(capture))
+        parent = SimpleNamespace(_active=None)
+        scoped.setattr(execution._executor, "parent", parent, raising=False)
+        if mismatch == "spent":
+            pipeline = object.__new__(ProtectedFixturePipeline)
+            executor = execution._executor
+            pipeline._pid, pipeline._mutex = os.getpid(), threading.RLock()
+            pipeline._journal, pipeline._artifact = executor.journal, artifact
+            scoped.setattr(executor.journal, "_fixture_pipeline", pipeline, raising=False)
+            scoped.setattr(executor, "_pipeline", pipeline, raising=False)
+            scoped.setattr(executor.producer, "_pipeline", pipeline, raising=False)
+            pipeline._owners = {execution.admission: executor}
+            # The first borrower was fenced. Its one-use publication prefix persists.
+            prefix = f"{execution.admission.record.attempt_id}.create-child"
+            pipeline._scopes = {prefix: cast("Any", object())}
+        error = FixturePipelineError if mismatch == "spent" else FixtureArchivePhaseError
+        with pytest.raises(error):
+            ProtectedFixtureCreator(execution.admission, resource, owned.dispatch, fence, artifact)
+        assert resource._payload_reservation is None
+        assert parent._active is None
+    ticket = resource.drain(owned.dispatch, fence)
+    assert resource._drained
+    assert ticket.projection.scope == execution.scope
 
 
 def test_capture_wrong_endpoint_never_acknowledges_and_retains_owner(owned_runtime):

@@ -117,11 +117,17 @@ class ProtectedHelperPreparedExecutor:
         program: ProtectedHelperProgram,
         producer: ProtectedHelperLaunchProducer,
         parent: ProtectedProviderCgroupParent,
+        registered_helper_observation_seconds: float = 30,
     ) -> None:
         _need(type(bootstrap) is ProtectedProviderBootstrap and os.getresuid() == (0, 0, 0))
         _need(type(program) is ProtectedHelperProgram and program.bootstrap is bootstrap)
         _need(type(producer) is ProtectedHelperLaunchProducer and producer.bootstrap is bootstrap)
         _need(type(parent) is ProtectedProviderCgroupParent and parent.bootstrap is bootstrap)
+        _need(
+            type(registered_helper_observation_seconds) in {float, int}
+            and 0 < registered_helper_observation_seconds <= _MAX_OBSERVATION_SECONDS
+        )
+        self.registered_helper_observation_seconds = registered_helper_observation_seconds
         bootstrap.validate()
         self.bootstrap, self.program, self.producer, self.parent = (
             bootstrap,
@@ -604,6 +610,8 @@ class _OrdinaryPreparedExecution(HelperPreparedExecution):
             try:
                 self._process = subprocess.Popen(  # noqa: S603 - fixed protected stage and roles
                     self._ordinary_argv(loan, gate),
+                    group=0 if self._preparation._effect_mode else None,
+                    extra_groups=() if self._preparation._effect_mode else None,
                     pass_fds=inherited,
                     close_fds=True,
                     stdin=subprocess.DEVNULL,

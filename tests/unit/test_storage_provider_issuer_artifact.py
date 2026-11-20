@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -29,6 +30,7 @@ from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap, Provi
 from tests.fixtures.examples import (
     storage_provider_fixture_plan,
     storage_provider_issuer_artifact_manifest_v2,
+    storage_provider_issuer_artifact_manifest_v3,
     storage_provider_systemd_issuer_artifact_approval,
 )
 
@@ -104,38 +106,39 @@ def _write(path: Path, body: bytes, mode: int) -> None:
 def fixture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> Iterator[tuple[ProtectedProviderBootstrap, Path, dict[str, object]]]:
-    """Substitute Root ownership/bootstrap plus eight OS files with owned files."""
+    """Substitute Root ownership, bootstrap and the selected fixed local OS paths."""
     monkeypatch.setattr(module, "_ROOT_UID", os.geteuid())
     state = tmp_path / "state"
     state.mkdir()
     version = getattr(request, "param", 1)
-    profile, libgcc_name = module._LOADER_PROFILES[version]
-    os_files = {}
+    for number, current in module._LOADER_PROFILES.copy().items():
+        monkeypatch.setitem(
+            module._LOADER_PROFILES,
+            number,
+            replace(
+                current,
+                paths={key: tmp_path / "os" / path.name for key, path in current.paths.items()},
+                links={
+                    role: (tmp_path / "aliases" / role, target)
+                    for role, (_, target) in current.links.items()
+                },
+            ),
+        )
+    profile = module._LOADER_PROFILES[version]
     declarations = {}
-    for soname, role in module._SONAMES.items():
-        path = tmp_path / "os" / (libgcc_name if role == "libgcc_s" else role)
-        body = _elf(soname=soname)
-        _write(path, body, 0o555)
-        os_files[role] = path
+    for soname, role in profile.sonames.items():
+        dependencies = {
+            "nss_systemd": ("libcap.so.2", "libm.so.6", "libgcc_s.so.1", "libc.so.6"),
+            "libcap": ("libc.so.6",),
+        }
+        body = _elf(soname=soname, needed=dependencies.get(role, ()))
+        _write(profile.paths[role], body, 0o555)
         declarations[role] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
-    monkeypatch.setattr(
-        module, "_loader_paths", lambda name: os_files | {"libgcc_s": tmp_path / "os" / name}
-    )
-    os_links = module._loader_links
     link_data = {}
-    for role, (_, target) in os_links(libgcc_name).items():
-        path = tmp_path / "aliases" / role
+    for role, (path, target) in profile.links.items():
         path.parent.mkdir(exist_ok=True)
         path.symlink_to(target)
         link_data[role] = target
-    monkeypatch.setattr(
-        module,
-        "_loader_links",
-        lambda name: {
-            role: (tmp_path / "aliases" / role, target)
-            for role, (_, target) in os_links(name).items()
-        },
-    )
     cache = tmp_path / "os" / "cache"
     _write(cache, b"owned-cache", 0o444)
     monkeypatch.setattr(module, "_CACHE", cache)
@@ -158,7 +161,7 @@ def fixture(
             {"path": "empty", "mode": 0o444, "bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()},
         ],
         "os_loader": {
-            "profile": profile,
+            "profile": profile.name,
             "files": declarations,
             "links": link_data,
             "cache": {
@@ -239,7 +242,31 @@ def test_actual_complete_tree_and_bound_nonclosing_loan(
             os.fstat(descriptor)
 
 
-@pytest.mark.parametrize("fixture", [1, 2], indirect=True)
+def test_issuer_selects_the_deepest_whole_local_mountpoint(
+    fixture: tuple[ProtectedProviderBootstrap, Path, dict[str, object]],
+) -> None:
+    bootstrap, _, _ = fixture
+    owner = module.ProtectedProviderIssuerArtifact(bootstrap)
+    root = b"1 0 8:1 / / rw - xfs /dev/root rw\n"
+    local = b"2 1 0:4 / /opt/issuer rw - tmpfs tmpfs rw\n"
+    remote = b"3 2 0:5 / /opt/issuer/remote rw - nfs4 nas:/data rw\n"
+    stacked = b"4 2 0:6 / /opt/issuer rw - tmpfs tmpfs rw\n"
+    try:
+        mounts = module.parse_mountinfo(root + local + remote)
+        assert owner._local(Path("/opt/issuer"), mounts) == 2
+        assert owner._local(Path("/opt/issuer/lib/file"), mounts) == 2
+        assert owner._local(Path("/opt/issuer-old/lib/file"), mounts) == 1
+        with pytest.raises(module.ProviderIssuerArtifactError):
+            owner._local(Path("/opt/issuer/remote/file"), mounts)
+        with pytest.raises(module.ProviderIssuerArtifactError):
+            owner._local(
+                Path("/opt/issuer/lib/file"), module.parse_mountinfo(root + local + stacked)
+            )
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize("fixture", [1, 2, 3], indirect=True)
 def test_fixture_artifact_reuses_physical_capture_with_distinct_plan_authority(
     fixture, monkeypatch
 ):
@@ -254,7 +281,7 @@ def test_fixture_artifact_reuses_physical_capture_with_distinct_plan_authority(
     root.parent.mkdir(parents=True)
     issuer_root.rename(root)
 
-    if manifest_data["schema_version"] == 2:
+    if manifest_data["schema_version"] != 1:
         with pytest.raises(module.ProviderIssuerArtifactError):
             module.ProtectedProviderIssuerArtifact(None, fixture_plan=plan)
         return
@@ -521,7 +548,7 @@ def _write_systemd_approval(
     monkeypatch.setattr(bootstrap, "admission_epoch", lambda: epoch)
 
 
-@pytest.mark.parametrize("fixture", [1, 2], indirect=True)
+@pytest.mark.parametrize("fixture", [1, 2, 3], indirect=True)
 def test_native_artifact_revalidates_primary_only_approval_at_exact_epoch(
     fixture: tuple[ProtectedProviderBootstrap, Path, dict[str, object]],
     monkeypatch: pytest.MonkeyPatch,
@@ -531,7 +558,7 @@ def test_native_artifact_revalidates_primary_only_approval_at_exact_epoch(
     owner = module.ProtectedProviderIssuerArtifact(bootstrap)
     assert owner.root == root
     assert owner.manifest.schema_version == manifest_data["schema_version"]
-    libgcc_name = module._LOADER_PROFILES[owner.manifest.schema_version][1]
+    libgcc_name = module._LOADER_PROFILES[owner.manifest.schema_version].paths["libgcc_s"].name
     with owner.borrow_inputs() as loan:
         assert (
             Path(f"/proc/self/fd/{dict(loan.descriptors)['libgcc_s']}").readlink().name
@@ -554,15 +581,15 @@ def test_july_capture_refuses_june_alias_even_with_identical_loader_bytes(
 ) -> None:
     bootstrap, _, _ = fixture
     _write_systemd_approval(bootstrap, monkeypatch, b"July test epoch")
-    june_name, july_name = (module._LOADER_PROFILES[version][1] for version in (1, 2))
-    june_file = module._loader_paths(june_name)["libgcc_s"]
-    july_file = module._loader_paths(july_name)["libgcc_s"]
+    june_file, july_file = (
+        module._LOADER_PROFILES[version].paths["libgcc_s"] for version in (1, 2)
+    )
     _write(june_file, july_file.read_bytes(), 0o555)
     if remove_july_file:
         july_file.unlink()
-    alias, _ = module._loader_links(july_name)["libgcc_s"]
+    alias, _ = module._LOADER_PROFILES[2].links["libgcc_s"]
     alias.unlink()
-    alias.symlink_to(june_name)
+    alias.symlink_to(june_file.name)
     with pytest.raises(module.ProviderIssuerArtifactError):
         module.ProtectedProviderIssuerArtifact(bootstrap)
 
@@ -918,8 +945,8 @@ def test_july_artifact_requires_the_exact_systemd_approval() -> None:
     assert raw == _body(data)
     manifest = module.decode_issuer_artifact_manifest(raw)
     assert manifest.schema_version == 2
-    _, july_libgcc = module._LOADER_PROFILES[manifest.schema_version]
-    paths = module._loader_paths(july_libgcc)
+    profile = module._LOADER_PROFILES[manifest.schema_version]
+    paths = profile.paths
     assert paths == {
         "libc": Path("/usr/lib64/libc.so.6"),
         "libm": Path("/usr/lib64/libm.so.6"),
@@ -930,7 +957,7 @@ def test_july_artifact_requires_the_exact_systemd_approval() -> None:
         "libgcc_s": Path("/usr/lib64/libgcc_s-14-20260724.so.1"),
         "loader": Path("/usr/lib64/ld-linux-x86-64.so.2"),
     }
-    assert module._loader_links(july_libgcc) == {
+    assert profile.links == {
         "lib64": (Path("/lib64"), "usr/lib64"),
         "libgcc_s": (Path("/usr/lib64/libgcc_s.so.1"), "libgcc_s-14-20260724.so.1"),
     }
@@ -1006,3 +1033,118 @@ def test_actual_tree_change_after_getdents_is_refused(
     with pytest.raises(module.ProviderIssuerArtifactError):
         module.ProtectedProviderIssuerArtifact(bootstrap)
     assert fired
+
+
+def test_nss_manifest_requires_independent_named_approval_and_exact_loader() -> None:
+    folder = Path(__file__).parents[1] / "fixtures/schemas/private"
+    raw = (folder / "storage-provider-issuer-artifact-manifest-v3.json").read_bytes()
+    assert raw == _body(storage_provider_issuer_artifact_manifest_v3())
+    manifest = module.decode_issuer_artifact_manifest(raw)
+    profile = module._LOADER_PROFILES[manifest.schema_version]
+    june = module._LOADER_PROFILES[1]
+    assert profile.paths == june.paths | {
+        "nss_systemd": Path("/usr/lib64/libnss_systemd.so.2"),
+        "libcap": Path("/usr/lib64/libcap.so.2.69"),
+    }
+    assert profile.links == june.links | {
+        "libcap": (Path("/usr/lib64/libcap.so.2"), "libcap.so.2.69")
+    }
+    assert {file.role for file in manifest.os_files} == set(profile.paths)
+    approval = storage_provider_systemd_issuer_artifact_approval()
+    approval["artifact_sha256"] = manifest.digest
+    module.decode_issuer_artifact_approval(_body(approval)).require_manifest(manifest)
+    del approval["systemd_principal"]
+    approval["schema_version"] = 1
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_approval(_body(approval)).require_manifest(manifest)
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_prior_manifest_rejects_added_nss_roles(version: int) -> None:
+    data = storage_provider_issuer_artifact_manifest_v3()
+    data["schema_version"] = version
+    data["os_loader"]["profile"] = module._LOADER_PROFILES[version].name
+    data["os_loader"]["links"] = {
+        role: target for role, (_, target) in module._LOADER_PROFILES[version].links.items()
+    }
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_manifest(_body(data))
+
+
+@pytest.mark.parametrize(
+    "change", ["missing-file", "wrong-alias", "package-shadow", "soname-shadow"]
+)
+def test_nss_profile_refuses_partial_or_shadowed_loader(change: str) -> None:
+    data = storage_provider_issuer_artifact_manifest_v3()
+    loader = data["os_loader"]
+    if change == "missing-file":
+        del loader["files"]["nss_systemd"]
+    elif change == "wrong-alias":
+        loader["links"]["libcap"] = "/usr/lib64/libcap.so.2.69"
+    else:
+        name = "libcap.so.2.69" if change == "package-shadow" else "libnss_systemd.so.2"
+        data["entries"].append({"path": name, "mode": 0o444, "bytes": 1, "sha256": "a" * 64})
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module.decode_issuer_artifact_manifest(_body(data))
+
+
+@pytest.mark.parametrize("fixture", [3], indirect=True)
+@pytest.mark.parametrize("change", ["nss-bytes", "cap-inode", "cap-alias"])
+def test_nss_owner_revalidates_original_files_and_alias(
+    fixture: tuple[ProtectedProviderBootstrap, Path, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    bootstrap, _, _ = fixture
+    _write_systemd_approval(bootstrap, monkeypatch, b"independently selected NSS epoch")
+    owner = module.ProtectedProviderIssuerArtifact(bootstrap)
+    profile = module._LOADER_PROFILES[3]
+    with owner.borrow_inputs() as loan:
+        descriptors = dict(loan.descriptors)
+        for role in ("nss_systemd", "libcap"):
+            assert os.path.samestat(os.fstat(descriptors[role]), profile.paths[role].lstat())
+    if change == "nss-bytes":
+        file = profile.paths["nss_systemd"]
+        file.chmod(0o755)
+        file.write_bytes(b"X" + file.read_bytes()[1:])
+        file.chmod(0o555)
+    elif change == "cap-inode":
+        file = profile.paths["libcap"]
+        replacement = file.with_suffix(".new")
+        _write(replacement, file.read_bytes(), 0o555)
+        replacement.replace(file)
+    else:
+        alias, _ = profile.links["libcap"]
+        alias.unlink()
+        alias.symlink_to("other-libcap.so.2.69")
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        owner.validate()
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        owner.require_known()
+    if change == "cap-alias":
+        owner.close()
+    else:
+        with pytest.raises(module.ProviderIssuerArtifactError) as refused:
+            owner.close()
+        assert refused.value.owner is owner
+        assert owner._uncertain
+
+
+@pytest.mark.parametrize("change", ["unapproved-needed", "extension-soname"])
+def test_nss_elf_closure_refuses_external_dependency_and_shadow(change: str) -> None:
+    profile = module._LOADER_PROFILES[3]
+    rows = {
+        "@" + role: module.IssuerArtifactELF(None, (), (), (), soname)
+        for soname, role in profile.sonames.items()
+    }
+    rows["bin/python3.14"] = module.IssuerArtifactELF(
+        "/lib64/ld-linux-x86-64.so.2", ("libc.so.6",), (), (), None
+    )
+    rows["@nss_systemd"] = replace(rows["@nss_systemd"], needed=("libcap.so.2",))
+    module._elf_closure(rows, profile)
+    if change == "unapproved-needed":
+        rows["@nss_systemd"] = replace(rows["@nss_systemd"], needed=("libnss_other.so.2",))
+    else:
+        rows["lib/something.so"] = module.IssuerArtifactELF(None, (), (), (), "libcap.so.2")
+    with pytest.raises(module.ProviderIssuerArtifactError):
+        module._elf_closure(rows, profile)

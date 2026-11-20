@@ -69,6 +69,10 @@ def local_commands(ordinary_preparation, monkeypatch):
                     "Type": "nfs4",
                     "Options": ",".join(handle.requested_options),
                 }
+            if not native_observed and boundary != "empty-description":
+                changes["Description"] = handle.unit
+            if boundary == "foreign-description" and index == 1:
+                changes["Description"] = handle.unit + ".foreign"
             body = _properties(absent=not native_observed, Id=handle.unit, **changes)
             if boundary == "writer-held":
                 held_writers.append(os.dup(kwargs["stdout"]))
@@ -132,7 +136,15 @@ def _assert_legacy_refused(manager, operation, preparation):
 @pytest.mark.parametrize("registered_wire", ["ordinary-mount"], indirect=True)
 @pytest.mark.parametrize(
     "boundary",
-    ["clean", "manager-collision", "kernel-conflict", "writer-held", "stop-on-recheck"],
+    [
+        "clean",
+        "empty-description",
+        "foreign-description",
+        "manager-collision",
+        "kernel-conflict",
+        "writer-held",
+        "stop-on-recheck",
+    ],
 )
 def test_exact_manager_owner_stays_reserved(
     ordinary_preparation, local_commands, monkeypatch, boundary
@@ -153,7 +165,7 @@ def test_exact_manager_owner_stays_reserved(
             group=group,
             _key=receiver._context_key,
         )
-        if boundary == "clean":
+        if boundary in {"clean", "empty-description"}:
             reservation = prep._reserve_manager(timeout=3)
             assert reservation is prep._manager_reservation
             assert reservation._facts is not None

@@ -1,5 +1,6 @@
 """Owned real Linux sockets and proc identities with explicit Root and MAC substitutes."""
 
+import fcntl
 import importlib.util
 import os
 import socket
@@ -336,3 +337,68 @@ def test_current_launch_and_wrong_profiles_do_not_activate_private_socket(
         assert not role.exists()
     finally:
         owner.executor.shutdown(wait=True)
+
+
+def test_inherited_helper_generation_uses_only_the_two_original_readonly_proc_leaves(
+    monkeypatch, tmp_path
+):
+    pid = os.getpid()
+    actual = _peer(pid)
+    helper = protocol.RootlessCustodyPeer(
+        pid, actual.start_ticks, actual.cgroup, protocol._FIXED_HELPER_LABEL
+    )
+    # The installed witness independently checks manager parent, Root and broker domain.
+    monkeypatch.setattr(protocol, "_require_manager_broker", lambda: None)
+    monkeypatch.setenv("LISTEN_PID", str(pid))
+    monkeypatch.setenv("LISTEN_FDS", "2")
+    monkeypatch.setenv("LISTEN_FDNAMES", "custody-helper-stat:custody-helper-cgroup")
+    with (
+        Path(f"/proc/{pid}/stat").open("rb") as source,
+        Path(f"/proc/{pid}/cgroup").open("rb") as cg,
+    ):
+        first = fcntl.fcntl(source, fcntl.F_DUPFD_CLOEXEC, 128)
+        try:
+            second = fcntl.fcntl(cg, fcntl.F_DUPFD_CLOEXEC, first + 1)
+            try:
+                assert second == first + 1
+                monkeypatch.setattr(protocol, "_SYSTEMD_FD_FIRST", first)
+                os.set_inheritable(first, True)  # noqa: FBT003 - systemd supplies this state
+                bound = helper.with_manager_helper_files()
+                accounted = []
+                bound.require_generation(account=accounted.append)
+                assert len(accounted) == 2
+                assert accounted[0].startswith(f"{pid} (".encode())
+                assert accounted[1] == cg.read()
+                assert not os.get_inheritable(first)
+                assert not os.get_inheritable(second)
+                # The two kernel-verified proc files must come from the same manager procfs.
+                native = os.fstat
+
+                def other_device(fd):
+                    info = native(fd)
+                    if fd == second:
+                        return SimpleNamespace(st_dev=info.st_dev + 1, st_ino=info.st_ino)
+                    return info
+
+                with monkeypatch.context() as mixed:
+                    mixed.setattr(os, "fstat", other_device)
+                    with pytest.raises(protocol.HostProtocolError):
+                        helper.with_manager_helper_files()
+                # A duplicated or replaced slot must not turn the previous proof into a live one.
+                os.dup2(source.fileno(), second, inheritable=False)
+                with pytest.raises(protocol.HostProtocolError):
+                    bound.require_generation()
+                with pytest.raises(protocol.HostProtocolError):
+                    helper.with_manager_helper_files()
+                assert os.fstat(source.fileno()).st_ino == os.fstat(first).st_ino
+                with (tmp_path / "regular").open("x+b") as regular:
+                    os.dup2(regular.fileno(), second, inheritable=False)
+                    with pytest.raises(protocol.HostProtocolError):
+                        helper.with_manager_helper_files()
+                monkeypatch.setenv("LISTEN_PID", str(pid + 1))
+                with pytest.raises(protocol.HostProtocolError):
+                    helper.with_manager_helper_files()
+            finally:
+                os.close(second)
+        finally:
+            os.close(first)

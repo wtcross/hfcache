@@ -320,9 +320,60 @@ sender pidfd identity as the original connection. The API then starts the
 ordinary status request with this attempt ID. Only after joining the helper
 loan, actual API init and projected directory may the broker send `HPA2`
 with the same scope. The original API offers its two locks once during the
-in-flight status exchange. Both records fit the accepted two-second deadline.
-An installed protected entry must supply the reciprocal launch and the broker's
-independently authorized kernel process and mount observation.
+in-flight status exchange. The original two-second deadline covers the
+accepted connection through the last post-intake peer and epoch checks. A
+late completion refuses registration and retains both received lock OFDs.
+The Root broker's manager enrollment entry accepts the original fixed-path
+Root-owned helper policy descriptor after the pending-to-granted replacement.
+It checks the canonical grant against the manager's original pending digest,
+helper generation, boot, archive and actual broker birth and cgroup. It uses
+the grant's attempt and a maximum sixty-second boottime window. The entry
+always uses the manager-opened helper stat and cgroup descriptors. The manager
+also pins the original host PID and mount namespaces, the independently
+selected API pidfd and both original lock names
+with close-on-exec path-only descriptors. The broker checks those identities
+through completion and joins the selected pidfd to the API socket and helper
+loan before accepting the locks. The retained lock descriptors must name the
+two originally selected files in order. The manager retains its descriptors
+until the listener closes. These inputs supplement the protected host
+bootstrap and the live pre- and post-transfer mount and namespace proofs.
+
+For the indexed disposable registration profile, the manager supplies the
+original helper-view policy parent O_PATH and the selected helper's procfs
+mountinfo description. The broker checks the original local mount ID and
+device, protected parent type and current directory-relative grant identity.
+The existing v2 grant commits the deployment index and its runtime digest.
+Only that complete checked release may select the separate fixed disposable
+custody socket. Its held no-follow parent and original labeled socket remain
+current through the helper exchange.
+
+A disposable manager observation channel uses separate Root-owned,
+single-direction phase request and reply descriptions. Each fresh nonce binds
+the original grant, attempt, broker invocation, selected API pidfd and actual
+registration socket. The approved manager rechecks the typed witness source,
+executable, unit and invocation, both physical mount views, complete live
+process facts, and both current names and donor FLOCK records. The broker
+requires a fresh exchange for every peer and lock-name validation under the
+original absolute deadline. It still verifies the kernel FLOCK and file
+identity on the two descriptions received over the original API connection.
+After native receipt the protected listener retains both descriptions even if
+the scoped registration packet or a later proof fails. It can retire a refused
+offer explicitly after admission closes, including a refusal during the final
+grant, epoch or deadline check. When observation succeeds, the returned
+registration owns the descriptions and its caller closes them.
+
+A broker with an empty capability bounding set obtains the two original PID1
+namespace descriptions through the system manager's fixed read-only OpenFile
+entries for `/proc/1/ns/pid` and `/proc/1/ns/mnt`. Its separately selected
+registration bootstrap compares both actual kernel identities to its process
+and calling thread before every protected observation. It also verifies the
+original boot and user mapping. This entry reads the fixed disposable
+bootstrap and authority marker and grants only registration; it cannot
+authorize an operation or acquire an archive mutation lease.
+
+The launcher must deliver those inputs to the protected broker after the grant
+replacement and API selection. Enrollment alone confers no checkpoint or
+effect authority.
 
 The paused rootless API can enroll through its protected
 [release input](containers.md#rootless-provider-owner-registration-projection).
@@ -450,14 +501,27 @@ frozen intake and lends the guarded original OFD alias and only the effect
 pipe reader. The coordinator rechecks those owners when the loan ends.
 The adapter's retained resource history must permit a new preparation.
 The [prospective manager reservation](../src/hfcache/storage_provider_manager_ordinary.py)
-uses the existing unit slot and bounded read-only manager commands. It
+uses the existing unit slot and bounded read-only manager commands. For a
+missing mount unit, systemd may display the exact escaped unit ID as its
+description or leave it empty. Any other description refuses the reservation. It
 requires matching idle and absent observations, no retained manager commands,
 dual-view kernel absence and the same current target, original lease and
 registered admission. A collision, changed binding, lost command output or
 unjoined command leaves the reservation held. The local reservation cannot
 exclude unrelated host activity. A future gate must recheck installed manager
 and target facts at the effect boundary. Installed attachment, effect release
-and fenced resource custody still require independent proof. The ordinary
+and fenced resource custody still require independent proof.
+
+The installed native fixture allows 300 seconds for each registered mount,
+managed unmount or failed-realization cleanup helper. That budget includes
+repeated verification of the installed issuer artifact. Each helper gets one
+monotonic deadline at construction and must release its effect gate before
+that deadline. Each manager observation retains its five-second limit. On expiry
+the provider retains the original worker, lease and gate. When preparation expires
+before the unmount dispatch record, the actor reports the overdue preparation and
+continues observing the original worker. Expiry after a durable dispatch and before
+gate release leaves the operation uncertain with that dispatch retained. The actor
+checks its deadline again after the final worker and gate attestation. The ordinary
 child entry refuses bare invocation. Its separate preparation document arrives
 in an actual local Root-owned readonly descriptor. The child accepts the
 single attachment byte followed by EOF and checks all ten sources before
@@ -689,6 +753,16 @@ The loader profile comes from the protected approved manifest, with no host
 probing or fallback to another profile. Preserve prior artifact directories,
 approvals and captured programs. See [native issuer manifest](schemas.md#native-issuer-artifact-manifest).
 
+A named native test issuer using the June libgcc build and systemd dynamic
+account lookup can select manifest schema 3,
+`cs10-x86_64-c-20260629-nss-systemd-v1`. Reference the ten files, three
+aliases and loader cache in the [manifest contract](schemas.md#native-issuer-artifact-manifest).
+The additional files come from two x86_64 RPMs, `systemd-libs` version
+`257-31.el10` and `libcap` version `2.69-7.el10`. Verify their hashes and the libcap
+SONAME link against the packaged reference before approving a fresh artifact
+for its own service epoch. Runtime capture checks the complete executable
+mapping set against the same protected file identities.
+
 A stream reconnect uses the exact registration's still-live Root pidfd and
 kernel `SO_PEERPIDFD` for the new socket. It does not need the broker's numeric
 PID entry under `/proc`. Missing kernel support denies readiness. Preserve any
@@ -757,6 +831,13 @@ independently requires a pinned unmount program and its own completed ordinary
 realization of the same mount and frozen binding. The adopted original and
 externally mounted archives remain outside this effect scope. The same global archive lease spans
 drain, helper execution, complete native absence and durable SQL closure.
+
+The privileged ordinary mount, unmount and failed-realization cleanup workers
+start with primary GID 0 and an empty supplementary group list. The launcher
+sets these child credentials before the worker prepares its system call. A
+broker can therefore retain its selected API group for the control socket.
+The worker still needs the original archive lock, cohort checks, capability
+drop, synchronized filter and one-use effect grant.
 
 The actor records the accepted drain before sealing the helper launch and the
 possible-effect record before its one-shot release. The child checks the exact
@@ -1327,7 +1408,49 @@ client binding. The client-only result alone does not exercise that server
 policy or account for a server-side permission failure. Use a separately
 approved owned export for that check.
 
+### Observe a bare export from the writer
+
+The protected pre-Library SDK accepts a schema-4 fixture plan for one exclusive
+`mkdirat` at the root of the approved direct read-only test export. Supply the
+same qualified program and payload artifact as for fixture creation. Use one
+binding, the existing shared capacity domain, `max_attempts = 1` and
+`max_bytes = 1`. The reservation covers one name, zero file-content bytes,
+one service process, one mount helper and up to three ordinary unmount helpers.
+The `export_probe` object binds independently approved `server_ipv4`,
+`client_ipv4`, `server_fsid` (both 64-bit components in canonical
+`nfs4:<16 hex digits>:<16 hex digits>` form) and `root_inode`.
+
+Attach the admitted binding to `ProtectedFixturePipeline`, mount it through
+`prepare_pipeline_control` and retain the acknowledged root and mount-helper
+fence. Start and dispatch the ordinary `ProtectedFixtureCreator` on that
+resource. With both mount views showing client `rw`, NFSv4.2, TCP and AUTH_SYS,
+the confined service process compares the pinned root and the Linux NFS volume
+with the plan before and after its one mkdir. It verifies initial absence of
+the generated name. Its receipt records the syscall return and errno, and the
+presence or absence of the name after the call. An unexpected successful mkdir
+leaves the generated directory in place for the operator.
+
+Read the result through `FixtureCreatorFence.observation()` after actual
+creator exit and fencing. Drain the original mount, ordinarily unmount it,
+verify terminal absence and close the admission. Only `-1/EROFS` with absence
+before and after supports a writer-side read-only refusal. Keep the matched
+administrator policy with that observation. The private export receipt carries
+no archive identity, initialization authority or selected SQLite outcome.
+
 ### Prepare an empty read-only test export
+
+For an already provisioned export, start on the writer. Mount its exact
+approved source at a dedicated managed test mountpoint through the constrained
+provider. Record the source, NFS version, client address and effective options
+from the host and executor mount tables. The client's `rw` option allows a
+write request to reach the server. Record the storage administrator's export
+policy separately from the errno the writer actually observes.
+
+An export mount only identifies the mounted filesystem. For archive
+validation, select an owned fixture with a known UUID and sentinel digest.
+A fixture previously created and validated by the provider can use its
+existing creation and validation evidence. Use the installation receipt below
+when importing an independently prepared portable fixture.
 
 Keep the export read-only for the test client throughout preparation. An
 independent storage administrator can place a fresh, empty test archive on
@@ -1399,8 +1522,10 @@ that the selected provider can drain each planned outcome, including a failed
 first validation. An unavailable recovery path leaves the drill pending.
 
 1. Choose the failure and read-only observation paths before admission. For
-   the wrong-sentinel case, register the healthy archive with its correct
-   UUID, realize it through the administrator API and keep it mounted. Register
+   the wrong-sentinel case, realize the healthy managed archive with its correct
+   UUID through the administrator API. If the healthy target is the disposable
+   Library's adopted original, have its protected fixture owner mount it, then
+   validate it through the API. Keep that exact mount resident. Register
    the second disposable target with a deliberately different expected UUID.
    Realize it through the same serial lane. Preserve the on-disk sentinels.
 2. Record both exact host and executor mount entries, effective options and
@@ -1413,16 +1538,18 @@ first validation. An unavailable recovery path leaves the drill pending.
    cannot run while the provider holds the failed target, record the missing
    observation. A cached SQL timestamp cannot prove current NFS availability.
 3. Recover the failed first realization under its original mount owner, global
-   exclusion and executor fences. Disable and drain the healthy managed target
-   through the ordinary provider operation. Verify each mount's absence in
-   both views, the terminal receipts and the release of the operation leases.
-   The issuer keeps its registration locks through acknowledgement and closes
-   them during its own shutdown. Preserve unresolved custody for recovery.
+   exclusion and executor fences. Revalidate the healthy target through the
+   API and retain both terminal results and SQLite acknowledgements. For a
+   managed healthy target, disable it and drain it through the ordinary
+   provider operation. For the adopted original, shut down the test API and
+   broker after acknowledgement. Once their registration locks are free, its
+   original fixture owner can unmount it. Verify each mount's absence in both
+   views and reacquire the original locks. Preserve unresolved custody for recovery.
 
 The pre-Library operator fixture retires one binding before admitting the
 next. Its serial results establish each export's permissions and filesystem
-semantics. The simultaneous observation in step 2 requires the installed
-provider's ability to retain both managed mounts.
+semantics. Step 2 requires both exact mounts to be resident while one target
+fails validation.
 
 Target selection introduces no tenant ACL. REST/browser/MCP remain whole-Library
 metadata access with exactly fourteen read-only MCP tools. Consumer access remains

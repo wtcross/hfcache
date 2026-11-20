@@ -32,7 +32,6 @@ from hfcache.storage_provider_fixture_creator import (
     FixtureCreatorResult,
     _compare_creator_frame,
     _CreatorScope,
-    _decode_creator_input,
     _prepare_fixture_creator,
 )
 from hfcache.storage_provider_fixture_creator_stage import _DIAGNOSTIC as _STAGE_DIAGNOSTIC
@@ -85,7 +84,7 @@ def _digest(raw: bytes) -> str:
 
 
 class FixtureCreatorFence:
-    """Constructor-only proof of actual joined process and durable creation."""
+    """Constructor-only proof of actual joined process and its durable creator outcome."""
 
     def __init__(self, owner: ProtectedFixtureCreator, *, _key: object) -> None:
         _need(type(owner) is ProtectedFixtureCreator and _key is owner._key)
@@ -99,23 +98,28 @@ class FixtureCreatorFence:
         *,
         fenced_event: bytes,
     ) -> FixtureCreatorResult:
-        _need(type(control_resource) is OperatorFixtureMountResource)
         owner = self._owner
+        _need(type(control_resource) is OperatorFixtureMountResource)
+        _need(control_resource is owner._resource and admission is owner._admission)
+        _need(decode_fixture_event(fenced_event) == owner._event_fenced)
+        return self.observation()
+
+    def observation(self) -> FixtureCreatorResult:
+        """Read the captured syscall and observation after this exact borrower was fenced."""
+        owner = self._owner
+        control_resource, admission = owner._resource, owner._admission
         with owner._executor._mutex, owner._parent._mutex, control_resource._mutex:
             owner._principal()
             _need(owner._fence is self and self._key is owner._key and owner._fenced)
             _need(
-                owner._resource is control_resource
-                and owner._admission is admission
-                and control_resource._execution.admission is admission
+                control_resource._execution.admission is admission
                 and control_resource._payload_reservation is not owner._reservation
                 and owner._parent._active is not owner._reservation
             )
             admission.validate()
             history = owner._executor.journal.inspect()
             _need(not history.tainted and not history.incomplete)
-            event = decode_fixture_event(fenced_event)
-            _need(event == owner._event_fenced and event in history.events)
+            _need(owner._event_fenced in history.events)
             _need(all(marker in history.events for marker in owner._outcome_events))
             if type(owner._completed) is not FixtureCreatorResult:
                 raise FixtureCreatorExecutionError
@@ -746,8 +750,10 @@ class ProtectedFixtureCreator(_ProtectedFixturePayloadProcess):
     ) -> None:
         super().__init__(admission, resource, artifact, action=FixtureAction.CREATE_CHILD)
         with self._executor._mutex:
-            reservation, body = _prepare_fixture_creator(admission, resource, dispatch, mount_fence)
-            self._enroll(reservation, body, _decode_creator_input(body))
+            reservation, body, scope = _prepare_fixture_creator(
+                admission, resource, dispatch, mount_fence, artifact
+            )
+            self._enroll(reservation, body, scope)
 
     def _compare_result(self, raw: bytes, process: FixtureProcessFacts) -> FixtureCreatorResult:
         return _compare_creator_frame(raw, self._scope, process=process, step=self._step)

@@ -590,6 +590,14 @@ earlier source/INFO checks alone do not close this requirement.
 
 ### Rootless provider owner-registration projection
 
+The separately enrolled disposable registration profile adds the literal
+`provider_custody_profile = "isolated-registration-v1"` to the protected
+enabled host-helper input. It requires both `provider_api_projection = true`
+and `provider_owner_registration = true` on a manual-writer release. The
+indexed runtime fixes the Root-to-Root address outside the ordinary helper
+directory. The API continues receiving only its two read-only projections.
+
+
 An independently captured manual-writer bundle can include literal
 `provider_api_projection = true` alongside `enabled = true` in the existing
 indexed `packaging/containers/host-helper.toml` input. The installer derives the
@@ -642,6 +650,21 @@ read-only projection accepts the kernel's quoted container-file MCS label
 as one superblock option. Ancestor filesystem, visible local mount and
 read-only bind requirements remain independent. Both protected actors still require separately
 qualified launch, independent process and mount observation, and policy.
+
+A protected x86-64 system-manager broker with its own proc mount can select
+`manager_helper_files=True` when capturing the independently approved rootless
+issuer. PID 1 supplies read-only `OpenFile=` entries for
+`/proc/<helper-pid>/stat` and `/proc/<helper-pid>/cgroup`, named
+`custody-helper-stat` and `custody-helper-cgroup`. The PID comes from the
+protected helper launch. At capture the broker verifies its own Root credentials,
+PID-1 parent, SELinux domain, systemd descriptor metadata and the shared procfs
+device and filesystem type. It marks both slots close-on-exec.
+Each generation check pins their exact file identity and kernel name across the
+bounded reads, charges the same bytes when a budget applies, and verifies the
+approved start time and cgroup. The launcher owns these slots for the broker's
+lifetime. The connected kernel pidfd, sender credentials, helper security
+context, independent API/projection evidence and both original locks are still
+required. The default capture uses the existing direct proc reads.
 
 ### Read-only helper index preparation
 

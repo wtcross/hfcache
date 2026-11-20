@@ -108,7 +108,7 @@ class ManagedUnmountOperation:
             receiver._state(item, CoordinatorState.UNCERTAIN, "managed-unmount-owner-unresolved")
             return
         if current.prepared:
-            native._release_effect()
+            receiver._observe_prepared_unmount(item, native, overdue=current.observation_overdue)
             return
         result = native._raw_result
         if result is not None and result.status != "unknown" and not native._retirement_attempted:
@@ -348,5 +348,8 @@ def _begin_managed_unmount(
     mounted = _bind_managed_mount(actual, receiver, item)
     drain = _accept_managed_drain(mounted)
     item.managed_unmount = ManagedUnmountOperation(drain)
-    _start_managed_unmount(runtime[0], drain, program)
+    helper, _ = runtime
+    _start_managed_unmount(
+        helper, drain, program, observation_seconds=helper.registered_helper_observation_seconds
+    )
     receiver._state(item, CoordinatorState.ORDINARY_UNMOUNT)

@@ -1848,6 +1848,9 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   an already identified original only after rechecking its named, held ancestry,
   sentinel and absent reserved name. The validation remains unavailable.
   Server read-only qualification requires separate matching server policy.
+  A fenced, one-name pre-Library export probe records the writer syscall
+  against the approved direct source, client and full NFS volume. Archive
+  adoption and validation still require separately proven archive identity.
   An independently installed portable fixture binds its package and NAS
   installation receipt to a separate client observation of the exact direct
   mount. Its storage identity, sentinel and executor drain require live proof.
@@ -1867,11 +1870,29 @@ process IDs are hidden in the API namespace. The confined helper lends the
 original API peer only to its independently selected broker generation. A paused
 selected rootless API offers its original locks only when the verified release
 enrolls the archive and the original private helper binding stays current.
+A protected system-manager broker may verify helper birth and cgroup through
+two pinned read-only procfs descriptions while retaining the live socket peer.
+Manager enrollment binds the original protected grant to that helper generation,
+the actual broker, selected API pidfd, host PID and mount namespaces, and both
+original lock inodes through completed registration. A disposable release can
+select its separate fixed custody directory only through the original grant's
+deployment digest and indexed runtime. Its actual helper-view grant parent,
+mount and named grant remain pinned through the transfer. Each live peer and
+original-name validation uses a fresh independent observation under the initial
+absolute deadline. Once the listener receives both authentic kernel descriptions, it retains
+them through a packet or final-validation refusal until explicit retirement
+after intake closes. Returning a registration transfers retirement to its caller. The separate
+registration bootstrap compares original manager-supplied host namespace
+descriptions to the actual process and thread and grants no mutation lease.
 An ambiguous descriptor send keeps both original loans. Registration alone
 cannot start checkpoint or effect processing.
 Installed native issuer loader paths follow only the exact manifest pinned by
 protected approval. The July profile requires the named native test-unit approval
-and keeps eight fixed files, two exact aliases and the captured cache. Prior
+and keeps eight fixed files, two exact aliases and the captured cache. The
+June systemd NSS profile requires that named approval and captures its ten
+fixed files, three exact aliases and cache, including the dynamic account
+lookup module and its libcap dependency. Every executable mapping must join
+a captured file identity or a permitted kernel mapping. Prior
 manifest and operator payload profiles retain their fixed paths and authority.
 The named test-unit approval also selects a fixed, cancellable pre-connect
 publication deadline. Every wait rechecks the protected named ancestry. Before

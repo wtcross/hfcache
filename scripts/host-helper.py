@@ -456,8 +456,9 @@ class RootlessCustodyListener:
         expected.__post_init__()
         self.protocol, self.expected = protocol, expected
         self.pid = os.getpid()
-        self.path = Path(protocol._CUSTODY_ADDRESS)  # noqa: SLF001 - fixed captured module address
-        self.parent, self.ancestry = custody_parent(self.path.parent)
+        self.disposable = launch.disposable
+        self.path = Path(launch.custody_address)
+        self.parent, self.ancestry = custody_parent(self.path.parent, path_only=self.disposable)
         self.listener = None
         self.identity = None
         self.mutex = threading.Lock()
@@ -493,8 +494,16 @@ class RootlessCustodyListener:
 
     def validate_parent(self):
         refuse(os.getpid() == self.pid)
-        current, ancestry = custody_parent(self.path.parent)
+        current, ancestry = custody_parent(self.path.parent, path_only=self.disposable)
         try:
+            if self.disposable:
+                refuse(stat.S_IMODE(os.fstat(current).st_mode) == PARENT_MODE)
+                refuse(
+                    os.getxattr(f"/proc/self/fd/{current}/.", "security.selinux").removesuffix(
+                        b"\0"
+                    )
+                    == self.protocol.FIXTURE_CUSTODY_PARENT_LABEL
+                )
             refuse(
                 ancestry == self.ancestry
                 and (*custody_directory(self.parent), custody_mount(self.parent)) == ancestry[-1]
@@ -641,9 +650,11 @@ def custody_mount(descriptor):
     return ids[0][0]
 
 
-def custody_parent(path):
+def custody_parent(path, *, path_only=False):
     refuse(path.is_absolute())
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    flags = (
+        (os.O_PATH if path_only else os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    )
     descriptor = os.open("/", flags)
     try:
         ancestry = [custody_directory(descriptor)]
@@ -971,7 +982,11 @@ class HostDaemon:
             refuse(label in {peer.security_label + tail for tail in (b"", b"\0", b"\n")})
             peer.require_generation(account=account)
             startup.require_custody_policy(startup.policy_sha256, startup.custody_policy_identity())
-            launch = self.protocol.RootlessCustodyLaunch(peer, bytes.fromhex(grant["attempt_id"]))
+            launch = self.protocol.RootlessCustodyLaunch(
+                peer,
+                bytes.fromhex(grant["attempt_id"]),
+                disposable=startup.disposable_provider_custody(),
+            )
             if (
                 self.stop.is_set()
                 or time.clock_gettime_ns(time.CLOCK_BOOTTIME) >= grant["expires_boottime_ns"]
@@ -1015,6 +1030,7 @@ class HostDaemon:
             if provider_launch is None:
                 startup = self._enrolled_provider_startup(startup, generation)
             else:
+                refuse(not provider_launch.disposable)
                 self._start_provider_custody(startup, provider_launch)
             if self.stop.is_set():
                 return

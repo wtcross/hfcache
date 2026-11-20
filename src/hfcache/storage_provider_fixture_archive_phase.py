@@ -125,12 +125,16 @@ class FixtureArchivePhaseIntent:
 
 
 def _admitted_binding(
-    plan: OperatorFixtureApproval, record: FixtureAdmissionRecord
+    plan: OperatorFixtureApproval, record: FixtureAdmissionRecord, *, creator: bool = False
 ) -> tuple[OperatorFixtureBinding, Path]:
     _need(record.binding_index < len(plan.bindings) and record.plan_id == plan.plan_id)
-    for binding in plan.bindings:
-        _need(binding.server == _STAGE_SERVER and binding.export in _APPROVED_EXPORTS)
-        _need((binding.capacity_domain, binding.capacity_policy_version) == _CAPACITY)
+    if plan.export_probe is not None:
+        # The plan decoder enforces the single dedicated export. Its child is never an archive.
+        _need(creator and record.binding_index == 0)
+    else:
+        for binding in plan.bindings:
+            _need(binding.server == _STAGE_SERVER and binding.export in _APPROVED_EXPORTS)
+            _need((binding.capacity_domain, binding.capacity_policy_version) == _CAPACITY)
     binding = plan.bindings[record.binding_index]
     mountpoint = _paths(plan)[1] / f"binding-{record.binding_index}"
     row = json.loads(record.body)["body"]

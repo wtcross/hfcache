@@ -227,6 +227,17 @@ keeps its schema-1 contract and existing program bytes. The July choice is
 available only to the separately approved native test unit and has no SQL
 or archive migration. See [native issuer manifest](../schemas.md#native-issuer-artifact-manifest).
 
+The June libgcc CentOS Stream 10 writer resolves a named dynamic account
+through glibc NSS. Importing CPython's `ctypes` initializes `sysconfig` and can
+resolve the account's home through `pwd.getpwuid` before application startup.
+The systemd NSS module then loads its libcap dependency. Manifest schema 3
+selects an independent ten-file loader profile for these exact objects, including
+the relative libcap SONAME link. It retains the configured dynamic identity,
+systemd hardening and the complete executable mapping comparison. Inferring a
+library from a running process, changing name service configuration or adding
+paths to earlier approvals would invalidate the independent reference. Provision
+a fresh manifest, named test-unit approval and service epoch for this profile.
+
 The first validation claim for the adopted target uses a separate read-only
 inspection to establish original physical identity before the full inventory can
 be sealed. The inspection runs in the existing serial lane under the original
@@ -321,6 +332,16 @@ The HPA exchange joins the current selected controller and epoch at runtime.
 The API retains the registration until drain and gains no provider admission.
 This registration path leaves checkpoint/effect gating to the separately
 qualified native issuer.
+A system-manager broker in a private proc mount can explicitly capture the two
+named read-only `OpenFile=` descriptions for its independently selected helper's
+stat and cgroup. The checked kernel names, procfs type, common device, distinct
+inodes and fresh bounded reads authenticate that generation while retaining the
+connected kernel pidfd and sender checks. This grants the broker read and
+metadata access to inherited helper files and preserves the prohibition on
+opening those files by name. The rootless listener applies the same absolute
+two-second deadline through the final peer and epoch checks, retaining received
+lock descriptions on late completion. API namespace, projection, host and
+original-lock qualification still need independent evidence.
 The protected rootless release input can opt into one fixed read-only API
 projection of the owner-registration directory. The captured renderer and
 existing observer prove actual local source and live container bind identity.
@@ -328,6 +349,27 @@ It preserves a dedicated registration-only directory physically separate from
 general provider runtime, payloads and state. Installed observer/MAC
 qualification and owner donation remain required. See
 [rootless provider projection](../containers.md#rootless-provider-owner-registration-projection).
+
+The broker can consume the original
+fixed-path granted helper policy through a manager-held read-only description.
+It binds the original pending policy digest and helper generation, the selected
+API pidfd, original host PID and mount namespaces, and both original path-only
+lock pins through completed receipt.
+The protected manager still supplies those post-start inputs and separately
+qualifies the host and projected views. For a disposable registration release,
+the original policy commits the separate custody profile through the protected
+deployment and runtime. It fixes a test-only Root:Root directory outside the
+ordinary helper runtime. The broker joins the helper-view grant to its actual
+original directory and selected mount. Both peers pin the dedicated socket.
+For the explicitly indexed disposable profile the system manager supplies its
+own original PID1 mount and PID namespace descriptions. A registration-only
+bootstrap compares these to the process and each calling thread. Every
+pre-transfer, post-transfer, process and lock-name check binds a fresh
+challenge to the same selected API pidfd, live socket, original two guard
+names and original owner's kernel FLOCK records. The actual received OFDs
+remain under listener custody until observation returns a registration. A
+caller whose observation raised can retire the retained descriptions after
+closing admission. A caller that received a registration closes its handle.
 
 The [cohort backend](../../src/hfcache/storage_provider_cgroup.py) and its
 [local process/refusal tests](../../tests/unit/test_storage_provider_cgroup.py)

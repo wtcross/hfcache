@@ -1,5 +1,7 @@
 """Pure bootstrap vectors and real local file/flock boundaries; no NFS proof."""
 
+import contextlib
+import dataclasses
 import fcntl
 import hashlib
 import json
@@ -528,3 +530,53 @@ def test_constructor_refuses_private_mount_namespace_before_settings_capture(
     monkeypatch.setattr(module, "_capture", lambda *_args: pytest.fail("Reached protected file"))
     with pytest.raises(ProviderBootstrapError):
         ProtectedProviderBootstrap(Path("/protected/settings.json"))
+
+
+@pytest.mark.parametrize(
+    "failure", ["no-failure", "reversed", "regular-file", "wrong-settings", "inheritable"]
+)
+def test_capless_registration_uses_both_actual_manager_namespace_descriptions(
+    monkeypatch, tmp_path, failure
+):
+    with contextlib.ExitStack() as cleanup:
+
+        def original(name):
+            descriptor = os.open("/proc/self/ns/" + name, os.O_RDONLY | os.O_CLOEXEC)
+            cleanup.callback(os.close, descriptor)
+            return descriptor
+
+        pid, mnt = original("pid"), original("mnt")
+        if failure == "reversed":
+            pid, mnt = mnt, pid
+        if failure == "inheritable":
+            os.set_inheritable(pid, True)  # noqa: FBT003 - native positional argument
+        if failure == "regular-file":
+            artifact = tmp_path / "pid"
+            artifact.write_bytes(b"")
+            pid = os.open(artifact, os.O_RDONLY | os.O_CLOEXEC)
+            cleanup.callback(os.close, pid)
+        view = module._RegistrationHostNamespaces(os.getpid(), pid, mnt)
+        settings = dataclasses.replace(
+            decode_bootstrap(json.dumps(_settings()).encode()),
+            host_pid_namespace=1
+            if failure == "wrong-settings"
+            else Path("/proc/self/ns/pid").stat().st_ino,
+            host_mount_namespace=Path("/proc/self/ns/mnt").stat().st_ino,
+            boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        )
+        monkeypatch.setattr(os, "getresuid", lambda: (0, 0, 0))
+        monkeypatch.setattr(os, "getresgid", lambda: (0, 0, 0))
+        if failure == "no-failure":
+            view.validate(settings)
+        else:
+            with pytest.raises(ProviderBootstrapError):
+                view.validate(settings)
+
+
+def test_disposable_bootstrap_cannot_admit_an_operation_or_take_an_archive_lease():
+    bootstrap = object.__new__(ProtectedProviderBootstrap)
+    bootstrap._registration_view = module._RegistrationHostNamespaces(os.getpid(), -1, -1)
+    with pytest.raises(ProviderBootstrapError):
+        bootstrap.authorize(cast("module.ProviderMessage", None))
+    with pytest.raises(ProviderBootstrapError), bootstrap.mutation_lock():
+        pytest.fail("acquired a mutation lease")

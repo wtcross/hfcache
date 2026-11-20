@@ -85,7 +85,7 @@ class FailedRealizationCleanup:
             receiver._state(item, CoordinatorState.UNCERTAIN, "failed-realization-cleanup-held")
             return
         if current.prepared:
-            execution._release_effect()
+            receiver._observe_prepared_unmount(item, execution, overdue=current.observation_overdue)
             return
         result = execution._raw_result
         if (
@@ -298,4 +298,10 @@ def begin_failed_realization(
     receiver._state(item, CoordinatorState.FAILED_REALIZATION_CLEANUP)
     drain._retain()
     cleanup._require_owner()
-    _start_failed_realization_cleanup(runtime[0], drain, drain._program)
+    helper, _ = runtime
+    _start_failed_realization_cleanup(
+        helper,
+        drain,
+        drain._program,
+        observation_seconds=helper.registered_helper_observation_seconds,
+    )

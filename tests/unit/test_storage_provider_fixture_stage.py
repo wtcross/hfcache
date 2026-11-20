@@ -19,13 +19,18 @@ from hfcache.storage_provider_fixture_journal import (
     decode_fixture_admission,
     encode_fixture_admission,
 )
+from hfcache.storage_provider_fixture_plan import decode_operator_fixture_plan
 from hfcache.storage_provider_fixture_stage import (
     FixtureStageError,
     decode_fixture_launch,
     encode_fixture_launch,
     require_fixture_stage_descriptors,
 )
-from tests.fixtures.examples import storage_provider_fixture_launch, storage_provider_fixture_plan
+from tests.fixtures.examples import (
+    storage_provider_fixture_export_probe_plan,
+    storage_provider_fixture_launch,
+    storage_provider_fixture_plan,
+)
 
 _GOLDEN = (
     Path(__file__).parents[1] / "fixtures/schemas/private/storage-provider-fixture-launch.json"
@@ -416,13 +421,19 @@ def owned_capture(tmp_path, monkeypatch, request):
     """Real login-owned readonly FDs; Root/name checks explicitly substituted."""
     launch = config()
     body = json.loads(launch["admission_json"])["body"]
-    plan = storage_provider_fixture_plan()
+    mode = getattr(request, "param", "control")
+    plan = (
+        storage_provider_fixture_export_probe_plan()
+        if mode == "export-probe"
+        else cast("dict[str, Any]", storage_provider_fixture_plan())
+    )
+    body["binding"] = plan["bindings"][0] if mode == "export-probe" else body["binding"]
     plan.update(
         plan_id=body["plan_id"],
         boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
         bindings=[body["binding"]],
     )
-    if getattr(request, "param", "control") == "payload":
+    if mode == "payload":
         plan.update(schema_version=2, payload_artifact_sha256="a" * 64)
     body["boot_id"] = plan["boot_id"]
     profile = {
@@ -495,7 +506,7 @@ def owned_capture(tmp_path, monkeypatch, request):
             os.close(descriptor)
 
 
-@pytest.mark.parametrize("owned_capture", ["control", "payload"], indirect=True)
+@pytest.mark.parametrize("owned_capture", ["control", "payload", "export-probe"], indirect=True)
 def test_all_seventeen_actual_owned_sources_captured_before_any_compile_and_remain_open(
     owned_capture, monkeypatch
 ):
@@ -510,6 +521,55 @@ def test_all_seventeen_actual_owned_sources_captured_before_any_compile_and_rema
     assert len(names) == len(descriptors) == 17
     for descriptor in descriptors:
         os.fstat(descriptor)
+
+
+@pytest.mark.parametrize("owned_capture", ["export-probe"], indirect=True)
+@pytest.mark.parametrize(
+    ("phase", "version", "address"),
+    [
+        ("mount-archive", 4, None),
+        ("unmount-archive", 4, None),
+        ("mount-export", 5, None),
+        ("unmount-export", 2, "192.0.2.46"),
+    ],
+)
+def test_export_probe_launch_scope_is_rejected_before_other_source_reads(
+    owned_capture, monkeypatch, phase, version, address
+):
+    launch, _paths, names, _descriptors = owned_capture
+    launch.update(phase=phase, schema_version=version)
+    if address is not None:
+        launch["unmount"] = {"prepared_ipv4": address}
+    reads = []
+    previous = module._protected_bytes
+
+    def tracked(descriptor, maximum):
+        reads.append(descriptor)
+        return previous(descriptor, maximum)
+
+    monkeypatch.setattr(module, "_protected_bytes", tracked)
+    with pytest.raises(FixtureStageError):
+        module._capture_sources(launch, launch["stage_fd"])
+    assert reads == [launch["plan_fd"]]
+    assert not names
+
+
+def test_export_probe_mount_refuses_mismatched_resolved_server_before_native_preparation():
+    approval = decode_operator_fixture_plan(
+        module._canonical(storage_provider_fixture_export_probe_plan())
+    )
+    record = types.SimpleNamespace(plan_id=approval.plan_id, binding_index=0)
+    modules = cast(
+        "dict[str, types.ModuleType]",
+        {
+            "storage_provider_nfs4_syscall": types.SimpleNamespace(),
+            "storage_provider_helper_stage": types.SimpleNamespace(
+                _resolve_ipv4=lambda _server: "192.0.2.46"
+            ),
+        },
+    )
+    with pytest.raises(FixtureStageError):
+        module._prepare_native(config(), approval, record, {}, modules)
 
 
 def test_late_source_mismatch_never_reaches_loader_or_closes_inherited_inputs(

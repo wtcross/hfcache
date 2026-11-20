@@ -1684,6 +1684,12 @@ def _rootless_runtime_mode(profile: dict[str, Any]) -> str:
             profile["provider_owner_registration"] is True
             and profile.get(_PROVIDER_API_OPTION) is True
         )
+    if "provider_custody_profile" in profile:
+        fields.add("provider_custody_profile")
+        _need(
+            profile["provider_custody_profile"] == "isolated-registration-v1"
+            and profile.get("provider_owner_registration") is True
+        )
     _need(profile["schema_version"] == _RUNTIME_MODE_SCHEMA and set(profile) == fields)
     mode = profile["archive_mode"]
     _need(type(mode) is str and mode in {"guarded-readonly", "manual-writer"})

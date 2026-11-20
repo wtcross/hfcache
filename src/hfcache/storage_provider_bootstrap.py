@@ -8,6 +8,7 @@ checks grant neither process-stop proof nor permission to initialize an archive.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -389,16 +390,84 @@ def _selected_marker(raw: bytes, settings: ProviderBootstrapSettings) -> None:
     _need(hashlib.sha256(canonical).hexdigest() == settings.selection_digest)
 
 
+_DISPOSABLE_STATE = Path("/opt/hfcache-stg003-rootless-fixture/state")
+_DISPOSABLE_BOOTSTRAP = _DISPOSABLE_STATE / "bootstrap.json"
+
+
+@dataclass(frozen=True, slots=True)
+class _RegistrationHostNamespaces:
+    """Original PID1 namespaces supplied to this particular protected registration process."""
+
+    owner: int
+    pid: int
+    mnt: int
+
+    @classmethod
+    def capture(cls) -> _RegistrationHostNamespaces:
+        from hfcache.host_protocol import _require_manager_broker  # noqa: PLC0415
+
+        _require_manager_broker()
+        names = os.environ.get("LISTEN_FDNAMES", "").split(":")
+        _need(os.environ.get("LISTEN_PID") == str(os.getpid()))
+        _need(os.environ.get("LISTEN_FDS") == str(len(names)) and len(names) == len(set(names)))
+        _need({"custody-host-pidns", "custody-host-mountns"}.issubset(names))
+        slots = [3 + names.index(role) for role in ("custody-host-pidns", "custody-host-mountns")]
+        for descriptor in slots:
+            os.set_inheritable(descriptor, False)  # noqa: FBT003 - systemd passes inheritable FDs
+        return cls(os.getpid(), *slots)
+
+    def validate(self, settings: ProviderBootstrapSettings | None) -> None:
+        _need(os.getresuid() == os.getresgid() == (0, 0, 0) and self.owner == os.getpid())
+        for name, fd in (("pid", self.pid), ("mnt", self.mnt)):
+            flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+            _need(not flags & os.O_PATH and flags & os.O_ACCMODE == os.O_RDONLY)
+            _need(not os.get_inheritable(fd))
+            info = os.fstat(fd)
+            _need(stat.S_ISREG(info.st_mode))
+            _need(Path(f"/proc/self/fd/{fd}").readlink() == Path(f"{name}:[{info.st_ino}]"))
+            for view in ("self", "thread-self"):
+                _need(os.path.samestat(info, Path(f"/proc/{view}/ns/{name}").stat()))
+            if settings is not None:
+                expected = (
+                    settings.host_pid_namespace if name == "pid" else settings.host_mount_namespace
+                )
+                _need(info.st_ino == expected)
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text() if settings is not None else None
+        _require_host_proc_views(Path("/proc/self/uid_map").read_text(), boot, settings)
+
+
 class ProtectedProviderBootstrap:
     """Root-protected approvals plus the exact selected host/controller epoch."""
 
-    def __init__(self, path: Path) -> None:
-        _host_namespace()
+    _registration_view: _RegistrationHostNamespaces | None = None
+
+    @classmethod
+    def for_disposable_rootless_registration(cls) -> ProtectedProviderBootstrap:
+        """Open the fixed registration-only host view in the protected system-manager broker."""
+        return cls(_DISPOSABLE_BOOTSTRAP, _registration=True)
+
+    def _namespace(self, settings: ProviderBootstrapSettings | None = None) -> None:
+        if self._registration_view is None:
+            _host_namespace(settings)
+        else:
+            self._registration_view.validate(settings)
+
+    def __init__(self, path: Path, *, _registration: bool = False) -> None:
+        if _registration:
+            _need(path == _DISPOSABLE_BOOTSTRAP)
+            self._registration_view = _RegistrationHostNamespaces.capture()
+        self._namespace()
         path = _absolute(str(path))
         _local(path)
         self._file = _capture(path)
         self.settings = decode_bootstrap(self._file.body)
-        _host_namespace(self.settings)
+        self._namespace(self.settings)
+        if self._registration_view is not None:
+            _need(
+                self.settings.profile == "rootless"
+                and self.settings.archive_mode == "manual-writer"
+            )
+            _need(self.settings.authority_marker == _DISPOSABLE_STATE / "authority.json")
         _local(self.settings.authority_marker)
         self._barrier = read_barrier(self.settings.authority_marker)
         _need(self._barrier is not None)
@@ -407,7 +476,7 @@ class ProtectedProviderBootstrap:
     def validate_protected_inputs(self) -> None:
         """Qualify metadata custody only; a holding marker grants no new effect."""
         settings = self.settings
-        _host_namespace(settings)
+        self._namespace(settings)
         self._file.validate()
 
     def validate(self) -> None:
@@ -429,6 +498,7 @@ class ProtectedProviderBootstrap:
         return barrier.body
 
     def authorize(self, message: ProviderMessage) -> AuthorizedProviderOperation:
+        _need(self._registration_view is None)
         self.validate()
         _need(self.settings.archive_mode == "manual-writer", "provider-write-profile-required")
         operation = authorize_provider_message(message, self.settings.scope)
@@ -462,6 +532,7 @@ class ProtectedProviderBootstrap:
             _OriginalArchiveLeaseCustody,
         )
 
+        _need(self._registration_view is None)
         owner = _OriginalArchiveLeaseCustody(self)
         try:
             yield owner.acquire()

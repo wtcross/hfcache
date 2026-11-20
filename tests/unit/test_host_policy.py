@@ -491,14 +491,18 @@ def enrolled_rootless(
     deployment,
     tmp_path,
     monkeypatch,
+    request,
 ):
     deployment.release.update(
         schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
     )
-    input_file(
-        deployment,
-        b"schema_version=1\nenabled=true\nprovider_api_projection=true\nprovider_owner_registration=true\n",
+    options = (
+        b"schema_version=1\nenabled=true\nprovider_api_projection=true\n"
+        b"provider_owner_registration=true\n"
     )
+    if getattr(request, "param", None) is not None:
+        options += b'provider_custody_profile="' + request.param.encode() + b'"\n'
+    input_file(deployment, options)
     selected = staged(deployment)
     (deployment.prefix / "current").unlink()
     (deployment.prefix / "current").symlink_to("releases/" + selected.name)

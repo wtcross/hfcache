@@ -19,6 +19,7 @@ import stat
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -30,6 +31,7 @@ from hfcache.storage_provider_bootstrap import (
     _local,
     _stamp,
 )
+from hfcache.storage_provider_protocol import PORTABLE_EXPORT, PORTABLE_SERVER
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -46,6 +48,9 @@ FIXTURE_PAYLOAD_PROBE_BYTES = 114
 FIXTURE_PAYLOAD_ARCHIVE_NAMES = 18
 # Seven probe directories and six names for five file inodes and one hardlink.
 FIXTURE_PAYLOAD_PROBE_NAMES = 13
+FIXTURE_EXPORT_PROBE_VERSION = 4
+FIXTURE_EXPORT_PROBE_CAPACITY = ("nas-lab-tank-test-shared", 1)
+_MAX_INODE = 2**64 - 1
 _SAFE_VERSION = 9_007_199_254_740_991
 _MAX_UID = 2**32 - 2
 _LOCK_MODE = 0o600
@@ -68,6 +73,7 @@ _FIELDS = frozenset(
 _PAYLOAD_FIELD = "payload_artifact_sha256"
 _SELECTED_FIELD = "selected_original_sha256"
 _SELECTED_VERSION = 3
+_EXPORT_PROBE_FIELD = "export_probe"
 
 
 class OperatorFixturePlanError(ValueError):
@@ -123,6 +129,14 @@ class OperatorFixtureLimits:
 
 
 @dataclass(frozen=True, slots=True)
+class OperatorFixtureExportProbe:
+    server_ipv4: str
+    client_ipv4: str
+    server_fsid: str
+    root_inode: int
+
+
+@dataclass(frozen=True, slots=True)
 class OperatorFixtureApproval:
     """Inert closed data, never a qualified plan, original or effect grant."""
 
@@ -136,6 +150,7 @@ class OperatorFixtureApproval:
     limits: OperatorFixtureLimits
     payload_artifact_sha256: str | None = None
     selected_original_sha256: str | None = None
+    export_probe: OperatorFixtureExportProbe | None = None
 
 
 def _binding(value: object) -> OperatorFixtureBinding:
@@ -173,6 +188,23 @@ def _binding(value: object) -> OperatorFixtureBinding:
     )
 
 
+def _probe_address(value: object) -> str:
+    address = _text(value, r"[0-9.]+", 15)
+    parsed = IPv4Address(address)
+    _need(str(parsed) == address and int(parsed) != 0)
+    return address
+
+
+def _export_probe(value: object) -> OperatorFixtureExportProbe:
+    row = _object(value, frozenset({"server_ipv4", "client_ipv4", "server_fsid", "root_inode"}))
+    return OperatorFixtureExportProbe(
+        _probe_address(row["server_ipv4"]),
+        _probe_address(row["client_ipv4"]),
+        _text(row["server_fsid"], r"nfs4:[0-9a-f]{16}:[0-9a-f]{16}", 38),
+        _integer(row["root_inode"], _MAX_INODE),
+    )
+
+
 def decode_operator_fixture_plan(raw: bytes) -> OperatorFixtureApproval:
     """Decode control or payload approval data without creating authority."""
     try:
@@ -180,11 +212,16 @@ def decode_operator_fixture_plan(raw: bytes) -> OperatorFixtureApproval:
         value = json.loads(raw, object_pairs_hook=_unique)
         _need(type(value) is dict)
         version = value.get("schema_version")
-        _need(type(version) is int and version in {1, 2, _SELECTED_VERSION})
-        extra = {1: frozenset(), 2: {_PAYLOAD_FIELD}, _SELECTED_VERSION: {_SELECTED_FIELD}}
+        extra = {
+            1: frozenset(),
+            2: {_PAYLOAD_FIELD},
+            _SELECTED_VERSION: {_SELECTED_FIELD},
+            FIXTURE_EXPORT_PROBE_VERSION: {_PAYLOAD_FIELD, _EXPORT_PROBE_FIELD},
+        }
+        _need(type(version) is int and version in extra)
         row = _object(value, _FIELDS | extra[version])
         artifact_sha256 = None
-        if version == 2:  # noqa: PLR2004 - closed protected payload format
+        if _PAYLOAD_FIELD in row:
             artifact_sha256 = _text(row[_PAYLOAD_FIELD], r"[0-9a-f]{64}", 64)
         _need(row["backend_profile"] == BACKEND_PROFILE)
         bindings = row["bindings"]
@@ -212,6 +249,23 @@ def decode_operator_fixture_plan(raw: bytes) -> OperatorFixtureApproval:
                 }
             ),
         )
+        parsed_limits = OperatorFixtureLimits(
+            _integer(limits["max_bytes"], MAX_FIXTURE_BYTES),
+            _integer(limits["max_files"], MAX_FIXTURE_FILES),
+            _integer(limits["max_attempts"], MAX_FIXTURE_ATTEMPTS),
+            _integer(limits["max_custody_bytes"], MAX_FIXTURE_CUSTODY_BYTES),
+        )
+        export_probe = None
+        if version == FIXTURE_EXPORT_PROBE_VERSION:
+            _need(len(parsed) == 1)
+            binding = parsed[0]
+            _need((binding.server, binding.export) == (PORTABLE_SERVER, PORTABLE_EXPORT))
+            _need(
+                (binding.capacity_domain, binding.capacity_policy_version)
+                == FIXTURE_EXPORT_PROBE_CAPACITY
+            )
+            _need(parsed_limits.max_attempts == parsed_limits.max_bytes == 1)
+            export_probe = _export_probe(row[_EXPORT_PROBE_FIELD])
         return OperatorFixtureApproval(
             _text(row["plan_id"], r"[0-9a-f]{12}", 12),
             _text(row["boot_id"], r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", 36),
@@ -220,14 +274,10 @@ def decode_operator_fixture_plan(raw: bytes) -> OperatorFixtureApproval:
             _integer(row["service_uid"], _MAX_UID),
             _integer(row["service_gid"], _MAX_UID),
             parsed,
-            OperatorFixtureLimits(
-                _integer(limits["max_bytes"], MAX_FIXTURE_BYTES),
-                _integer(limits["max_files"], MAX_FIXTURE_FILES),
-                _integer(limits["max_attempts"], MAX_FIXTURE_ATTEMPTS),
-                _integer(limits["max_custody_bytes"], MAX_FIXTURE_CUSTODY_BYTES),
-            ),
+            parsed_limits,
             artifact_sha256,
             selected_digest,
+            export_probe,
         )
     except (UnicodeError, ValueError, TypeError, RecursionError):
         raise OperatorFixturePlanError from None

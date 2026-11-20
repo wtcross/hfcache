@@ -612,7 +612,8 @@ def test_normal_broker_routes_exact_worker_to_captured_cleanup_before_sql(
     context, payload, fence, report, receipt, journal = captured
     receiver, item = context._receiver, context._item
     prep = context._ordinary
-    receiver._ordinary_runtime = object(), prep._cleanup_program
+    helper = SimpleNamespace(registered_helper_observation_seconds=180)
+    receiver._ordinary_runtime = helper, prep._cleanup_program
     receiver._dispatch_stop = lambda _item: None
     # The disposable host's cgroup and mounted namespace are fixture witnesses.
     # Native journal, worker stdout/exit and the protected broker route are real.
@@ -628,7 +629,9 @@ def test_normal_broker_routes_exact_worker_to_captured_cleanup_before_sql(
     monkeypatch.setattr(
         actor,
         "_start_failed_realization_cleanup",
-        lambda owner, drain, program: launches.append((owner, drain, program)),
+        lambda owner, drain, program, *, observation_seconds: launches.append(
+            (owner, drain, program, observation_seconds)
+        ),
     )
     if not approved:
         prep._cleanup_program = None
@@ -641,9 +644,7 @@ def test_normal_broker_routes_exact_worker_to_captured_cleanup_before_sql(
         assert item.lease is payload._lease
         return
     assert item.state is CoordinatorState.FAILED_REALIZATION_CLEANUP
-    assert launches == [
-        (receiver._ordinary_runtime[0], item.failed_realization._drain, prep._cleanup_program)
-    ]
+    assert launches == [(helper, item.failed_realization._drain, prep._cleanup_program, 180)]
     assert (
         journal.lookup(item.message.operation_id).events[-1].receipt.message
         == FAILED_REALIZATION_RETAINED
@@ -652,6 +653,39 @@ def test_normal_broker_routes_exact_worker_to_captured_cleanup_before_sql(
     assert item.stopped_outcome is None
     assert item.cohort is fence
     assert item.execution is payload
+
+
+def test_overdue_prepared_cleanup_preserves_retention_without_dispatch(captured, monkeypatch):
+    context, payload, fence, report, receipt, journal = captured
+    item, receiver = context._item, context._receiver
+    drain = FailedRealizationDrain(context, payload, fence, report, receipt)
+    cleanup = item.failed_realization = FailedRealizationCleanup(drain)
+    item.state = CoordinatorState.FAILED_REALIZATION_CLEANUP
+    item.reason, item.revision = None, 0
+    monkeypatch.setattr(drain, "_check_tables", lambda _geometry: None)
+    drain._retain()
+    original_events = journal.lookup(item.message.operation_id).events
+    observed = SimpleNamespace(
+        prepared=True, observation_overdue=True, failure=None, process_exited=False
+    )
+    execution = object.__new__(_OrdinaryUnmountExecution)
+    execution._aborted, execution._dispatch_event = False, None
+    monkeypatch.setattr(execution, "observe", lambda: observed)
+    drain._unmount_execution = execution
+    receiver._state = ProtectedProviderCoordinator._state.__get__(receiver)
+    receiver._observe_prepared_unmount = (
+        ProtectedProviderCoordinator._observe_prepared_unmount.__get__(receiver)
+    )
+    for _ in range(2):
+        cleanup.observe()
+    assert item.state is CoordinatorState.FAILED_REALIZATION_CLEANUP
+    assert item.reason == "unmount-helper-preparation-overdue"
+    assert item.revision == 1
+    assert journal.lookup(item.message.operation_id).events == original_events
+    assert original_events[-1].receipt.message == FAILED_REALIZATION_RETAINED
+    assert item.lease is payload._lease
+    assert drain._unmount_execution is execution
+    assert item.stopped_outcome is None
 
 
 def test_product_cleanup_manifest_joins_child_decoder_to_actual_retention_event(

@@ -102,6 +102,7 @@ KEY_BYTES = 32
 START_TICKS_FIELD = 19
 LOCK_MODE = 0o600
 SCHEDULE_HISTORY_MODE = 0o700
+DISPOSABLE_CUSTODY_PROFILE = "isolated-registration-v1"
 _CUSTODY_POLICY_VERSION = 2
 ACTIONS = ("archive", "hub", "control", "schedule", "configuration", "observer")
 UNITS = (
@@ -1015,6 +1016,10 @@ class AuthoritySnapshot:
             "runtime_profile_sha256": self.deployment["profile_evidence"]["runtime_profile_sha256"],
         }
 
+    def disposable_provider_custody(self) -> bool:
+        """Only the independently indexed, explicitly enrolled manual-writer release selects it."""
+        return self.owner_registration_binding() is not None and self._inspection.disposable_custody
+
     def pending_provider_custody(self) -> bool:
         declaration = self._inspection.policy.get("provider_custody")
         return (
@@ -1299,6 +1304,7 @@ class _Inspection:
         self.legacy: dict[str, Any] = {}
         self.guard = ""
         self.provider_owner_registration = False
+        self.disposable_custody = False
         self.schedule_files: tuple[bytes, bytes | None] | None = None
         self.package_files: set[str] | None = None
         self.unit_states: dict[str, dict[str, str]] = {}
@@ -1695,6 +1701,12 @@ class _Inspection:
                 and release.get("archive_mode") == "manual-writer"
             )
             self.provider_owner_registration = True
+        if "provider_custody_profile" in profile:
+            _need(
+                self.provider_owner_registration
+                and profile["provider_custody_profile"] == DISPOSABLE_CUSTODY_PROFILE
+            )
+            self.disposable_custody = True
 
     def configuration(self) -> None:
         try:

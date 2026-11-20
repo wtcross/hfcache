@@ -26,6 +26,7 @@ from hfcache.storage_provider_fixture_journal import (
     FixtureAction,
 )
 from hfcache.storage_provider_fixture_plan import (
+    FIXTURE_EXPORT_PROBE_CAPACITY,
     FIXTURE_PAYLOAD_ARCHIVE_NAMES,
     FIXTURE_PAYLOAD_PROBE_BYTES,
     FIXTURE_PAYLOAD_PROBE_NAMES,
@@ -35,6 +36,7 @@ from hfcache.storage_provider_fixture_plan import (
 )
 from hfcache.storage_provider_fixture_stage import MAX_FIXTURE_LAUNCH_BYTES
 from hfcache.storage_provider_issuer_artifact import ProtectedProviderIssuerArtifact
+from hfcache.storage_provider_protocol import PORTABLE_EXPORT, PORTABLE_SERVER
 
 if TYPE_CHECKING:
     from hfcache.storage_provider_fixture_executor import (
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
         FrozenFixtureInput,
         ProtectedOperatorFixtureLaunchProducer,
     )
+    from hfcache.storage_provider_fixture_plan import OperatorFixtureApproval
     from hfcache.storage_provider_fixture_resource import _FixturePayloadReservation
 
 
@@ -70,22 +73,44 @@ _PAYLOAD_ROLES = {
     "capture": MAX_FIXTURE_CAPTURE_BYTES,
     "fence": MAX_FIXTURE_CAPTURE_BYTES,
 }
-_NATIVE_COHORTS = {
+_EXPORT_PROBE_NATIVE_COHORTS = {
     FixtureHelperPhase.MOUNT_EXPORT: 1,
     FixtureHelperPhase.UNMOUNT_EXPORT: MAX_PIPELINE_CLEANUP_ATTEMPTS,
+}
+_NATIVE_COHORTS = {
+    **_EXPORT_PROBE_NATIVE_COHORTS,
     FixtureHelperPhase.MOUNT_ARCHIVE: 1,
     FixtureHelperPhase.UNMOUNT_ARCHIVE: MAX_PIPELINE_CLEANUP_ATTEMPTS,
 }
-_PAYLOAD_COHORTS = {
+_EXPORT_PROBE_PAYLOAD_COHORTS = {
     FixtureAction.CREATE_CHILD: FixtureHelperPhase.MOUNT_EXPORT,
+}
+_PAYLOAD_COHORTS = {
+    **_EXPORT_PROBE_PAYLOAD_COHORTS,
     FixtureAction.INITIALIZE: FixtureHelperPhase.MOUNT_ARCHIVE,
     FixtureAction.VALIDATE: FixtureHelperPhase.MOUNT_ARCHIVE,
 }
-_HELPER_COUNT = sum(_NATIVE_COHORTS.values())
-_PAYLOAD_COUNT = len(_PAYLOAD_COHORTS)
-_COHORTS_PER_BINDING = _HELPER_COUNT + _PAYLOAD_COUNT
-_PIPELINE_MOUNT_BYTES = _HELPER_COUNT * sum(_NATIVE_ROLES.values())
-_PIPELINE_PAYLOAD_BYTES = _PAYLOAD_COUNT * sum(_PAYLOAD_ROLES.values())
+
+
+@dataclass(frozen=True, slots=True)
+class _PipelineProfile:
+    bindings: int
+    native_cohorts: dict[FixtureHelperPhase, int]
+    payload_cohorts: dict[FixtureAction, FixtureHelperPhase]
+    payload_bytes_per_binding: int
+    payload_names_per_binding: int
+
+
+_ARCHIVE_PROFILE = _PipelineProfile(
+    _PIPELINE_BINDINGS,
+    _NATIVE_COHORTS,
+    _PAYLOAD_COHORTS,
+    FIXTURE_PAYLOAD_SENTINEL_BYTES + FIXTURE_PAYLOAD_PROBE_BYTES,
+    FIXTURE_PAYLOAD_ARCHIVE_NAMES + FIXTURE_PAYLOAD_PROBE_NAMES,
+)
+_EXPORT_PROBE_PROFILE = _PipelineProfile(
+    1, _EXPORT_PROBE_NATIVE_COHORTS, _EXPORT_PROBE_PAYLOAD_COHORTS, 0, 1
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,35 +118,41 @@ class FixturePipelineBudget:
     files: int
     bytes: int
     cohorts: int
-
-    @property
-    def payload_bytes(self) -> int:
-        return _PIPELINE_BINDINGS * (FIXTURE_PAYLOAD_SENTINEL_BYTES + FIXTURE_PAYLOAD_PROBE_BYTES)
-
-    @property
-    def payload_names(self) -> int:
-        return _PIPELINE_BINDINGS * (FIXTURE_PAYLOAD_ARCHIVE_NAMES + FIXTURE_PAYLOAD_PROBE_NAMES)
+    payload_bytes: int = _PIPELINE_BINDINGS * _ARCHIVE_PROFILE.payload_bytes_per_binding
+    payload_names: int = _PIPELINE_BINDINGS * _ARCHIVE_PROFILE.payload_names_per_binding
 
 
-def _whole_budget(source_files: int, source_bytes: int, lock_bytes: int) -> FixturePipelineBudget:
-    """Charge native sources, both entire admissions and publication peaks."""
+def _whole_budget(
+    source_files: int,
+    source_bytes: int,
+    lock_bytes: int,
+    *,
+    profile: _PipelineProfile = _ARCHIVE_PROFILE,
+) -> FixturePipelineBudget:
+    """Charge native sources, all admitted phases and publication peaks."""
+    bindings = profile.bindings
+    native_count = sum(profile.native_cohorts.values())
+    payload_count = len(profile.payload_cohorts)
     return FixturePipelineBudget(
         files=source_files
         + 3
-        + _PIPELINE_BINDINGS
+        + bindings
         * (
-            MAX_EVENTS
-            + 1
-            + _HELPER_COUNT * len(_NATIVE_ROLES)
-            + _PAYLOAD_COUNT * len(_PAYLOAD_ROLES)
+            MAX_EVENTS + 1 + native_count * len(_NATIVE_ROLES) + payload_count * len(_PAYLOAD_ROLES)
         ),
         bytes=source_bytes
         + lock_bytes
         + MAX_FIXTURE_LAUNCH_BYTES
         + MAX_EVENT_BYTES
-        + _PIPELINE_BINDINGS
-        * (ATTEMPT_RESERVATION + _PIPELINE_MOUNT_BYTES + _PIPELINE_PAYLOAD_BYTES),
-        cohorts=_PIPELINE_BINDINGS * _COHORTS_PER_BINDING,
+        + bindings
+        * (
+            ATTEMPT_RESERVATION
+            + native_count * sum(_NATIVE_ROLES.values())
+            + payload_count * sum(_PAYLOAD_ROLES.values())
+        ),
+        cohorts=bindings * (native_count + payload_count),
+        payload_bytes=bindings * profile.payload_bytes_per_binding,
+        payload_names=bindings * profile.payload_names_per_binding,
     )
 
 
@@ -137,6 +168,28 @@ def _need(value: object) -> None:
         raise FixturePipelineError
 
 
+def _plan_profile(approval: OperatorFixtureApproval) -> _PipelineProfile:
+    _need(approval.payload_artifact_sha256 is not None)
+    bindings = {
+        (item.server, item.export, item.capacity_domain, item.capacity_policy_version)
+        for item in approval.bindings
+    }
+    if approval.export_probe is not None:
+        profile = _EXPORT_PROBE_PROFILE
+        _need(bindings == {(PORTABLE_SERVER, PORTABLE_EXPORT, *FIXTURE_EXPORT_PROBE_CAPACITY)})
+        _need(approval.limits.max_attempts == approval.limits.max_bytes == 1)
+    else:
+        profile = _ARCHIVE_PROFILE
+        _need(bindings == {(_STAGE_SERVER, export, *_CAPACITY) for export in _APPROVED_EXPORTS})
+        _need(approval.limits.max_attempts >= _PIPELINE_BINDINGS)
+    _need(len(approval.bindings) == profile.bindings)
+    cohorts_per_binding = sum(profile.native_cohorts.values()) + len(profile.payload_cohorts)
+    _need(cohorts_per_binding <= MAX_STEPS)
+    _need(cohorts_per_binding * _EVENTS_PER_COHORT <= MAX_EVENTS)
+    _need(cohorts_per_binding * profile.bindings <= _MAX_NAMES)
+    return profile
+
+
 @dataclass(frozen=True, slots=True)
 class _PipelineScope:
     producer: ProtectedOperatorFixtureLaunchProducer
@@ -146,7 +199,7 @@ class _PipelineScope:
 
 
 class ProtectedFixturePipeline:
-    """One two-binding non-replenishing plan2 reservation for a live fixture lease."""
+    """One non-replenishing whole-plan reservation for a live fixture lease."""
 
     def __init__(
         self, executor: ProtectedOperatorFixtureExecutor, artifact: ProtectedProviderIssuerArtifact
@@ -174,18 +227,7 @@ class ProtectedFixturePipeline:
             _need(self._parent._active is None and self._journal._fixture_pipeline is None)
             _need(not self._parent._kernel.used)
             _need(executor._pipeline is None and producer._pipeline is None)
-            approval = self._plan.approval
-            _need(approval.payload_artifact_sha256 is not None)
-            _need(len(approval.bindings) == _PIPELINE_BINDINGS)
-            bindings = {
-                (item.server, item.export, item.capacity_domain, item.capacity_policy_version)
-                for item in approval.bindings
-            }
-            _need(bindings == {(_STAGE_SERVER, export, *_CAPACITY) for export in _APPROVED_EXPORTS})
-            _need(approval.limits.max_attempts >= _PIPELINE_BINDINGS)
-            _need(_COHORTS_PER_BINDING <= MAX_STEPS)
-            _need(_COHORTS_PER_BINDING * _EVENTS_PER_COHORT <= MAX_EVENTS)
-            _need(_COHORTS_PER_BINDING * _PIPELINE_BINDINGS <= _MAX_NAMES)
+            self._profile = _plan_profile(self._plan.approval)
             artifact.require_fixture(self._plan)  # Separate qualified application closure.
             self._parent.validate()
             producer._current()
@@ -194,7 +236,7 @@ class ProtectedFixturePipeline:
             self._source = self._source_facts()
             with self._lease.borrow_descriptor(plan=self._plan) as pin:
                 self._lock_bytes = os.fstat(pin).st_size
-            self._budget = _whole_budget(*self._source[:2], self._lock_bytes)
+            self._budget = _whole_budget(*self._source[:2], self._lock_bytes, profile=self._profile)
             _need(self._lock_bytes >= 0)
             self._limit()
             history = self._journal.inspect()
@@ -202,7 +244,7 @@ class ProtectedFixturePipeline:
             _need(len(history.records) <= 1 and not self._journal._completed)
             if history.records:
                 _need(history.records[0].binding_index == 0)
-            self._journal._fixture_pipeline = self  # Exact owner persists across both producers.
+            self._journal._fixture_pipeline = self  # Exact owner persists across admissions.
 
     @property
     def artifact(self) -> ProtectedProviderIssuerArtifact:
@@ -272,7 +314,7 @@ class ProtectedFixturePipeline:
             _need(producer.plan is self._plan and producer.lease is self._lease)
             _need(producer.program is self._program and producer.journal is self._journal)
             index = len(self._owners)
-            _need(index < _PIPELINE_BINDINGS and admission.record.binding_index == index)
+            _need(index < self._profile.bindings and admission.record.binding_index == index)
             if index == 0:
                 _need(executor is self._first)
             else:
@@ -330,14 +372,15 @@ class ProtectedFixturePipeline:
         executor = self._attached(admission)
         with executor._mutex, executor.producer._mutex, self._mutex:
             _need(execution._executor is executor and executor._current is execution)
-            _need(not execution._owned and execution._process is None and phase in _NATIVE_COHORTS)
+            allowed = self._profile.native_cohorts.get(phase, 0)
+            _need(not execution._owned and execution._process is None and allowed > 0)
             self._check_current(admission, require_artifact=execution._cleanup is None)
             prefix = execution._input_name("launch").rsplit(".", 1)[0]
             used = sum(
                 entry.admission is admission and entry.phase is phase
                 for entry in self._scopes.values()
             )
-            _need(prefix not in self._scopes and used < _NATIVE_COHORTS[phase])
+            _need(prefix not in self._scopes and used < allowed)
             self._scopes[prefix] = _PipelineScope(executor.producer, admission, phase, execution)
 
     def _native_budget(
@@ -362,6 +405,18 @@ class ProtectedFixturePipeline:
                 scope.admission,
                 require_artifact=scope.phase
                 in {FixtureHelperPhase.MOUNT_EXPORT, FixtureHelperPhase.MOUNT_ARCHIVE},
+            )
+
+    def _require_unspent_creator(
+        self, admission: CurrentFixtureAdmission, artifact: ProtectedProviderIssuerArtifact
+    ) -> None:
+        """Check the attached plan before another borrower can occupy the mount."""
+        with self._mutex:
+            self._attached(admission)
+            _need(self.artifact is artifact)
+            _need(
+                f"{admission.record.attempt_id}.{FixtureAction.CREATE_CHILD.value}"
+                not in self._scopes
             )
 
     def reserve(
@@ -391,12 +446,15 @@ class ProtectedFixturePipeline:
         )
 
         executor = self._attached(admission)
-        _need(type(action) is FixtureAction and action in _PAYLOAD_COHORTS)
+        _need(type(action) is FixtureAction and action in self._profile.payload_cohorts)
         _need(type(owner) is _FixturePayloadReservation and owner.parent is self._parent)
         resource = owner.resource
         execution = resource._execution
         _need(execution._executor is executor and execution.admission is admission)
-        _need(execution.phase is _PAYLOAD_COHORTS[action] and execution._resource is resource)
+        _need(
+            execution.phase is self._profile.payload_cohorts[action]
+            and execution._resource is resource
+        )
         _need(resource._payload_reservation is owner and self._parent._active is owner)
         _need(resource._captured and resource._acknowledged and not resource._drained)
         _need(execution._component_finished and execution._effect_attempted)

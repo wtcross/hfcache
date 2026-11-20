@@ -447,6 +447,15 @@ class _PeerPin:
             self._matches(self.descriptor)
             self._live_peer()
 
+    def registered_lock_name(self, path: Path) -> tuple[int, ...]:
+        """Measure the actual protected name for the retained original lock description."""
+        directory, _ = _directory(path.parent, self.expected.uid)
+        try:
+            named = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+            return _stamp(named)
+        finally:
+            os.close(directory)
+
     def validate_retained(self) -> None:
         self.require_known()
         with self._mutex:

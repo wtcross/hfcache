@@ -104,6 +104,9 @@ def effect_program(owned_parent, tmp_path, monkeypatch):
 
 def _child_subprocess(group, libc, *, simulated=None):
     def spawn(argv, **kwargs):
+        # The local substitute runs the stage under the test login.
+        assert kwargs.pop("group") == 0
+        assert kwargs.pop("extra_groups") == ()
         assert argv[:4] == ["/usr/bin/python3.12", "-I", "-S", "-B"]
         assert tuple(argv[5::2]) == stage._FLAGS
         flags = dict(zip(argv[5::2], argv[6::2], strict=True))
@@ -122,14 +125,16 @@ def _child_subprocess(group, libc, *, simulated=None):
     return SimpleNamespace(Popen=spawn, DEVNULL=subprocess.DEVNULL)
 
 
-def _run_child(owner, preparation, libc, monkeypatch, *, simulated=None):
+def _run_child(  # noqa: PLR0913 - actual helper, native stage seam, and selected observation limit
+    owner, preparation, libc, monkeypatch, *, simulated=None, observation_seconds=30
+):
     with monkeypatch.context() as shim:
         shim.setattr(
             local_executor,
             "subprocess",
             _child_subprocess(preparation._group, libc, simulated=simulated),
         )
-        return owner.start_ordinary_prepared(preparation)
+        return owner.start_ordinary_prepared(preparation, observation_seconds=observation_seconds)
 
 
 def _claim(boundary, execution, group, wire, reservation):
@@ -143,6 +148,9 @@ def _claim(boundary, execution, group, wire, reservation):
         assert reservation._facts is None
     elif boundary == "stop":
         wire.harness.coordinator.request_stop(wire.received.message.operation_id)
+        with pytest.raises(HelperExecutorError):
+            execution._claim_ordinary_effect()
+    elif boundary == "elapsed-301":
         with pytest.raises(HelperExecutorError):
             execution._claim_ordinary_effect()
     elif boundary == "journal":
@@ -172,7 +180,17 @@ def _abort_without_dispatch(execution, owner, group, lock):
 
 @pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)
 @pytest.mark.parametrize(
-    "boundary", ["clean", "recheck-collision", "recheck-stop", "stop", "journal", "no-manager"]
+    "boundary",
+    [
+        "clean",
+        "elapsed-31",
+        "elapsed-301",
+        "recheck-collision",
+        "recheck-stop",
+        "stop",
+        "journal",
+        "no-manager",
+    ],
 )
 def test_registered_ordinary_effect_reserves_one_actual_unopened_writer(
     owned_parent, effect_program, local_commands, monkeypatch, boundary
@@ -203,7 +221,8 @@ def test_registered_ordinary_effect_reserves_one_actual_unopened_writer(
             assert not store._manifests
             return
         reservation = prep._reserve_manager(timeout=3)
-        execution = _run_child(owner, prep, libc, monkeypatch)
+        budget = 300 if boundary in {"elapsed-31", "elapsed-301"} else 30
+        execution = _run_child(owner, prep, libc, monkeypatch, observation_seconds=budget)
         observed = _await(execution, lambda row: row.prepared or row.failure is not None)
         assert observed.prepared, (observed, execution._errors)
         assert execution._ready_eof
@@ -215,8 +234,11 @@ def test_registered_ordinary_effect_reserves_one_actual_unopened_writer(
         custody.prove(writer)
         with pytest.raises(ProviderCgroupError):
             group._retain_ordinary_release(prep, execution, manager_check=object())
+        # Advance only the lifetime of this real prepared helper at the release boundary.
+        if boundary in {"elapsed-31", "elapsed-301"}:
+            execution._deadline -= 31 if boundary == "elapsed-31" else 301
         _claim(boundary, execution, group, wire, reservation)
-        refreshed = boundary in {"clean", "recheck-collision", "recheck-stop"}
+        refreshed = boundary in {"clean", "elapsed-31", "recheck-collision", "recheck-stop"}
         assert len(manager_children) == (4 if refreshed else 2)
         _abort_without_dispatch(execution, owner, group, lock)
 

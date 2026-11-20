@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import stat
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING
 from hfcache import host_peer
 from hfcache.host_protocol import (
     _CUSTODY_ADDRESS,
+    FIXTURE_CUSTODY_PARENT_LABEL,
     LivePeer,
     RootlessCustodyLaunch,
     RootlessCustodyPeer,
@@ -39,14 +41,23 @@ from hfcache.storage_provider_transport import (
     _PeerPin,
     _read_proc,
     _security,
+    _stamp,
+)
+from hfcache.storage_provider_transport import (
+    _directory as protected_directory,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from hfcache.storage_provider_owner_registration import ProviderOwnerRegistration
+    from hfcache.storage_provider_rootless_enrollment import _ManagerPins
+    from hfcache.storage_provider_rootless_phase import ManagerPhaseChannel
 
 _KEY = object()
+_FIXTURE_PARENT_MODE = 0o750
+_FIXTURE_SOCKET_MODE = 0o600
+_CUSTODY_SOCKET_LABEL = b"system_u:object_r:hfcache_host_helper_provider_custody_t:s0"
 _BROKER_CONTEXT = b"system_u:system_r:hfcache_storage_provider_broker_t:s0"
 _OBSERVER_CONTEXT = b"system_u:system_r:hfcache_host_helper_t:s0"
 _MOUNT_ID = re.compile(rb"^mnt_id:\s*([1-9][0-9]*)$", re.MULTILINE)
@@ -130,6 +141,49 @@ def _view(pin: _PeerPin, proc: Path, directory: int, raw: bytes) -> RootlessProv
     )
 
 
+class _RootlessRegistrationPin(_PeerPin):
+    """Retain the original helper loan and obtain fresh manager observations on each use."""
+
+    registered = False
+    phases: ManagerPhaseChannel | None = None
+    endpoint: _Endpoint
+    deadline: float
+
+    def observe_phase(self, phase: str) -> dict:
+        channel = self.phases
+        if channel is None:
+            raise RootlessProviderIssuerError
+        self.require_known()
+        with self._mutex:
+            _need(self._active)
+            self._live_peer()
+            endpoint = self.endpoint
+            endpoint.validate()
+            current = os.stat(endpoint.path.name, dir_fd=endpoint.parent, follow_symlinks=False)
+            identity = (*_stamp(current), current.st_ctime_ns)
+            _need(identity[:6] == endpoint.identity)
+            result = channel.observe(
+                phase=phase, api_pidfd=self.descriptor, endpoint=identity, deadline=self.deadline
+            )
+            endpoint.validate()
+            self._live_peer()
+            return result
+
+    def validate(self) -> None:
+        if self.phases is None:
+            super().validate()
+        else:
+            self.observe_phase("recheck-peer")
+
+    def registered_lock_name(self, path: Path) -> tuple[int, ...]:
+        if self.phases is None:
+            return super().registered_lock_name(path)
+        result = self.observe_phase("recheck-lock-names")
+        matches = [entry for entry in result["locks"] if entry["name"] == str(path)]
+        _need(len(matches) == 1 and matches[0]["host"] == matches[0]["container"])
+        return tuple(matches[0]["host"])
+
+
 class ProtectedRootlessIssuerService:
     """One selected profile, independently qualified API init, and helper generation."""
 
@@ -148,6 +202,7 @@ class ProtectedRootlessIssuerService:
         self._epoch = bootstrap.admission_epoch()
         self._launch = launch
         self._started = False
+        self._manager_pins: _ManagerPins | None = None
 
     @classmethod
     def capture(
@@ -157,14 +212,29 @@ class ProtectedRootlessIssuerService:
         helper: RootlessCustodyPeer,
         *,
         launch: RootlessCustodyLaunch,
+        manager_helper_files: bool = False,
+        _manager_pins: _ManagerPins | None = None,
     ) -> ProtectedRootlessIssuerService:
         """Use the approved launch identities, never facts supplied by a connected peer."""
         _need(os.getresuid() == (0, 0, 0) and type(bootstrap) is ProtectedProviderBootstrap)
         _need(type(expected) is ProtectedProviderPeer and type(helper) is RootlessCustodyPeer)
         _need(helper.pid != os.getpid() and helper.security_label == _OBSERVER_CONTEXT)
-        _need(type(launch) is RootlessCustodyLaunch)
+        _need(type(launch) is RootlessCustodyLaunch and type(manager_helper_files) is bool)
+        if launch.disposable:
+            from hfcache.storage_provider_rootless_enrollment import (  # noqa: PLC0415 - protected enrollment
+                _ManagerPins,
+            )
+
+            _need(type(_manager_pins) is _ManagerPins and manager_helper_files)
+            if _manager_pins is None:
+                raise RootlessProviderIssuerError
+            _need(_manager_pins.inputs.disposable_release is not None)
+            _need(_manager_pins.api_pid == expected.pid and _manager_pins.helper_pid == helper.pid)
         result = cls(bootstrap, expected, helper, launch=launch, _key=_KEY)
+        result._manager_pins = _manager_pins
         result.require_registration_peer(bootstrap, expected)
+        if manager_helper_files:
+            result._helper = helper.with_manager_helper_files()
         return result
 
     def _capture_projection(self, pin: _PeerPin, endpoint: _Endpoint) -> RootlessProviderProjection:
@@ -231,6 +301,8 @@ class ProtectedRootlessIssuerService:
         _need(_ROOTLESS_GROUP.search(expected.cgroup))
         _need(_WRITER_CONTEXT.fullmatch(expected.security_label))
         _need(bootstrap.admission_epoch() == self._epoch)
+        if self._manager_pins is not None:
+            self._manager_pins.validate()
 
     def registration_parent(
         self, bootstrap: ProtectedProviderBootstrap, expected: ProtectedProviderPeer
@@ -256,6 +328,53 @@ class ProtectedRootlessIssuerService:
         return parent
 
     @contextmanager
+    def _helper_address(self) -> Iterator[str]:
+        if not self._launch.disposable:
+            yield _CUSTODY_ADDRESS
+            return
+        path = Path(self._launch.custody_address)
+        directory, ancestry = protected_directory(path.parent, 0)
+        address = Path(f"/proc/self/fd/{directory}") / path.name
+
+        def original() -> tuple[int, ...]:
+            current, names = protected_directory(path.parent, 0)
+            try:
+                parent = os.fstat(current)
+                _need(names == ancestry and _stamp(parent) == _stamp(os.fstat(directory)))
+                _need(
+                    parent.st_uid == parent.st_gid == 0
+                    and stat.S_IMODE(parent.st_mode) == _FIXTURE_PARENT_MODE
+                )
+                _need(
+                    os.getxattr(f"/proc/self/fd/{current}/.", "security.selinux").removesuffix(
+                        b"\0"
+                    )
+                    == FIXTURE_CUSTODY_PARENT_LABEL
+                )
+                sock = os.stat(path.name, dir_fd=current, follow_symlinks=False)
+                _need(
+                    stat.S_ISSOCK(sock.st_mode)
+                    and stat.S_IMODE(sock.st_mode) == _FIXTURE_SOCKET_MODE
+                )
+                _need(sock.st_uid == sock.st_gid == 0 and sock.st_nlink == 1)
+                _need(
+                    os.getxattr(address, "security.selinux", follow_symlinks=False).removesuffix(
+                        b"\0"
+                    )
+                    == _CUSTODY_SOCKET_LABEL
+                )
+                return (*_stamp(sock), sock.st_ctime_ns)
+            finally:
+                os.close(current)
+
+        try:
+            identity = original()
+            yield str(address)
+            _need(original() == identity)
+        finally:
+            os.close(directory)
+
+    @contextmanager
     def registration_pin(
         self,
         endpoint: _Endpoint,
@@ -263,7 +382,7 @@ class ProtectedRootlessIssuerService:
         registration: ProviderOwnerRegistration,
         *,
         deadline: float,
-    ) -> Iterator[_PeerPin]:
+    ) -> Iterator[_RootlessRegistrationPin]:
         """Keep the original helper loan through this actual API owner registration."""
         expected = self._expected
         self.require_registration_peer(self._bootstrap, expected)
@@ -279,9 +398,14 @@ class ProtectedRootlessIssuerService:
         self._started = True
         api = LivePeer(connection)
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as bridge:
+            if self._manager_pins is not None:
+                self._manager_pins.require_api(api.pidfd)
+            with (
+                self._helper_address() as address,
+                socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as bridge,
+            ):
                 bridge.settimeout(remaining(deadline))
-                bridge.connect(_CUSTODY_ADDRESS)
+                bridge.connect(address)
                 with connected_rootless_custody_peer(bridge, self._helper):
                     queued = registration_frame(
                         registration, RegistrationPhase.QUEUED, self._launch.attempt_id
@@ -309,12 +433,17 @@ class ProtectedRootlessIssuerService:
         registration: ProviderOwnerRegistration,
         *,
         deadline: float,
-    ) -> Iterator[_PeerPin]:
-        pin = _PeerPin._allocate(self._expected, os.dup, original)  # noqa: SLF001
+    ) -> Iterator[_RootlessRegistrationPin]:
+        if self._manager_pins is not None:
+            self._manager_pins.require_api(original)
+        pin = _RootlessRegistrationPin._allocate(self._expected, os.dup, original)  # noqa: SLF001
+        if type(pin) is not _RootlessRegistrationPin:
+            raise RootlessProviderIssuerError
+        pin.endpoint, pin.deadline = endpoint, deadline
+        if self._manager_pins is not None:
+            pin.phases = self._manager_pins.inputs.phase_channel
         try:
-            pin.validate()
-            maps = _require_init(pin)
-            projection = self._capture_projection(pin, endpoint)
+            before = self._phase_state(pin, endpoint, "before-intake")
             self.require_registration_peer(self._bootstrap, self._expected)
             qualified = registration_frame(
                 registration, RegistrationPhase.QUALIFIED, self._launch.attempt_id
@@ -326,11 +455,23 @@ class ProtectedRootlessIssuerService:
         except ProviderPeerCustodyError:
             raise
         except BaseException:
-            pin.close()
+            if not pin.registered:
+                pin.close()
             raise
 
         # The listener now owns the two actual lock slots. A later failure
         # denies registration success without disposing of the retained locks.
-        _need(self._capture_projection(pin, endpoint) == projection)
-        _need(_require_init(pin) == maps)
+        _need(self._phase_state(pin, endpoint, "after-intake") == before)
         self.require_registration_peer(self._bootstrap, self._expected)
+
+    def _phase_state(
+        self, pin: _RootlessRegistrationPin, endpoint: _Endpoint, phase: str
+    ) -> tuple[object, ...]:
+        if pin.phases is not None:
+            response = pin.observe_phase(phase)
+            return tuple(
+                response[k] for k in ("maps", "namespaces", "projection", "socket", "locks")
+            )
+        pin.validate()
+        maps = _require_init(pin)
+        return (maps, self._capture_projection(pin, endpoint))

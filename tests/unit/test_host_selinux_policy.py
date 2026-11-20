@@ -140,7 +140,22 @@ def test_provider_broker_and_api_have_separate_registration_and_private_custody_
             "security",
             "fd",
         }
-    } == {("init_t", "fd", frozenset({"use"}))}
+    } == {("init_t", "fd", frozenset({"use"})), (SUBJECT, "fd", frozenset({"use"}))}
+    assert {
+        (cls, rights)
+        for source, target, cls, rights in rules
+        if source == PROVIDER_BROKER and target == SUBJECT
+    } == {
+        ("file", frozenset({"getattr", "read"})),
+        ("fd", frozenset({"use"})),
+        ("unix_stream_socket", frozenset({"connectto"})),
+    }
+    assert (
+        PROVIDER_BROKER,
+        SUBJECT,
+        "file",
+        frozenset({"open", "write", "append", "map", "execute", "setattr"}),
+    ) in access_rules("neverallow")
     forbidden = frozenset({"open", "read", "write", "create", "unlink", "setattr"})
     denials = access_rules("neverallow")
     for client in ("container_t", writer):

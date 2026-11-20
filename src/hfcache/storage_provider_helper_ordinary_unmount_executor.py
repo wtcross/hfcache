@@ -217,6 +217,8 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             try:
                 self._process = subprocess.Popen(  # noqa: S603 - fixed captured source and typed slots
                     self._argv(loan, gate),
+                    group=0,
+                    extra_groups=(),
                     pass_fds=inherited,
                     close_fds=True,
                     stdin=subprocess.DEVNULL,
@@ -356,8 +358,8 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
         if self._failure is not None:
             self._abort_owned()
 
-    def _release_effect(self) -> None:
-        """Record this exact possible effect, then expose the one group-owned H."""
+    def _release_effect(self) -> bool:
+        """Dispatch this gated effect once. Return False on expiry with custody retained."""
         _need(os.getpid() == self._owner._pid)
         held = self._drain._mounted
         receiver, item = held._receiver, held._item
@@ -367,7 +369,9 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             if group is None or launch is None or process is None:
                 raise HelperExecutorError
             _need(self._dispatch_event is None and not self._effect_possible)
-            _need(self.observe().prepared and time.monotonic() < self._deadline)
+            _need(self.observe().prepared)
+            if time.monotonic() >= self._deadline:
+                return False
             self._drain._refresh_before_launch(group)
             self._unmount_program.validate()
             launch.validate_metadata()
@@ -432,6 +436,8 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
                     }
                 )
             )
+            if time.monotonic() >= self._deadline:
+                return False
             self._dispatch_event = receiver.journal.append_native(
                 receipt, expected_sequence=drain_event.sequence
             )
@@ -441,8 +447,10 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
                 self._drain._check_recorded_dispatch(group, self._dispatch_event)
             with self._recorded_program_guard(launch), receiver._condition, group._parent._mutex:
                 self._actor()
-                _need(not item.stop_requested and time.monotonic() < self._deadline)
-                self._write_unmount_gate(group, launch)
+                _need(not item.stop_requested)
+                if time.monotonic() >= self._deadline:
+                    return False
+                return self._write_unmount_gate(group, launch)
 
     @contextmanager
     def _recorded_program_guard(self, launch: FrozenHelperLaunch) -> Generator[None]:
@@ -470,7 +478,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             launch.validate_metadata()
             yield
 
-    def _write_unmount_gate(self, group: ProviderHelperCgroup, launch: FrozenHelperLaunch) -> None:
+    def _write_unmount_gate(self, group: ProviderHelperCgroup, launch: FrozenHelperLaunch) -> bool:
         _need(
             group is self._group
             and group._parent._active is group
@@ -491,6 +499,8 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
         if custody is None:
             raise HelperExecutorError
         slots = group._gate_write, group._gate_read
+        if time.monotonic() >= self._deadline:
+            return False
         group._gate_released = self._effect_possible = True
         self._prepared = False
         try:
@@ -507,6 +517,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
                 group._parent._failed = True
                 self._failure = "provider-helper-release-unknown"
                 raise
+        return True
 
     def request_stop(self) -> None:
         # After possible dispatch, stopped request cannot retire a blocked child.

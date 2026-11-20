@@ -42,11 +42,8 @@ MAX_CACHE_BYTES = 256 * 1024
 RUNTIME_PROFILE = "cpython-3.14.6-cs10-x86_64-c-v1"
 OS_PROFILE = "cs10-x86_64-c-v1"
 JULY_OS_PROFILE = "cs10-x86_64-c-20260724-v1"
+NSS_OS_PROFILE = "cs10-x86_64-c-20260629-nss-systemd-v1"
 _LEGACY_LIBGCC = "libgcc_s-14-20260629.so.1"
-_LOADER_PROFILES = {
-    1: (OS_PROFILE, _LEGACY_LIBGCC),
-    2: (JULY_OS_PROFILE, "libgcc_s-14-20260724.so.1"),
-}
 _ROOT_UID = 0
 _CHUNK = 65536
 _LOCAL = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
@@ -74,6 +71,37 @@ _SONAMES = {
 _LINKS = {
     "lib64": (Path("/lib64"), "usr/lib64"),
     "libgcc_s": (Path("/usr/lib64/libgcc_s.so.1"), _LEGACY_LIBGCC),
+}
+_JULY_LIBGCC = "libgcc_s-14-20260724.so.1"
+_LIBCAP_FILE = "libcap.so.2.69"
+
+
+@dataclass(frozen=True, slots=True)
+class _LoaderProfile:
+    name: str
+    paths: dict[str, Path]
+    links: dict[str, tuple[Path, str]]
+    sonames: dict[str, str]
+
+
+_LOADER_PROFILES = {
+    1: _LoaderProfile(OS_PROFILE, _OS_PATHS, _LINKS, _SONAMES),
+    2: _LoaderProfile(
+        JULY_OS_PROFILE,
+        _OS_PATHS | {"libgcc_s": _OS_PATHS["libgcc_s"].with_name(_JULY_LIBGCC)},
+        _LINKS | {"libgcc_s": (_LINKS["libgcc_s"][0], _JULY_LIBGCC)},
+        _SONAMES,
+    ),
+    3: _LoaderProfile(
+        NSS_OS_PROFILE,
+        _OS_PATHS
+        | {
+            "nss_systemd": Path("/usr/lib64/libnss_systemd.so.2"),
+            "libcap": Path("/usr/lib64") / _LIBCAP_FILE,
+        },
+        _LINKS | {"libcap": (Path("/usr/lib64/libcap.so.2"), _LIBCAP_FILE)},
+        _SONAMES | {"libnss_systemd.so.2": "nss_systemd", "libcap.so.2": "libcap"},
+    ),
 }
 _CACHE = Path("/etc/ld.so.cache")
 _PRELOAD = Path("/etc/ld.so.preload")
@@ -290,14 +318,6 @@ def _entry(value: object) -> IssuerArtifactEntry:
     )
 
 
-def _loader_paths(libgcc_name: str) -> dict[str, Path]:
-    return _OS_PATHS | {"libgcc_s": _OS_PATHS["libgcc_s"].with_name(libgcc_name)}
-
-
-def _loader_links(libgcc_name: str) -> dict[str, tuple[Path, str]]:
-    return _LINKS | {"libgcc_s": (_LINKS["libgcc_s"][0], libgcc_name)}
-
-
 def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
     try:
         row = _object(
@@ -312,8 +332,8 @@ def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
                 "os_loader",
             },
         )
-        version = _integer(row["schema_version"], 1, 2)
-        profile, libgcc_name = _LOADER_PROFILES[version]
+        version = _integer(row["schema_version"], 1, 3)
+        profile = _LOADER_PROFILES[version]
         _need(
             row["kind"] == "storage-provider-issuer-artifact"
             and row["runtime_profile"] == RUNTIME_PROFILE
@@ -324,7 +344,9 @@ def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
         _need(0 < len(names) + 1 <= MAX_ARTIFACT_NAMES and names == tuple(sorted(set(names))))
         by_name = {entry.path: entry for entry in entries}
         for entry in entries:
-            _need(PurePosixPath(entry.path).name not in _SONAMES)
+            _need(PurePosixPath(entry.path).name not in profile.sonames)
+            if version == 3:
+                _need(PurePosixPath(entry.path).name != _LIBCAP_FILE)
             for parent in PurePosixPath(entry.path).parents:
                 if parent != PurePosixPath("."):
                     _need(str(parent) in by_name and by_name[str(parent)].directory)
@@ -336,8 +358,8 @@ def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
             and executable.bytes > 0
         )
         loader = _object(row["os_loader"], {"profile", "files", "links", "cache"})
-        _need(loader["profile"] == profile)
-        files = _object(loader["files"], set(_SONAMES.values()))
+        _need(loader["profile"] == profile.name)
+        files = _object(loader["files"], set(profile.paths))
         parsed = []
         for role in sorted(files):
             file = _object(files[role], {"bytes", "sha256"})
@@ -346,7 +368,7 @@ def decode_issuer_artifact_manifest(raw: bytes) -> IssuerArtifactManifest:
                     role, _integer(file["bytes"], 1, MAX_OS_BYTES), _digest(file["sha256"])
                 )
             )
-        expected_links = _loader_links(libgcc_name)
+        expected_links = profile.links
         links = _object(loader["links"], set(expected_links))
         _need(all(links[role] == target for role, (_, target) in expected_links.items()))
         cache = _object(loader["cache"], {"bytes", "sha256"})
@@ -498,18 +520,23 @@ def _elf(read: Callable[[int, int], bytes], size: int, name: str) -> IssuerArtif
     return IssuerArtifactELF(interpreter, needed, rpath, runpath, optional[14])
 
 
-def _elf_closure(rows: dict[str, IssuerArtifactELF]) -> None:
-    _need(_EXECUTABLE in rows and all("@" + role in rows for role in _SONAMES.values()))
+def _elf_closure(rows: dict[str, IssuerArtifactELF], profile: _LoaderProfile) -> None:
+    _need(
+        _EXECUTABLE in rows
+        and {key[1:] for key in rows if key.startswith("@")} == set(profile.paths)
+    )
     for name, record in rows.items():
         if name.startswith("@"):
             _need(
                 record.soname
-                == next(soname for soname, role in _SONAMES.items() if role == name[1:])
+                == next(soname for soname, role in profile.sonames.items() if role == name[1:])
             )
         else:
-            _need(PurePosixPath(name).name not in _SONAMES)
+            _need(PurePosixPath(name).name not in profile.sonames)
+            if profile.name == NSS_OS_PROFILE:
+                _need(record.soname not in {"libnss_systemd.so.2", "libcap.so.2"})
         for needed in record.needed:
-            if needed in _SONAMES:
+            if needed in profile.sonames:
                 continue
             _need(not name.startswith("@"))
             if "/" in needed:
@@ -854,7 +881,12 @@ class ProtectedProviderIssuerArtifact:
         return parse_mountinfo(self._read_path(Path("/proc/self/mountinfo"), MAX_MOUNTINFO_BYTES))
 
     def _local(self, path: Path, mounts: tuple[MountRecord, ...]) -> int:
-        rows = [row for row in mounts if path.is_relative_to(row.mount_point)]
+        # Compare whole POSIX components. On Python 3.12, is_relative_to()
+        # constructs parent Path objects for each mount and each manifest file.
+        parts = path.parts
+        rows = [
+            row for row in mounts if parts[: len(row.mount_point.parts)] == row.mount_point.parts
+        ]
         _need(rows)
         depth = max(len(row.mount_point.parts) for row in rows)
         selected = [row for row in rows if len(row.mount_point.parts) == depth]
@@ -1154,11 +1186,10 @@ class ProtectedProviderIssuerArtifact:
             persistent.append(("root", root_fd))
         else:
             self._retire(root_fd)
-        _, libgcc_name = _LOADER_PROFILES[manifest.schema_version]
-        os_paths = _loader_paths(libgcc_name)
+        profile = _LOADER_PROFILES[manifest.schema_version]
         for file in manifest.os_files:
             descriptor, fact = self._file(
-                os_paths[file.role], mounts, mode=None, maximum=file.bytes
+                profile.paths[file.role], mounts, mode=None, maximum=file.bytes
             )
             _need(fact.identity[6] == file.bytes)
             digest = self._hash(descriptor, file.bytes)
@@ -1171,8 +1202,8 @@ class ProtectedProviderIssuerArtifact:
                 persistent.append((file.role, descriptor))
             else:
                 self._retire(descriptor)
-        _elf_closure(elf_rows)
-        for path, target in _loader_links(libgcc_name).values():
+        _elf_closure(elf_rows, profile)
+        for path, target in profile.links.values():
             parent = self._directory(path.parent, mounts)
             try:
                 before = self._named_stat(parent, path.name)

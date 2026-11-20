@@ -487,7 +487,12 @@ def test_registered_actor_drains_exact_current_claim_before_reserving_worker(
 
     monkeypatch.setattr(actor, "_bind_managed_mount", bind)
 
-    def reserve(_executor, drain, configured):
+    helper, _ = receiver._ordinary_runtime
+    monkeypatch.setattr(helper, "registered_helper_observation_seconds", 180, raising=False)
+
+    def reserve(executor, drain, configured, *, observation_seconds):
+        assert executor is helper
+        assert observation_seconds == 180
         assert configured is program
         assert item.managed_unmount is not None
         assert drain is item.managed_unmount._drain

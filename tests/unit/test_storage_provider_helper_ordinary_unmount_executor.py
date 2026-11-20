@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from hfcache.storage_provider_bootstrap import ProviderArchiveLease
+from hfcache.storage_provider_broker import CoordinatorState
 from hfcache.storage_provider_descriptors import DescriptorCustody
 from hfcache.storage_provider_helper_cgroup import (
     HelperCohortScope,
@@ -135,6 +136,66 @@ def test_stop_after_durable_possible_event_leaves_gate_closed(owned_native, monk
     assert group._gate_write >= 0
     assert group._gate_read >= 0
     assert len(store.lookup(execution.message.operation_id).events) == 2
+    os.set_blocking(child, False)
+    with pytest.raises(BlockingIOError):
+        os.read(child, 1)
+
+
+@pytest.mark.parametrize("boundary", ["prepared", "before-dispatch", "after-sync", "gate-check"])
+def test_expiry_keeps_original_gate_and_exact_journal_boundary(owned_native, monkeypatch, boundary):
+    execution, child, group, store, _ = owned_native
+    receiver = execution._drain._mounted._receiver
+    item = execution._drain._mounted._item
+    item.state = CoordinatorState.ORDINARY_UNMOUNT
+    lease, revision = item.lease, item.revision
+    initial = store.lookup(item.message.operation_id).events
+
+    def expire():
+        execution._deadline = 0
+
+    if boundary == "before-dispatch":
+        monkeypatch.setattr(execution._launch, "validate_metadata", expire)
+    elif boundary == "after-sync":
+        append = receiver.journal.append_native
+
+        def expire_after_sync(*args, **kwargs):
+            event = append(*args, **kwargs)
+            expire()
+            return event
+
+        monkeypatch.setattr(receiver.journal, "append_native", expire_after_sync)
+    elif boundary == "gate-check":
+
+        def expire_in_gate_check():
+            expire()
+            return group._gate_read
+
+        monkeypatch.setattr(group, "effect_gate_descriptor", expire_in_gate_check)
+
+    receiver._observe_prepared_unmount(item, execution, overdue=boundary == "prepared")
+    recorded = store.lookup(item.message.operation_id).events
+    if boundary in {"prepared", "before-dispatch"}:
+        assert execution._dispatch_event is None
+        assert recorded == initial
+        assert item.state is CoordinatorState.ORDINARY_UNMOUNT
+        assert item.reason == "unmount-helper-preparation-overdue"
+        receiver._observe_prepared_unmount(item, execution, overdue=True)
+        assert item.revision == revision + 1
+    else:
+        assert execution._dispatch_event is not None
+        assert recorded == (*initial, execution._dispatch_event)
+        assert item.state is CoordinatorState.UNCERTAIN
+        assert item.reason == "unmount-helper-release-overdue"
+        with pytest.raises(HelperExecutorError):
+            execution._release_effect()
+        assert store.lookup(item.message.operation_id).events == recorded
+    assert execution._owner._current is execution
+    assert item.lease is lease is execution._lease
+    assert item.stopped_outcome is None
+    assert not execution._effect_possible
+    assert not group._gate_released
+    assert group._gate_write >= 0
+    assert group._gate_read >= 0
     os.set_blocking(child, False)
     with pytest.raises(BlockingIOError):
         os.read(child, 1)

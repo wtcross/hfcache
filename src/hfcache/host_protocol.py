@@ -15,6 +15,7 @@ import os
 import re
 import select
 import socket
+import stat
 import struct
 import threading
 import time
@@ -747,6 +748,10 @@ def client_exchange(
 # This is not a HostRequest operation. The only bridge name remains outside
 # the rootless API's projected `api` subdirectory. Installation is separate.
 _CUSTODY_ADDRESS = "/run/hfcache-host-helper/provider-custody.sock"
+FIXTURE_CUSTODY_ADDRESS = (
+    "/run/hfcache-stg003-rootless-fixture/helper-custody/provider-custody.sock"
+)
+FIXTURE_CUSTODY_PARENT_LABEL = b"system_u:object_r:hfcache_stg003_fixture_custody_dir_t:s0"
 _CUSTODY_CHALLENGE_BYTES = 32
 _CUSTODY_ATTEMPT_BYTES = 16
 _CUSTODY_REQUEST = struct.Struct("!4s32s")
@@ -760,6 +765,69 @@ _CUSTODY_LABEL_BYTES = 1024
 _PROC_START_TICKS = 19
 
 
+_FIXED_HELPER_LABEL = b"system_u:system_r:hfcache_host_helper_t:s0"
+_FIXED_BROKER_LABEL = b"system_u:system_r:hfcache_storage_provider_broker_t:s0"
+_SYSTEMD_FD_FIRST = 3
+_PROC_SUPER_MAGIC = 0x9FA0
+_STATFS_WORDS = 32
+_X86_64_WORD_BYTES = 8
+_REQUIRED_HELPER_FILES = 2
+_MAX_MANAGER_FILES = 8
+
+
+@dataclass(frozen=True, slots=True)
+class _HelperProcFile:
+    descriptor: int
+    device: int
+    inode: int
+    owner_uid: int
+    path: str
+
+    def read(self) -> bytes:
+        def prove() -> None:
+            descriptor = self.descriptor
+            info = os.fstat(descriptor)
+            _need(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o222, _PEER_REFUSED)
+            _need(
+                info.st_uid == self.owner_uid
+                and (info.st_dev, info.st_ino) == (self.device, self.inode)
+            )
+            _need(not os.get_inheritable(descriptor), _PEER_REFUSED)
+            flags = fcntl.fcntl(descriptor, fcntl.F_GETFL)
+            _need(not flags & os.O_PATH and flags & os.O_ACCMODE == os.O_RDONLY, _PEER_REFUSED)
+            _need(str(Path(f"/proc/self/fd/{descriptor}").readlink()) == self.path, _PEER_REFUSED)
+
+        prove()
+        raw = os.pread(self.descriptor, _PROC_BYTES + 1, 0)
+        _need(0 < len(raw) <= _PROC_BYTES, _PEER_REFUSED)
+        prove()
+        return raw
+
+
+def require_procfs_descriptor(descriptor: int) -> None:
+    """Check the native filesystem on the actual inherited description."""
+    import ctypes  # noqa: PLC0415 - only the approved x86-64 broker needs the native ABI
+
+    _need(os.uname().machine == "x86_64" and ctypes.sizeof(ctypes.c_long) == _X86_64_WORD_BYTES)
+    fstatfs = ctypes.CDLL(None, use_errno=True).fstatfs
+    fstatfs.argtypes = (ctypes.c_int, ctypes.c_void_p)
+    fstatfs.restype = ctypes.c_int
+    fs = (ctypes.c_long * _STATFS_WORDS)()
+    _need(fstatfs(descriptor, ctypes.byref(fs)) == 0 and fs[0] == _PROC_SUPER_MAGIC)
+
+
+def _require_manager_broker() -> None:
+    _need(os.getresuid() == os.getresgid() == (0, 0, 0) and os.getppid() == 1)
+    _need(_custody_proc(os.getpid(), "attr/current").rstrip(b"\n\0") == _FIXED_BROKER_LABEL)
+
+
+@dataclass(frozen=True, slots=True)
+class _HelperGenerationFiles:
+    owner_pid: int
+    stat: _HelperProcFile
+    cgroup: _HelperProcFile
+
+
 @dataclass(frozen=True, slots=True)
 class RootlessCustodyPeer:
     """Expected fixed actor from protected startup, never from the wire."""
@@ -768,6 +836,9 @@ class RootlessCustodyPeer:
     start_ticks: int
     cgroup: str
     security_label: bytes
+    _manager_files: _HelperGenerationFiles | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         _need(type(self.pid) is int and self.pid >= _MIN_PROCESS_ID, _PEER_REFUSED)
@@ -787,14 +858,50 @@ class RootlessCustodyPeer:
             _PEER_REFUSED,
         )
 
+    def with_manager_helper_files(self) -> RootlessCustodyPeer:
+        """Use the two read-only helper proc files inherited by this system manager broker."""
+        _need(self._manager_files is None and self.security_label == _FIXED_HELPER_LABEL)
+        _require_manager_broker()
+        _need(os.environ.get("LISTEN_PID") == str(os.getpid()), _PEER_REFUSED)
+        names = os.environ.get("LISTEN_FDNAMES", "").split(":")
+        _need(
+            _REQUIRED_HELPER_FILES <= len(names) <= _MAX_MANAGER_FILES
+            and len(names) == len(set(names))
+        )
+        _need(os.environ.get("LISTEN_FDS") == str(len(names)), _PEER_REFUSED)
+
+        def capture(leaf: str) -> _HelperProcFile:
+            role = "custody-helper-" + leaf
+            _need(role in names, _PEER_REFUSED)
+            descriptor = _SYSTEMD_FD_FIRST + names.index(role)
+            info = os.fstat(descriptor)
+            # ProtectProc may give this broker a different procfs superblock from PID 1.
+            require_procfs_descriptor(descriptor)
+            # These two named slots stay owned by the broker service through its channel.
+            # Systemd initially clears close-on-exec to supply them to this executable.
+            os.set_inheritable(descriptor, False)  # noqa: FBT003 - positional-only native option
+            return _HelperProcFile(
+                descriptor, info.st_dev, info.st_ino, os.geteuid(), f"/proc/{self.pid}/{leaf}"
+            )
+
+        files = _HelperGenerationFiles(os.getpid(), capture("stat"), capture("cgroup"))
+        _need(files.stat.device == files.cgroup.device and files.stat.inode != files.cgroup.inode)
+        result = RootlessCustodyPeer(self.pid, self.start_ticks, self.cgroup, self.security_label)
+        object.__setattr__(result, "_manager_files", files)
+        result.require_generation()
+        return result
+
     def require_generation(self, *, account: Callable[[bytes], None] | None = None) -> None:
-        raw = _custody_proc(self.pid, "stat")
+        files = self._manager_files
+        if files is not None:
+            _need(os.getpid() == files.owner_pid, _PEER_REFUSED)
+        raw = _custody_proc(self.pid, "stat") if files is None else files.stat.read()
         if account is not None:
             account(raw)
         fields = raw.rpartition(b") ")[2].split()
         _need(raw.startswith(f"{self.pid} (".encode()) and len(fields) > _PROC_START_TICKS)
         _need(fields[_PROC_START_TICKS] == str(self.start_ticks).encode(), _PEER_REFUSED)
-        group = _custody_proc(self.pid, "cgroup")
+        group = _custody_proc(self.pid, "cgroup") if files is None else files.cgroup.read()
         if account is not None:
             account(group)
         _need(group == ("0::" + self.cgroup + "\n").encode(), _PEER_REFUSED)
@@ -806,8 +913,14 @@ class RootlessCustodyLaunch:
 
     broker: RootlessCustodyPeer
     attempt_id: bytes
+    disposable: bool = False
+
+    @property
+    def custody_address(self) -> str:
+        return FIXTURE_CUSTODY_ADDRESS if self.disposable else _CUSTODY_ADDRESS
 
     def __post_init__(self) -> None:
+        _need(type(self.disposable) is bool, _PEER_REFUSED)
         _need(type(self.broker) is RootlessCustodyPeer, _PEER_REFUSED)
         _need(
             type(self.attempt_id) is bytes

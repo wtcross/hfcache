@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import re
@@ -24,15 +25,21 @@ from hfcache.storage_provider_child_guard import (
 )
 from hfcache.storage_provider_fixture_archive_phase import _need
 from hfcache.storage_provider_fixture_creator import (
+    _EXPORT_PROBE_MODE,
+    _HEADER,
     MAX_CREATOR_INPUT_BYTES,
     _creator_frame,
     _decode_creator_input,
+    _export_probe_body,
 )
 from hfcache.storage_provider_fixture_plan import _paths
-from hfcache.storage_provider_identity import _mountinfo, _open_root
+from hfcache.storage_provider_identity import _filesystem_id, _mountinfo, _open_root
 from hfcache.storage_provider_initialize import _create_empty_child
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from hfcache.storage_mounts import NfsMountProof
     from hfcache.storage_provider_fixture_creator import _CreatorScope
 
 
@@ -95,13 +102,16 @@ def _stat_identity(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid
 
 
-def _views(scope: _CreatorScope) -> None:
+def _views(scope: _CreatorScope) -> tuple[NfsMountProof, NfsMountProof]:
+    proofs = []
     for who in ("1", "self"):
         mounts = parse_mountinfo(_mountinfo(Path(f"/proc/{who}/mountinfo")))
-        actual = verify_nfs_mount(mounts, scope.binding, str(scope.target)).mount
+        proof = verify_nfs_mount(mounts, scope.binding, str(scope.target))
         # The captured value was checked against the exact approved source,
         # root, options and prepared IPv4. Equality includes mount/parent IDs.
-        _need(actual == scope.mount)
+        _need(proof.mount == scope.mount)
+        proofs.append(proof)
+    return proofs[0], proofs[1]
 
 
 def _directory(scope: _CreatorScope, descriptor: int) -> tuple[int, ...]:
@@ -136,6 +146,42 @@ def _named_child(scope: _CreatorScope, root: int, observed: os.stat_result) -> t
         os.close(descriptor)
 
 
+def _absent(root: int, name: str) -> bool:
+    try:
+        os.stat(name, dir_fd=root, follow_symlinks=False)
+    except FileNotFoundError as exc:
+        _need(exc.errno == errno.ENOENT)
+        return True
+    return False
+
+
+def _probe_export(
+    scope: _CreatorScope, root: int, parent: tuple[int, ...], revalidate: Callable[[], None]
+) -> bytes:
+    name = scope.admission.child_name
+    revalidate()
+    _need(_absent(root, name))
+    # Only errno from this call describes mkdirat. A failed postcheck leaves an unknown effect.
+    try:
+        os.mkdir(name, mode=_EXPORT_PROBE_MODE, dir_fd=root)
+    except OSError as exc:
+        if exc.errno is None or exc.errno <= 0:
+            raise
+        number = exc.errno
+        revalidate()
+        child = None
+        absent = _absent(root, name)
+    else:
+        number = 0
+        revalidate()
+        observed = os.stat(name, dir_fd=root, follow_symlinks=False)
+        child = _named_child(scope, root, observed)
+        absent = False
+    revalidate()
+    body = _export_probe_body(scope, parent, child, number, absent_after=absent)
+    return _HEADER.pack(len(body)) + body
+
+
 def _sealed_input(descriptor: int) -> tuple[tuple[int, ...], bytes]:
     # Prove this role is local before even a metadata read on a supplied FD.
     _local_fd(descriptor)
@@ -160,8 +206,10 @@ def _run_fixture_creator(
         _need(_sealed_input(input_fd) == manifest)
         _process(scope, donor_pidfd)
         _pin(scope, lease_pin)
-        _views(scope)
+        proofs = _views(scope)
         _held_root(scope, mounted_root)
+        if (probe := scope.approval.export_probe) is not None:
+            _need(_filesystem_id(mounted_root, proofs, legacy=False) == probe.server_fsid)
 
     custody()
     root = _open_root(scope.target)
@@ -179,6 +227,8 @@ def _run_fixture_creator(
                 os.close(fresh)
 
         _ATTEMPTED = True
+        if scope.approval.export_probe is not None:
+            return _probe_export(scope, root, expected, revalidate)
         with _create_empty_child(
             root, root, scope.admission.child_name, revalidate, scope.capture.mount_id
         ) as observed:

@@ -857,6 +857,18 @@ complete deployment-index bytes, and permissions contains exactly six strict
 booleans: `archive`, `hub`, `control`, `schedule`, `configuration`, `observer`.
 No omitted bit, default true, inferred grant or automatic provisioning is valid.
 
+A disposable registration release can select the single literal
+`provider_custody_profile = "isolated-registration-v1"` in its protected
+host-helper build input. This requires original-owner enrollment and the API
+projection on a manual-writer release. The indexed runtime selects the separate
+fixed socket `/run/hfcache-stg003-rootless-fixture/helper-custody/provider-custody.sock`.
+Its preprovisioned Root:Root 0750 parent has the type
+`hfcache_stg003_fixture_custody_dir_t` at s0. The socket uses the ordinary
+0600 Root custody socket type. Ordinary release paths and the API's existing
+helper projection remain independent. The broker verifies the original v2
+grant's deployment digest and the index's runtime hash before selecting this
+profile. A caller cannot supply a socket path.
+
 Version2 adds exactly `provider_custody`. The whole file must be ASCII JSON
 with sorted keys, compact separators, and one final LF. A protected external
 manager can supply `{"state":"pending","archive_id":"<canonical UUID>"}`.

@@ -2205,6 +2205,29 @@ def storage_provider_fixture_plan() -> dict[str, object]:
     }
 
 
+def storage_provider_fixture_export_probe_plan() -> dict[str, Any]:
+    """Inert plan4 data for a single direct-export diagnostic."""
+    plan = cast("dict[str, Any]", storage_provider_fixture_plan())
+    binding = plan["bindings"][0]
+    binding.update(
+        export="/mnt/tank/huggingface-archive-test-1/read-only-test",
+        capacity_domain="nas-lab-tank-test-shared",
+    )
+    plan["limits"].update(max_bytes=1, max_attempts=1)
+    plan.update(
+        schema_version=4,
+        payload_artifact_sha256="b" * 64,
+        bindings=[binding],
+        export_probe={
+            "server_ipv4": "192.0.2.45",
+            "client_ipv4": "192.0.2.55",
+            "server_fsid": "nfs4:00000000000000ab:00000000000000cd",
+            "root_inode": 9876,
+        },
+    )
+    return plan
+
+
 def storage_provider_fixture_admission() -> dict[str, Any]:
     """Private admission1 data; no current plan, lease or admission capability."""
     from hfcache.storage_provider_fixture_journal import (  # noqa: PLC0415 - data only
@@ -2318,6 +2341,31 @@ def storage_provider_fixture_program() -> dict[str, Any]:
         "libc_sha256": "b" * 64,
         "stage_sha256": "a" * 64,
         "helpers": {name: sha256(name.encode()).hexdigest() for name in FIXTURE_HELPERS},
+    }
+
+
+def storage_provider_fixture_export_mkdir() -> dict[str, Any]:
+    """Captured writer syscall on a synthetic export, without archive identity."""
+    return {
+        "schema_version": 1,
+        "kind": "operator-fixture-export-mkdir",
+        "admission_sha256": "c6aedde53223a6da7de6b127104b3ec0716003dcb9d69c82905f4d65acc09ecf",
+        "control_capture_sha256": (
+            "c7f0246254aac4d2f8e3e001a5d440f1a60e5dc3a6759d5bf97258ebf607323a"
+        ),
+        "source": "nas.lab.cross.solutions:/mnt/tank/huggingface-archive-test-1/read-only-test",
+        "server_ipv4": "192.0.2.45",
+        "client_ipv4": "192.0.2.55",
+        "server_fsid": "nfs4:000000000000abcd:000000000000def0",
+        "parent_identity": [42, 9876, stat.S_IFDIR | 0o755, 1000, 1000, 42],
+        "child_identity": None,
+        "child_name": ".hfcache-stage3-012345abcdef-" + "2" * 32,
+        "syscall": "mkdirat",
+        "mode": 0o750,
+        "return_value": -1,
+        "errno": 30,
+        "absent_before": True,
+        "absent_after": True,
     }
 
 
@@ -3265,6 +3313,18 @@ def storage_provider_issuer_artifact_manifest_v2() -> dict[str, Any]:
     loader = manifest["os_loader"]
     loader["profile"] = "cs10-x86_64-c-20260724-v1"
     loader["links"]["libgcc_s"] = "libgcc_s-14-20260724.so.1"
+    return manifest
+
+
+def storage_provider_issuer_artifact_manifest_v3() -> dict[str, Any]:
+    """Synthetic June loader with the separately captured NSS dependency."""
+    manifest = storage_provider_issuer_artifact_manifest()
+    manifest["schema_version"] = 3
+    loader = manifest["os_loader"]
+    loader["profile"] = "cs10-x86_64-c-20260629-nss-systemd-v1"
+    loader["files"]["nss_systemd"] = {"bytes": 1024, "sha256": "8" * 64}
+    loader["files"]["libcap"] = {"bytes": 1024, "sha256": "9" * 64}
+    loader["links"]["libcap"] = "libcap.so.2.69"
     return manifest
 
 

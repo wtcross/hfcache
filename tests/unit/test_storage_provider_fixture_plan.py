@@ -15,16 +15,28 @@ from typing import Any, cast
 import pytest
 
 from hfcache import storage_provider_fixture_plan as module
-from hfcache.storage_provider_fixture_pipeline import _whole_budget
+from hfcache import storage_provider_fixture_stage as stage
+from hfcache.storage_provider_fixture_cgroup import FixtureHelperPhase
+from hfcache.storage_provider_fixture_journal import FixtureAction
+from hfcache.storage_provider_fixture_pipeline import (
+    FixturePipelineError,
+    _plan_profile,
+    _whole_budget,
+)
 from hfcache.storage_provider_fixture_plan import (
     MAX_FIXTURE_PLAN_BYTES,
+    OperatorFixtureExportProbe,
     OperatorFixturePlanError,
     ProtectedOperatorFixturePlan,
     decode_operator_fixture_plan,
 )
-from tests.fixtures.examples import storage_provider_fixture_plan
+from tests.fixtures.examples import (
+    storage_provider_fixture_export_probe_plan,
+    storage_provider_fixture_plan,
+)
 
 _GOLDEN = Path(__file__).parents[1] / "fixtures/schemas/private/storage-provider-fixture-plan.json"
+_EXPORT_PROBE_GOLDEN = _GOLDEN.with_name("storage-provider-fixture-export-probe-plan.json")
 
 
 def config() -> dict[str, Any]:
@@ -51,6 +63,7 @@ def test_golden_parser_is_frozen_inert_no_io_or_authority(monkeypatch):
     assert parsed.bindings[0].capacity_domain == parsed.bindings[1].capacity_domain
     assert parsed.limits.max_bytes == 64 * 1024 * 1024
     assert parsed.payload_artifact_sha256 is None
+    assert parsed.export_probe is None
     assert not hasattr(parsed, "fixture_lock")
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(parsed, "plan_id", "000000000000")  # noqa: B010 - runtime frozen vector
@@ -60,6 +73,7 @@ def test_payload_plan_pins_artifact_and_derives_its_only_root():
     payload = dict(config(), schema_version=2, payload_artifact_sha256="a" * 64)
     approval = decode_operator_fixture_plan(raw(payload))
     assert approval.payload_artifact_sha256 == "a" * 64
+    assert approval.export_probe is None
     assert module._payload_artifact_root(approval) == module._paths(approval)[0] / "artifacts" / (
         "a" * 64
     )
@@ -69,6 +83,73 @@ def test_payload_plan_pins_artifact_and_derives_its_only_root():
         decode_operator_fixture_plan(raw(dict(payload, payload_artifact_sha256="/tmp/payload")))
 
 
+def test_export_probe_plan_golden_agrees_with_fixed_stage_preflight():
+    body = _EXPORT_PROBE_GOLDEN.read_bytes()
+    expected = storage_provider_fixture_export_probe_plan()
+    assert body == (json.dumps(expected, sort_keys=True, indent=2) + "\n").encode()
+    assert stage._plan(body) == expected
+    approval = decode_operator_fixture_plan(body)
+    assert approval.export_probe == OperatorFixtureExportProbe(**expected["export_probe"])
+    assert approval.payload_artifact_sha256 == expected["payload_artifact_sha256"]
+    assert approval.selected_original_sha256 is None
+    assert approval.limits.max_attempts == approval.limits.max_bytes == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("schema_version",), 2),
+        (("selected_original_sha256",), "a" * 64),
+        (("payload_artifact_sha256",), None),
+        (("bindings",), []),
+        (("bindings", 0, "server"), "nas.example.org"),
+        (("bindings", 0, "export"), "/mnt/tank/huggingface-archive-test-1"),
+        (("bindings", 0, "capacity_domain"), "other"),
+        (("bindings", 0, "capacity_policy_version"), 2),
+        (("limits", "max_attempts"), 2),
+        (("limits", "max_bytes"), 2),
+        (("export_probe", "server_ipv4"), "0.0.0.0"),
+        (("export_probe", "client_ipv4"), "192.0.002.55"),
+        (("export_probe", "server_ipv4"), "::1"),
+        (("export_probe", "server_ipv4"), 3221226029),
+        (("export_probe", "server_fsid"), "nfs4:09ebe26000cc2036"),
+        (("export_probe", "server_fsid"), "nfs4:09EBE26000CC2036:0000000000000000"),
+        (("export_probe", "root_inode"), "34"),
+        (("export_probe", "root_inode"), False),
+        (("export_probe", "root_inode"), 0),
+        (("export_probe", "root_inode"), 2**64),
+        (("export_probe", "child_name"), "unexpected"),
+    ],
+)
+def test_export_probe_native_and_parent_parsers_refuse_the_same_invalid_scope(path, value):
+    body = storage_provider_fixture_export_probe_plan()
+    target = body
+    for part in path[:-1]:
+        target = target[part]
+    target[path[-1]] = value
+    encoded = raw(body)
+    with pytest.raises(OperatorFixturePlanError):
+        decode_operator_fixture_plan(encoded)
+    with pytest.raises(stage.FixtureStageError):
+        stage._plan(encoded)
+
+
+def test_export_probe_requires_both_new_fields_and_exactly_one_limited_binding():
+    original = storage_provider_fixture_export_probe_plan()
+    additional_binding = config()["bindings"][1]
+    extra_binding = dict(original, bindings=[*original["bindings"], additional_binding])
+    candidates = [extra_binding]
+    candidates.extend(
+        {name: value for name, value in original.items() if name != field}
+        for field in ("export_probe", "payload_artifact_sha256")
+    )
+    for candidate in candidates:
+        with pytest.raises(OperatorFixturePlanError):
+            decode_operator_fixture_plan(raw(candidate))
+        with pytest.raises(stage.FixtureStageError):
+            stage._plan(raw(candidate))
+
+
 def test_payload_budget_charges_both_bindings_and_every_cleanup_cohort():
     budget = _whole_budget(source_files=24, source_bytes=615_000, lock_bytes=0)
     assert budget.files == 367
@@ -76,6 +157,33 @@ def test_payload_budget_charges_both_bindings_and_every_cleanup_cohort():
     assert budget.cohorts == 22
     assert budget.payload_bytes == 131_300
     assert budget.payload_names == 62
+
+
+def test_export_probe_budget_covers_one_name_no_payload_bytes_and_all_cleanup_cohorts():
+    approval = decode_operator_fixture_plan(raw(storage_provider_fixture_export_probe_plan()))
+    profile = _plan_profile(approval)
+    assert profile.bindings == 1
+    assert profile.native_cohorts == {
+        FixtureHelperPhase.MOUNT_EXPORT: 1,
+        FixtureHelperPhase.UNMOUNT_EXPORT: 3,
+    }
+    assert profile.payload_cohorts == {FixtureAction.CREATE_CHILD: FixtureHelperPhase.MOUNT_EXPORT}
+    budget = _whole_budget(source_files=24, source_bytes=615_000, lock_bytes=0, profile=profile)
+    assert budget.cohorts == 5  # One mount, one creator and three bounded unmount attempts.
+    assert budget.payload_bytes == 0
+    assert budget.payload_names == 1
+    assert budget.files == 159
+    assert budget.bytes == 3_752_584
+
+
+def test_version_two_artifact_plan_cannot_reserve_direct_export_probe():
+    body = storage_provider_fixture_export_probe_plan()
+    del body["export_probe"]
+    body["schema_version"] = 2
+    approval = decode_operator_fixture_plan(raw(body))
+    assert approval.export_probe is None
+    with pytest.raises(FixturePipelineError):
+        _plan_profile(approval)
 
 
 @pytest.mark.parametrize(

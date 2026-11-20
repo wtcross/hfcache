@@ -398,7 +398,7 @@ def _template_names(release):
 def _host_helper_options(source, release):
     """Require the complete captured closure before any enabled staging effects."""
     if _HOST_HELPER_INPUT not in release["files"]:
-        return False, False, False
+        return False, False, False, None
     raw = read_file(source / _HOST_HELPER_INPUT, maximum=_MAX_HOST_HELPER_INPUT)
     if hashlib.sha256(raw).hexdigest() != release["files"][_HOST_HELPER_INPUT]:
         refuse("source artifact changed")
@@ -406,6 +406,11 @@ def _host_helper_options(source, release):
     provider = "provider_api_projection" in options
     enrollment = "provider_owner_registration" in options
     fields = {"schema_version", "enabled"}
+    fixture = options.get("provider_custody_profile")
+    if "provider_custody_profile" in options:
+        fields.add("provider_custody_profile")
+        if fixture != "isolated-registration-v1" or not enrollment:
+            refuse("unknown disposable custody profile or missing enrollment")
     if enrollment:
         fields.add("provider_owner_registration")
     if provider:
@@ -428,7 +433,18 @@ def _host_helper_options(source, release):
         refuse("storage provider projection requires a protected manual-writer helper release")
     if enrollment and (not provider or options["provider_owner_registration"] is not True):
         refuse("owner registration requires the protected provider projection")
-    return options["enabled"], provider, enrollment
+    return options["enabled"], provider, enrollment, fixture
+
+
+def _provider_runtime_options(projection, enrollment, fixture):
+    result = {}
+    if projection:
+        result["provider_api_projection"] = True
+    if enrollment:
+        result["provider_owner_registration"] = True
+    if fixture is not None:
+        result["provider_custody_profile"] = fixture
+    return result
 
 
 def _host_helper_enabled(source, release):
@@ -508,7 +524,7 @@ def _rendered(source, release, base):
         if target in output or target in _DERIVED:
             refuse("colliding rendered artifact")
         output[target] = body.encode()
-    helper_enabled, provider_projection, enrollment = _host_helper_options(source, release)
+    helper_enabled, provider_projection, enrollment, fixture = _host_helper_options(source, release)
     if helper_enabled:
         if "host_helper" in tomllib.loads(output["server.toml"].decode("utf-8")):
             refuse("ambiguous host helper server configuration")
@@ -537,10 +553,7 @@ def _rendered(source, release, base):
     }
     if release["schema_version"] == MODE_SCHEMA:
         runtime["archive_mode"] = release["archive_mode"]
-    if provider_projection:
-        runtime["provider_api_projection"] = True
-    if enrollment:
-        runtime["provider_owner_registration"] = True
+    runtime.update(_provider_runtime_options(provider_projection, enrollment, fixture))
     output["runtime.json"] = encoded(runtime)
     output["default-seccomp.json"] = base
     output["worker-seccomp.json"] = encoded(worker_seccomp(decode(base)))

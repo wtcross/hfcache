@@ -114,6 +114,7 @@ class _MountSelection(NamedTuple):
     export: str
     options: tuple[str, ...]
     action: str | None
+    export_probe: bool = False
 
 
 def _selector(artifact: Path, plan_id: str, descriptor: int) -> _MountSelection:
@@ -151,13 +152,24 @@ def _selector(artifact: Path, plan_id: str, descriptor: int) -> _MountSelection:
     binding = admission["binding"]
     _need(binding["server"] == "nas.lab.cross.solutions")
     export = binding["export"]
-    _need(
-        export in {"/mnt/tank/huggingface-archive-test-1", "/mnt/tank/huggingface-archive-test-2"}
-    )
+    # This bootstrap runs before application imports. Allow the direct source only
+    # with the captured diagnostic plan and the directory-only creator profile.
+    export_probe = export == "/mnt/tank/huggingface-archive-test-1/read-only-test"
+    if export_probe:
+        _need(action is None and index == 0)
+        plan = json.loads(launch["plan"])
+        _need(type(plan["schema_version"]) is int and plan["schema_version"] == 4)  # noqa: PLR2004
+        _need(plan["plan_id"] == plan_id and plan["bindings"] == [binding])
+        _need(type(plan["export_probe"]) is dict)
+    else:
+        _need(
+            export
+            in {"/mnt/tank/huggingface-archive-test-1", "/mnt/tank/huggingface-archive-test-2"}
+        )
     options = tuple(binding["mount_options"])
     _need(options in {_CONTROL_OPTIONS, tuple(sorted((*_CONTROL_OPTIONS, "nconnect=4")))})
     return _MountSelection(
-        index, export if action is None else f"{export}/{child}", options, action
+        index, export if action is None else f"{export}/{child}", options, action, export_probe
     )
 
 
@@ -215,6 +227,7 @@ def _confine(  # noqa: PLR0913 - fixed independent descriptor roles and selected
     point = _table_scope(artifact, plan_id, mounted_root, selector)
     sandbox = _approved_module(artifact, "storage_provider_sandbox")
     archive = selector is not None and selector.action is not None
+    volume = (Path("/proc/self/net/nfsfs/volumes"),) if selector and selector.export_probe else ()
     sandbox.restrict_current(
         read_execute=(artifact,),
         read_only=(
@@ -223,6 +236,7 @@ def _confine(  # noqa: PLR0913 - fixed independent descriptor roles and selected
             Path(f"/proc/{parent}/stat"),
             Path("/proc/1/mountinfo"),
             Path("/proc/sys/kernel/random/boot_id"),
+            *volume,
             *_OS_READ,
         ),
         writable=(point,) if archive else (),

@@ -522,6 +522,11 @@
 (allow hfcache_storage_provider_broker_t self (lnk_file (getattr read)))
 (allow hfcache_storage_provider_broker_t self (unix_stream_socket (create bind listen accept connect read write getattr getopt setopt shutdown)))
 (allow hfcache_storage_provider_broker_t hfcache_host_helper_t (unix_stream_socket (connectto)))
+; Manager-provided stat/cgroup metadata is read only through existing descriptions.
+; The helper lends its original authenticated API pidfd on the private socket.
+(allow hfcache_storage_provider_broker_t hfcache_host_helper_t (file (getattr read)))
+(allow hfcache_storage_provider_broker_t hfcache_host_helper_t (fd (use)))
+(neverallow hfcache_storage_provider_broker_t hfcache_host_helper_t (file (open write append map execute setattr)))
 (allow hfcache_storage_provider_broker_t hfcache_host_helper_runtime_t (dir (getattr search)))
 (allow hfcache_storage_provider_broker_t hfcache_host_helper_provider_custody_t (sock_file (getattr write)))
 (allow hfcache_storage_provider_broker_t hfcache_storage_provider_registration_dir_t (dir (getattr search open read write add_name remove_name)))

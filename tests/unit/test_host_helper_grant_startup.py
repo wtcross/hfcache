@@ -307,7 +307,9 @@ def _manage(manager, inputs, broker, sig, scenario):
     binding = json.loads((role.parent / daemon.BINDING_NAME).read_bytes())
     assert binding["policy_sha256"] == digest(host.policy.read_bytes())
     activated = scenario in {"granted", "revoked", "expired-during-transfer"}
-    assert role.exists() == activated
+    assert transition.private.exists() == activated
+    if transition.private != role:
+        assert not role.exists()
     assert _ATTEMPT not in json.dumps(binding)
     ordinary = _status(role, "a" * 32)
     permissions = ordinary["permissions"]
@@ -393,9 +395,38 @@ def _after_private_challenge(host, monkeypatch, scenario):
 def test_normal_helper_entry_accepts_only_one_current_publication(
     pending, role, monkeypatch, scenario
 ):
+    _normal_helper_entry(pending, role, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("enrolled_rootless", ["isolated-registration-v1"], indirect=True)
+def test_normal_helper_entry_uses_only_separately_indexed_private_directory(
+    pending, role, monkeypatch
+):
+    _normal_helper_entry(pending, role, monkeypatch, "granted", disposable=True)
+
+
+def _normal_helper_entry(pending, role, monkeypatch, scenario, *, disposable=False):
     host, body = pending
     _helper_platform(host, role.parent, monkeypatch, scenario)
     transition = _after_private_challenge(host, monkeypatch, scenario)
+    transition.private = role
+    if disposable:
+        projected = role.parent / "isolated"
+        projected.mkdir(mode=0o750)
+        transition.private = projected / "provider-custody.sock"
+        monkeypatch.setattr(protocol, "FIXTURE_CUSTODY_ADDRESS", str(transition.private))
+        real = daemon.os.getxattr
+
+        def fixture_label(fd, name, **kwargs):
+            if (
+                isinstance(fd, str)
+                and fd.endswith("/.")
+                and Path(fd).stat().st_ino == projected.stat().st_ino
+            ):
+                return protocol.FIXTURE_CUSTODY_PARENT_LABEL
+            return real(fd, name, **kwargs)
+
+        monkeypatch.setattr(daemon.os, "getxattr", fixture_label)
     sig: dict[signal.Signals, Callable] = {}
     monkeypatch.setattr(
         daemon,
@@ -411,7 +442,7 @@ def test_normal_helper_entry_accepts_only_one_current_publication(
     monkeypatch.setenv("NOTIFY_SOCKET", "@" + address[1:])
     with (
         socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as manager,
-        _broker(role) as broker,
+        _broker(transition.private) as broker,
         ThreadPoolExecutor(1) as workers,
     ):
         try:
@@ -433,7 +464,9 @@ def test_normal_helper_entry_accepts_only_one_current_publication(
                 binding = run.result(timeout=6)
                 if binding is not None:
                     assert binding["provider_owner_registration"]["archive_id"] == ARCHIVE_ID
-                assert role.exists() == (phase in {"revoked", "expired-during-transfer"})
+                assert transition.private.exists() == (
+                    phase in {"revoked", "expired-during-transfer"}
+                )
                 assert not (role.parent / daemon.SOCKET_NAME).exists()
         finally:
             assert broker.stdin is not None
@@ -485,3 +518,22 @@ def test_identical_replacement_invalidates_private_grant_and_old_capture(pending
     for candidate in (snapshot, fresh):
         with pytest.raises(policy.InspectionError):
             candidate.require_custody_policy(*pinned)
+
+
+@pytest.mark.parametrize("enrolled_rootless", ["isolated-registration-v1"], indirect=True)
+def test_broker_fixture_selection_requires_original_v2_grant_and_both_indexed_documents(pending):
+    from hfcache import storage_provider_rootless_enrollment as enrollment  # noqa: PLC0415
+
+    host, original = pending
+    deployment = host.deployment.read_bytes()
+    runtime = (host.selected / "rendered/runtime.json").read_bytes()
+    digest_value = original["deployment_sha256"]
+    assert enrollment._disposable_release((deployment, runtime), digest_value)
+    assert not enrollment._disposable_release(None, digest_value)
+    for pair, sha in (
+        ((deployment + b" ", runtime), digest_value),
+        ((deployment, runtime + b" "), digest_value),
+        ((deployment, runtime), "a" * 64),
+    ):
+        with pytest.raises(enrollment.RootlessEnrollmentError):
+            enrollment._disposable_release(pair, sha)

@@ -225,8 +225,10 @@ def test_exact_components_join_only_after_the_original_offer(assembly):
         for label, role in (("program", "payload"), ("store", "store"), ("parent", "parent"))
     }
     assert refs["helper"][2] == {
-        label: refs[role][0]
-        for label, role in (("program", "prepare"), ("producer", "producer"), ("parent", "parent"))
+        "program": refs["prepare"][0],
+        "producer": refs["producer"][0],
+        "parent": refs["parent"][0],
+        "registered_helper_observation_seconds": 300,
     }
     assert refs["producer"][2] == {"store": refs["store"][0]}
     for role, purpose in (("archive", "archive"), ("control", "initialize-control")):

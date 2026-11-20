@@ -27,7 +27,10 @@ from hfcache.storage_provider_executor import ProtectedProviderExecutor
 from hfcache.storage_provider_failed_realization_program import (
     ProtectedFailedRealizationCleanupProgram,
 )
-from hfcache.storage_provider_helper_executor import ProtectedHelperPreparedExecutor
+from hfcache.storage_provider_helper_executor import (
+    _MAX_OBSERVATION_SECONDS,
+    ProtectedHelperPreparedExecutor,
+)
 from hfcache.storage_provider_helper_manifest import ProtectedHelperLaunchProducer
 from hfcache.storage_provider_helper_ordinary_mount_program import (
     ProtectedOrdinaryMountEffectProgram,
@@ -262,7 +265,13 @@ class ProtectedNativeFixtureRuntime:
         producer = self._retain(ProtectedHelperLaunchProducer)
         producer.__init__(bootstrap, store=store)
         helper = self._retain(ProtectedHelperPreparedExecutor)
-        helper.__init__(bootstrap, program=prepare, producer=producer, parent=parent)
+        helper.__init__(
+            bootstrap,
+            program=prepare,
+            producer=producer,
+            parent=parent,
+            registered_helper_observation_seconds=_MAX_OBSERVATION_SECONDS,
+        )
         scope = bootstrap.settings.scope
         archive = self._retain(SystemManagerMountAdapter)
         archive.__init__(

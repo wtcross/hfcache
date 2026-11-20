@@ -417,6 +417,12 @@ def archive_mode(profile):
                 profile["provider_owner_registration"] is True
                 and profile.get(PROVIDER_API_OPTION) is True
             )
+        if "provider_custody_profile" in profile:
+            fields.add("provider_custody_profile")
+            _helper_need(
+                profile["provider_custody_profile"] == "isolated-registration-v1"
+                and profile.get("provider_owner_registration") is True
+            )
     if set(profile) != fields:
         msg = "unknown protected runtime fields"
         raise ValueError(msg)

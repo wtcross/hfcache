@@ -135,6 +135,20 @@ history, not a reconstructed adoption or stopped capability. Ordinary selected
 controller qualification, original identity and complete inventory remain
 required before normal provider effects.
 
+## Observe one direct-export creation from the writer
+
+A provisioned export may have no owned archive yet. A new protected schema-4
+plan selects one exclusive mkdir on its dedicated direct test source. It
+binds the existing immutable service artifact, the expected client and server
+IPv4 addresses, the full NFS volume identity and the export-root inode. The
+original lease, registered mounted borrower, confinement, endpoint checks
+and ordinary fence and cleanup apply. Reserve one name and no data writes.
+Restrict creation to the generated child name. Record only the actual mkdir
+return and postcondition under revalidated custody, including unexpected
+success. Preserve any created directory. A different receipt kind prevents
+either outcome from authorizing archive mount or initialization. The selected
+Library retains its independent sentinel, original-lock and SQL requirements.
+
 ## Prepare acquisition of an existing disposable original after selection
 
 A native disposable Library may already name an original UUID whose previous

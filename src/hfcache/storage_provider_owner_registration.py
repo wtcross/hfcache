@@ -35,7 +35,6 @@ from hfcache.storage_provider_transport import (
     ProviderPeerCustodyError,
     ProviderTransportError,
     _BrokerLoop,
-    _directory,
     _Endpoint,
     _PeerPin,
     _pins_known,
@@ -331,7 +330,10 @@ def _retain_rights(peer: _PeerPin, rights: list[int]) -> None:
 
 
 def _receive_registration(
-    connection: socket.socket, peer: _PeerPin
+    connection: socket.socket,
+    peer: _PeerPin,
+    *,
+    adopt: Callable[[tuple[int, int]], None] | None = None,
 ) -> tuple[ProviderOwnerRegistration, tuple[int, int]]:
     """Bind ancillary rights to one complete packet and the actual kernel peer."""
     _packet_socket(connection)
@@ -382,6 +384,8 @@ def _receive_registration(
         raise ProviderOwnerRegistrationError
     _retain_rights(peer, rights)
     first, second = rights
+    if adopt is not None:
+        adopt((first, second))
     return ProviderOwnerRegistration.decode(raw), (first, second)
 
 
@@ -409,12 +413,7 @@ def _require_lock(peer: _PeerPin, descriptor: int, path: Path) -> tuple[int, ...
         raise ProviderPeerCustodyError(peer) from None
     # Verify the protected local name without opening the lock itself or
     # dropping any OFD. The configured paths never come from the peer packet.
-    directory, _ = _directory(path.parent, peer.expected.uid)
-    try:
-        named = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
-        _need(_stamp(named) == identity)
-    finally:
-        os.close(directory)
+    _need(peer.registered_lock_name(path) == identity)
     peer._matches(descriptor)
     return identity
 
@@ -549,6 +548,7 @@ class ProtectedProviderOwnerListener:
         self._pid, self._mutex = os.getpid(), threading.Lock()
         self._closed = False
         self._registration: _RegisteredOwnerLocks | None = None
+        self._unverified_pin: _PeerPin | None = None
         self._inspection: RegisteredOriginalInspection | None = None
         issuer.require_registration_peer(bootstrap, peer)
         self._endpoint = _Endpoint(
@@ -560,7 +560,7 @@ class ProtectedProviderOwnerListener:
         """Observe one offer, retaining its pin even if selection then changes."""
         _need(os.getpid() == self._pid)
         with self._mutex:
-            _need(not self._closed and self._registration is None)
+            _need(not self._closed and self._registration is None and self._unverified_pin is None)
             _pins_known()
             _need(self._bootstrap.admission_epoch() == self._epoch)
             self._endpoint.validate()
@@ -568,10 +568,14 @@ class ProtectedProviderOwnerListener:
                 connection, _ = self._listener.accept()
             except BlockingIOError:
                 return None
+            pending: _RegisteredOwnerLocks | None = None
             with connection:
+                rootless_deadline = (
+                    time.monotonic() + 2 if self._bootstrap.settings.profile == "rootless" else None
+                )
                 connection.settimeout(2)
                 connection.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
-                if self._bootstrap.settings.profile == "rootless":
+                if rootless_deadline is not None:
                     from hfcache.storage_provider_rootless_issuer import (  # noqa: PLC0415 - separate protected TCB
                         ProtectedRootlessIssuerService,
                     )
@@ -580,10 +584,25 @@ class ProtectedProviderOwnerListener:
                     if type(issuer) is not ProtectedRootlessIssuerService:
                         raise ProviderOwnerRegistrationError
                     with issuer.registration_pin(
-                        self._endpoint, connection, self._packet, deadline=time.monotonic() + 2
+                        self._endpoint, connection, self._packet, deadline=rootless_deadline
                     ) as pin:
-                        self._registration = _receive_pinned_owner_locks(
-                            connection, pin, self._packet, self._paths, self._sql_inode
+
+                        def retain(_descriptors: tuple[int, int]) -> None:
+                            # The pin already owns both qualified kernel slots. Keep it through a
+                            # malformed packet or failed current proof without admitting an owner.
+                            self._unverified_pin = pin
+                            pin.registered = True
+
+                        packet, descriptors = _receive_registration(connection, pin, adopt=retain)
+                        _need(packet == self._packet)
+                        pending = _RegisteredOwnerLocks(
+                            pin, descriptors, packet, self._paths, self._sql_inode
+                        )
+                        pending.validate()
+                    if issuer._manager_pins is not None:
+                        _need(
+                            tuple(_stamp(os.fstat(fd)) for fd in pending._descriptors)
+                            == issuer._manager_pins.locks
                         )
                 else:
                     self._registration = _receive_owner_locks(
@@ -595,6 +614,11 @@ class ProtectedProviderOwnerListener:
                     )
             self._issuer.require_registration_peer(self._bootstrap, self._peer)
             _need(self._bootstrap.admission_epoch() == self._epoch)
+            _need(rootless_deadline is None or time.monotonic() < rootless_deadline)
+            if pending is not None:
+                # Until this return the listener owns the refused-offer retirement path.
+                self._registration = pending
+                self._unverified_pin = None
             return self._registration
 
     def close(self) -> None:
@@ -604,6 +628,22 @@ class ProtectedProviderOwnerListener:
             if not self._closed:
                 self._closed = True
                 self._endpoint.close()
+
+    def retire_refused_rootless_offer(self) -> None:
+        """Explicitly retire known refused custody after intake closes."""
+        _need(os.getpid() == self._pid and os.getresuid() == (0, 0, 0))
+        with self._mutex:
+            _need(
+                self._closed
+                and self._registration is None
+                and self._bootstrap.settings.profile == "rootless"
+            )
+            pin = self._unverified_pin
+            if pin is None:
+                raise ProviderOwnerRegistrationError
+            pin.require_known()
+            pin.close()
+            self._unverified_pin = None
 
     def require_registered_execution(self, received: ReceivedProviderIntake) -> None:
         """Recheck current issuer and original locks for a retained execution."""

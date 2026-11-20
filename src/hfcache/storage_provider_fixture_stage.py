@@ -29,6 +29,14 @@ _RECONCILED_VERSION = 3
 _ARCHIVE_VERSION = 4
 _SELECTED_VERSION = 5
 _SELECTED_PLAN_VERSION = 3
+_EXPORT_PROBE_PLAN_VERSION = 4
+# The fixed stage verifies these before compiling the protected plan decoder.
+_EXPORT_PROBE_BINDING = (
+    "nas.lab.cross.solutions",
+    "/mnt/tank/huggingface-archive-test-1/read-only-test",
+    "nas-lab-tank-test-shared",
+    1,
+)
 _ARCHIVE_MOUNTS = frozenset({"mount-archive", "unmount-archive"})
 _MAX_ADMISSION = 16 * 1024
 _MAX_FD = 1048575
@@ -678,13 +686,43 @@ def _program(raw: bytes) -> dict[str, Any]:
     return row
 
 
+def _export_probe_plan(row: dict[str, Any]) -> None:
+    _need(len(row["bindings"]) == 1)
+    binding = row["bindings"][0]
+    _need(
+        (
+            binding["server"],
+            binding["export"],
+            binding["capacity_domain"],
+            binding["capacity_policy_version"],
+        )
+        == _EXPORT_PROBE_BINDING
+    )
+    _need(row["limits"]["max_attempts"] == row["limits"]["max_bytes"] == 1)
+    probe = _object(
+        row["export_probe"], {"server_ipv4", "client_ipv4", "server_fsid", "root_inode"}
+    )
+    for field in ("server_ipv4", "client_ipv4"):
+        address = _text(probe[field], r"[0-9.]+", 15)
+        try:
+            parsed = IPv4Address(address)
+        except ValueError:
+            raise FixtureStageError from None
+        _need(str(parsed) == address and int(parsed) != 0)
+    _text(probe["server_fsid"], r"nfs4:[0-9a-f]{16}:[0-9a-f]{16}", 38)
+    _integer(probe["root_inode"], 1)
+
+
 def _plan(raw: bytes) -> dict[str, Any]:
     """Validate the closed control or payload plan before compiling helper sources."""
     _need(0 < len(raw) <= _MAX_ADMISSION)
     value = json.loads(raw, object_pairs_hook=_unique)
     _need(type(value) is dict)
     version = value.get("schema_version")
-    _need(type(version) is int and version in {1, 2, _SELECTED_PLAN_VERSION})
+    _need(
+        type(version) is int
+        and version in {1, 2, _SELECTED_PLAN_VERSION, _EXPORT_PROBE_PLAN_VERSION}
+    )
     fields = {
         "schema_version",
         "plan_id",
@@ -696,12 +734,14 @@ def _plan(raw: bytes) -> dict[str, Any]:
         "bindings",
         "limits",
     }
-    if version == 2:  # noqa: PLR2004 - closed payload approval discriminator
+    if version in {2, _EXPORT_PROBE_PLAN_VERSION}:
         fields.add("payload_artifact_sha256")
-    elif version == _SELECTED_PLAN_VERSION:
+    if version == _SELECTED_PLAN_VERSION:
         fields.add("selected_original_sha256")
+    elif version == _EXPORT_PROBE_PLAN_VERSION:
+        fields.add("export_probe")
     row = _object(value, fields)
-    if version == 2:  # noqa: PLR2004 - closed payload approval discriminator
+    if "payload_artifact_sha256" in row:
         _digest(row["payload_artifact_sha256"])
     elif version == _SELECTED_PLAN_VERSION:
         _digest(row["selected_original_sha256"])
@@ -733,6 +773,8 @@ def _plan(raw: bytes) -> dict[str, Any]:
         ("max_custody_bytes", 16 * 1024 * 1024),
     ):
         _integer(limits[name], 1, maximum)
+    if version == _EXPORT_PROBE_PLAN_VERSION:
+        _export_probe_plan(row)
     return row
 
 
@@ -742,6 +784,11 @@ def _capture_sources(launch: dict[str, Any], stage_fd: int) -> dict[str, bytes]:
     plan_raw = _protected_bytes(launch["plan_fd"], _MAX_ADMISSION)
     _need(hashlib.sha256(plan_raw).hexdigest() == launch["plan_sha256"])
     plan = _plan(plan_raw)
+    if plan["schema_version"] == _EXPORT_PROBE_PLAN_VERSION:
+        _need(launch["phase"] in {"mount-export", "unmount-export"})
+        _need(launch["schema_version"] not in {_ARCHIVE_VERSION, _SELECTED_VERSION})
+        if launch["phase"] == "unmount-export":
+            _need(launch["unmount"]["prepared_ipv4"] == plan["export_probe"]["server_ipv4"])
     budget = min(_MAX_TOTAL, plan["limits"]["max_custody_bytes"])
     _need(len(plan_raw) < budget)
     plan_id = _text(plan["plan_id"], r"[0-9a-f]{12}", 12)
@@ -882,7 +929,7 @@ def _selected(
         _need(launch["selected_original"]["approval_sha256"] == selected)
     _entry_unmount(launch)  # Closed effect/launch-version pairing, never ordinary launch1 unmount.
     if launch["schema_version"] == _ARCHIVE_VERSION:
-        _need(approval.payload_artifact_sha256 is not None)
+        _need(approval.payload_artifact_sha256 is not None and approval.export_probe is None)
     return approval, record
 
 
@@ -1283,6 +1330,8 @@ def _prepare_native(
     else:
         export = binding.export
         address = modules["storage_provider_helper_stage"]._resolve_ipv4(binding.server)
+        if approval.export_probe is not None:
+            _need(address == approval.export_probe.server_ipv4)
         if launch["schema_version"] == _ARCHIVE_VERSION:
             export += "/" + record.child_name
             _need(address == launch["archive"]["prepared_ipv4"])

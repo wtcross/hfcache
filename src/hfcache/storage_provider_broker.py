@@ -99,6 +99,7 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_helper_ordinary_mount_program import (
         ProtectedOrdinaryMountEffectProgram,
     )
+    from hfcache.storage_provider_helper_ordinary_unmount_executor import _OrdinaryUnmountExecution
     from hfcache.storage_provider_helper_ordinary_unmount_program import (
         ProtectedOrdinaryUnmountEffectProgram,
     )
@@ -1343,7 +1344,9 @@ class ProtectedProviderCoordinator:
             self, item, program=program, target=target, group=group, _key=self._context_key
         )
         preparation._reserve_manager()
-        helper.start_ordinary_prepared(preparation)
+        helper.start_ordinary_prepared(
+            preparation, observation_seconds=helper.registered_helper_observation_seconds
+        )
         self._state(item, CoordinatorState.ORDINARY_EFFECT)
 
     def _observe_ordinary_return(
@@ -1412,6 +1415,18 @@ class ProtectedProviderCoordinator:
                 self._state(
                     item, CoordinatorState.ORDINARY_EFFECT, "ordinary-mount-release-unverified"
                 )
+
+    def _observe_prepared_unmount(
+        self, item: _Work, execution: _OrdinaryUnmountExecution, *, overdue: bool
+    ) -> None:
+        if not overdue and execution._release_effect():
+            return
+        if execution._dispatch_event is not None:
+            # The recorded attempt stays uncertain even when our gate is still closed.
+            self._state(item, CoordinatorState.UNCERTAIN, "unmount-helper-release-overdue")
+        elif item.reason != "unmount-helper-preparation-overdue":
+            # Continue observing the original child and any independently requested stop.
+            self._state(item, item.state, "unmount-helper-preparation-overdue")
 
     def _observe_ordinary_retirement(
         self, item: _Work, execution: _OrdinaryPreparedExecution
