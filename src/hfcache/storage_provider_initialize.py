@@ -330,24 +330,49 @@ def _same_root(  # noqa: PLR0913 - exact frozen scope, retained inode and both m
 
 
 @contextmanager
-def _parent(descriptor: int, relative: str, executor: NfsMountProof) -> Generator[tuple[int, str]]:
+def _directory_beneath(descriptor: int, relative: PurePosixPath, mount_id: int) -> Generator[int]:
+    if relative.is_absolute() or ".." in relative.parts:
+        raise _refuse()
     opened = []
     original = os.fstat(descriptor)
     try:
-        for component in PurePosixPath(relative).parts[:-1]:
+        for component in relative.parts:
             descriptor = os.open(
                 component,
                 os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                 dir_fd=descriptor,
             )
             opened.append(descriptor)
-            identity_io._require_descriptor_mount(descriptor, executor.mount.mount_id)
+            identity_io._require_descriptor_mount(descriptor, mount_id)
             if os.fstat(descriptor).st_dev != original.st_dev:
                 raise _refuse()
-        yield descriptor, PurePosixPath(relative).name
+        yield descriptor
     finally:
         for child in reversed(opened):
             os.close(child)
+
+
+@contextmanager
+def _parent(descriptor: int, relative: str, executor: NfsMountProof) -> Generator[tuple[int, str]]:
+    child = PurePosixPath(relative)
+    with _directory_beneath(descriptor, child.parent, executor.mount.mount_id) as parent:
+        yield parent, child.name
+
+
+def _directory_mode_setter(
+    layout: ArchiveLayout, root: int, mount_id: int, revalidate: Callable[[], None]
+) -> Callable[[Path, int], None]:
+    """Apply layout modes on the held archive mount under ADR178's syscall filter."""
+
+    def set_mode(path: Path, mode: int) -> None:
+        revalidate()
+        relative = layout.archive_relative(path)
+        if not relative.parts:
+            raise _refuse()
+        with _directory_beneath(root, relative, mount_id) as directory:
+            os.fchmod(directory, mode)
+
+    return set_mode
 
 
 def _empty(descriptor: int) -> None:
@@ -614,20 +639,28 @@ def initialize_storage_provider(
                 ):
                     raise _refuse()
                 require_disjoint_target_identities(physical, other_identities)
+
+                def current() -> None:
+                    _same_root(request, root, path, proofs, physical, control=False)
+                    _guard(request, guard, other_identities)
+                    _same_custody(request, creation_custody, created)
+
                 _same_root(request, root, path, proofs, physical, control=False)
                 _empty(root)
-                _guard(request, guard, other_identities)
-                _same_custody(request, creation_custody, created)
+                current()
+                layout = ArchiveLayout(path)
                 try:
                     # Use the existing FS-21/22/23 transaction. It independently
                     # re-inspects the actual final NFS mount and writes sentinel last.
                     result = archive.initialize_archive(
-                        ArchiveLayout(path), archive_id=request.spec.archive_id
+                        layout,
+                        archive_id=request.spec.archive_id,
+                        set_directory_mode=_directory_mode_setter(
+                            layout, root, proofs[1].mount.mount_id, current
+                        ),
                     )
                 finally:
-                    _same_root(request, root, path, proofs, physical, control=False)
-                    _guard(request, guard, other_identities)
-                    _same_custody(request, creation_custody, created)
+                    current()
                 with inspect_storage_identity(request, legacy=legacy) as identity:
                     if identity.physical != physical:
                         raise _refuse()

@@ -4,6 +4,7 @@ import errno
 import hashlib
 import json
 import os
+import stat
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -354,17 +355,27 @@ def test_final_phase_uses_real_sentinel_last_transaction_under_both_live_guards(
     actual = archive.atomic_write_bytes
     events = []
 
+    def denied_path_chmod(*args, **kwargs):
+        raise PermissionError(errno.EPERM, "provider seccomp denies chmod by path")
+
     def sentinel_last(path, payload, **kwargs):
         assert guard.depth == custody.depth == 1
         layout = ArchiveLayout(path.parent)
         assert path == layout.sentinel
         assert not path.exists()
-        assert all(spec.path.is_dir() for spec in layout.required_directories())
+        for spec in layout.required_directories():
+            assert spec.path.is_dir()
+            assert stat.S_IMODE(spec.path.stat().st_mode) == spec.mode
         events.append("sentinel-last")
         return actual(path, payload, **kwargs)
 
     monkeypatch.setattr(archive, "atomic_write_bytes", sentinel_last)
-    result = finish(request, guard, custody)
+    monkeypatch.setattr(os, "chmod", denied_path_chmod)
+    old_umask = os.umask(0o077)
+    try:
+        result = finish(request, guard, custody)
+    finally:
+        os.umask(old_umask)
     assert events == ["sentinel-last"]
     assert result.initialization.sentinel.archive_id == request.spec.archive_id
     assert result.candidate_identity.root_inode == created.child_inode

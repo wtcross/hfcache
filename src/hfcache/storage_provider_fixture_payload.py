@@ -39,6 +39,7 @@ from hfcache.storage_provider_identity import (
     _open_root,
     _sentinel,
 )
+from hfcache.storage_provider_initialize import _directory_mode_setter
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -212,15 +213,6 @@ def initialize_fixture_payload(
                 finally:
                     os.close(named)
 
-            def set_mode(path: Path, mode: int) -> None:
-                current()
-                directory = _open_root(path)
-                try:
-                    _directory(directory, scope.mounted)
-                    os.fchmod(directory, mode)
-                finally:
-                    os.close(directory)
-
             current()
             if os.listdir(root_fd):  # noqa: PTH208 - inspect the already qualified descriptor
                 raise _refuse("Fixture initialization requires the original empty child")
@@ -229,7 +221,9 @@ def initialize_fixture_payload(
                 result = archive.initialize_archive(
                     layout,
                     archive_id=scope.archive_id,
-                    set_directory_mode=set_mode,
+                    set_directory_mode=_directory_mode_setter(
+                        layout, root_fd, scope.mounted.mount_id, current
+                    ),
                 )
             finally:
                 current()

@@ -239,7 +239,10 @@ phases. `initialize-parent` creates only the absent approved child and reports
 creation facts; it cannot report Ready. The broker must retain the actual stopped
 creator cohort and the exact released control-manager capability before sealing
 `initialize-archive` inputs. That phase checks the same still-empty inode and
-ownership/timestamps, then uses the existing sentinel-last transaction.
+ownership/timestamps, then uses the existing sentinel-last transaction. To
+apply each layout directory's mode, the confined initializer opens it beneath
+the held archive root, checks the mount and device, and calls `fchmod` on the
+directory descriptor.
 `initialize-validate` requires the stopped initializer and its exact bound
 initialization evidence before performing normal sentinel/semantic validation.
 Only that separate validation can report Ready. Receipt bytes, observed absence
