@@ -3,7 +3,7 @@
 import hashlib
 import json
 import os
-from threading import Condition, Lock
+from threading import Condition, Event, Lock, RLock, Thread
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,19 +11,21 @@ import pytest
 
 from hfcache import storage_provider_issuer_service as issuer_service
 from hfcache import storage_provider_native_receiver as receiver
-from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap
+from hfcache.storage_provider_bootstrap import MAX_APPROVED_POLICIES, ProtectedProviderBootstrap
 from hfcache.storage_provider_broker import (
     CoordinatorState,
     ProtectedProviderCoordinator,
     ProviderCoordinatorError,
 )
 from hfcache.storage_provider_helper_executor import ProtectedHelperPreparedExecutor
+from hfcache.storage_provider_helper_manifest import ProtectedHelperLaunchProducer
 from hfcache.storage_provider_helper_ordinary_mount_program import (
     ProtectedOrdinaryMountEffectProgram,
 )
 from hfcache.storage_provider_helper_ordinary_unmount_program import (
     ProtectedOrdinaryUnmountEffectProgram,
 )
+from hfcache.storage_provider_helper_program import ProtectedHelperProgram
 from hfcache.storage_provider_inventory_codec import ProviderInventoryScope
 from hfcache.storage_provider_issuer_artifact import (
     ProtectedProviderIssuerArtifact,
@@ -34,14 +36,26 @@ from hfcache.storage_provider_issuer_service import (
     ProviderIssuerServiceError,
 )
 from hfcache.storage_provider_owner_registration import (
+    _NATIVE_INITIALIZE_READY_EVIDENCE,
+    _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE,
     _NATIVE_READY_EVIDENCE,
     _NATIVE_UNMOUNT_READY_EVIDENCE,
     ProtectedProviderOwnerListener,
     ProviderOwnerRegistration,
+    _decode_initialization_policies,
     _native_readiness_message,
     _RegisteredOwnerLocks,
 )
-from hfcache.storage_provider_protocol import decode_request, encode_request
+from hfcache.storage_provider_protocol import (
+    MAX_EVIDENCE_BYTES,
+    MAX_REPLY_BYTES,
+    SAFE_VERSION_LIMIT,
+    decode_reply,
+    decode_request,
+    encode_reply,
+    encode_request,
+    require_reply_scope,
+)
 from hfcache.storage_provider_transport import (
     _NAMESPACES,
     ProtectedProviderPeer,
@@ -153,6 +167,7 @@ def test_native_issuer_reads_exact_proc_presentation_in_same_invocation(
     issuer: Any = object.__new__(ProtectedNativeIssuerService)
     issuer._pid = os.getpid()
     issuer._unit, issuer._bus = unit, bus
+    issuer._installed = None
     issuer._peer = SimpleNamespace(
         expected=SimpleNamespace(pid=73, cgroup=group), validate=lambda: None
     )
@@ -219,6 +234,7 @@ def qualified(monkeypatch):
     issuer.require_registration_peer = lambda *_args: calls.append("issuer")
     coordinator: Any = object.__new__(ProtectedProviderCoordinator)
     coordinator.bootstrap, coordinator._thread = bootstrap, None
+    coordinator._initialization_programs = None
     coordinator._accepting, coordinator._condition = True, Condition()
     coordinator._ledger, coordinator._active = SimpleNamespace(work={}), None
     coordinator._known_metadata = lambda: calls.append("known")
@@ -369,7 +385,7 @@ def test_native_control_only_observes_the_exact_frozen_claim(qualified, monkeypa
     assert h.composed._control(observe, object()).phase == "refused"
 
 
-def test_exact_root_readiness_only_adds_unmount_for_the_current_native_program(qualified):
+def test_readiness_reports_only_the_requested_current_registered_capabilities(qualified):  # noqa: PLR0915 - three compatible read-only probes
     h = qualified
     coordinator, listener = h.coordinator, h.listener
     bootstrap = coordinator.bootstrap
@@ -385,7 +401,10 @@ def test_exact_root_readiness_only_adds_unmount_for_the_current_native_program(q
     h.composed.poll_start()
     assert h.composed.poll_start()
     h.composed._server._loop._admitting = True
-    coordinator.lifecycle = lambda: SimpleNamespace(actor_alive=True, accepting=True)
+    coordinator.lifecycle = lambda: SimpleNamespace(
+        actor_alive=True, accepting=True, active_operation_id=None, pending=0
+    )
+    coordinator._initialization_programs = None
     coordinator._ordinary_runtime = coordinator._ordinary_unmount_program = None
     coordinator.executor = SimpleNamespace(parent=object(), store=object())
     normal = _native_readiness_message(packet, policy, "4" * 32)
@@ -398,11 +417,11 @@ def test_exact_root_readiness_only_adds_unmount_for_the_current_native_program(q
     helper._closed, helper._current = False, None
     helper.producer = SimpleNamespace(store=coordinator.executor.store)
     mount: Any = object.__new__(ProtectedOrdinaryMountEffectProgram)
-    mount._bootstrap = bootstrap
+    mount._bootstrap, mount._mutex = bootstrap, RLock()
     mount.validate = lambda: h.calls.append("current ordinary runtime")
     coordinator._ordinary_runtime = (helper, mount)
     unmount: Any = object.__new__(ProtectedOrdinaryUnmountEffectProgram)
-    unmount._bootstrap = bootstrap
+    unmount._bootstrap, unmount._mutex = bootstrap, RLock()
     unmount.validate = lambda: h.calls.append("current unmount program")
     coordinator._ordinary_unmount_program = unmount
 
@@ -413,6 +432,20 @@ def test_exact_root_readiness_only_adds_unmount_for_the_current_native_program(q
     assert reply.request_digest == optional.request_digest
     assert reply.evidence_bytes == _NATIVE_UNMOUNT_READY_EVIDENCE
     assert h.calls[-2:] == ["current ordinary runtime", "current unmount program"]
+    newest = _native_readiness_message(packet, policy, "6" * 32, initialize_readiness=True)
+    assert (
+        h.composed._control(newest, listener._peer).evidence_bytes == _NATIVE_UNMOUNT_READY_EVIDENCE
+    )
+    # Optional inputs arriving after startup cannot qualify this registration.
+    coordinator.ordinary_initialization_ready = lambda: True
+    assert (
+        h.composed._control(newest, listener._peer).evidence_bytes == _NATIVE_UNMOUNT_READY_EVIDENCE
+    )
+    assert (
+        h.composed._control(optional, listener._peer).evidence_bytes
+        == _NATIVE_UNMOUNT_READY_EVIDENCE
+    )
+    assert h.composed._control(newest, object()).phase == "refused"
     helper._current = object()
     assert h.composed._control(optional, listener._peer).evidence_bytes == _NATIVE_READY_EVIDENCE
     helper._current = None
@@ -422,6 +455,192 @@ def test_exact_root_readiness_only_adds_unmount_for_the_current_native_program(q
     with pytest.raises(receiver.NativeProviderReceiverError):
         h.composed._control(wrong, listener._peer)
     assert h.composed._control(optional, object()).phase == "refused"
+
+
+@pytest.fixture
+def initialization_receiver(qualified):
+    h = qualified
+    coordinator, listener = h.coordinator, h.listener
+    bootstrap = coordinator.bootstrap
+    policy = (1, "1" * 64)
+    bootstrap.settings.scope = SimpleNamespace(approved_policies=(policy,))
+    listener._epoch = b"current selected epoch"
+    bootstrap.admission_epoch = lambda: listener._epoch
+    packet = ProviderOwnerRegistration(
+        ProviderInventoryScope(listener._peer.controller_id, "2" * 64, "3" * 64),
+        "12345678-1234-4234-8234-123456789abc",
+    )
+    listener._packet = h.actual.registration = packet
+
+    def role(name):
+        return SimpleNamespace(_mutex=RLock(), validate=lambda: h.calls.append(name))
+
+    artifact = object.__new__(ProtectedProviderIssuerArtifact)
+    artifact._mutex = RLock()
+    artifact.require_known = lambda: h.calls.append("known artifact")
+    artifact.validate = lambda: h.calls.append("full artifact")
+    listener._issuer._artifact = artifact
+    programs = SimpleNamespace(
+        artifact=artifact, bootstrap=bootstrap, _roles=tuple(role(f"kernel {i}") for i in range(3))
+    )
+    coordinator._initialization_programs = programs
+    coordinator._initialization_listener = listener
+    coordinator._initialization_kernel_group = lambda: "/system.slice/qualified"
+    coordinator._require_initialization_graph = lambda _programs: artifact.validate()
+    coordinator.executor = SimpleNamespace(
+        parent=SimpleNamespace(_kernel=SimpleNamespace(mutex=RLock())),
+        store=SimpleNamespace(
+            _mutex=RLock(), _active=True, _tainted=False, require_known=lambda: None
+        ),
+        program=role("payload"),
+        _closed=False,
+    )
+    coordinator.control_manager, coordinator.archive_manager = (
+        SimpleNamespace(
+            _scope=SimpleNamespace(purpose=purpose), _protected_inputs=lambda: bootstrap
+        )
+        for purpose in ("initialize-control", "archive")
+    )
+    helper = object.__new__(ProtectedHelperPreparedExecutor)
+    helper.bootstrap, helper.parent = bootstrap, coordinator.executor.parent
+    helper._closed, helper._current = False, None
+    helper.producer = object.__new__(ProtectedHelperLaunchProducer)
+    helper.producer.store = coordinator.executor.store
+    helper.program = object.__new__(ProtectedHelperProgram)
+    helper.program._mutex = RLock()
+    helper.program.validate = lambda: h.calls.append("helper")
+    mount = object.__new__(ProtectedOrdinaryMountEffectProgram)
+    mount._bootstrap, mount._mutex = bootstrap, RLock()
+    mount.validate = lambda: h.calls.append("mount")
+    unmount = object.__new__(ProtectedOrdinaryUnmountEffectProgram)
+    unmount._bootstrap, unmount._mutex = bootstrap, RLock()
+    unmount.validate = lambda: h.calls.append("unmount")
+    coordinator._ordinary_runtime = (helper, mount)
+    coordinator._ordinary_unmount_program = unmount
+    coordinator._failed_realization_program = role("cleanup")
+    life = SimpleNamespace(actor_alive=True, accepting=True, active_operation_id=None, pending=0)
+    coordinator.lifecycle = lambda: life
+    assert not h.composed.poll_start()
+    assert h.composed.poll_start()
+    assert h.calls.index("full artifact") < h.calls.index("transport-start")
+    h.composed._server._loop._admitting = True
+    h.calls.clear()
+    msg = _native_readiness_message(packet, policy, "6" * 32, initialize_readiness=True)
+    h.probe = lambda: h.composed._control(msg, listener._peer).evidence_bytes
+    h.artifact, h.programs, h.life = artifact, programs, life
+    return h
+
+
+def test_negotiated_initialization_policies_fit_the_full_native_frame(initialization_receiver):
+    h = initialization_receiver
+    listener = h.listener
+    policies = tuple((SAFE_VERSION_LIMIT - i, f"{i:064x}") for i in range(MAX_APPROVED_POLICIES))
+    h.coordinator.bootstrap.settings.scope.approved_policies = policies
+    packet = listener._packet
+    probe = _native_readiness_message(packet, policies[0], "e" * 32, initialization_policies=True)
+    reply = h.composed._control(probe, listener._peer)
+    frame = encode_reply(reply)
+    evidence = reply.evidence_bytes
+    assert evidence is not None
+    assert len(evidence) <= MAX_EVIDENCE_BYTES
+    assert len(frame) - 4 <= MAX_REPLY_BYTES
+    require_reply_scope(probe, decode_reply(frame))
+    assert _decode_initialization_policies(evidence) == (tuple(sorted(policies)), True)
+    earlier = _native_readiness_message(packet, policies[0], "e" * 32, initialize_readiness=True)
+    assert (
+        h.composed._control(earlier, listener._peer).evidence_bytes
+        == _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE
+    )
+    with pytest.raises(ValueError, match="scope-mismatch"):
+        require_reply_scope(earlier, reply)
+    assert h.composed._control(probe, object()).phase == "refused"
+    unknown = _native_readiness_message(
+        packet, (1, "a" * 64), "f" * 32, initialization_policies=True
+    )
+    with pytest.raises(receiver.NativeProviderReceiverError):
+        h.composed._control(unknown, listener._peer)
+    h.life.accepting = False
+    assert h.composed._control(probe, listener._peer).phase == "refused"
+
+
+def test_initialization_readiness_requires_original_qualified_epoch_registration_and_roles(
+    initialization_receiver, monkeypatch
+):
+    h = initialization_receiver
+    assert h.probe() == _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE
+    assert "full artifact" not in h.calls
+    for name in (
+        "payload",
+        "helper",
+        "mount",
+        "unmount",
+        "cleanup",
+        *(f"kernel {i}" for i in range(3)),
+    ):
+        assert name in h.calls
+    with monkeypatch.context() as changed:
+        changed.setattr(h.programs, "_roles", tuple(reversed(h.programs._roles)))
+        assert h.probe() == _NATIVE_UNMOUNT_READY_EVIDENCE
+
+    def changed_input():
+        raise ValueError
+
+    with monkeypatch.context() as changed:
+        changed.setattr(h.programs._roles[1], "validate", changed_input)
+        assert h.probe() == _NATIVE_UNMOUNT_READY_EVIDENCE
+    with monkeypatch.context() as changed:
+        changed.setattr(h.listener, "_epoch", b"substituted selected epoch")
+        assert h.probe() == _NATIVE_UNMOUNT_READY_EVIDENCE
+    with monkeypatch.context() as changed:
+        changed.setattr(h.listener, "_registration", object())
+        with pytest.raises(receiver.NativeProviderReceiverError):
+            h.probe()
+    assert h.probe() == _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE
+    assert "full artifact" not in h.calls
+    # An actual effect still takes the full qualification route.
+    assert h.coordinator.ordinary_initialization_ready()
+    assert h.calls[-1] == "full artifact"
+    with monkeypatch.context() as changed:
+        changed.setattr(h.composed, "_ordinary_unmount_ready", lambda: False)
+        assert h.probe() == _NATIVE_INITIALIZE_READY_EVIDENCE
+
+
+@pytest.mark.parametrize("busy", ["artifact", "initialization-role", "mount", "unmount"])
+def test_probe_remains_available_during_materialization(initialization_receiver, busy):
+    h = initialization_receiver
+    lock = {
+        "artifact": h.artifact._mutex,
+        "initialization-role": h.programs._roles[0]._mutex,
+        "mount": h.coordinator._ordinary_runtime[1]._mutex,
+        "unmount": h.coordinator._ordinary_unmount_program._mutex,
+    }[busy]
+    acquired, release = Event(), Event()
+
+    def materialize():
+        with lock:
+            acquired.set()
+            release.wait(5)
+
+    worker = Thread(target=materialize)
+    worker.start()
+    try:
+        assert acquired.wait(2)
+        expected = (
+            _NATIVE_UNMOUNT_READY_EVIDENCE
+            if busy in {"artifact", "initialization-role"}
+            else _NATIVE_READY_EVIDENCE
+        )
+        assert h.probe() == expected
+        assert worker.is_alive()
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert "full artifact" not in h.calls
+    h.life.active_operation_id = "unrelated executing operation"
+    assert h.probe() == _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE
+    h.life.active_operation_id = None
+    assert h.probe() == _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE
 
 
 def test_failed_start_retains_prospective_transport_and_registration(qualified, monkeypatch):

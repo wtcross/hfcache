@@ -23,6 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hfcache.storage_provider_bootstrap import (
@@ -30,7 +31,7 @@ from hfcache.storage_provider_bootstrap import (
     ProviderArchiveLease,
     ProviderBootstrapError,
 )
-from hfcache.storage_provider_cgroup import PayloadCohortFence, ProviderPayloadCgroup
+from hfcache.storage_provider_cgroup import PayloadCohortFence, ProviderPayloadCgroup, _read
 from hfcache.storage_provider_checkpoint_executor import (
     OriginalCheckpointExecution,
     _seal_original_checkpoint,
@@ -39,6 +40,7 @@ from hfcache.storage_provider_checkpoint_executor import (
 from hfcache.storage_provider_descriptors import descriptors_known
 from hfcache.storage_provider_executor import ProtectedProviderExecutor, ProviderPayloadExecution
 from hfcache.storage_provider_failed_realization_stopped import _first_realization
+from hfcache.storage_provider_issuer_service import ProtectedNativeIssuerService
 from hfcache.storage_provider_journal import ProviderEffectJournal, _process_start
 from hfcache.storage_provider_manager import SystemManagerMountAdapter
 from hfcache.storage_provider_manifest import (
@@ -54,6 +56,7 @@ from hfcache.storage_provider_original_checkpoint import (
 from hfcache.storage_provider_owner_registration import (
     ProtectedProviderOwnerListener,
     RegisteredOriginalInspection,
+    _RegisteredOwnerLocks,
 )
 from hfcache.storage_provider_protocol import (
     MAX_EVIDENCE_BYTES,
@@ -104,6 +107,8 @@ if TYPE_CHECKING:
         ProtectedOrdinaryUnmountEffectProgram,
     )
     from hfcache.storage_provider_helper_target import ProtectedHelperMountTarget
+    from hfcache.storage_provider_initialization_physical import _CapturedRoot
+    from hfcache.storage_provider_initialization_program import ProtectedInitializationPrograms
     from hfcache.storage_provider_journal import JournalRecord, JournalStoppedAcknowledgement
     from hfcache.storage_provider_managed_unmount_actor import ManagedUnmountOperation
     from hfcache.storage_provider_manager_ordinary import (
@@ -111,6 +116,7 @@ if TYPE_CHECKING:
         _NativeOrdinaryMountedObservation,
     )
     from hfcache.storage_provider_original_checkpoint import OriginalCheckpointReply
+    from hfcache.storage_provider_registered_initialization import RegisteredInitialization
     from hfcache.storage_provider_stopped_ack import ProviderStoppedAcknowledgement
     from hfcache.storage_provider_stopped_outcome import ProviderStoppedOutcome
     from hfcache.storage_provider_transport import ProtectedProviderPeer, _BrokerLoop
@@ -168,6 +174,7 @@ class CoordinatorState(StrEnum):
     ORDINARY_EFFECT = "executing-ordinary-mount"
     FAILED_REALIZATION_CLEANUP = "recovering-captured-first-realization"
     ORDINARY_UNMOUNT = "executing-ordinary-unmount"
+    INITIALIZING = "executing-registered-initialization"
     REQUIRES_MANAGER = "requires-mounted-manager-quiescence"
     REQUIRES_TARGET_DRAIN = "requires-qualified-target-drain"
     REQUIRES_RECONCILIATION = "requires-journal-owner-reconciliation"
@@ -311,6 +318,7 @@ class _Work:
     managed_mount: RetainedManagedMount | None = None
     managed_unmount: ManagedUnmountOperation | None = None
     failed_realization: FailedRealizationCleanup | None = None
+    initialization: RegisteredInitialization | None = None
 
     def snapshot(self) -> CoordinatorSnapshot:
         return CoordinatorSnapshot(
@@ -540,6 +548,9 @@ class QualifiedProviderExecutionContext:
             )
         self.intake._require_transferred()
         self.intake.validate()
+        if item.initialization is not None:
+            with item.initialization.phase_inputs(self):
+                return
         if self._ordinary is not None:
             with self._ordinary_guard():
                 return
@@ -627,7 +638,9 @@ class QualifiedProviderExecutionContext:
     @contextmanager
     def _managed_guard(
         self,
-    ) -> Generator[tuple[_NativeOrdinaryMountedObservation, JournalStoppedAcknowledgement]]:
+    ) -> Generator[
+        tuple[_NativeOrdinaryMountedObservation | _CapturedRoot, JournalStoppedAcknowledgement]
+    ]:
         held, item = self._managed, self._item
         _need(item.original is item.original_execution is item.original_reply is None)
         if held is None:
@@ -748,6 +761,9 @@ class ProtectedProviderCoordinator:
             )
             _need(failed_realization_cleanup.bootstrap is bootstrap)
             failed_realization_cleanup.validate()
+        self._initialization_programs: ProtectedInitializationPrograms | None = None
+        self._initialization_listener: ProtectedProviderOwnerListener | None = None
+        self._initialization_group: str | None = None
         self._failed_realization_program = failed_realization_cleanup
         bootstrap.validate()
         self.bootstrap, self.journal, self.executor = bootstrap, journal, executor
@@ -786,6 +802,114 @@ class ProtectedProviderCoordinator:
         _need(helper.parent is executor.parent and helper.producer.store is executor.store)
         _need(helper._current is None and not helper._closed)
         program.validate()
+
+    def _enroll_initialization(
+        self,
+        programs: ProtectedInitializationPrograms,
+        listener: ProtectedProviderOwnerListener,
+        *,
+        installed: bool,
+    ) -> None:
+        from hfcache.storage_provider_initialization_program import (  # noqa: PLC0415 - optional role
+            ProtectedInitializationPrograms,
+        )
+        from hfcache.storage_provider_native_fixture_runtime import _scope  # noqa: PLC0415
+
+        self._owner()
+        _need(type(listener) is ProtectedProviderOwnerListener)
+        _need(
+            type(programs) is ProtectedInitializationPrograms
+            and programs.bootstrap is self.bootstrap
+        )
+        # This scope rechecks the protected captured issuer service, root-owned
+        # release, actual two lock paths, fixed candidate group and disjoint state.
+        unit, artifact = _scope(self.bootstrap, listener, installed=installed)
+        _need(artifact is programs.artifact and self.bootstrap.supports_registered_initialization())
+        programs.validate()
+        with self._condition:
+            _need(self._thread is None and not self._ledger.work and not self._closed)
+            _need(
+                self._initialization_programs
+                is self._initialization_listener
+                is self._initialization_group
+                is None
+            )
+            self._initialization_group = "/system.slice/" + unit
+            self._initialization_listener = listener
+            self._initialization_programs = programs
+            self._initialization_kernel_group()
+
+    def _initialization_kernel_group(self) -> str:
+        self._owner()
+        group, listener, programs = (
+            self._initialization_group,
+            self._initialization_listener,
+            self._initialization_programs,
+        )
+        if group is None or listener is None or programs is None:
+            raise ProviderCoordinatorError
+        issuer = listener._issuer
+        if type(issuer) is not ProtectedNativeIssuerService:
+            raise ProviderCoordinatorError
+        _need(issuer._artifact is programs.artifact and programs.bootstrap is self.bootstrap)
+        parent = self.executor.parent
+        _need(parent.bootstrap is self.bootstrap and parent.path == Path("/sys/fs/cgroup" + group))
+        parent.validate()
+        _need(_read(Path("/proc/self/cgroup")).strip() == ("0::" + group).encode())
+        return group
+
+    def ordinary_initialization_ready(self) -> bool:
+        programs = self._initialization_programs
+        if programs is None:
+            return False
+        try:
+            self._require_initialization_graph(programs)
+        except (OSError, ValueError):
+            return False
+        return True
+
+    def _require_initialization_graph(self, programs: ProtectedInitializationPrograms) -> None:
+        from hfcache.storage_provider_initialization_mounts import (  # noqa: PLC0415 - optional registered phase
+            RegisteredInitializationMounts,
+        )
+        from hfcache.storage_provider_initialization_program import (  # noqa: PLC0415 - installed role
+            ProtectedInitializationPrograms,
+        )
+
+        _need(
+            type(programs) is ProtectedInitializationPrograms
+            and programs is self._initialization_programs
+        )
+        _need(programs.bootstrap is self.bootstrap)
+        self._initialization_kernel_group()
+        listener = self._initialization_listener
+        if listener is None:
+            raise ProviderCoordinatorError
+        with listener._mutex:
+            registration = listener._registration
+            _need(not listener._closed)
+        if type(registration) is not _RegisteredOwnerLocks:
+            raise ProviderCoordinatorError
+        _need(
+            registration.registration == listener._packet
+            and registration._peer.expected == listener._peer
+        )
+        _need(listener._epoch == self.bootstrap.admission_epoch())
+        registration.validate()
+        unmount, failed = self._ordinary_unmount_program, self._failed_realization_program
+        if self._ordinary_runtime is None or unmount is None or failed is None:
+            raise ProviderCoordinatorError
+        # The v18 selected database can durably certify the existing-child refusal,
+        # so its next frozen inventory can distinguish this target from an unknown effect.
+        _need(self.bootstrap.supports_registered_initialization())
+        unmount.validate()
+        failed.validate()
+        self._known_metadata()
+        self.bootstrap.validate()
+        programs.validate()
+        RegisteredInitializationMounts.require_ready(self, programs)
+        with listener._mutex:
+            _need(not listener._closed and listener._registration is registration)
 
     def _owner(self) -> None:
         _need(os.getpid() == self._pid and os.getresuid() == (0, 0, 0))
@@ -1289,6 +1413,13 @@ class ProtectedProviderCoordinator:
                 return True
             if request.target_id == "default":
                 return False
+            if request.action == "initialize" and self._initialization_programs is not None:
+                from hfcache.storage_provider_registered_initialization import (  # noqa: PLC0415
+                    begin_registered_initialization,
+                )
+
+                begin_registered_initialization(self, item, received, record)
+                return True
             if request.action == "unmount":
                 from hfcache.storage_provider_managed_unmount_actor import (  # noqa: PLC0415
                     _begin_managed_unmount,
@@ -1484,7 +1615,7 @@ class ProtectedProviderCoordinator:
         )
         self._state(item, CoordinatorState.EXECUTING)
 
-    def _observe(self, item: _Work) -> None:
+    def _observe(self, item: _Work) -> None:  # noqa: PLR0911 - each concrete owner consumes its phase
         if item.execution is None and item.original_execution is not None:
             self._dispatch_stop(item)
             observed = item.original_execution.observe()
@@ -1517,6 +1648,10 @@ class ProtectedProviderCoordinator:
             return
         if observed.receipt is None or not observed.cohort_fenced:
             return  # Overdue observations retain all original ownership.
+        if item.initialization is not None and item.initialization.observe_payload(
+            execution, observed.receipt
+        ):
+            return
         cohort = execution.retire_completed()
         with self._condition:
             item.cohort = cohort
@@ -1591,7 +1726,7 @@ class ProtectedProviderCoordinator:
                 message.operation_id,
                 message.owner_id,
                 message.request_digest,
-                "validate",
+                "initialize-validate" if item.initialization is not None else "validate",
             )
         )
         cohort.validate()
@@ -1620,6 +1755,8 @@ class ProtectedProviderCoordinator:
             raise ProviderCoordinatorError
         event = record.events[-1]
         ordinary: dict[str, object] = {}
+        if item.initialization is not None:
+            ordinary["initialization"] = item.initialization.stopped_fields()
         if context._ordinary is not None:
             with context._ordinary_guard() as native:
                 helper = native.execution
@@ -1648,9 +1785,9 @@ class ProtectedProviderCoordinator:
                     "realization_operation_id": native.execution.message.operation_id,
                     "realization_ack_digest": ack.digest,
                 }
-        return encode_stopped_outcome(
+        raw = encode_stopped_outcome(
             {
-                "schema_version": 1,
+                "schema_version": 2 if item.initialization is not None else 1,
                 "kind": "storage-provider-stopped-outcome",
                 "boot_id": record.boot_id,
                 "context_digest": received.context.digest,
@@ -1667,6 +1804,14 @@ class ProtectedProviderCoordinator:
             context=received.context,
             message=item.message,
         )
+        if item.initialization is not None:
+            from hfcache.storage_provider_initialization_events import (  # noqa: PLC0415 - exact durable phase events
+                require_initialized_events,
+            )
+
+            outcome = decode_stopped_outcome(raw, context=received.context, message=item.message)
+            require_initialized_events(record, outcome)
+        return raw
 
     def _dispatch_stop(self, item: _Work) -> None:
         if item.failed_realization is not None:
@@ -1674,6 +1819,9 @@ class ProtectedProviderCoordinator:
             return
         if item.managed_unmount is not None:
             item.managed_unmount.stop_before_effect()
+            return
+        if item.initialization is not None and item.execution is None and item.stop_requested:
+            item.initialization.stop_before_effect()
             return
         if item.cohort is not None:
             return  # Final native fence and EOF already retired the executor.
@@ -1694,7 +1842,9 @@ class ProtectedProviderCoordinator:
         _need(item.state == CoordinatorState.AWAITING_SQL and item.stopped_ack_proof is None)
         if acknowledgement is None or report is None:
             raise ProviderCoordinatorError
-        if item.failed_realization is not None:
+        if item.initialization is not None:
+            item.initialization.require_stopped()
+        elif item.failed_realization is not None:
             item.failed_realization.require_stopped()
         elif item.managed_unmount is not None:
             item.managed_unmount.require_stopped()
@@ -1721,7 +1871,9 @@ class ProtectedProviderCoordinator:
         if proof is None or received is None:
             raise ProviderCoordinatorError
         _need(proof.acknowledgement == item.stopped_ack and proof.report == item.stopped_outcome)
-        if item.failed_realization is not None:
+        if item.initialization is not None:
+            item.initialization.require_stopped()
+        elif item.failed_realization is not None:
             item.failed_realization.require_stopped()
         elif item.managed_unmount is not None:
             item.managed_unmount.require_stopped()
@@ -1740,6 +1892,8 @@ class ProtectedProviderCoordinator:
             _need(self._active is item and item.state == CoordinatorState.FINALIZING)
             _need(not item.intakes_retiring and not item.intakes_retired)
             item.intakes_retiring = True
+        if item.initialization is not None:
+            item.initialization.retire_after_ack()
         received._loop._retire_stopped_receipts(self, item, _key=self._received_key)
         _need(item.intakes_retired)
         self._state(item, CoordinatorState.FINALIZING, "stopped-intakes-retired-awaiting-lease")
@@ -1800,7 +1954,7 @@ class ProtectedProviderCoordinator:
             if item.failed_realization is not None:
                 item.ordinary_mount = item.ordinary_target = None
                 item.ordinary_helper_fence = item.ordinary_result = None
-            item.managed_unmount = item.failed_realization = None
+            item.managed_unmount = item.failed_realization = item.initialization = None
             item.lease, item.lease_context = None, None
             item.execution, item.cohort = None, None
             item.original_execution, item.original_reply = None, None
@@ -1822,14 +1976,15 @@ class ProtectedProviderCoordinator:
             elif item.state == CoordinatorState.ORDINARY_EFFECT:
                 self._observe_ordinary_mount(item)
             elif item.state in {
+                CoordinatorState.INITIALIZING,
                 CoordinatorState.FAILED_REALIZATION_CLEANUP,
                 CoordinatorState.ORDINARY_UNMOUNT,
             }:
-                operation = (
-                    item.failed_realization
-                    if item.state == CoordinatorState.FAILED_REALIZATION_CLEANUP
-                    else item.managed_unmount
-                )
+                operation = {
+                    CoordinatorState.INITIALIZING: item.initialization,
+                    CoordinatorState.ORDINARY_UNMOUNT: item.managed_unmount,
+                    CoordinatorState.FAILED_REALIZATION_CLEANUP: item.failed_realization,
+                }[item.state]
                 _need(operation is not None)
                 if operation is not None:
                     operation.observe()

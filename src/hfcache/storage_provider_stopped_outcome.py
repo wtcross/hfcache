@@ -1,16 +1,18 @@
-"""Bounded stopped-outcome data for selected validation, realization and unmount."""
+"""Bounded stopped-outcome data for selected validation, realization, initialization and unmount."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hfcache.storage_provider_inventory_codec import (
     _load,
     _number,
     _object,
     _text,
+    _validation,
     require_context_message,
 )
 from hfcache.storage_provider_journal import _UNMOUNT_EVENT_COUNT, MAX_EVENTS
@@ -22,11 +24,13 @@ from hfcache.storage_provider_protocol import (
 )
 
 if TYPE_CHECKING:
+    from hfcache.storage_provider_existing_child_stopped import RefusedInitializationFacts
     from hfcache.storage_provider_inventory_codec import ProviderExecutionContext
     from hfcache.storage_provider_protocol import ProviderMessage, ProviderNativeReceipt
 
 _DOMAIN = b"hfcache-storage-provider-stopped-outcome-v1\0"
 _KIND = "storage-provider-stopped-outcome"
+_INITIALIZATION_PHASES = 3
 _UUID = r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"
 _HASH = r"[a-f0-9]{64}"
 _OPERATION = r"[a-f0-9]{32}"
@@ -58,7 +62,10 @@ def supports_stopped_outcome(message: ProviderMessage) -> bool:
     request = message.request
     return request is not None and (
         request.action == "validate"
-        or (request.target_id != "default" and request.action in {"realize", "unmount"})
+        or (
+            request.target_id != "default"
+            and request.action in {"realize", "initialize", "unmount"}
+        )
     )
 
 
@@ -241,6 +248,62 @@ def _require_unmount_tail(
 
 
 @dataclass(frozen=True, slots=True)
+class InitializedStoppedFacts:
+    created: bytes
+    initialized: bytes
+    mount_id: int
+    creator: tuple[int, int, str]
+    initializer: tuple[int, int, str]
+
+
+def _payload_process(value: object, message: ProviderMessage, phase: str) -> tuple[int, int, str]:
+    row = _object(value, {"pid", "start_ticks", "cgroup"})
+    pid, start = _number(row["pid"]), _number(row["start_ticks"])
+    group = _text(
+        row["cgroup"], rf"/system\.slice/{_ROOT_UNIT}/payload-{message.operation_id}-{phase}"
+    )
+    _need(pid > 1 and start > 0)
+    return pid, start, group
+
+
+def _initialized_facts(
+    value: object,
+    message: ProviderMessage,
+    context: ProviderExecutionContext,
+    receipt: ProviderNativeReceipt,
+    validator: tuple[int, int, str],
+) -> InitializedStoppedFacts:
+    from hfcache.storage_provider_creation import (  # noqa: PLC0415 - version-specific offline codec
+        bind_created_child,
+        bind_initialized_archive,
+    )
+
+    row = _object(value, {"created_json", "initialized_json", "creator", "initializer"})
+    _need(type(row["created_json"]) is str and type(row["initialized_json"]) is str)
+    created = bind_created_child(message, row["created_json"].encode())
+    initialized = bind_initialized_archive(message, created, row["initialized_json"].encode())
+    creator = _payload_process(row["creator"], message, "initialize-parent")
+    initializer = _payload_process(row["initializer"], message, "initialize-archive")
+    phases = (creator, initializer, validator)
+    _need(len({(pid, start) for pid, start, _ in phases}) == len(phases))
+    _need(len({group.rsplit("/", 1)[0] for _, _, group in phases}) == 1)
+    identity = _validation(message, receipt)
+    _need(receipt.error_code is None and receipt.message is None)
+    observed = json.loads(receipt.observation_bytes or b"null")
+    evidence = json.loads(receipt.evidence_bytes or b"null")
+    _need(observed["status"] == "ready" and observed["observed_at"] == receipt.observed_at)
+    _need(evidence["inventory_digest"] == context.inventory_digest)
+    _need(identity == json.loads(row["initialized_json"])["identity"])
+    return InitializedStoppedFacts(
+        created.evidence,
+        initialized.evidence,
+        initialized.identity.host_mount_id,
+        creator,
+        initializer,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderStoppedOutcome:
     """Canonical provenance. Authenticated, retained ownership is separate."""
 
@@ -257,6 +320,30 @@ class ProviderStoppedOutcome:
     ordinary: OrdinaryStoppedFacts | None = None
     revalidation: ManagedRevalidationFacts | None = None
     unmount: ManagedUnmountStoppedFacts | None = None
+    initialization: InitializedStoppedFacts | None = None
+    initialization_refusal: RefusedInitializationFacts | None = None
+
+
+def _stopped_document(
+    raw: bytes, action: str, context_digest: str, *, original: bool
+) -> dict[str, Any]:
+    body = _load(raw, MAX_EVIDENCE_BYTES)
+    fields = _FIELDS
+    if action == "initialize":
+        detail = "initialization_refusal" if "initialization_refusal" in body else "initialization"
+        fields = fields | {detail}
+    elif action == "unmount":
+        fields = (fields - {"payload"}) | {"unmount"}
+    elif not original:
+        fields = fields | {"ordinary" if action == "realize" else "revalidation"}
+    record = _object(body, fields)
+    _need(_canonical(record) == raw)
+    _need(
+        type(record["schema_version"]) is int
+        and record["schema_version"] == (2 if action == "initialize" else 1)
+    )
+    _need(record["kind"] == _KIND and record["context_digest"] == context_digest)
+    return record
 
 
 def decode_stopped_outcome(
@@ -265,52 +352,68 @@ def decode_stopped_outcome(
     try:
         require_context_message(context, message)
         request = message.request
-        _need(request is not None)
-        if request is None:
+        if request is None or not supports_stopped_outcome(message):
             raise ProviderStoppedOutcomeError
-        _need(supports_stopped_outcome(message))
-        ordinary_realize = request.target_id != "default" and request.action == "realize"
-        managed_validation = request.target_id != "default" and request.action == "validate"
-        managed_unmount = request.target_id != "default" and request.action == "unmount"
-        fields = _FIELDS
-        if ordinary_realize:
-            fields = fields | {"ordinary"}
-        elif managed_validation:
-            fields = fields | {"revalidation"}
-        elif managed_unmount:
-            fields = (fields - {"payload"}) | {"unmount"}
-        record = _object(_load(raw, MAX_EVIDENCE_BYTES), fields)
-        _need(_canonical(record) == raw)
-        _need(type(record["schema_version"]) is int and record["schema_version"] == 1)
-        _need(record["kind"] == _KIND and record["context_digest"] == context.digest)
+        record = _stopped_document(
+            raw, request.action, context.digest, original=request.target_id == "default"
+        )
         boot = _text(record["boot_id"], _UUID)
         sequence = _number(record["journal_sequence"], maximum=MAX_EVENTS)
         digest = _text(record["journal_event_digest"], _HASH)
         pid = start = group = None
-        if not managed_unmount:
-            payload = _object(record["payload"], {"pid", "start_ticks", "cgroup"})
-            pid = _number(payload["pid"])
-            start = _number(payload["start_ticks"])
-            _need(sequence > 0 and pid > 1 and start > 0)
-            group = _text(
-                payload["cgroup"],
-                rf"/system\.slice/{_ROOT_UNIT}/payload-{message.operation_id}-validate",
-            )
+        if "payload" in record:
+            phase = "initialize-validate" if "initialization" in record else "validate"
+            if "initialization_refusal" in record:
+                phase = "initialize-parent"
+            pid, start, group = _payload_process(record["payload"], message, phase)
+            _need(sequence > 0)
         _need(type(record["receipt_json"]) is str)
         receipt_bytes = record["receipt_json"].encode()
         receipt = decode_reply(len(receipt_bytes).to_bytes(4, "big") + receipt_bytes)
         _need(receipt.canonical_bytes == receipt_bytes)
         require_reply_scope(message, receipt)
         _need(receipt.phase in {"observed", "refused"})
-        ordinary = _ordinary_facts(record["ordinary"], message) if ordinary_realize else None
+        ordinary = _ordinary_facts(record["ordinary"], message) if "ordinary" in record else None
         revalidation = (
-            _revalidation_facts(record["revalidation"], message) if managed_validation else None
+            _revalidation_facts(record["revalidation"], message)
+            if "revalidation" in record
+            else None
         )
-        unmount = _unmount_facts(record["unmount"], message) if managed_unmount else None
+        unmount = _unmount_facts(record["unmount"], message) if "unmount" in record else None
         if ordinary is not None:
             _need(sequence > 1 and (ordinary.helper_pid, ordinary.helper_start) != (pid, start))
         if unmount is not None:
             _require_unmount_tail(receipt, unmount, sequence, digest)
+        initialization = refusal = None
+        if request.action == "initialize":
+            _need(
+                any(
+                    owner.target_id == request.target_id
+                    and not owner.original
+                    and not owner.possibly_realized
+                    and owner.identity is None
+                    for owner in context.owners
+                )
+            )
+            _need(sequence >= _INITIALIZATION_PHASES)
+            if pid is None or start is None or group is None:
+                raise ProviderStoppedOutcomeError
+            if "initialization_refusal" in record:
+                from hfcache.storage_provider_existing_child_stopped import (  # noqa: PLC0415 - optional native format
+                    decode_existing_child_stopped,
+                )
+
+                refusal = decode_existing_child_stopped(
+                    record["initialization_refusal"],
+                    message,
+                    receipt,
+                    (pid, start, group),
+                    (sequence, digest),
+                )
+            else:
+                initialization = _initialized_facts(
+                    record["initialization"], message, context, receipt, (pid, start, group)
+                )
         return ProviderStoppedOutcome(
             context.digest,
             boot,
@@ -325,6 +428,8 @@ def decode_stopped_outcome(
             ordinary,
             revalidation,
             unmount,
+            initialization,
+            refusal,
         )
     except (ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
         raise ProviderStoppedOutcomeError from None

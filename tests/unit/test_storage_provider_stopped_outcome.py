@@ -7,11 +7,14 @@ import json
 import os
 import threading
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
 from hfcache.errors import RequestError
 from hfcache.storage_provider_context_sidecar import ProviderJournalReceiver
+from hfcache.storage_provider_creation import _FRESH_DIRECTORIES
+from hfcache.storage_provider_initialize import storage_initialization_control_mountpoint
 from hfcache.storage_provider_intake import decode_execution_intake, encode_execution_intake
 from hfcache.storage_provider_inventory_codec import (
     canonical,
@@ -37,6 +40,7 @@ from hfcache.storage_provider_transport import (
     ProviderTransportError,
     _ClientPin,
 )
+from tests.fixtures import examples
 from tests.unit.test_storage_provider_context_sidecar import fixture_inputs
 from tests.unit.test_storage_provider_inventory import SCOPE, commit_identity, publication
 from tests.unit.test_storage_provider_journal import epoch, snapshot
@@ -52,8 +56,250 @@ from tests.unit.test_storage_provider_state import (
 )
 
 
+def phase_receipt(message, phase, text, evidence, *, error=None):
+    return decode_reply(
+        encode_reply(
+            {
+                "schema_version": 1,
+                "controller_id": message.controller_id,
+                "operation_id": message.operation_id,
+                "owner_id": message.owner_id,
+                "request_digest": message.request_digest,
+                "command": "execute",
+                "phase": phase,
+                "observed_at": examples.PROVIDER_INVENTORY_AT,
+                "message": text,
+                "error_code": error,
+                "evidence_json": evidence.decode(),
+                "evidence_digest": hashlib.sha256(evidence).hexdigest(),
+            }
+        )
+    )
+
+
+def helper_receipt(message, role, admission, claim, original, *, returned=None):  # noqa: PLR0913 - typed synthetic helper role
+    stage = "dispatch" if returned is None else "returned"
+    kind = f"initialization-{role}-{stage}"
+    codes = {
+        "mount-control": ("1", "2"),
+        "unmount-control": ("3", "4"),
+        "mount-created-archive": ("5", "6"),
+    }
+    launch, program = codes[role]
+    fields = {
+        "schema_version": 1,
+        "kind": kind,
+        "role": role,
+        "admission_digest": admission,
+        "claim_digest": hashlib.sha256(canonical(claim)).hexdigest(),
+        "launch_digest": launch * 64,
+        "program_digest": program * 64,
+        "original_mount_id": original,
+        "underlay_geometry_digest": "7" * 64,
+    }
+    if returned is not None:
+        dispatch, (mount_id, inode, fsid) = returned
+        fields |= {
+            "mount_id": mount_id,
+            "root_inode": inode,
+            "filesystem_id": fsid
+            if fsid.startswith("nfs4:")
+            else "nfs4:0000000000000001:0000000000000002",
+            "legacy_filesystem_id": fsid if fsid.startswith("0x") else None,
+            "dispatch_digest": dispatch,
+        }
+    return phase_receipt(message, "running", kind, _canonical(fields))
+
+
+def _append_initialization_events(journal, record, message, details):
+    from hfcache.storage_provider_creation import bind_created_child  # noqa: PLC0415
+
+    prior = []
+
+    def append(receipt):
+        event = journal.append_native(receipt, expected_sequence=len(prior))
+        prior.append(event)
+        return event
+
+    def physical(role, claim, original, mounted):
+        dispatch = append(helper_receipt(message, role, record.digest, claim, original))
+        return append(
+            helper_receipt(
+                message, role, record.digest, claim, original, returned=(dispatch.digest, mounted)
+            )
+        )
+
+    created = bind_created_child(message, details["created_json"].encode())
+    initialized = json.loads(details["initialized_json"])
+    control = (created.parent_host_mount_id, created.parent_inode, created.filesystem_id)
+    mounted = physical("mount-control", {"admission_digest": record.digest}, 8, control)
+    creator = append(phase_receipt(message, "running", None, created.evidence))
+    released = physical(
+        "unmount-control",
+        {"mounted_event_digest": mounted.digest, "creator_event_digest": creator.digest},
+        created.parent_host_mount_id,
+        control,
+    )
+    child = (initialized["identity"]["host_mount_id"], created.child_inode, created.filesystem_id)
+    physical(
+        "mount-created-archive",
+        {"creation_digest": created.digest, "control_release_event_digest": released.digest},
+        9,
+        child,
+    )
+    append(phase_receipt(message, "running", None, details["initialized_json"].encode()))
+    return tuple(prior)
+
+
+def initialization_report(request, context, *, boot_id):
+    """Synthetic phase evidence bound to a real portable request; no manager authority."""
+    proof, message = examples.storage_provider_identity_document(
+        request, owner_id=context.owner_id, inventory=json.loads(context.inventory_bytes)
+    )
+    raw_receipt = json.loads(proof["receipt_json"])
+    raw_receipt["controller_id"] = context.scope.controller_id
+    receipt = decode_reply(encode_reply(raw_receipt))
+    binding = request.policy.binding(request.spec.binding_id)
+    created = replace(
+        examples.storage_created_child(),
+        operation_id=request.operation_id,
+        request_digest=request.digest,
+        target_id=request.target_id,
+        archive_id=request.spec.archive_id,
+        parent_mountpoint=str(storage_initialization_control_mountpoint(request)),
+        parent_source=binding.nfs.server + ":" + binding.nfs.export,
+        archive_subdirectory=binding.archive_subdirectory,
+        endpoint="192.0.2.4",
+        filesystem_id="0x22",
+        child_inode=10,
+    )
+    assert receipt.evidence_bytes is not None
+    identity = json.loads(receipt.evidence_bytes)["identity"]
+    initialized = _canonical(
+        {
+            "phase": "initialize-archive",
+            "request_digest": request.digest,
+            "creation_digest": created.digest,
+            "creation": json.loads(created.evidence),
+            "identity": identity,
+            "created_directories": list(_FRESH_DIRECTORIES),
+        }
+    )
+    prefix = (
+        "/system.slice/hfcache-storage-provider.service/payload-"
+        + message.operation_id
+        + "-initialize-"
+    )
+
+    def process(pid, phase):
+        return {"pid": pid, "start_ticks": 2048, "cgroup": prefix + phase}
+
+    return {
+        "schema_version": 2,
+        "kind": "storage-provider-stopped-outcome",
+        "boot_id": boot_id,
+        "context_digest": context.digest,
+        "journal_sequence": 3,
+        "journal_event_digest": "a" * 64,
+        "payload": process(103, "validate"),
+        "initialization": {
+            "created_json": created.evidence.decode(),
+            "initialized_json": initialized.decode(),
+            "creator": process(101, "parent"),
+            "initializer": process(102, "archive"),
+        },
+        "receipt_json": receipt.canonical_bytes.decode(),
+    }, receipt
+
+
+def initialized_report():
+    request = examples.storage_provider_initialization_request()
+    raw, _ = examples.storage_provider_context_document()
+    _, message = examples.storage_provider_identity_document(request)
+    raw.update(operation_id=request.operation_id, request_digest=request.digest)
+    raw["owners"][1].update(
+        target_id=request.target_id,
+        archive_id=request.spec.archive_id,
+        spec_version=request.spec_version,
+        spec_digest=request.spec_digest,
+    )
+    context = decode_execution_context(encode_execution_context(raw))
+    body, receipt = initialization_report(
+        request, context, boot_id=examples.PROVIDER_INVENTORY_BOOT
+    )
+    return body, context, message, receipt
+
+
+def test_initialize_stopped_report_joins_exact_new_root_and_three_distinct_stages():
+    body, context, message, receipt = initialized_report()
+    encoded = encode_stopped_outcome(body, context=context, message=message)
+    outcome = decode_stopped_outcome(encoded, context=context, message=message)
+    assert outcome.receipt == receipt
+    assert outcome.initialization is not None
+    assert outcome.initialization.mount_id == 41
+    require_stopped_ack(
+        decode_stopped_ack(encode_stopped_ack(outcome, stopped_result_columns(outcome))), outcome
+    )
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    [
+        "old",
+        "unknown",
+        "same-process",
+        "wrong-service",
+        "wrong-phase",
+        "missing-creator",
+        "different-child",
+        "different-sentinel",
+        "too-early",
+    ],
+)
+def test_incomplete_or_mismatched_initialization_never_acknowledges(mismatch):
+    body, context, message, _ = initialized_report()
+    phases = body["initialization"]
+    if mismatch == "old":
+        body["schema_version"] = 1
+    elif mismatch == "unknown":
+        phases["unexpected"] = "unexpected"
+    elif mismatch == "same-process":
+        phases["initializer"]["pid"] = body["payload"]["pid"]
+    elif mismatch == "wrong-service":
+        phases["creator"]["cgroup"] = phases["creator"]["cgroup"].replace(
+            ".service/", "-test-abcdef012345.service/"
+        )
+    elif mismatch == "wrong-phase":
+        phases["creator"], phases["initializer"] = phases["initializer"], phases["creator"]
+    elif mismatch == "missing-creator":
+        del phases["created_json"]
+    elif mismatch == "different-child":
+        creator = json.loads(phases["created_json"]) | {"child_inode": 32}
+        phases["created_json"] = _canonical(creator).decode()
+    elif mismatch == "different-sentinel":
+        initialized = json.loads(phases["initialized_json"])
+        initialized["identity"]["sentinel_sha256"] = "8" * 64
+        phases["initialized_json"] = _canonical(initialized).decode()
+    else:
+        body["journal_sequence"] = 2
+    with pytest.raises(ProviderStoppedOutcomeError):
+        encode_stopped_outcome(body, context=context, message=message)
+
+
 @pytest.fixture
 def stopped_report(provider, request):
+    if getattr(request, "param", None) in {"initialization", "named-initialization"}:
+        body, context, message, receipt = initialized_report()
+        if request.param == "named-initialization":
+            for process in (
+                body["payload"],
+                body["initialization"]["creator"],
+                body["initialization"]["initializer"],
+            ):
+                group = process["cgroup"]
+                assert isinstance(group, str)
+                process["cgroup"] = group.replace(".service/", "-test-abcdef012345.service/")
+        return body, context, message, receipt
     _, state, operation = claim_original(provider)
     anchor = checkpoint_facts(state, operation)
     insert_checkpoint(state, anchor)
@@ -281,7 +527,11 @@ def test_only_registered_current_outcome_publication_can_commit(  # noqa: PLR091
         replacement._custody.close()
 
 
-@pytest.mark.parametrize("stopped_report", ["adopted", "ordinary", "revalidation"], indirect=True)
+@pytest.mark.parametrize(
+    "stopped_report",
+    ["adopted", "ordinary", "revalidation", "initialization", "named-initialization"],
+    indirect=True,
+)
 def test_durable_ack_keeps_exact_native_event_and_is_inert_after_reopen(  # noqa: PLR0915 - exact historical replay
     stopped_report, tmp_path
 ):
@@ -296,8 +546,15 @@ def test_durable_ack_keeps_exact_native_event_and_is_inert_after_reopen(  # noqa
             | {"selection_digest": selection, "epoch_digest": epoch_digest}
         )
     )
+    original_peer = json.loads(peer)
+    if "initialization" in body:
+        original_peer["cgroup"] = (
+            "/system.slice/hfcache-api-test-abcdef012345.service"
+            if "-test-" in body["payload"]["cgroup"]
+            else "/system.slice/hfcache-api.service"
+        )
     binding = canonical(
-        json.loads(peer)
+        original_peer
         | {
             "controller_id": message.controller_id,
             "selection_digest": selection,
@@ -320,6 +577,10 @@ def test_durable_ack_keeps_exact_native_event_and_is_inert_after_reopen(  # noqa
             boot_id=boot,
         )
         prior = ()
+        if "initialization" in body:
+            prior = _append_initialization_events(
+                journal, journal.lookup(message.operation_id), message, body["initialization"]
+            )
         if "ordinary" in body:
             dispatch = decode_reply(
                 encode_reply(
@@ -363,6 +624,45 @@ def test_durable_ack_keeps_exact_native_event_and_is_inert_after_reopen(  # noqa
             wrong_ack = decode_stopped_ack(encode_stopped_ack(facts, stopped_result_columns(facts)))
             with pytest.raises(ProviderJournalError):
                 journal._append_stopped_ack(wrong_ack, different)
+            assert snapshot(path) == before
+        if "initialization" in body:
+            # A consistent proof from a different unit cannot consume this admitted API peer.
+            other_unit = json.loads(report)
+            for process in (
+                other_unit["payload"],
+                other_unit["initialization"]["creator"],
+                other_unit["initialization"]["initializer"],
+            ):
+                process["cgroup"] = (
+                    "/system.slice/hfcache-storage-provider-test-fedcba012345.service/"
+                    + process["cgroup"].rsplit("/", 1)[1]
+                )
+            variant = encode_stopped_outcome(other_unit, context=context, message=message)
+            unexpected = decode_stopped_outcome(variant, context=context, message=message)
+            wrong_ack = decode_stopped_ack(
+                encode_stopped_ack(unexpected, stopped_result_columns(unexpected))
+            )
+            with pytest.raises(ProviderJournalError):
+                journal._append_stopped_ack(wrong_ack, variant)
+            assert snapshot(path) == before
+            forged = json.loads(report)
+            phases = forged["initialization"]
+            creation = json.loads(phases["created_json"]) | {"creation_nonce": "f" * 64}
+            phases["created_json"] = _canonical(creation).decode()
+            from hfcache.storage_provider_creation import decode_created_child  # noqa: PLC0415
+
+            changed = decode_created_child(phases["created_json"].encode())
+            phases["initialized_json"] = _canonical(
+                json.loads(phases["initialized_json"])
+                | {"creation": creation, "creation_digest": changed.digest}
+            ).decode()
+            variant = encode_stopped_outcome(forged, context=context, message=message)
+            variant_outcome = decode_stopped_outcome(variant, context=context, message=message)
+            variant_ack = decode_stopped_ack(
+                encode_stopped_ack(variant_outcome, stopped_result_columns(variant_outcome))
+            )
+            with pytest.raises(ProviderJournalError):
+                journal._append_stopped_ack(variant_ack, variant)
             assert snapshot(path) == before
         proved = journal._append_stopped_ack(acknowledgement, report)
         durable = snapshot(path)

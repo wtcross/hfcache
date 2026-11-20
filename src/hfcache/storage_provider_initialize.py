@@ -18,7 +18,7 @@ import stat
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, overload, runtime_checkable
 
 from pydantic import ValidationError
 
@@ -29,6 +29,7 @@ from hfcache.library_models import ProductPolicyView
 from hfcache.models import serialize
 from hfcache.paths import ArchiveLayout
 from hfcache.storage_mounts import MountProofError, NfsMountProof, parse_mountinfo, verify_nfs_mount
+from hfcache.storage_provider_child_guard import InheritedProviderValidationGuard
 from hfcache.storage_provider_contract import (
     StorageProviderRequest,
     storage_provider_archive_binding,
@@ -40,6 +41,11 @@ from hfcache.storage_provider_identity import (
     legacy_identity_inventory,
     require_disjoint_target_identities,
 )
+from hfcache.storage_provider_initialization_refusal import (
+    ExistingChildEvidenceError,
+    ExistingChildFacts,
+    bind_existing_child,
+)
 from hfcache.storage_provider_payload import (
     ProviderValidationGuard,
     storage_validation_inventory_digest,
@@ -50,6 +56,8 @@ from hfcache.storage_provider_protocol import MAX_EVIDENCE_BYTES, valid_filesyst
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from contextlib import AbstractContextManager
+
+    from hfcache.storage_provider_intake import ProviderExecutionIntake
 
 _CREATION_DOMAIN = b"hfcache-storage-created-child-v1\0"
 _INITIALIZATION_DOMAIN = b"hfcache-storage-initialization-v1\0"
@@ -390,15 +398,68 @@ def _create_empty_child(
         revalidate()
 
 
+def _existing_leaf(
+    parent: int, name: str, revalidate: Callable[[], None]
+) -> tuple[os.stat_result, str] | None:
+    """Only absence at the first fstatat can proceed to the original exclusive mkdir."""
+    revalidate()
+    try:
+        first = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    revalidate()
+    second = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    types = {stat.S_IFDIR: "directory", stat.S_IFREG: "regular", stat.S_IFLNK: "symlink"}
+    leaf_type = types.get(stat.S_IFMT(first.st_mode))
+    if (
+        leaf_type is None
+        or not os.path.samestat(first, second)
+        or first.st_mode != second.st_mode
+        or first.st_ctime_ns != second.st_ctime_ns
+        or second.st_dev != os.fstat(parent).st_dev
+    ):
+        raise _refuse(code="HFMNT014")
+    revalidate()
+    return second, leaf_type
+
+
+@overload
 def create_storage_archive_child(
     request: StorageProviderRequest,
     *,
     guard: ProviderValidationGuard,
     other_identities: tuple[StoragePhysicalIdentity, ...],
-) -> CreatedArchiveChild:
+    registered_intake: None = None,
+) -> CreatedArchiveChild: ...
+
+
+@overload
+def create_storage_archive_child(
+    request: StorageProviderRequest,
+    *,
+    guard: ProviderValidationGuard,
+    other_identities: tuple[StoragePhysicalIdentity, ...],
+    registered_intake: ProviderExecutionIntake,
+) -> CreatedArchiveChild | ExistingChildFacts: ...
+
+
+def create_storage_archive_child(
+    request: StorageProviderRequest,
+    *,
+    guard: ProviderValidationGuard,
+    other_identities: tuple[StoragePhysicalIdentity, ...],
+    registered_intake: ProviderExecutionIntake | None = None,
+) -> CreatedArchiveChild | ExistingChildFacts:
     """initialize-parent: exclusive creation only; preserve every failed artifact."""
     request = _request(request)
     _guard(request, guard, other_identities)
+    if registered_intake is not None and (
+        type(guard) is not InheritedProviderValidationGuard
+        or guard.phase != "initialize-parent"
+        or guard._manifest.intake != registered_intake
+        or registered_intake.message.request_digest != request.digest
+    ):
+        raise _refuse(code="HFMNT010")
     path = storage_initialization_control_mountpoint(request)
     relative = request.policy.binding(request.spec.binding_id).archive_subdirectory
     if relative is None:
@@ -420,6 +481,32 @@ def create_storage_archive_child(
                     _same_root(request, root, path, proofs, physical, control=True)
                     _same_parent(root, relative, parent, proofs[1])
                     _guard(request, guard, other_identities)
+
+                if registered_intake is not None:
+                    existing = _existing_leaf(parent, name, revalidate)
+                    if existing is not None:
+                        leaf, leaf_type = existing
+                        parent_stat = os.fstat(parent)
+                        facts = ExistingChildFacts(
+                            operation_id=request.operation_id,
+                            request_digest=request.digest,
+                            target_id=request.target_id,
+                            archive_id=request.spec.archive_id,
+                            archive_subdirectory=relative,
+                            parent_source=proofs[0].mount.source,
+                            parent_mountpoint=str(path),
+                            endpoint=physical.endpoint,
+                            filesystem_id=physical.filesystem_id,
+                            host_mount_id=proofs[0].mount.mount_id,
+                            executor_mount_id=proofs[1].mount.mount_id,
+                            control_root_inode=physical.root_inode,
+                            parent_device=parent_stat.st_dev,
+                            parent_inode=parent_stat.st_ino,
+                            leaf_device=leaf.st_dev,
+                            leaf_inode=leaf.st_ino,
+                            leaf_type=leaf_type,
+                        )
+                        return bind_existing_child(registered_intake.message, facts.evidence)
 
                 with _create_empty_child(
                     root, parent, name, revalidate, proofs[1].mount.mount_id
@@ -447,6 +534,8 @@ def create_storage_archive_child(
                     )
                     CreatedArchiveChild.from_evidence(result.evidence)
             _guard(request, guard, other_identities)
+    except ExistingChildEvidenceError:
+        raise _refuse() from None
     except FileExistsError:
         raise _refuse(code="HFMNT014") from None
     except OSError:

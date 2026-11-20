@@ -25,6 +25,8 @@ from hfcache.storage_provider_schema import (
     MAX_PROVIDER_REQUEST_BYTES,
 )
 from hfcache.storage_provider_stopped_ack import stopped_result_columns
+from hfcache.storage_provider_stopped_outcome import ProviderStoppedOutcome, decode_stopped_outcome
+from hfcache.storage_sql import has_initialization_absences
 
 if TYPE_CHECKING:
     from hfcache.read_database import ReadSnapshot, SQLRow
@@ -32,9 +34,30 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_protocol import ProviderMessage
 
 
-def absence_columns(outcome: FailedRealizationStoppedOutcome) -> tuple[str, ...]:
+def is_proved_absence(outcome: ProviderStoppedOutcome) -> bool:
+    return type(outcome) is FailedRealizationStoppedOutcome or (
+        type(outcome) is ProviderStoppedOutcome and outcome.initialization_refusal is not None
+    )
+
+
+def decode_absence(
+    raw: bytes, *, context: ProviderExecutionContext, message: ProviderMessage
+) -> ProviderStoppedOutcome:
+    if message.request is not None and message.request.action == "initialize":
+        outcome = decode_stopped_outcome(raw, context=context, message=message)
+        if outcome.initialization_refusal is None:
+            raise ProviderInventoryError
+        return outcome
+    return decode_failed_realization_stopped_outcome(raw, context=context, message=message)
+
+
+def absence_columns(outcome: ProviderStoppedOutcome) -> tuple[str, ...]:
     """SQL projection of typed history, without any write authority."""
-    if type(outcome) is not FailedRealizationStoppedOutcome:
+    if type(outcome) is FailedRealizationStoppedOutcome:
+        predecessor = outcome.validation.event_digest
+    elif type(outcome) is ProviderStoppedOutcome and outcome.initialization_refusal is not None:
+        predecessor = outcome.initialization_refusal.creator_event_digest
+    else:
         raise ProviderInventoryError
     receipt = outcome.receipt
     return (
@@ -43,7 +66,7 @@ def absence_columns(outcome: FailedRealizationStoppedOutcome) -> tuple[str, ...]
         receipt.request_digest,
         outcome.context_digest,
         outcome.digest,
-        outcome.validation.event_digest,
+        predecessor,
         outcome.event_digest,
         outcome.canonical_bytes.decode(),
     )
@@ -55,9 +78,7 @@ def verify_absence_values(
     message: ProviderMessage,
     result: SQLRow,
 ) -> None:
-    outcome = decode_failed_realization_stopped_outcome(
-        row[7].encode(), context=context, message=message
-    )
+    outcome = decode_absence(row[7].encode(), context=context, message=message)
     if row != absence_columns(outcome) or result != stopped_result_columns(outcome):
         raise ProviderInventoryError
 
@@ -76,13 +97,15 @@ def absence_history_count(snapshot: ReadSnapshot) -> int:
             "SELECT 1 FROM storage_provider_realization_absences a "
             "LEFT JOIN storage_provider_operations o USING(operation_id) "
             "LEFT JOIN storage_provider_results r USING(operation_id) "
-            "WHERE o.state IS NOT 'failed' OR o.action IS NOT 'realize' "
+            "WHERE o.state IS NOT 'failed' OR (o.action IS NOT 'realize' "
+            "AND (o.action IS NOT 'initialize' OR NOT ?)) "
             "OR o.updated_at IS NOT r.completed_at OR NOT EXISTS("
             "SELECT 1 FROM storage_target_observations h "
             "WHERE h.provider_operation_id=a.operation_id AND h.target_id=o.target_id "
             "AND h.spec_version=o.spec_version AND h.status='unavailable' "
             "AND h.observed_at=r.completed_at AND h.error_code IS r.error_code "
-            "AND h.message IS r.message) LIMIT 1"
+            "AND h.message IS r.message) LIMIT 1",
+            (has_initialization_absences(snapshot),),
         )
     ):
         raise ProviderInventoryError
@@ -118,7 +141,7 @@ def _verify_absence(snapshot: ReadSnapshot, row: SQLRow) -> None:
         raise ProviderInventoryError
     controller, request_json, context_json, action, state, target, spec, *rest = joined[0]
     context = decode_execution_context(context_json.encode())
-    if (action, state) != ("realize", "failed") or rest[:3] != list(row[1:4]):
+    if state != "failed" or action not in {"realize", "initialize"} or rest[:3] != list(row[1:4]):
         raise ProviderInventoryError
     message = decode_request(
         encode_request(
@@ -133,17 +156,16 @@ def _verify_absence(snapshot: ReadSnapshot, row: SQLRow) -> None:
             }
         )
     )
-    if message.request is None or (target, spec) != (
+    if message.request is None or (target, spec, action) != (
         message.request.target_id,
         message.request.spec_version,
+        message.request.action,
     ):
         raise ProviderInventoryError
     verify_absence_values(row, context, message, tuple(rest[3:]))
 
 
-def require_absence_readback(
-    snapshot: ReadSnapshot, outcome: FailedRealizationStoppedOutcome
-) -> None:
+def require_absence_readback(snapshot: ReadSnapshot, outcome: ProviderStoppedOutcome) -> None:
     """Require exact immutable rows and the canonical report in one selected snapshot."""
     rows = snapshot.query(
         "SELECT * FROM storage_provider_realization_absences WHERE operation_id=?",

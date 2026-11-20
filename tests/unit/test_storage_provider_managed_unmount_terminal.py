@@ -72,8 +72,23 @@ while True:
 """
 
 
-def _attach_owned_worker(native, group, child_reader, lease, monkeypatch):
+# Keep every pipe open and emit no readiness. An explicit stop closes the gate.
+UNPREPARED_WORKER = """
+import os
+import sys
+
+gate = int(sys.argv[1])
+if os.read(gate, 1):
+    raise SystemExit(1)
+# Let the coordinator observe the stopped gate while its original child is alive.
+sys.stdin.buffer.read()
+raise SystemExit(70)
+"""
+
+
+def _attach_owned_worker(native, child_reader, lease, monkeypatch, *, source):
     """Real local gated process and FIFO custody. Substitute the actual NFS call."""
+    group = native._group
     receipt_scope = native._scope(native._launch)
     group.scope = HelperCohortScope(
         native.message.controller_id,
@@ -117,7 +132,7 @@ def _attach_owned_worker(native, group, child_reader, lease, monkeypatch):
                 "-S",
                 "-B",
                 "-c",
-                WORKER,
+                source,
                 str(child_reader),
                 str(ready),
                 str(result),
@@ -127,7 +142,7 @@ def _attach_owned_worker(native, group, child_reader, lease, monkeypatch):
                 ).hex(),
             ],
             pass_fds=(child_reader, ready, result, original),
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=output,
             stderr=errors,
         )
@@ -219,7 +234,66 @@ def _progress(coordinator, item, state):
     assert item.state is state, (item.state, item.reason)
 
 
-@pytest.mark.parametrize("disposition", ["unmounted", "gate-closed", "changed-mount"])
+def _stop_overdue_unmount(native, sql, monkeypatch, *, stop_unknown):
+    held = native._drain._mounted
+    coordinator, item = held._receiver, held._item
+    message, group, worker = item.message, native._group, native._process
+    lock = item.lease._bootstrap.settings.archive_lock
+    before = coordinator.journal.lookup(message.operation_id).events
+    revision = item.revision
+    coordinator._tick(item)
+    assert item.revision == revision
+    native._deadline = time.monotonic()
+    for _ in range(2):
+        coordinator._tick(item)
+    assert item.state is CoordinatorState.ORDINARY_UNMOUNT
+    assert item.reason == "unmount-helper-preparation-overdue"
+    assert item.revision == revision + 1
+    assert native._process is worker
+    assert worker.poll() is None
+    assert not native._readiness
+    assert not group._gate_released
+    assert native._dispatch_event is None
+    assert coordinator.journal.lookup(message.operation_id).events == before
+    assert item.stopped_outcome is None
+    assert sql.get(message.operation_id).state == "running"
+    assert not contender(lock)
+    if stop_unknown:
+
+        def refuse_stop():
+            raise OSError
+
+        monkeypatch.setattr(group, "request_kill", refuse_stop)
+    coordinator.request_stop(message.operation_id)
+    coordinator._tick(item)
+    assert item.state is (
+        CoordinatorState.UNCERTAIN if stop_unknown else CoordinatorState.ORDINARY_UNMOUNT
+    )
+    assert item.stop_dispatched
+    assert group._gate_aborted
+    assert not group._gate_released
+    assert worker.poll() is None
+    assert not group._fenced
+    assert item.stopped_outcome is None
+    assert coordinator.journal.lookup(message.operation_id).events == before
+    assert sql.get(message.operation_id).state == "running"
+    assert not contender(lock)
+    assert worker.stdin is not None
+    worker.stdin.close()
+    if stop_unknown:
+        assert worker.wait(timeout=5) == 70
+        coordinator._tick(item)
+        assert item.state is CoordinatorState.UNCERTAIN
+        assert item.stopped_outcome is None
+        assert coordinator.journal.lookup(message.operation_id).events == before
+        assert sql.get(message.operation_id).state == "running"
+        assert not contender(lock)
+
+
+@pytest.mark.parametrize(
+    "disposition",
+    ["unmounted", "gate-closed", "changed-mount", "overdue-before-ready", "unknown-stop"],
+)
 def test_selected_unmount_crosses_real_worker_wire_sql_ack_and_exact_final_lease(  # noqa: PLR0913, PLR0915, PLR0917 - exact owner timeline and fixture dependencies
     owned_native, accepted_unmount, local_bootstrap, request, monkeypatch, disposition
 ):
@@ -250,7 +324,9 @@ def test_selected_unmount_crosses_real_worker_wire_sql_ack_and_exact_final_lease
     # The fake local profile supplied the selected wire context above. Keep
     # the actual original local OFD and verify its close through the real path.
     assert not contender(lock)
-    worker, descriptors = _attach_owned_worker(native, group, child, lease, monkeypatch)
+    late_stop = disposition in {"overdue-before-ready", "unknown-stop"}
+    source = UNPREPARED_WORKER if late_stop else WORKER
+    worker, descriptors = _attach_owned_worker(native, child, lease, monkeypatch, source=source)
     reserved = SimpleNamespace(stop_requested=False, frozen=False)
     adapter = held._reservation._adapter
     frozen = message.request
@@ -311,7 +387,7 @@ def test_selected_unmount_crosses_real_worker_wire_sql_ack_and_exact_final_lease
     if gate_closed:
         # Exercise the actual abort and both mounted geometry checks. Only
         # the installed supervisor, predecessor and mount tables are fixtures.
-        item.stop_requested = True
+        item.stop_requested = not late_stop
         monkeypatch.setattr(group, "request_kill", lambda: None)
         facts = SimpleNamespace(properties=(("ActiveState", "active"),))
         mounted = _MountedView(geometry.mounted, (geometry.mounted, *reversed(geometry.underlay)))
@@ -329,6 +405,13 @@ def test_selected_unmount_crosses_real_worker_wire_sql_ack_and_exact_final_lease
     placements_before = sql._query("SELECT * FROM placements")
     session = _local_session(process, monkeypatch)
     try:
+        if late_stop:
+            _stop_overdue_unmount(
+                native, sql, monkeypatch, stop_unknown=disposition == "unknown-stop"
+            )
+        if disposition == "unknown-stop":
+            assert adapter._retained[handle.unit] is reserved
+            return
         if disposition == "changed-mount":
             _progress(coordinator, item, CoordinatorState.UNCERTAIN)
             assert worker.poll() == 70
@@ -425,6 +508,8 @@ def test_selected_unmount_crosses_real_worker_wire_sql_ack_and_exact_final_lease
         assert contender(lock)
         assert session.observe_stopped_completion(acknowledgement)
     finally:
+        assert worker.stdin is not None
+        worker.stdin.close()
         if worker.poll() is None:
             worker.kill()
         worker.wait(timeout=5)

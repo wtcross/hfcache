@@ -1176,6 +1176,16 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         elif (
                             selected_runtime is not None
                             and selected_runtime.marker.phase == "selected"
+                            and server.storage_targets.provider == "native"
+                            and host_helper is None
+                            and _storage_provider_policy is None
+                        ):
+                            selected_runtime._start_operator_storage_provider(  # noqa: SLF001 - selected native startup
+                                application.state.storage_state
+                            )
+                        elif (
+                            selected_runtime is not None
+                            and selected_runtime.marker.phase == "selected"
                             and server.authority.execution_mode == "paused"
                             and server.storage_targets.profile == "database"
                             and server.host_helper.enabled

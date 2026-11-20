@@ -7,6 +7,7 @@ from contextlib import contextmanager, nullcontext
 from typing import cast
 
 from hfcache.config import ApplicationConfig
+from hfcache.errors import HfcacheError
 from hfcache.library_state import LibraryState
 from hfcache.read_database import MIGRATIONS, ReadIndex, ReadIndexConstraintError, ReadIndexError
 from hfcache.storage_models import StorageProviderPolicy
@@ -74,7 +75,7 @@ class SQLiteIndex:
         with self.mutex:
             yield self
 
-    def submit(self, statements, *, guard=None):
+    def submit(self, statements, *, guard=None, before_commit=None):
         future = Future()
         with self.mutex:
             unit_transaction = False
@@ -89,10 +90,13 @@ class SQLiteIndex:
                             message = "required rows absent"
                             raise sqlite3.IntegrityError(message)
                         results.extend(rows)
+                    if before_commit is not None and before_commit() is not True:
+                        message = "final condition rejected"
+                        raise sqlite3.IntegrityError(message)
                     self.connection.execute("COMMIT")
                     unit_transaction = False
                 future.set_result(tuple(results))
-            except sqlite3.Error as error:
+            except (sqlite3.Error, HfcacheError) as error:
                 rollback_proven = False
                 if self.connection.in_transaction:
                     try:
@@ -101,6 +105,9 @@ class SQLiteIndex:
                         rollback_proven = False
                     else:
                         rollback_proven = unit_transaction and not self.connection.in_transaction
+                if isinstance(error, HfcacheError) and rollback_proven:
+                    future.set_exception(error)
+                    return future
                 kind = (
                     ReadIndexConstraintError
                     if isinstance(error, sqlite3.IntegrityError) and rollback_proven

@@ -811,6 +811,22 @@ policy_file = "/etc/hfcache/storage-policy.json"
 | --- | --- |
 | `profile` | `"disabled"`; accepts only `"disabled"` or `"database"` |
 | `policy_file` | Absent; optional absolute normalized protected JSON file, read only at startup |
+| `provider` | `"disabled"` by default. Select `"native"` for an approved native service with paused database authority, a protected policy and public host administration disabled. |
+
+An administrator selecting `provider = "native"` provisions the separate
+approved host provider and its existing independently protected bootstrap at
+`/etc/hfcache/storage-provider/bootstrap.json`, readable by the service group.
+The API compares its selected authority and approved policy to that file.
+The broker independently verifies the live boot and service identity. The canonical
+service's opt-in capsule drop-in uses the public `serve` command and the same
+server configuration. The host administration helper recognizes the stock
+console launch for status and diagnostics. Keep its public API disabled for
+the provider capsule, or retain the stock service if those live diagnostics
+are required. Selected database authority still permits local operation ID and
+key observations. The canonical API service performs its optional
+rendezvous in the background. Read `provider_operations_available` before
+submitting work. The selected database can still serve target records while
+its approved provider is unavailable.
 
 Disabled mode accepts no inactive policy path. With the database resource profile
 and no policy file, existing target/placement reads remain SQL-only and usable;
@@ -900,9 +916,9 @@ the sentinel or prove storage ready. New target identity is server-assigned;
 the registration body selects an approved `binding_id`, expected archive UUID
 and friendly name. Names and mutable default changes cannot retarget saved
 entries, accepted jobs or retries. Old clients remain original-target pinned.
-The current resource profile advertises provider operations and target-aware
-execution as unavailable; registration and Save perform no filesystem, Hub,
-initialization, move or deletion effect.
+Target-aware execution remains unavailable. The API advertises provider operations
+only under a qualified registered receiver. Registration and Save perform no
+filesystem, Hub, initialization, move or deletion effect.
 
 The separate provider bootstrap is independently protected root authority. Its
 closed settings pin the controller/original archive, approved policy version/hash

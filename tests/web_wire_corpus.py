@@ -138,6 +138,7 @@ from hfcache.storage_models import (
     StorageBindingView,
     StorageHealthView,
     StorageResourceProfileView,
+    StorageTargetSpecIdentity,
     StorageTargetsView,
     StorageTargetView,
 )
@@ -477,6 +478,13 @@ def _storage_samples() -> list[BaseModel]:
         recorded_at=examples.at("2026-11-14T12:00:00Z"),
     )
     return [
+        StorageTargetSpecIdentity(
+            target_id=second.target_id,
+            archive_id=second.archive_id,
+            version=second.version,
+            spec_version=second.spec_version,
+            spec_digest="e" * 64,
+        ),
         StorageTargetsView(
             targets=(original, second),
             default_target_id="default",
@@ -1600,6 +1608,7 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "storage_targets",
         "storage_register",
         "storage_target",
+        "storage_spec_identity",
         "storage_edit",
         "storage_bind",
         "storage_default",
@@ -1743,6 +1752,7 @@ def _storage_malformed_candidates(name, value):
         "StorageBindingView",
         "StorageHealthView",
         "StorageTargetView",
+        "StorageTargetSpecIdentity",
         "StorageTargetsView",
         "StorageResourceProfileView",
         "ActualStoragePlacement",
@@ -1766,6 +1776,9 @@ def _storage_malformed_candidates(name, value):
         if field in value and value[field] is not None:
             for invalid in ("target\n", "\uff41", "a" * 65, "", "Upper", "../escape"):
                 yield value | {field: invalid}
+    if name == "StorageTargetSpecIdentity":
+        yield value | {"spec_digest": "A" * 64}
+        yield value | {"spec_digest": "a" * 63}
     if "schema_version" in value:
         yield value | {"schema_version": 1.0}
         yield value | {"schema_version": True}

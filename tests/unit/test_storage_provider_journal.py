@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -133,14 +134,14 @@ def epoch(value, generation="e" * 32, *, schema=16):
     return raw, hashlib.sha256(module._canonical(selection)).hexdigest()
 
 
-@pytest.mark.parametrize("schema", [15, 16, 17])
+@pytest.mark.parametrize("schema", [15, 16, 17, 18])
 def test_historical_epoch_accepts_supported_frozen_schema(schema):
     value = message()
     raw, digest = epoch(value, schema=schema)
     module._epoch(raw, value, digest, BOOT)
 
 
-@pytest.mark.parametrize("schema", [14, 18, True, "17", 17.0, None])
+@pytest.mark.parametrize("schema", [14, 19, True, "17", 17.0, None])
 def test_historical_epoch_rejects_unknown_or_malformed_schema(schema):
     value = message()
     raw, digest = epoch(value, schema=schema)
@@ -575,6 +576,8 @@ def test_journal_runtime_imports_are_only_stdlib_and_captured_bootstrap_codec():
         "hfcache.storage_provider_stopped_ack",
         "hfcache.storage_provider_stopped_outcome",
         "hfcache.storage_provider_failed_realization_stopped",
+        "hfcache.storage_provider_initialization_events",
+        "hfcache.storage_provider_issuer_artifact",
     }
     compound_imports = {
         "hfcache.storage_provider_inventory_codec",
@@ -582,15 +585,49 @@ def test_journal_runtime_imports_are_only_stdlib_and_captured_bootstrap_codec():
         "hfcache.storage_provider_protocol",
         "hfcache.storage_provider_stopped_outcome",
     }
-    for path, local in (
-        (journal, journal_imports),
-        (journal.with_name("storage_provider_failed_realization_stopped.py"), compound_imports),
+    initialization_event_imports = {
+        "hfcache.storage_provider_creation",
+        "hfcache.storage_provider_existing_child_stopped",
+        "hfcache.storage_provider_failed_realization_stopped",
+        "hfcache.storage_provider_inventory_codec",
+        "hfcache.storage_provider_journal",
+        "hfcache.storage_provider_protocol",
+        "hfcache.storage_provider_received_intake",
+        "hfcache.storage_provider_stopped_outcome",
+    }
+    stopped_outcome_imports = {
+        "hfcache.storage_provider_creation",
+        "hfcache.storage_provider_existing_child_stopped",
+        "hfcache.storage_provider_inventory_codec",
+        "hfcache.storage_provider_journal",
+        "hfcache.storage_provider_protocol",
+    }
+    existing_child_imports = {
+        "hfcache.storage_provider_initialization_refusal",
+        "hfcache.storage_provider_inventory_codec",
+        "hfcache.storage_provider_protocol",
+        "hfcache.storage_provider_stopped_outcome",
+    }
+    stdlib = sys.stdlib_module_names - {"sqlite3", "_sqlite3"}
+    for filename, local in (
+        (journal.name, journal_imports),
+        ("storage_provider_failed_realization_stopped.py", compound_imports),
+        ("storage_provider_initialization_events.py", initialization_event_imports),
+        ("storage_provider_stopped_outcome.py", stopped_outcome_imports),
+        ("storage_provider_existing_child_stopped.py", existing_child_imports),
     ):
+        path = journal.with_name(filename)
         tree = ast.parse(path.read_text(), feature_version=(3, 12))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                assert all(not item.name.startswith("hfcache") for item in node.names)
+                assert all(item.name.partition(".")[0] in stdlib for item in node.names), path
             elif isinstance(node, ast.ImportFrom):
                 dependency = node.module
-                if dependency is not None and dependency.startswith("hfcache"):
-                    assert dependency in local
+                assert node.level == 0
+                assert dependency is not None
+                assert dependency in local or dependency.partition(".")[0] in stdlib, (
+                    path,
+                    dependency,
+                )
+                if dependency == "hfcache.storage_provider_issuer_artifact":
+                    assert [item.name for item in node.names] == ["INSTALLED_STATE"]

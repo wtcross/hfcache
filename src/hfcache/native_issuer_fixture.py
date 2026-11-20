@@ -10,6 +10,7 @@ from __future__ import annotations
 # ruff: noqa: BLE001, PLR2004
 import ctypes
 import fcntl
+import json
 import os
 import re
 import stat
@@ -305,6 +306,7 @@ class HeldNativeIssuerFixtureStartup:
         _need(
             policy.authority.profile == "database" and policy.authority.execution_mode == "paused"
         )
+        _need(policy.storage_targets.provider == "disabled")
         _need(policy.authority.selection_file == self.selection_path and jobs is not None)
         _need(policy.state_directory == self.fixture / "operations")
         _need(
@@ -397,6 +399,7 @@ class HeldNativeIssuerFixtureStartup:
         if approval_raw is None:
             raise NativeIssuerFixtureError(self)
         approval = decode_issuer_artifact_approval(approval_raw)
+        _need(json.loads(approval.body)["schema_version"] in {1, 2})
         if (principal := approval.systemd_principal) is not None:
             _need(principal.epoch_sha256 == self.selection.digest)
             _need(os.getresgid() == (principal.gid,) * 3 and os.getgroups() == [principal.gid])
@@ -529,6 +532,21 @@ class HeldNativeIssuerFixtureStartup:
             session = ProviderOwnerRegistrationSession.__new__(ProviderOwnerRegistrationSession)
             self._registration, self._registration_runtime = session, runtime
             self._registration_delivery = "unavailable"
+
+    def _owns_named_registration(
+        self, runtime: AuthorityRuntime, session: ProviderOwnerRegistrationSession
+    ) -> bool:
+        self.validate()
+        self.require_acquired()
+        with self._mutex:
+            return (
+                self._registration is session
+                and self._registration_runtime is runtime
+                and self._registration_delivery == "delivered"
+                and self._borrowed
+                and self._launch_approval is not None
+                and self._launch_approval.systemd_principal is not None
+            )
 
     def _registration_publication_budget(
         self, session: ProviderOwnerRegistrationSession

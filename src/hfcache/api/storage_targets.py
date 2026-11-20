@@ -279,6 +279,21 @@ def install_storage_routes(  # noqa: PLR0915 - closed versioned SQL resource reg
 
         return await _publish(request, work)
 
+    @app.get(ROOT + "/{target_id}/spec-identity", response_model=ReadResponse)
+    async def spec_identity(request: Request, target_id: str) -> Response:
+        _no_query(request)
+        state, identifier = _state(request), _target(target_id)
+
+        def work() -> _PreparedStorage:
+            _complete(state)
+            return rendered(
+                request,
+                "storage spec identity",
+                state.spec_identity(identifier).model_dump(mode="json"),
+            )
+
+        return await _publish(request, work)
+
     @app.post(ROOT + "/{target_id}/edit", response_model=ReadResponse)
     async def edit(request: Request, target_id: str, body: EditStorageTarget) -> Response:
         _no_query(request)

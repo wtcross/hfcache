@@ -309,6 +309,9 @@ def _manager_helper_files(pid, monkeypatch):
         "manager-reused-grant-fd",
         "manager-final-stamp-refusal",
         "manager-wrong-packet",
+        "manager-empty-body",
+        "manager-oversize-body",
+        "manager-truncated-body",
     ],
 )
 def test_rootless_registration_retains_actual_helper_ofd_and_original_locks(
@@ -423,6 +426,24 @@ def _register_owned_api(boot, helper, mode, monkeypatch):
                 fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def _reject_received_body(monkeypatch, offered, mode):
+    # Change only the body observation after the kernel delivers the original pair.
+    recvmsg = socket.socket.recvmsg
+
+    def receive(connection, *args):
+        raw, ancillary, flags, address = recvmsg(connection, *args)
+        if raw == offered:
+            if mode == "manager-truncated-body":
+                flags |= socket.MSG_TRUNC
+            elif mode == "manager-oversize-body":
+                raw = bytes(registration._MAX_PACKET_BYTES + 1)
+            else:
+                raw = b""
+        return raw, ancillary, flags, address
+
+    monkeypatch.setattr(socket.socket, "recvmsg", receive)
+
+
 def _retire_listener(listener, returned, mode):
     listener.close()
     if returned is not None:
@@ -474,9 +495,12 @@ def _retire_manager_grant(owner, directory, mode):
 def _open_owned_listener(scope, boot, expected, peer, paths, *, mode, monkeypatch):  # noqa: PLR0913 - two independent process roles and manager pins
     if mode.startswith("manager-") and mode != "manager-openfile":
         inputs = scope.enter_context(_manager_inputs(boot, expected, peer, paths, monkeypatch))
-        return enrollment.open_manager_rootless_registration(
+        listener = enrollment.open_manager_rootless_registration(
             boot, expected, peer, enrollment.RootlessEnrollmentInputs(**inputs)
         )
+        if mode.endswith("-body"):
+            _reject_received_body(monkeypatch, listener._packet.encode(), mode)
+        return listener
     pid = os.getpid()
     broker = protocol.RootlessCustodyPeer(pid, transport._start(pid), _group(pid), _label(pid))
     launch = protocol.RootlessCustodyLaunch(broker, bytes.fromhex("a" * 32))
@@ -505,6 +529,9 @@ def _observe(listener, expected, projections, mode):
         return None
     refusals = {
         "manager-wrong-packet": registration.ProviderOwnerRegistrationError,
+        "manager-empty-body": registration.ProviderOwnerRegistrationError,
+        "manager-oversize-body": registration.ProviderOwnerRegistrationError,
+        "manager-truncated-body": registration.ProviderOwnerRegistrationError,
         "late-finish": registration.ProviderOwnerRegistrationError,
         "manager-final-stamp-refusal": PermissionError,
         "manager-grant-retired": enrollment.RootlessEnrollmentError,
@@ -518,7 +545,9 @@ def _observe(listener, expected, projections, mode):
         )
         with pytest.raises(error, match=match):
             wait_for_registration()
-        assert len(projections) == (1 if mode == "manager-wrong-packet" else 2)
+        assert len(projections) == (
+            1 if mode == "manager-wrong-packet" or mode.endswith("-body") else 2
+        )
         with pytest.raises(registration.ProviderOwnerRegistrationError):
             listener.observe()
         with pytest.raises(registration.ProviderOwnerRegistrationError):

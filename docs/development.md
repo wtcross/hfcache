@@ -165,9 +165,11 @@ their own external boundaries, but
 cannot establish authenticated or installed behavior.
 
 Required test wrappers reject empty, skipped, pending, todo or inconsistent
-reports. Retries are disabled; browser reports must show one passing execution
-per test. A timeout fails even if the child leaves a positive report and exits
-zero. Each run retains its evidence under `web/.artifacts/unit-*/`,
+reports. Vitest allows 10 seconds per test with zero retries. The wrapper allows
+120 seconds for the unit-only subprocess and 240 seconds for the combined
+coverage subprocess. A timeout fails even if the child leaves a positive report
+and exits zero. Browser reports must show one passing execution per test.
+Each run retains its evidence under `web/.artifacts/unit-*/`,
 `component-*/` or `browser-*/`; retain failed reports and screenshots when
 investigating a later passing run.
 Component coverage is retained in each run's `component-*/coverage/` directory,

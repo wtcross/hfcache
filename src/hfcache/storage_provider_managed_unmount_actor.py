@@ -99,7 +99,7 @@ class ManagedUnmountOperation:
             if current.cohort_fenced:
                 self._gate_closed = native._finish_unreleased()
                 self._publish(native)
-            elif current.observation_overdue:
+            elif current.observation_overdue and not (item.stop_requested and item.stop_dispatched):
                 receiver._state(
                     item, CoordinatorState.UNCERTAIN, "managed-unmount-owner-unresolved"
                 )
@@ -107,7 +107,7 @@ class ManagedUnmountOperation:
         if current.failure or (current.process_exited and not native._retirement_attempted):
             receiver._state(item, CoordinatorState.UNCERTAIN, "managed-unmount-owner-unresolved")
             return
-        if current.prepared:
+        if current.prepared or (native._dispatch_event is None and current.observation_overdue):
             receiver._observe_prepared_unmount(item, native, overdue=current.observation_overdue)
             return
         result = native._raw_result

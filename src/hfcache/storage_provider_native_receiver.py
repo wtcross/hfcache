@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 import os
 import threading
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -19,11 +21,16 @@ from hfcache.storage_provider_broker import (
 )
 from hfcache.storage_provider_issuer_service import ProtectedNativeIssuerService
 from hfcache.storage_provider_owner_registration import (
+    _INITIALIZATION_POLICIES_OPERATION,
+    _INITIALIZE_READINESS_OPERATION,
+    _NATIVE_INITIALIZE_READY_EVIDENCE,
+    _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE,
     _NATIVE_READY_EVIDENCE,
     _NATIVE_UNMOUNT_READY_EVIDENCE,
     _READINESS_OPERATION,
     _UNMOUNT_READINESS_OPERATION,
     ProtectedProviderOwnerListener,
+    _initialization_policy_evidence,
     _native_readiness_message,
     _RegisteredOwnerLocks,
 )
@@ -32,6 +39,11 @@ from hfcache.storage_provider_received_intake import ReceivedProviderIntake
 from hfcache.storage_provider_transport import ProviderBrokerServer, _failure
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from hfcache.storage_provider_helper_program import ProtectedHelperProgram
+    from hfcache.storage_provider_issuer_artifact import ProtectedProviderIssuerArtifact
+    from hfcache.storage_provider_program import ProtectedProviderProgram
     from hfcache.storage_provider_protocol import ProviderMessage, ProviderNativeReceipt
     from hfcache.storage_provider_transport import ProtectedProviderPeer
 
@@ -41,6 +53,7 @@ _RUNNING = frozenset(
         CoordinatorState.CHECKING,
         CoordinatorState.WAITING_LOCK,
         CoordinatorState.EXECUTING,
+        CoordinatorState.INITIALIZING,
         CoordinatorState.ORDINARY_EFFECT,
         CoordinatorState.ORDINARY_UNMOUNT,
         CoordinatorState.FAILED_REALIZATION_CLEANUP,
@@ -59,6 +72,42 @@ class NativeProviderReceiverError(ValueError):
 def _need(condition: object) -> None:
     if not condition:
         raise NativeProviderReceiverError
+
+
+@contextmanager
+def _available(mutex: threading.RLock) -> Iterator[None]:
+    """A read-only probe leaves an independently held owner with its worker."""
+    _need(mutex.acquire(blocking=False))
+    try:
+        yield
+    finally:
+        mutex.release()
+
+
+@dataclass(frozen=True, slots=True)
+class _InitializationReadiness:
+    """Original startup owners for advisory observations on this receiver only."""
+
+    epoch: bytes
+    owners: tuple[object, ...]
+    artifact: ProtectedProviderIssuerArtifact
+    roles: tuple[ProtectedProviderProgram | ProtectedHelperProgram, ...]
+
+    def current(self, original: _InitializationReadiness) -> bool:
+        if self.epoch != original.epoch or self.artifact is not original.artifact:
+            return False
+        if not all(a is b for a, b in zip(self.owners, original.owners, strict=True)):
+            return False
+        if not all(a is b for a, b in zip(self.roles, original.roles, strict=True)):
+            return False
+        # Materialization can hold the artifact lock across two full scans.
+        # Its transient descriptors are only meaningful under that same lock.
+        with _available(self.artifact._mutex):
+            self.artifact.require_known()
+        for program in self.roles:
+            with _available(program._mutex):
+                program.validate()
+        return True
 
 
 class ProtectedNativeProviderReceiver:
@@ -88,6 +137,7 @@ class ProtectedNativeProviderReceiver:
         self._coordinator, self._listener, self._issuer = coordinator, listener, issuer
         self._pid, self._mutex = os.getpid(), threading.Lock()
         self._registration: _RegisteredOwnerLocks | None = None
+        self._initialization: _InitializationReadiness | None = None
         self._server: ProviderBrokerServer | None = None
         self._started = self._failed = self._draining = self._drained = False
 
@@ -110,6 +160,7 @@ class ProtectedNativeProviderReceiver:
                 self._issuer.require_registration_peer(
                     self._coordinator.bootstrap, self._listener._peer
                 )
+                self._qualify_initialization(registered)
                 self._coordinator.start()
                 self._start_transport()
                 self._started = True
@@ -118,6 +169,87 @@ class ProtectedNativeProviderReceiver:
                 self._failed = True
                 raise
             return True
+
+    def _qualify_initialization(self, registration: _RegisteredOwnerLocks) -> None:
+        if self._coordinator.ordinary_initialization_ready():
+            try:
+                owners = self._initialization_owners(registration)
+                if owners.current(owners):
+                    self._initialization = owners
+            except (OSError, ValueError):
+                # An unavailable optional role leaves the independent baseline intact.
+                return
+
+    def _initialization_owners(
+        self, registration: _RegisteredOwnerLocks
+    ) -> _InitializationReadiness:
+        coordinator = self._coordinator
+        programs = coordinator._initialization_programs
+        ordinary = coordinator._ordinary_runtime
+        unmount, failed = (
+            coordinator._ordinary_unmount_program,
+            coordinator._failed_realization_program,
+        )
+        if programs is None or ordinary is None or unmount is None or failed is None:
+            raise NativeProviderReceiverError
+        _need(coordinator._initialization_listener is self._listener)
+        _need(
+            self._listener._issuer is self._issuer and self._issuer._artifact is programs.artifact
+        )
+        _need(programs.bootstrap is coordinator.bootstrap)
+        helper, mount = ordinary
+        executor = coordinator.executor
+        _need(not executor._closed and not helper._closed and helper._current is None)
+        _need(helper.parent is executor.parent and helper.producer.store is executor.store)
+        with _available(executor.parent._kernel.mutex):
+            coordinator._initialization_kernel_group()
+        with _available(executor.store._mutex):
+            _need(executor.store._active and not executor.store._tainted)
+            executor.store.require_known()
+        for adapter, purpose in (
+            (coordinator.control_manager, "initialize-control"),
+            (coordinator.archive_manager, "archive"),
+        ):
+            _need(
+                adapter._scope.purpose == purpose
+                and adapter._protected_inputs() is coordinator.bootstrap
+            )
+        return _InitializationReadiness(
+            self._listener._epoch,
+            (
+                registration,
+                registration._peer,
+                programs,
+                coordinator.bootstrap,
+                coordinator.executor,
+                coordinator.executor.parent,
+                coordinator.executor.store,
+                helper,
+                helper.parent,
+                helper.producer,
+                helper.producer.store,
+                coordinator.control_manager,
+                coordinator.archive_manager,
+            ),
+            programs.artifact,
+            (
+                coordinator.executor.program,
+                helper.program,
+                mount,
+                unmount,
+                failed,
+                *programs._roles,
+            ),
+        )
+
+    def _initialization_ready(self, registration: _RegisteredOwnerLocks) -> bool:
+        original = self._initialization
+        if original is None:
+            return False
+        try:
+            return self._initialization_owners(registration).current(original)
+        except (ValueError, OSError):
+            return False
 
     def _start_transport(self) -> None:
         server = ProviderBrokerServer.__new__(ProviderBrokerServer)
@@ -168,7 +300,12 @@ class ProtectedNativeProviderReceiver:
             and peer == registration._peer.expected
             and message.controller_id == peer.controller_id
         ):
-            if message.operation_id in {_READINESS_OPERATION, _UNMOUNT_READINESS_OPERATION}:
+            if message.operation_id in {
+                _READINESS_OPERATION,
+                _UNMOUNT_READINESS_OPERATION,
+                _INITIALIZE_READINESS_OPERATION,
+                _INITIALIZATION_POLICIES_OPERATION,
+            }:
                 return self._observe_readiness(message, registration)
             try:
                 snapshot = self._coordinator.snapshot(message.operation_id)
@@ -200,6 +337,8 @@ class ProtectedNativeProviderReceiver:
         ):
             return decode_reply(_failure(message, "refused", "HFMNT010"))
         bootstrap = self._coordinator.bootstrap
+        initialize_readiness = message.operation_id == _INITIALIZE_READINESS_OPERATION
+        initialization_policies = message.operation_id == _INITIALIZATION_POLICIES_OPERATION
         unmount_readiness = message.operation_id == _UNMOUNT_READINESS_OPERATION
         _need(bootstrap.admission_epoch() == self._listener._epoch)
         _need(
@@ -209,6 +348,8 @@ class ProtectedNativeProviderReceiver:
                     policy,
                     message.owner_id,
                     unmount_readiness=unmount_readiness,
+                    initialize_readiness=initialize_readiness,
+                    initialization_policies=initialization_policies,
                 )
                 == message
                 for policy in bootstrap.settings.scope.approved_policies
@@ -216,8 +357,24 @@ class ProtectedNativeProviderReceiver:
         )
         registration.validate()
         evidence = _NATIVE_READY_EVIDENCE
-        if unmount_readiness and self._ordinary_unmount_ready():
+        unmount = (
+            initialize_readiness or initialization_policies or unmount_readiness
+        ) and self._ordinary_unmount_ready()
+        if unmount:
             evidence = _NATIVE_UNMOUNT_READY_EVIDENCE
+        if (initialize_readiness or initialization_policies) and self._initialization_ready(
+            registration
+        ):
+            if initialization_policies:
+                evidence = _initialization_policy_evidence(
+                    bootstrap.settings.scope.approved_policies, unmount=unmount
+                )
+            else:
+                evidence = (
+                    _NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE
+                    if unmount
+                    else _NATIVE_INITIALIZE_READY_EVIDENCE
+                )
         _need(not self._draining and server._loop._admitting)
         _need(self._require_registration() is registration)
         return _control_reply(
@@ -241,10 +398,11 @@ class ProtectedNativeProviderReceiver:
         ):
             return False
         try:
-            coordinator._require_ordinary_runtime(
-                coordinator.bootstrap, coordinator.executor, ordinary
-            )
-            program.validate()
+            with _available(ordinary[1]._mutex), _available(program._mutex):
+                coordinator._require_ordinary_runtime(
+                    coordinator.bootstrap, coordinator.executor, ordinary
+                )
+                program.validate()
         except (OSError, ValueError):
             return False
         return True

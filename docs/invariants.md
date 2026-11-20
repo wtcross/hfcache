@@ -1854,6 +1854,13 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   An independently installed portable fixture binds its package and NAS
   installation receipt to a separate client observation of the exact direct
   mount. Its storage identity, sentinel and executor drain require live proof.
+  Registered native initialization requires the complete protected
+  three-role program enrollment, the selected schema18 owner, and fresh
+  policy-scoped readiness of the original registration. An existing-child
+  terminal refusal binds the original stopped pre-mkdir creator and the
+  separately stopped release of its same parent control mount before SQL
+  durably acknowledges the failed result. Preserve custody for unclassified
+  effects or partial initialization.
 
 Contract: [Storage targets](storage-targets.md), decisions
 [171](adr/decision-171.md), [172](adr/decision-172.md),

@@ -31,6 +31,7 @@ from hfcache.storage_models import (
     StorageHealthView,
     StorageProviderPolicy,
     StorageSpec,
+    StorageTargetSpecIdentity,
     StorageTargetsView,
     StorageTargetView,
     UnboundStorageSpec,
@@ -394,7 +395,7 @@ class TargetState:
             )
         return _decode(*rows[0])
 
-    def _get(self, target_id: str, version: int | None = None) -> StorageTargetView:
+    def _target_row(self, target_id: str, version: int | None = None) -> SQLRow:
         with self.index.snapshot() as snapshot:
             self._identity(snapshot)
             rows = snapshot.query(
@@ -409,7 +410,21 @@ class TargetState:
             )
         if not rows:
             raise RequestError(code="HFAPI007", status_code=404, message="Storage target is absent")
-        return _view(rows[0])
+        return rows[0]
+
+    def _get(self, target_id: str, version: int | None = None) -> StorageTargetView:
+        return _view(self._target_row(target_id, version))
+
+    def spec_identity(self, target_id: str) -> StorageTargetSpecIdentity:
+        row = self._target_row(target_id)
+        view = _view(row)  # Verify the exact durable digest and current target in the same row.
+        return StorageTargetSpecIdentity(
+            target_id=view.target_id,
+            archive_id=view.archive_id,
+            version=view.version,
+            spec_version=view.spec_version,
+            spec_digest=row[8],
+        )
 
     def get(self, target_id: str) -> StorageTargetView:
         return self._get(target_id)

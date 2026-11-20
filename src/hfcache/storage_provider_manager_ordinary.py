@@ -11,6 +11,7 @@ release or create a mounted/stopped/SQL result.
 from __future__ import annotations
 
 import os
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,8 +40,20 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from hfcache.storage_provider_broker import ProtectedProviderCoordinator, _Work
+    from hfcache.storage_provider_helper_cgroup import ProviderHelperCgroup
     from hfcache.storage_provider_helper_effect_result import OrdinaryMountReturned
-    from hfcache.storage_provider_helper_executor import _OrdinaryPreparedExecution
+    from hfcache.storage_provider_helper_executor import (
+        HelperPreparedExecution,
+        _OrdinaryPreparedExecution,
+    )
+    from hfcache.storage_provider_helper_target import (
+        HelperMountTargetFacts,
+        ProtectedHelperMountTarget,
+    )
+    from hfcache.storage_provider_initialization_physical import (
+        _CapturedRoot,
+        _InitializationMountReservation,
+    )
     from hfcache.storage_provider_journal import JournalStoppedAcknowledgement
     from hfcache.storage_provider_manager import ManagerMountHandle, ManagerUnitFacts
     from hfcache.storage_provider_manager_mounted import _MountedView
@@ -55,13 +68,17 @@ _MAX_FD = 1048575
 
 
 def _absent(facts: ManagerUnitFacts, handle: ManagerMountHandle) -> None:
+    _require_absent_unit(facts, handle.unit)
+
+
+def _require_absent_unit(facts: ManagerUnitFacts, unit: str) -> None:
     _need(
-        facts.unit == handle.unit
+        facts.unit == unit
         and facts.load_state == "not-found"
         and facts.active_state == "inactive"
         and facts.sub_state == "dead"
         and not facts.transient
-        and facts.description in {"", handle.unit}
+        and facts.description in {"", unit}
         and facts.job_id is None
         and facts.job_path is None
         and facts.invocation_id is None
@@ -149,6 +166,17 @@ class _NativeOrdinaryMountedObservation:
     root: _MountedRootCustody
 
 
+@dataclass(frozen=True, slots=True)
+class _ResidentOrigin:
+    receiver: ProtectedProviderCoordinator
+    item: _Work
+    target: ProtectedHelperMountTarget
+    target_facts: HelperMountTargetFacts
+    address: str
+    group: ProviderHelperCgroup
+    execution: HelperPreparedExecution
+
+
 class ManagerOrdinaryMountReservation:
     """Retain one exact prospective unit with no legacy creation witness."""
 
@@ -167,6 +195,26 @@ class ManagerOrdinaryMountReservation:
         self._native_attempted = False
         self._native: _NativeOrdinaryMountedObservation | None = None
         self._root: _MountedRootCustody | None = None
+
+    def resident_origin(self) -> _ResidentOrigin:
+        preparation = self._preparation
+        saved, address, execution = (
+            preparation._inputs,
+            preparation._approved_ipv4,
+            preparation._execution,
+        )
+        if execution is None or saved is None or address is None:
+            msg = "creation-unproved"
+            raise ManagerAdapterError(msg)
+        return _ResidentOrigin(
+            preparation._receiver,
+            preparation._item,
+            preparation._target,
+            saved[2],
+            address,
+            preparation._group,
+            execution,
+        )
 
     def _require_owned(self, expected: ManagerMountHandle) -> None:
         preparation, adapter = self._preparation, self._adapter
@@ -377,12 +425,12 @@ class ManagerOrdinaryMountReservation:
                 self._facts = after
 
 
-class _RetainedUnmountScope:
+class _RetainedUnmountScope[Reservation]:
     """Original local owners needed to verify an unmount disposition."""
 
     def __init__(
         self,
-        reservation: ManagerOrdinaryMountReservation,
+        reservation: Reservation,
         receiver: ProtectedProviderCoordinator,
         item: _Work,
     ) -> None:
@@ -393,12 +441,14 @@ class _RetainedUnmountScope:
         raise NotImplementedError
 
 
-class RetainedManagedMount(_RetainedUnmountScope):
+class RetainedManagedMount(
+    _RetainedUnmountScope["ManagerOrdinaryMountReservation | _InitializationMountReservation"]
+):
     """An actor-owned continuation of one already committed native mount."""
 
     def __init__(
         self,
-        reservation: ManagerOrdinaryMountReservation,
+        reservation: ManagerOrdinaryMountReservation | _InitializationMountReservation,
         receiver: ProtectedProviderCoordinator,
         item: _Work,
         *,
@@ -410,8 +460,13 @@ class RetainedManagedMount(_RetainedUnmountScope):
     def _scope(self, terminal: ProviderNativeReceipt | None) -> None:
         receiver, item, received = self._receiver, self._item, self._received
         reservation = self._reservation
-        reservation._preparation._owner()
-        _need(reservation._preparation._receiver is receiver, "unapproved-scope")
+        receiver._owner()
+        _need(
+            threading.current_thread() is receiver._thread
+            and threading.get_ident() == receiver._actor_identity,
+            "unapproved-scope",
+        )
+        _need(reservation.resident_origin().receiver is receiver, "unapproved-scope")
         _need(
             receiver._active is item
             and receiver._ledger.work.get(item.message.operation_id) is item
@@ -440,16 +495,20 @@ class RetainedManagedMount(_RetainedUnmountScope):
         listener.require_registered_execution(received)
 
     def _predecessor(
-        self, native: _NativeOrdinaryMountedObservation
+        self, native: _NativeOrdinaryMountedObservation | _CapturedRoot
     ) -> JournalStoppedAcknowledgement:
         from hfcache.storage_provider_broker import CoordinatorState  # noqa: PLC0415
 
         reservation, receiver, received = self._reservation, self._receiver, self._received
-        previous = reservation._preparation._item
+        previous = reservation.resident_origin().item
         _need(
             previous is not self._item
             and previous.state is CoordinatorState.COMPLETED
-            and previous.ordinary_resource_close_attempted
+            and (
+                previous.ordinary_resource_close_attempted
+                if isinstance(reservation, ManagerOrdinaryMountReservation)
+                else reservation.was_promoted(previous)
+            )
             and previous.intakes_retired
             and previous.lease is None
             and previous.stopped_outcome is not None
@@ -507,7 +566,9 @@ class RetainedManagedMount(_RetainedUnmountScope):
     @contextmanager
     def _guard(
         self, *, terminal: ProviderNativeReceipt | None = None
-    ) -> Generator[tuple[_NativeOrdinaryMountedObservation, JournalStoppedAcknowledgement]]:
+    ) -> Generator[
+        tuple[_NativeOrdinaryMountedObservation | _CapturedRoot, JournalStoppedAcknowledgement]
+    ]:
         from hfcache.storage_provider_manager_mounted import _KernelReader  # noqa: PLC0415
 
         reservation, receiver, item = self._reservation, self._receiver, self._item
@@ -540,20 +601,28 @@ class RetainedManagedMount(_RetainedUnmountScope):
 
 def _managed_mount(
     receiver: ProtectedProviderCoordinator, item: _Work
-) -> ManagerOrdinaryMountReservation | None:
+) -> ManagerOrdinaryMountReservation | _InitializationMountReservation | None:
     adapter = receiver.archive_manager
     with adapter._lock:
         _, expected = adapter._operation(receiver.bootstrap.authorize(item.message))
         retained = adapter._retained.get(expected.unit)
         owner = None if retained is None else retained.ordinary_reservation
-        if type(owner) is not ManagerOrdinaryMountReservation:
+        if owner is None:
             return None
+        if type(owner) is not ManagerOrdinaryMountReservation:
+            from hfcache.storage_provider_initialization_physical import (  # noqa: PLC0415
+                _InitializationMountReservation,
+            )
+
+            if type(owner) is not _InitializationMountReservation:
+                return None
+            _need(owner.was_promoted(owner.resident_origin().item), "creation-unproved")
         _need(_same_archive_mount(expected, owner._handle), "unresolved-scope")
         return owner
 
 
 def _bind_managed_mount(
-    reservation: ManagerOrdinaryMountReservation,
+    reservation: ManagerOrdinaryMountReservation | _InitializationMountReservation,
     receiver: ProtectedProviderCoordinator,
     item: _Work,
 ) -> RetainedManagedMount:

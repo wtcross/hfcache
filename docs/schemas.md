@@ -2774,6 +2774,22 @@ wire forms, including the launch digest that commits the selected program's
 configuration. A historical journal event cannot select or instantiate a
 new owner.
 
+The optional [registered initialization source profile](../src/hfcache/storage_provider_initialization_program.py)
+uses the ordinary managed mount JSON fields and canonical encoding with integer
+`schema_version=1` and kind
+`storage-provider-registered-initialization-kernel-program`. It has three
+separate approvals, each with its fixed `phase` and matching record basename
+`mount-control`, `unmount-control` or `mount-created-archive`. The native
+profile and ordinary backend remain fixed. The pinned stage is
+`storage_provider_initialization_stage.py`. The ten ordinary dependencies
+are joined by the exact `storage_provider_initialization_kernel_result`,
+`storage_provider_helper_effect_stage`, `storage_provider_helper_ordinary_mount_stage`
+and `storage_provider_helper_ordinary_unmount_stage_v2` sources. The selected
+capsule binds the exact source bytes and libc digest for all three roles.
+Capture requires the complete group or its complete absence. This source
+profile neither changes the historical helper launch grammar nor carries
+runtime effect or rollback authority.
+
 The [first-realization cleanup source profile](../tests/fixtures/schemas/private/storage-provider-failed-realization-cleanup-program.json)
 has kind `storage-provider-failed-realization-cleanup-program` and phase
 `unmount-failed-realization`. It uses the same version, canonical encoding,
@@ -3776,6 +3792,46 @@ Only a stopped report observed on the authenticated broker session qualifies
 for SQL publication. The selected writer reads back the result and complete
 absence row before returning its acknowledgement on that session. The native
 broker verifies the acknowledgement against its retained journal evidence.
+
+For successful selected native initialization, stopped-outcome2 retains the same
+kind, scope, normalized timestamps, digest domain and ACK. Its only additional
+field, `initialization`, carries the canonical `created_json` and
+`initialized_json` and the `creator` and `initializer` process records.
+Each process record contains its original `pid`, `start_ticks` and `cgroup`.
+The top-level payload identifies the third, separately stopped
+`initialize-validate` process. The three cohorts must belong to this operation
+and the same native provider unit. Journal readback binds that unit to the
+original admitted API peer's cgroup, including its exact independently enrolled
+named-service suffix where present. Both documents must bind to the same confirmed
+request. The completed validation must pass against the same created inode,
+sentinel, mounts and frozen inventory. This successful form publishes the complete observed Ready result. Its durable
+journal must contain both events for the control mount, the creator result,
+both events for control release and installation of the created archive, the
+initializer result and final validation in that order. Each physical return
+records the full NFSv4 filesystem ID and the independently measured legacy
+VFS ID from the same held mount, using null for a kernel-reported zero VFS ID.
+The payload must match the representation selected by its frozen inventory.
+
+The closed pre-mkdir refusal uses the same stopped-outcome2 envelope, with
+`payload` identifying the fenced `initialize-parent` creator and
+`initialization_refusal` replacing `initialization`. It carries the exact
+`creator_receipt_json`, `creator_event_digest`, `control_mount_id`,
+`mount_dispatch_digest`, `mount_return_digest`, `unmount_dispatch_digest`,
+`unmount_return_digest` and the `unmount_helper` PID, start ticks and cgroup.
+The creator's separate raw HFMNT014 result records its two pre-mkdir,
+no-follow observations. Its durable wrapper stays running until ordinary
+control release. The protected journal must contain both original control
+helper dispatch/return pairs, that running wrapper between them and the
+distinct final refusal after release. Both control returns identify the
+same host mount ID, complete NFSv4 filesystem ID and root inode as the creator.
+The final HFMNT014 operation is failed with unavailable health. It does not
+publish an archive identity. Other partial or uncertain outcomes keep custody. SQL schema18 retains this
+typed refusal in the same eight-column first-operation absence table as the
+historical failed-realization report. For initialization its predecessor
+column holds the retained creator event digest and its absence column holds
+the terminal event digest. Both formats strictly bind to the immutable
+request, committed context, matching failed result and unavailable observation.
+A generic public failure or error string has no inventory authority.
 
 For ordinary managed unmount the stopped-outcome1 envelope uses `unmount`
 in place of `payload`. It holds exactly `mount_id`, `realization_operation_id`,

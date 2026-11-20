@@ -57,6 +57,7 @@ TECHNICAL_IDS = {
 HELP_MODES = {
     "build-caddy-container.py": "python",
     "build-container.py": "python",
+    "build-native-provider-capsule.py": "python",
     "build-web-release.py": "python",
     "check-container-foundation.py": "python",
     "check-container-worker.py": "python",
@@ -89,6 +90,10 @@ HELP_MODES = {
     "provision-ui-administrator.py": "python",
     "release-functions.sh": "library",
     "release-profile.py": "python",
+    "render-native-provider-api-drop-in.py": "python",
+    "render-native-provider-broker-manifest.py": "python",
+    "render-native-provider-programs.py": "python",
+    "storage-provider-broker.py": "python",
     "verify-installed-readonly-fixture.py": "python",
     "web-release.py": "python",
     "setup-hfcache-consumer-model-store.sh": "bash",

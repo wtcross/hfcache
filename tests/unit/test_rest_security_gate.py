@@ -109,6 +109,7 @@ STORAGE_ADMIN_READ_PATHS = (
     "/api/v3/storage-targets/profile",
     "/api/v3/storage-targets",
     "/api/v3/storage-targets/{target_id}",
+    "/api/v3/storage-targets/{target_id}/spec-identity",
     "/api/v3/storage-operations/{operation_id}",
     "/api/v3/library/entries",
     "/api/v3/library/entry",
@@ -272,7 +273,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (98 if docs_enabled else 97)
+    assert len(actual) == (99 if docs_enabled else 98)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -313,7 +314,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     targets_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
-    assert len(targets_documented) == 7
+    assert len(targets_documented) == 8
     section = document.split("### Provider admission and observation\n", 1)[1].split("\n### ", 1)[0]
     provider_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1))
@@ -718,7 +719,7 @@ def test_storage_posts_have_independent_closed_models_and_no_host_authority_fiel
     }
     assert len(models) == 7
     assert set(models) == set(STORAGE_ADMIN_POST_PATHS)
-    assert len(STORAGE_ADMIN_READ_PATHS) == 6
+    assert len(STORAGE_ADMIN_READ_PATHS) == 7
     assert len(STORAGE_READ_PATHS) == 1
     host_fields = {
         "archive_id",

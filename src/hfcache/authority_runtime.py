@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.server_config import InstalledPolicy, ServerConfig
     from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
+    from hfcache.storage_provider_bootstrap import ProviderBootstrapSettings, _CapturedFile
     from hfcache.storage_provider_contract import (
         StorageProviderOperationView,
         StorageProviderRequest,
@@ -197,6 +198,9 @@ class AuthorityRuntime:
         self._storage_provider_registration_delivered = False
         self._storage_provider_driver: SelectedStorageProviderDriver | None = None
         self._storage_provider_lane: SelectedNativeProviderLane | None = None
+        self._operator_bootstrap: tuple[_CapturedFile, ProviderBootstrapSettings] | None = None
+        self._operator_registration: ProviderOwnerRegistrationSession | None = None
+        self._operator_uncertain_loans: ExitStack | None = None
         self._rootless_registration: ProviderOwnerRegistrationSession | None = None
         self._rootless_owner_loans: ExitStack | None = None
         self._provider_bootstrap: Thread | None = None
@@ -311,11 +315,7 @@ class AuthorityRuntime:
             with ExitStack() as loans:
                 startup = loans.enter_context(self.startup_lock.borrow_original(self.barrier))
                 sql = loans.enter_context(index.borrow_original_owner(startup, self.barrier))
-                boot_id = (
-                    session._projected_helper.binding.boot_id  # noqa: SLF001 - captured host binding
-                    if session._projected_helper is not None  # noqa: SLF001
-                    else Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
-                )
+                boot_id = self._provider_registration_boot(session)
                 self._storage_provider_registration = session
                 packet = ProviderOwnerRegistration(scope, boot_id)
                 if session is self._rootless_registration:
@@ -328,9 +328,29 @@ class AuthorityRuntime:
                     finally:
                         if session._projected_send_attempted:  # noqa: SLF001
                             self._rootless_owner_loans = loans.pop_all()
+                elif session is self._operator_registration:
+                    try:
+                        sql.validate()
+                        session.offer(packet, startup.descriptor, sql.descriptor)
+                        sql.validate()
+                    except BaseException:
+                        if session._native_send_attempted:  # noqa: SLF001 - original transfer may have run
+                            self._operator_uncertain_loans = loans.pop_all()
+                        raise
                 else:
                     session.offer(packet, startup.descriptor, sql.descriptor)
             self._storage_provider_registration_delivered = True
+
+    def _provider_registration_boot(self, session: ProviderOwnerRegistrationSession) -> str:
+        if session is self._operator_registration:
+            if self._operator_bootstrap is None:
+                raise unavailable()
+            captured, settings = self._operator_bootstrap
+            captured.validate()
+            return settings.boot_id
+        if session._projected_helper is not None:  # noqa: SLF001 - captured host binding
+            return session._projected_helper.binding.boot_id  # noqa: SLF001
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
 
     def _bind_storage_provider_driver(
         self, storage: StorageProviderState, *, ordinary_unmount: bool = False
@@ -415,6 +435,77 @@ class AuthorityRuntime:
 
         self._provider_bootstrap = Thread(
             target=bootstrap, name="hfcache-provider-bootstrap", daemon=False
+        )
+        self._provider_bootstrap.start()
+
+    def _start_operator_storage_provider(self, targets: TargetState) -> None:
+        """Rendezvous once with the independently installed native provider, outside HTTP."""
+        from hfcache.native_provider_startup import (  # noqa: PLC0415
+            capture_operator_bootstrap,
+            in_native_provider_service,
+        )
+        from hfcache.storage_mounts import MountProofError  # noqa: PLC0415
+        from hfcache.storage_provider_bootstrap import ProviderBootstrapError  # noqa: PLC0415
+        from hfcache.storage_provider_owner_registration import (  # noqa: PLC0415
+            _NATIVE_ENDPOINT,
+            _NATIVE_IO_SECONDS,
+            ProviderOwnerRegistrationSession,
+        )
+        from hfcache.storage_provider_transport import (  # noqa: PLC0415
+            ProviderClientCustodyError,
+            ProviderTransportError,
+        )
+        from hfcache.storage_state import TargetState  # noqa: PLC0415
+
+        _require(
+            self.server.storage_targets.provider == "native"
+            and not self.server.host_helper.enabled
+            and self.server.storage_targets.policy_file is not None
+            and self.server.authority.execution_mode == "paused"
+            and self.marker.phase == "selected"
+            and type(targets) is TargetState
+            and targets.policy is not None
+            and targets.index is self.index
+            and targets.bootstrap is self.library.bootstrap
+            and self._opened
+            and not self._closed
+            and self._provider_bootstrap is None
+            and not self._provider_stopping.is_set()
+            and self._storage_provider_registration is None
+        )
+        if not in_native_provider_service():
+            return
+        self.require_writable()
+        session = ProviderOwnerRegistrationSession.__new__(ProviderOwnerRegistrationSession)
+        self._operator_registration = session
+
+        def register() -> None:
+            try:
+                self._operator_bootstrap = capture_operator_bootstrap(self, targets)
+                session._connect_registration(  # noqa: SLF001 - exact native prospective session
+                    _NATIVE_ENDPOINT,
+                    timeout=_NATIVE_IO_SECONDS,
+                    bind_socket_peer=True,
+                    _operator_stop=self._provider_stopping,
+                )
+                if self._provider_stopping.is_set():
+                    return
+                self.offer_storage_provider_ownership(session)
+                if not self._provider_stopping.is_set():
+                    self._start_native_storage_provider(targets, stopping=self._provider_stopping)
+            except BaseException as error:  # noqa: BLE001 - retain actual ambiguous launch for drain
+                if (
+                    isinstance(error, ProviderClientCustodyError)
+                    or getattr(session, "_native_send_attempted", False)
+                    or not isinstance(
+                        error,
+                        (OSError, MountProofError, ProviderBootstrapError, ProviderTransportError),
+                    )
+                ):
+                    self._provider_bootstrap_error = error
+
+        self._provider_bootstrap = Thread(
+            target=register, name="hfcache-provider-bootstrap", daemon=False
         )
         self._provider_bootstrap.start()
 
@@ -524,11 +615,47 @@ class AuthorityRuntime:
             )
 
     def next_storage_provider_request(
-        self, storage: StorageProviderState, *, ordinary_unmount: bool = False
+        self,
+        storage: StorageProviderState,
+        *,
+        ordinary_unmount: bool = False,
+        initialization_policies: tuple[tuple[int, str], ...] = (),
     ) -> StorageProviderRequest | None:
         """Read the next candidate from the same selected authority."""
         self._selected_storage(storage)
-        return storage.next_queued_request(ordinary_unmount=ordinary_unmount)
+        return storage.next_queued_request(
+            ordinary_unmount=ordinary_unmount, initialization_policies=initialization_policies
+        )
+
+    def _publication_boot(
+        self, publication: OriginalCheckpointPublication | StoppedOutcomePublication
+    ) -> str:
+        if self.server.storage_targets.provider != "native":
+            return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        from hfcache.storage_provider_transport import (  # noqa: PLC0415 - actual native session
+            OriginalCheckpointPublication,
+            StoppedOutcomePublication,
+        )
+
+        if type(publication) not in {OriginalCheckpointPublication, StoppedOutcomePublication}:
+            raise unavailable()
+        registration = self._operator_registration
+        session = publication._session  # noqa: SLF001 - genuine constructor-bound receipt
+        if (
+            registration is None
+            or registration is not self._storage_provider_registration
+            or not self._storage_provider_registration_delivered
+            or session._native_registration is not registration  # noqa: SLF001
+        ):
+            raise unavailable()
+        # Each borrow validates the original socket-derived pidfd. Release the
+        # session mutex before SQLite's writer obtains the publication commit guard.
+        with registration.borrow_server() as (original, _), session.borrow_server() as (current, _):
+            _require(original == current and original[1] == 0)
+            boot = self._provider_registration_boot(registration)
+            packet = registration._offered_packet  # noqa: SLF001 - original authenticated offer
+            _require(packet is not None and packet.boot_id == boot)
+            return boot
 
     def publish_original_storage_checkpoint(
         self, storage: StorageProviderState, publication: OriginalCheckpointPublication
@@ -539,7 +666,7 @@ class AuthorityRuntime:
             self.startup_lock.borrow_original(self.barrier) as startup,
             index.borrow_original_owner(startup, self.barrier),
         ):
-            boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+            boot_id = self._publication_boot(publication)
             storage.record_original_checkpoint(publication, scope=scope, boot_id=boot_id)
 
     def prepare_storage_provider_execution(
@@ -550,13 +677,22 @@ class AuthorityRuntime:
         request_digest: str,
     ) -> bytes | None:
         """Freeze the complete committed storage context in the selected SQL process."""
+
+        def initialization_policies() -> tuple[tuple[int, str], ...]:
+            driver = self._storage_provider_driver
+            return driver.current_initialization_policies() if driver is not None else ()
+
         index, scope = self._selected_storage(storage)
         with (
             self.startup_lock.borrow_original(self.barrier) as startup,
             index.borrow_original_owner(startup, self.barrier),
         ):
             return storage.prepare_execution_intake(
-                operation_id, owner_id, request_digest, scope=scope
+                operation_id,
+                owner_id,
+                request_digest,
+                scope=scope,
+                initialization_policies=initialization_policies,
             )
 
     def offer_storage_provider_execution(
@@ -568,6 +704,7 @@ class AuthorityRuntime:
         request_digest: str,
     ) -> ProviderNativeReceipt | None:
         """Offer selected SQL bytes after both local owner loans have finished."""
+        from hfcache.storage_provider_intake import decode_execution_intake  # noqa: PLC0415
         from hfcache.storage_provider_transport import ProviderBrokerSession  # noqa: PLC0415
 
         if type(session) is not ProviderBrokerSession:
@@ -578,6 +715,18 @@ class AuthorityRuntime:
         if frame is None:
             return None
         self._selected_storage(storage)
+        message = decode_execution_intake(frame).message
+        if message.request is not None and message.request.action == "initialize":
+            driver = self._storage_provider_driver
+            if driver is None:
+                raise unavailable()
+            if not driver._may_offer_initialized_request(  # noqa: SLF001 - own exact selected driver and claim
+                storage,
+                session,
+                (operation_id, owner_id, request_digest),
+                (message.request.provider_policy_version, message.request.provider_policy_digest),
+            ):
+                return None
         return session.exchange_committed_execution(frame)
 
     def publish_storage_provider_outcome(
@@ -589,7 +738,7 @@ class AuthorityRuntime:
             self.startup_lock.borrow_original(self.barrier) as startup,
             index.borrow_original_owner(startup, self.barrier),
         ):
-            boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+            boot_id = self._publication_boot(publication)
             return storage.record_stopped_outcome(publication, scope=scope, boot_id=boot_id)
 
     def acknowledge_storage_provider_outcome(
@@ -937,6 +1086,9 @@ class AuthorityRuntime:
         if self._closed:
             return
         self.drain()
+        _require(self._operator_uncertain_loans is None)
+        if self._operator_registration is not None and hasattr(self._operator_registration, "_pid"):
+            self._operator_registration.close()
         if self._rootless_registration is not None:
             self._rootless_registration.close()
             if self._rootless_owner_loans is not None:

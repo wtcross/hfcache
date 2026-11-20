@@ -16,6 +16,7 @@ from hfcache.storage_provider_executor import ProviderPayloadPhaseFence
 
 if TYPE_CHECKING:
     from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap, ProviderArchiveLease
+    from hfcache.storage_provider_initialization_mounts import PhysicalControlRelease
     from hfcache.storage_provider_manager import ManagerDrainFence
     from hfcache.storage_provider_protocol import ProviderMessage
 
@@ -35,12 +36,18 @@ class ProtectedArchiveCreationGrant:
     def __init__(
         self,
         creator: ProviderPayloadPhaseFence,
-        released: ManagerDrainFence,
+        released: ManagerDrainFence | PhysicalControlRelease,
     ) -> None:
         _need(os.getresuid() == (0, 0, 0))
         from hfcache.storage_provider_manager import ManagerDrainFence  # noqa: PLC0415
 
-        _need(type(creator) is ProviderPayloadPhaseFence and type(released) is ManagerDrainFence)
+        _need(type(creator) is ProviderPayloadPhaseFence)
+        if type(released) is not ManagerDrainFence:
+            from hfcache.storage_provider_initialization_mounts import (  # noqa: PLC0415
+                PhysicalControlRelease,
+            )
+
+            _need(type(released) is PhysicalControlRelease and released.creator is creator)
         _need(creator.bootstrap is released.bootstrap and creator.lease is released.lease)
         _need(
             creator.cohort.scope.phase == "initialize-parent" and creator.receipt.phase == "running"

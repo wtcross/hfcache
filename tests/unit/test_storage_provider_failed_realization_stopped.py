@@ -27,6 +27,7 @@ from hfcache.storage_provider_failed_realization_stopped import (
     require_failed_realization_capacity,
 )
 from hfcache.storage_provider_identity import StoragePhysicalIdentity
+from hfcache.storage_provider_installed_history import _closed_realizations
 from hfcache.storage_provider_intake import decode_execution_intake, encode_execution_intake
 from hfcache.storage_provider_inventory_codec import (
     ProviderInventoryScope,
@@ -347,6 +348,8 @@ def test_compound_history_reopens_and_replays_exact_ack_without_sql_publication(
 
     ack = _ack(outcome)
     prior = journal.lookup(message.operation_id)
+    with pytest.raises(ValueError, match="history-unreconciled"):
+        _closed_realizations((prior,))
     proof = journal._append_stopped_ack(ack, raw)
     assert journal._append_stopped_ack(ack, raw) == proof
     with pytest.raises(ProviderJournalError, match="journal-conflict"):
@@ -358,6 +361,7 @@ def test_compound_history_reopens_and_replays_exact_ack_without_sql_publication(
         assert final.events == prior.events
         assert final.stopped_ack == proof
         assert final.incomplete == ()
+        _closed_realizations((final,))
     finally:
         reopened.close()
 
@@ -369,6 +373,8 @@ def test_existing_ordinary_observation_needs_no_cleanup_profile(selected):
     ack = _ack(outcome)
     proof = journal._append_stopped_ack(ack, raw)
     assert journal.lookup(intake.message.operation_id).stopped_ack == proof
+    with pytest.raises(ValueError, match="history-unreconciled"):
+        _closed_realizations((journal.lookup(intake.message.operation_id),))
 
 
 @pytest.mark.parametrize(

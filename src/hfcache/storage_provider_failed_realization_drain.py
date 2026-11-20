@@ -17,7 +17,10 @@ from hfcache.storage_provider_failed_realization_stopped import (
 )
 from hfcache.storage_provider_helper_cgroup import HelperPhase, ProviderHelperCgroup
 from hfcache.storage_provider_manager_mounted import _PROC_PATHS, _KernelReader
-from hfcache.storage_provider_manager_ordinary import _RetainedUnmountScope
+from hfcache.storage_provider_manager_ordinary import (
+    ManagerOrdinaryMountReservation,
+    _RetainedUnmountScope,
+)
 from hfcache.storage_provider_manager_ordinary_drain import _LocalUnmountParent, _UnmountGeometry
 from hfcache.storage_provider_protocol import _canonical, decode_reply, encode_reply
 
@@ -29,7 +32,7 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_protocol import ProviderNativeReceipt
 
 
-class _FailedMount(_RetainedUnmountScope):
+class _FailedMount(_RetainedUnmountScope[ManagerOrdinaryMountReservation]):
     def _scope(self, terminal: ProviderNativeReceipt | None) -> None:
         item, receiver, prep = self._item, self._receiver, self._reservation._preparation
         prep._owner()

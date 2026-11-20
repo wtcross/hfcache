@@ -26,6 +26,7 @@ UNITS = (
     "hfcache-api.service",
     "hfcache-verification.socket",
     "hfcache-verification.service",
+    "hfcache-storage-provider.service",
 )
 
 
@@ -180,14 +181,23 @@ def test_any_live_timer_observer_socket_or_executor_refuses_switch(
 
 @pytest.mark.parametrize("load_state", ["loaded", "masked"])
 @pytest.mark.parametrize("field", ["MainPID", "ControlPID", "TasksCurrent"])
-def test_inactive_service_with_leftover_processes_refuses(release_fixture, field, load_state):
+@pytest.mark.parametrize(
+    "unit", ["hfcache-verification.service", "hfcache-storage-provider.service"]
+)
+def test_inactive_service_with_leftover_processes_refuses(release_fixture, field, load_state, unit):
     _, _, states, _ = release_fixture
-    states.write_text(
-        json.dumps({"hfcache-verification.service": {"LoadState": load_state, field: "1"}})
-    )
+    states.write_text(json.dumps({unit: {"LoadState": load_state, field: "1"}}))
     result = run_library(release_fixture)
     assert result.returncode == 1
     assert "retains processes" in result.stderr
+
+
+def test_legacy_switch_supports_an_uninstalled_native_provider(release_fixture):
+    prefix, _, states, _ = release_fixture
+    states.write_text(json.dumps({"hfcache-storage-provider.service": {"LoadState": "not-found"}}))
+    result = run_library(release_fixture)
+    assert result.returncode == 0, result.stderr
+    assert (prefix / "current").readlink() == Path("releases/0.1.10")
 
 
 def test_inactive_masked_legacy_units_allow_switch_without_removing_masks(release_fixture):

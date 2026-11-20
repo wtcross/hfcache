@@ -27,6 +27,8 @@ from hfcache.read_database import ReadIndexConstraintError, ReadIndexError, Stat
 from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy, storage_spec_digest
 from hfcache.storage_provider_absence_history import (
     absence_columns,
+    decode_absence,
+    is_proved_absence,
     require_absence_readback,
 )
 from hfcache.storage_provider_contract import (
@@ -35,10 +37,6 @@ from hfcache.storage_provider_contract import (
     StorageProviderRequest,
     StorageProviderSubmission,
     storage_provider_submission_digest,
-)
-from hfcache.storage_provider_failed_realization_stopped import (
-    FailedRealizationStoppedOutcome,
-    decode_failed_realization_stopped_outcome,
 )
 from hfcache.storage_provider_intake import (
     ProviderIntakeError,
@@ -81,6 +79,7 @@ from hfcache.storage_provider_schema import (
     product_policy_json_sql,
     product_policy_matches_sql,
     provider_future_bytes_sql,
+    provider_owner_rows_sql,
     provider_usage_sql,
 )
 from hfcache.storage_provider_stopped_ack import (
@@ -88,7 +87,12 @@ from hfcache.storage_provider_stopped_ack import (
     encode_stopped_ack,
     stopped_result_columns,
 )
-from hfcache.storage_sql import has_job_storage, has_realization_absences, has_storage_provider
+from hfcache.storage_sql import (
+    has_initialization_absences,
+    has_job_storage,
+    has_realization_absences,
+    has_storage_provider,
+)
 from hfcache.storage_state import _actor
 
 if TYPE_CHECKING:
@@ -98,6 +102,7 @@ if TYPE_CHECKING:
     from hfcache.api.auth import Principal
     from hfcache.read_database import ReadIndex, SQLRow
     from hfcache.storage_provider_protocol import ProviderMessage
+    from hfcache.storage_provider_stopped_outcome import ProviderStoppedOutcome
     from hfcache.storage_provider_transport import (
         OriginalCheckpointPublication,
         StoppedOutcomePublication,
@@ -441,6 +446,20 @@ def validate_storage_provider_state(index: ReadIndex) -> None:
         _view(row)
 
 
+def _initialize_candidate_sql(*, absences: bool) -> str:
+    # The request and policy are immutable. The broker requires this same
+    # target's complete owner facts before starting its first control mount.
+    owners = provider_owner_rows_sql("o.operation_id", absences=absences)
+    return (
+        "EXISTS (SELECT 1 FROM json_each(r.request_json,'$.policy.bindings') binding "
+        "WHERE binding.value->>'$.binding_id'=r.request_json->>'$.spec.binding_id' "
+        "AND json_type(binding.value,'$.archive_subdirectory')='text' "
+        "AND binding.value->>'$.allow_initialization'=1) AND "
+        f"EXISTS (SELECT 1 FROM ({owners}) owner WHERE owner.target_id=o.target_id "
+        "AND owner.original=0 AND owner.possibly_realized=0 AND owner.endpoint IS NULL)"
+    )
+
+
 class StorageProviderState:
     """Borrow one bound SQL owner; admission and execution remain separately gated."""
 
@@ -463,6 +482,7 @@ class StorageProviderState:
             if not storage_owned or not provider_owned:
                 raise _unavailable()
             self._absences = has_realization_absences(snapshot)
+            self.has_initialization_absence_schema = has_initialization_absences(snapshot)
             self._provider_usage = provider_usage_sql(qualified=False, absences=self._absences)
             self._usage_sql = job_usage_sql(
                 storage_owned=storage_owned, provider_owned=provider_owned, absences=self._absences
@@ -482,6 +502,7 @@ class StorageProviderState:
         self,
         units: tuple[Statement, ...],
         *,
+        before_commit: Callable[[], bool] | None = None,
         custody: StoppedProviderCustody
         | LegacyProviderReview
         | ProviderIdentityPublication
@@ -500,7 +521,7 @@ class StorageProviderState:
                         yield
 
         try:
-            self.index.submit(units, guard=guard).result()
+            self.index.submit(units, guard=guard, before_commit=before_commit).result()
         except ReadIndexConstraintError:
             raise
         except ReadIndexError:
@@ -603,15 +624,14 @@ class StorageProviderState:
         principal: Principal,
         key: str,
         *,
-        require_new_admission: Callable[[], None] | None = None,
+        require_new_admission: Callable[[], tuple[tuple[int, str], ...] | None] | None = None,
     ) -> StorageProviderOperationView:
         actor, keyed, digest = _submission_identity(target_id, submission, principal, key)
         # Immutable replay precedes every mutable target/default/policy lookup.
         replay = self._replay(actor, keyed, digest)
         if replay is not None:
             return replay
-        if require_new_admission is not None:
-            require_new_admission()
+        initialization_policies = require_new_admission() if require_new_admission else None
         current = self.targets.get(target_id)
         if (current.version, current.spec_version) != (
             submission.expected_version,
@@ -641,13 +661,8 @@ class StorageProviderState:
                 raise _unavailable()
         except ValidationError, ValueError, TypeError:
             raise _unavailable() from None
-        if (
-            submission.action == "initialize"
-            and not policy.binding(spec.binding_id).allow_initialization
-        ):
-            raise RequestError(
-                code="HFAPI006", status_code=422, message="Binding does not permit initialization"
-            )
+        if submission.action == "initialize":
+            self._require_initialization_binding(spec, policy, initialization_policies)
         try:
             request = StorageProviderRequest(
                 schema_version=1,
@@ -708,8 +723,21 @@ class StorageProviderState:
                 ),
             ),
         )
+
+        def recheck_initialization_policy() -> bool:
+            if require_new_admission is not None:
+                self._require_initialization_binding(spec, policy, require_new_admission())
+            return True
+
         try:
-            self._write(units)
+            self._write(
+                (*units, *self._initialize_guard(request, admission=True)),
+                before_commit=(
+                    recheck_initialization_policy
+                    if require_new_admission is not None and request.action == "initialize"
+                    else None
+                ),
+            )
         except ReadIndexConstraintError:
             winner = self._replay(actor, keyed, digest)
             if winner is not None:
@@ -739,8 +767,55 @@ class StorageProviderState:
             raise _unavailable()
         return _decode(*rows[0])
 
+    def _require_initialization_binding(
+        self,
+        spec: BoundStorageSpec,
+        policy: StorageProviderPolicy,
+        approved: tuple[tuple[int, str], ...] | None,
+    ) -> None:
+        if approved is not None and (policy.version, policy.digest) not in approved:
+            raise _unavailable()
+        binding = policy.binding(spec.binding_id)
+        if not binding.allow_initialization:
+            raise RequestError(
+                code="HFAPI006", status_code=422, message="Binding does not permit initialization"
+            )
+        if self.has_initialization_absence_schema and binding.archive_subdirectory is None:
+            raise RequestError(
+                code="HFAPI006", status_code=422, message="Initialization requires a named child"
+            )
+
+    def _initialize_guard(
+        self, request: StorageProviderRequest, *, admission: bool = False
+    ) -> tuple[Statement, ...]:
+        if request.action != "initialize" or not self.has_initialization_absence_schema:
+            return ()
+        # Other targets have independent admission queues. Earlier work here
+        # could establish this target's identity before the new request runs.
+        pending = (
+            " AND NOT EXISTS (SELECT 1 FROM storage_provider_operations other "
+            "WHERE other.target_id=o.target_id AND other.operation_id<>o.operation_id "
+            "AND other.state IN ('queued','running','uncertain'))"
+            if admission
+            else ""
+        )
+        return (
+            Statement(
+                "SELECT 1 FROM storage_provider_operations o JOIN storage_provider_requests r "
+                "USING(operation_id) WHERE o.operation_id=? AND "
+                + _initialize_candidate_sql(absences=self._absences)
+                + pending,
+                (request.operation_id,),
+                require_rows=True,
+                conflict_if_empty=True,
+            ),
+        )
+
     def next_queued_request(
-        self, *, ordinary_unmount: bool = False
+        self,
+        *,
+        ordinary_unmount: bool = False,
+        initialization_policies: tuple[tuple[int, str], ...] = (),
     ) -> StorageProviderRequest | None:
         """Read one compatible candidate for the serial issuer without claiming it."""
         rows = self._query(
@@ -753,7 +828,11 @@ class StorageProviderState:
             "OR (active.state='queued' AND claim.operation_id IS NOT NULL)) "
             f"AND NOT EXISTS (SELECT 1 FROM job_attempts WHERE state IN {JOB_ACTIVE_SQL}) "
             "AND (o.action='validate' OR (o.target_id<>'default' AND "
-            "(o.action='realize' OR (? AND o.action='unmount')))) "
+            "(o.action='realize' OR (? AND o.action='unmount') OR (? AND o.action='initialize' "
+            "AND EXISTS (SELECT 1 FROM json_each(?) approved "
+            "WHERE approved.value->>0=r.request_json->>'$.provider_policy_version' "
+            "AND approved.value->>1=r.request_json->>'$.provider_policy_digest') "
+            f"AND {_initialize_candidate_sql(absences=self._absences)})))) "
             "AND NOT EXISTS (SELECT 1 FROM storage_provider_operations older "
             "JOIN storage_provider_requests prior USING(operation_id) "
             "WHERE older.target_id=o.target_id AND older.state='queued' "
@@ -762,7 +841,11 @@ class StorageProviderState:
             "(SELECT 1 FROM storage_provider_original_checkpoints) OR EXISTS "
             "(SELECT 1 FROM storage_provider_identity_evidence WHERE target_id='default')) "
             "ORDER BY o.created_at,o.operation_id LIMIT 1",
-            (ordinary_unmount,),
+            (
+                ordinary_unmount,
+                bool(initialization_policies) and self.has_initialization_absence_schema,
+                json.dumps(initialization_policies),
+            ),
         )
         return _decode(*rows[0]) if rows else None
 
@@ -801,6 +884,7 @@ class StorageProviderState:
             self._write(
                 (
                     self._evidence_budget(operation_id, PROVIDER_CLAIM_BYTES + 512),
+                    *self._initialize_guard(request),
                     Statement(
                         "INSERT INTO storage_provider_claims VALUES(?,?,?,?)",
                         (operation_id, _identifier(owner_id), request_digest, self._now()),
@@ -879,6 +963,7 @@ class StorageProviderState:
         request_digest: str,
         *,
         scope: ProviderInventoryScope,
+        initialization_policies: Callable[[], tuple[tuple[int, str], ...]] | None = None,
     ) -> ProviderExecutionContext | None:
         """Atomically claim/seal complete SQL data; Root qualification stays separate.
 
@@ -889,6 +974,19 @@ class StorageProviderState:
         request = self.request(operation_id)
         if request.digest != request_digest or type(scope) is not ProviderInventoryScope:
             raise _conflict()
+
+        def policy_current() -> bool:
+            return (
+                initialization_policies is None
+                or (
+                    request.provider_policy_version,
+                    request.provider_policy_digest,
+                )
+                in initialization_policies()
+            )
+
+        if request.action == "initialize" and not policy_current():
+            return None
         message = _frozen_message(request, owner_id, scope)
         existing = self._query(
             "SELECT owner_id FROM storage_provider_claims WHERE operation_id=?",
@@ -905,9 +1003,12 @@ class StorageProviderState:
             except ProviderInventoryError:
                 raise _conflict() from None
             return previous
+        initial = self._initialize_guard(request)
         try:
             with self.index.snapshot() as snapshot:
                 self.targets._identity(snapshot)  # noqa: SLF001 - sole selected SQL owner
+                if any(not snapshot.query(unit.sql, unit.parameters) for unit in initial):
+                    return None
                 context = build_provider_context(snapshot, message, scope, absences=self._absences)
         except ProviderInventoryError:
             raise _unavailable() from None
@@ -927,10 +1028,14 @@ class StorageProviderState:
             self._write(
                 (
                     self._evidence_budget(operation_id, addition),
-                    inventory_cas(context, absences=self._absences),
+                    *initial,
+                    inventory_cas(
+                        context, absences=self._absences, conflict_if_empty=bool(initial)
+                    ),
                     *claim_units,
                     context_insert(context, now),
-                )
+                ),
+                before_commit=policy_current if initial and not existing else None,
             )
         except ReadIndexConstraintError:
             return None
@@ -943,9 +1048,16 @@ class StorageProviderState:
         request_digest: str,
         *,
         scope: ProviderInventoryScope,
+        initialization_policies: Callable[[], tuple[tuple[int, str], ...]] | None = None,
     ) -> bytes | None:
         """Serialize only a context committed for this exact frozen selection."""
-        context = self.claim_with_context(operation_id, owner_id, request_digest, scope=scope)
+        context = self.claim_with_context(
+            operation_id,
+            owner_id,
+            request_digest,
+            scope=scope,
+            initialization_policies=initialization_policies,
+        )
         if context is None:
             return None
         request = self.request(operation_id)
@@ -1156,7 +1268,7 @@ class StorageProviderState:
                 identity = ProviderIdentityPublication(facts, publication, _key=_PUBLICATION_KEY)
         except ValidationError, ProviderInventoryError:
             raise _conflict() from None
-        absence = outcome if type(outcome) is FailedRealizationStoppedOutcome else None
+        absence = outcome if is_proved_absence(outcome) else None
         result = self._finish(
             publication.operation_id,
             publication.owner_id,
@@ -1180,7 +1292,7 @@ class StorageProviderState:
                 "SELECT * FROM storage_provider_results WHERE operation_id=?",
                 (publication.operation_id,),
             )
-            if type(outcome) is FailedRealizationStoppedOutcome:
+            if is_proved_absence(outcome):
                 try:
                     require_absence_readback(snapshot, outcome)
                 except ProviderInventoryError:
@@ -1256,7 +1368,7 @@ class StorageProviderState:
 
     def _absence_units(
         self,
-        absence: FailedRealizationStoppedOutcome | None,
+        absence: ProviderStoppedOutcome | None,
         custody: StoppedProviderCustody,
         values: tuple[object, ...],
         identity: ProviderIdentityPublication | None,
@@ -1266,14 +1378,15 @@ class StorageProviderState:
         )
 
         if absence is None:
-            if (
-                type(custody) is StoppedOutcomePublication
-                and type(custody.outcome) is FailedRealizationStoppedOutcome
-            ):
+            if type(custody) is StoppedOutcomePublication and is_proved_absence(custody.outcome):
                 raise _conflict()
             return (), 0
         if (
             not self._absences
+            or (
+                absence.initialization_refusal is not None
+                and not self.has_initialization_absence_schema
+            )
             or type(custody) is not StoppedOutcomePublication
             or custody.outcome is not absence
             or identity is not None
@@ -1282,9 +1395,7 @@ class StorageProviderState:
             raise _conflict()
         intake = custody.intake
         if self.execution_context(custody.operation_id) != intake.context or (
-            decode_failed_realization_stopped_outcome(
-                absence.canonical_bytes, context=intake.context, message=intake.message
-            )
+            decode_absence(absence.canonical_bytes, context=intake.context, message=intake.message)
             != absence
         ):
             raise _conflict()
@@ -1306,7 +1417,7 @@ class StorageProviderState:
         error_code: str | None = None,
         message: str | None = None,
         identity: ProviderIdentityPublication | None = None,
-        absence: FailedRealizationStoppedOutcome | None = None,
+        absence: ProviderStoppedOutcome | None = None,
     ) -> StorageProviderOperationView:
         self._owner(operation_id, owner_id, request_digest)
         if not isinstance(custody, StoppedProviderCustody):

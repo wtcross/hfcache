@@ -542,7 +542,12 @@ class ProviderPayloadExecution:
             group.release_application()
         else:
             context.validate()
-            group.release_application(context=context)
+            initialization = context._item.initialization
+            if initialization is None:
+                group.release_application(context=context)
+            else:
+                with initialization.phase_inputs(context):
+                    group.release_application(context=context)
 
     def _awaiting_application_gate(self) -> bool:
         self._known_metadata()

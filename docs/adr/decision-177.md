@@ -446,6 +446,22 @@ HTTP admits durable requests under a gate with no native effects. Shutdown
 holds new requests first and keeps the actual API and SQL original custody
 until the pump proves the admitted operation is complete.
 
+For the ordinary native API, an explicit restart-only provider selection may
+join the existing selected database and approved storage policy while jobs are
+paused. Keep the canonical API service and its existing confinement. The
+existing Root-protected provider bootstrap supplies the enrolled boot, principal,
+original archive, selected authority and approved policy. Select its existing
+service-group-readable mode when provisioning this deployment. Only the
+broker's host-side validation establishes current boot and namespaces. Only the separately
+qualified Root provider can publish the fixed host registration endpoint.
+The API binds its connected peer to the kernel socket credentials and pidfd,
+offers its original API and SQL lock descriptions once, and retains uncertainty
+after a possible send. Admission requires the existing fresh policy-scoped
+readiness of that same registered peer. The Root provider must independently
+qualify the actual installed API release, process and system-manager invocation
+before opening its listener. A configured policy, an API startup or a fixture
+issuer cannot supply that qualification.
+
 The Root-captured native fixture configuration can opt in to the existing Basic
 administrator boundary when it selects database storage targets. The isolated
 administrator file has a fixed fixture path distinct from every bearer and

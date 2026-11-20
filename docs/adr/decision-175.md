@@ -54,6 +54,60 @@ Root; decoded facts provide no live permission. Private manifest2 carries phase
 and creation context, while legacy manifest1 remains validation-only. Unknown or
 partial effects and missing manager/cgroup provenance refuse new mutation.
 
+### Admission by the selected native receiver
+
+The public operator route selects a new owned archive only through the
+original registered API and SQL owners. A private, read-only capability
+observation binds a fresh nonce, the registration and the frozen approved
+provider policy. The receiver can advertise initialization only after
+verifying its complete control-mount, exclusively created child, archive
+mount and service-payload execution path. A baseline or ordinary-unmount
+reply leaves initialization closed. After original owner registration and before
+publishing its socket, the receiver qualifies the complete optional graph and
+its selected capsule. A fresh probe checks the same registered owners, epoch,
+current protected roles and available actor. The probe leaves initialization
+unavailable while a worker holds its role or materializes the capsule. Each admitted effect still requires
+the original actor's full current qualification. The API checks freshness both on a new
+idempotency key and before offering an unclaimed request. A previously
+claimed operation keeps its original owners through observation and ACK.
+
+The selected database admits a fresh initialization only for a named child on
+an unused nonoriginal target. In the admission transaction it checks the
+complete retained owner projection and excludes pending work on the same
+target. The SQL writer checks current broker approval of the frozen policy
+version and digest just before committing a new admission or fresh claim.
+The driver rechecks the retained owner projection in the context snapshot
+and claim transaction before taking an existing queue entry. This keeps incompatible unclaimed history observable and preserves
+per-target order while other eligible targets can run. A matching accepted key
+continues to return its original operation.
+
+Native manual-writer deployment enrolls a complete optional source group with
+the exact roles `mount-control`, `unmount-control` and
+`mount-created-archive`. Each role has its own protected approval bound to
+the selected capsule, libc and bootstrap. The captured Root source manifest
+includes the registered actor and stopped-refusal verifier. The optional
+profile has no archive rollback role, so incomplete creation or initialization
+keeps its existing physical and journal custody for recovery. A named
+disposable service pair must bind the exact independently enrolled unit
+suffix throughout registration and the stopped report. See the
+[release inputs and enrollment procedure](../native-provider-programs.md).
+
+An initialized archive can reach Ready only after the stopped creator, drained
+parent control, stopped sentinel-last initializer and stopped final validation
+refer to the same confirmed operation and newly created physical inode. The
+registered broker retains the live capabilities. The stopped SQL projection
+binds the creation and initialization evidence to the subsequent validated
+identity under the frozen inventory. The original exclusion and recovery
+rules continue to apply to incomplete work. An existing child found twice
+before any creation attempt can yield a failed terminal only after the stopped
+registered creator and a separately stopped ordinary control release prove the
+same original control was discharged. Its journal predecessor remains running
+until that proof exists. A mkdir collision or partial initialization retains
+exclusion for recovery. Schema18 stores this complete authenticated refusal in
+the existing inventory-absence relation with the matching failed result.
+Earlier schemas retain their original interpretation of every claim. The
+selected provider requires the new schema before offering initialization.
+
 ### Linux NFSv4 filesystem identity
 
 The native NFS client can return zero for `fstatvfs().f_fsid` while exposing

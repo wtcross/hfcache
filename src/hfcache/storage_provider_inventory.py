@@ -316,7 +316,9 @@ def build_provider_context(
     return context
 
 
-def inventory_cas(context: ProviderExecutionContext, *, absences: bool = False) -> Statement:
+def inventory_cas(
+    context: ProviderExecutionContext, *, absences: bool = False, conflict_if_empty: bool = False
+) -> Statement:
     """Same transaction as claim/context; bidirectional full fact-set equality."""
     _need(type(context) is ProviderExecutionContext)
     _need(decode_execution_context(context.canonical_bytes) == context)
@@ -324,6 +326,7 @@ def inventory_cas(context: ProviderExecutionContext, *, absences: bool = False) 
         "SELECT 1 WHERE " + provider_inventory_matches_sql("?1", "?2", absences=absences),
         (context.operation_id, context.canonical_bytes.decode()),
         require_rows=True,
+        conflict_if_empty=conflict_if_empty,
     )
 
 

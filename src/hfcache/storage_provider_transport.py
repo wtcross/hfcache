@@ -1668,11 +1668,13 @@ class ProviderBrokerSession(_ProviderPeerSession):
         super().__init__(
             endpoint, server_uid=server_uid, timeout=timeout, bind_socket_peer=_native_peer
         )
+        self._native_registration: ProviderOwnerRegistrationSession | None = None
         self._checkpoint_key = object()
         self._checkpoint_publication: OriginalCheckpointPublication | None = None
         self._outcome_key = object()
         self._observed_compound: FailedRealizationStoppedOutcome | None = None
         self._outcome_publication: StoppedOutcomePublication | None = None
+        self._bare_uncertain_outcome = False
 
     def exchange(self, message: ProviderMessage) -> ProviderNativeReceipt:
         return self._exchange_frame(message, encode_request(message))
@@ -1729,6 +1731,13 @@ class ProviderBrokerSession(_ProviderPeerSession):
         with self._mutex:
             _need(self._outcome_publication is None)
             reply = self._exchange_frame(decode_request(frame), frame)
+            self._bare_uncertain_outcome = (
+                reply.phase == "uncertain"
+                and reply.observation_bytes is None
+                and reply.evidence_bytes is None
+                and reply.error_code is None
+                and reply.message is None
+            )
             if reply.phase in {"accepted", "running", "uncertain"}:
                 return None
             _need(reply.phase == "observed" and reply.evidence_bytes is not None)
@@ -2000,6 +2009,7 @@ class ProviderBrokerClient:
                 with current.borrow_server() as (peer, _):
                     _need(peer == original)
                     registration._custody.require_socket_peer(pidfd, original[0])
+                    current._native_registration = registration
             except BaseException:
                 current.close()
                 raise

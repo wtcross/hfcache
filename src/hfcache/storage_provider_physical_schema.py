@@ -147,9 +147,15 @@ _EVIDENCE_HISTORY = "SELECT " + " AND ".join(
 
 def has_physical_id_schema(connection: sqlite3.Connection) -> bool:
     """Check the exact SQL catalog and reject inconsistent native image rows."""
+    return connection.execute(_CATALOG_COUNT, _CATALOG).fetchone() == (
+        len(_CATALOG),
+    ) and physical_history_compatible(connection)
+
+
+def physical_history_compatible(connection: sqlite3.Connection) -> bool:
+    """All retained physical IDs still match the original native evidence."""
     return (
-        connection.execute(_CATALOG_COUNT, _CATALOG).fetchone() == (len(_CATALOG),)
-        and connection.execute(_BOUNDED_HISTORY).fetchone() == (1,)
+        connection.execute(_BOUNDED_HISTORY).fetchone() == (1,)
         and connection.execute(_COMPATIBLE_HISTORY).fetchone() == (1,)
         and connection.execute(_EVIDENCE_HISTORY).fetchone() == (1,)
     )

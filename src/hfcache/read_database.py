@@ -37,11 +37,15 @@ from hfcache.read_ingest_schema import INGEST_SCHEMA
 from hfcache.read_projection_schema import PROJECTION_SCHEMA
 from hfcache.storage import read_mount_table
 from hfcache.storage_job_schema import JOB_STORAGE_SCHEMA, seed_job_storage_scopes
-from hfcache.storage_provider_absence_schema import REALIZATION_ABSENCE_SCHEMA, has_absence_schema
-from hfcache.storage_provider_physical_schema import PHYSICAL_ID_SCHEMA, has_physical_id_schema
+from hfcache.storage_provider_absence_schema import REALIZATION_ABSENCE_SCHEMA
+from hfcache.storage_provider_initialization_absence_schema import (
+    INITIALIZATION_ABSENCE_SCHEMA,
+    provider_evidence_schema_current,
+)
+from hfcache.storage_provider_physical_schema import PHYSICAL_ID_SCHEMA
 from hfcache.storage_provider_schema import STORAGE_PROVIDER_SCHEMA
 from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
-from hfcache.storage_sql import PHYSICAL_ID_VERSION, REALIZATION_ABSENCE_VERSION
+from hfcache.storage_sql import INITIALIZATION_ABSENCE_VERSION, PHYSICAL_ID_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -110,7 +114,7 @@ class ReadIndexOwnerError(OwnerLoanError, ReadIndexError):
 
 
 class ReadIndexConstraintError(ReadIndexError):
-    """A native integrity rejection whose complete write unit was rolled back.
+    """A native integrity or explicit match rejection with a proven unit rollback.
 
     This private subtype grants no classification to generic HFAPI023 failures,
     failed rollbacks or errors observed after the transaction already committed.
@@ -141,9 +145,14 @@ class Statement:
     sql: str
     parameters: tuple[SQLValue, ...] = ()
     require_rows: bool = False
+    conflict_if_empty: bool = False
 
     def __post_init__(self) -> None:
-        if type(self.require_rows) is not bool:
+        if (
+            type(self.require_rows) is not bool
+            or type(self.conflict_if_empty) is not bool
+            or (self.conflict_if_empty and not self.require_rows)
+        ):
             message = "SQL result requirement must be an explicit boolean"
             raise ValueError(message)
 
@@ -161,6 +170,7 @@ class _WriteUnit:
     future: Future[tuple[SQLRow, ...]]
     deadline: float | None
     guard: Callable[[], AbstractContextManager[None]] | None = None
+    before_commit: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +215,7 @@ MIGRATIONS = (
     Migration(STORAGE_PROVIDER_SCHEMA),
     Migration(REALIZATION_ABSENCE_SCHEMA),
     Migration(PHYSICAL_ID_SCHEMA),
+    Migration(INITIALIZATION_ABSENCE_SCHEMA),
 )
 
 
@@ -307,8 +318,7 @@ def _schema_identity(
     if (
         application != APPLICATION_ID
         or not 1 <= version <= len(MIGRATIONS)
-        or (version >= REALIZATION_ABSENCE_VERSION and not has_absence_schema(connection))
-        or (version >= PHYSICAL_ID_VERSION and not has_physical_id_schema(connection))
+        or not provider_evidence_schema_current(connection, version)
     ):
         raise _failure()
     held = connection.execute("SELECT version,checksum FROM read_index_schema ORDER BY version")
@@ -377,8 +387,8 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
                 connection.execute(
                     "INSERT INTO database_owner_lineage VALUES(1,?,?)", (owner_device, lock_inode)
                 )
-            if number == PHYSICAL_ID_VERSION and (
-                not has_physical_id_schema(connection)
+            if number in {PHYSICAL_ID_VERSION, INITIALIZATION_ABSENCE_VERSION} and (
+                not provider_evidence_schema_current(connection, number)
                 or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
             ):
                 raise _failure()  # noqa: TRY301 - validate within this transactional migration
@@ -1285,6 +1295,7 @@ class ReadIndex:
                 if not future.set_running_or_notify_cancel():
                     continue
                 unit_transaction = False
+                required_match_missing = False
                 try:
                     if unit.deadline is not None and time.monotonic() >= unit.deadline:
                         raise _failure(budget=True)
@@ -1308,8 +1319,12 @@ class ReadIndex:
                                 raise _failure(budget=True)
                             statement_rows = result.query(statement.sql, statement.parameters)
                             if statement.require_rows and not statement_rows:
+                                required_match_missing = statement.conflict_if_empty
                                 raise _failure()
                             rows.extend(statement_rows)
+                        if unit.before_commit is not None and unit.before_commit() is not True:
+                            required_match_missing = True
+                            raise _failure()
                         if time.monotonic() >= deadline:
                             raise _failure(budget=True)
                         control.transaction("COMMIT")
@@ -1324,7 +1339,7 @@ class ReadIndex:
                     if (
                         unit_transaction
                         and rolled_back
-                        and isinstance(error, sqlite3.IntegrityError)
+                        and (isinstance(error, sqlite3.IntegrityError) or required_match_missing)
                     ):
                         failure = ReadIndexConstraintError.single(
                             "local read index write was rejected and rolled back", code="HFAPI023"
@@ -1492,18 +1507,23 @@ class ReadIndex:
         *,
         deadline: float | None = None,
         guard: Callable[[], AbstractContextManager[None]] | None = None,
+        before_commit: Callable[[], bool] | None = None,
     ) -> Future[tuple[SQLRow, ...]]:
         """Controller-only bounded transaction, never worker SQL capability.
 
         An optional pure guard fences local authority validation through commit.
-        It must not perform external I/O or acquire another SQL capability.
+        The optional predicate runs after all statements and immediately before
+        COMMIT. A false result is a conflict only after a successful rollback.
+        Both callbacks must be local and acquire no other SQL capability.
         """
         self._require_owner_known()
         if not isinstance(statements, tuple) or not 1 <= len(statements) <= MAX_STATEMENTS:
             raise _failure(budget=True)
         if deadline is not None and (not math.isfinite(deadline) or time.monotonic() >= deadline):
             raise _failure(budget=True)
-        if guard is not None and not callable(guard):
+        if (guard is not None and not callable(guard)) or (
+            before_commit is not None and not callable(before_commit)
+        ):
             raise _failure()
         size = 0
         for statement in statements:
@@ -1530,7 +1550,9 @@ class ReadIndex:
             if self._closed:
                 raise _failure(unavailable=True)
             try:
-                self._queue.put_nowait(_WriteUnit(statements, future, deadline, guard))
+                self._queue.put_nowait(
+                    _WriteUnit(statements, future, deadline, guard, before_commit)
+                )
             except queue.Full:
                 raise _failure(unavailable=True) from None
         return future

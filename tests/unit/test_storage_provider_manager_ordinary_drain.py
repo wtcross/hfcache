@@ -14,6 +14,7 @@ import pytest
 
 from hfcache import storage_provider_helper_effect_stage as verifier
 from hfcache import storage_provider_helper_ordinary_unmount_stage as native_unmount
+from hfcache import storage_provider_manager_ordinary as manager_ordinary
 from hfcache import storage_provider_manager_ordinary_drain as drain
 from hfcache.errors import RequestError
 from hfcache.storage_mounts import parse_mountinfo
@@ -253,6 +254,8 @@ def selected_drain(accepted_unmount, request, monkeypatch):
         geometry_digest="c" * 64,
     )
     previous = SimpleNamespace(
+        _receiver=receiver,
+        _item=item,
         _group=group,
         _target=target,
         _execution=helper,
@@ -264,7 +267,15 @@ def selected_drain(accepted_unmount, request, monkeypatch):
     held._receiver, held._item = receiver, item
     held._reservation = cast(
         "ManagerOrdinaryMountReservation",
-        SimpleNamespace(_preparation=previous, _adapter=receiver.archive_manager),
+        SimpleNamespace(
+            _preparation=previous,
+            _adapter=receiver.archive_manager,
+            resident_origin=lambda: (
+                manager_ordinary.ManagerOrdinaryMountReservation.resident_origin(
+                    cast("manager_ordinary.ManagerOrdinaryMountReservation", held._reservation)
+                )
+            ),
+        ),
     )
     mounted = _MountedView(geometry.mounted, (geometry.mounted, *reversed(geometry.underlay)))
 

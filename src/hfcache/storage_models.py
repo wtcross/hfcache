@@ -237,6 +237,14 @@ class StorageHealthView(JobModel):
     message: Annotated[str, Field(max_length=1024)] | None
 
 
+class StorageTargetSpecIdentity(JobModel):
+    target_id: TargetId
+    archive_id: ArchiveIdField
+    version: ResourceVersion
+    spec_version: ResourceVersion
+    spec_digest: Sha256
+
+
 class StorageTargetView(JobModel):
     target_id: TargetId
     archive_id: ArchiveIdField

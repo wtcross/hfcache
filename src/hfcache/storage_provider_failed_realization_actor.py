@@ -84,7 +84,7 @@ class FailedRealizationCleanup:
         ):
             receiver._state(item, CoordinatorState.UNCERTAIN, "failed-realization-cleanup-held")
             return
-        if current.prepared:
+        if current.prepared or (execution._dispatch_event is None and current.observation_overdue):
             receiver._observe_prepared_unmount(item, execution, overdue=current.observation_overdue)
             return
         result = execution._raw_result

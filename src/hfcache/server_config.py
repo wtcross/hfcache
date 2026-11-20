@@ -389,15 +389,20 @@ class AuthorityConfig(_Strict):
 
 
 class StorageTargetsConfig(_Strict):
-    """Restart-only storage resources; provider work remains separately unavailable."""
+    """Restart-only storage resources and explicit native provider selection."""
 
     profile: Literal["disabled", "database"] = "disabled"
     policy_file: AbsolutePath | None = None
+    provider: Literal["disabled", "native"] = "disabled"
 
     @model_validator(mode="after")
     def explicit_policy(self) -> Self:
         if self.profile == "disabled" and self.policy_file is not None:
             _invalid("disabled storage targets accept no inactive provider policy")
+        if self.provider == "native" and (self.profile != "database" or self.policy_file is None):
+            _invalid(
+                "native storage provider requires database storage targets and a protected policy"
+            )
         return self
 
 
@@ -429,6 +434,12 @@ class ServerConfig(_Strict):
             authority.profile != "database" or self.read_index.profile != "indexed"
         ):
             _invalid("storage targets require selected database authority and indexed reads")
+        if self.storage_targets.provider == "native" and (
+            authority.execution_mode != "paused" or self.host_helper.enabled
+        ):
+            _invalid(
+                "native storage provider requires paused authority and disabled public host helper"
+            )
         roots = [self.state_directory]
         if self.read_index.directory is not None:
             roots.append(self.read_index.directory)

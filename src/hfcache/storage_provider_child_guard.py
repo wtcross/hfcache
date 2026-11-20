@@ -564,13 +564,15 @@ def _require_managed_mount(manifest: _Manifest, mount_id: int) -> None:
     request = manifest.message.request
     if request is None:
         raise _refuse()
-    expected = SimpleNamespace(
-        server=request.server,
-        export=request.parent_export
-        + ("/" + request.archive_subdirectory if request.archive_subdirectory else ""),
-        mount_options=request.mount_options,
-    )
     point = request.managed_mount_base + "/" + request.target_id
+    export = request.parent_export
+    if manifest.phase == "initialize-parent":
+        point = request.managed_mount_base + "/.provider-control-" + request.target_id
+    elif request.archive_subdirectory:
+        export += "/" + request.archive_subdirectory
+    expected = SimpleNamespace(
+        server=request.server, export=export, mount_options=request.mount_options
+    )
     host, worker = (
         verify_nfs_mount(
             parse_mountinfo(_read(Path(path), MAX_MOUNTINFO_BYTES)),

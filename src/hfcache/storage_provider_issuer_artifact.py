@@ -170,6 +170,63 @@ class SystemdIssuerPrincipal:
     epoch_sha256: str
 
 
+INSTALLED_ARTIFACTS = Path("/opt/hfcache/storage-provider/issuer-artifacts")
+INSTALLED_STATE = Path("/var/lib/hfcache-storage-provider")
+INSTALLED_RUNTIME = Path("/run/hfcache-storage-provider")
+INSTALLED_ENTRY = "libexec/hfcache-provider-api.py"
+
+
+@dataclass(frozen=True, slots=True)
+class InstalledIssuerPrincipal:
+    """The independently indexed public native API and its two fixed system units."""
+
+    gid: int
+    groups: tuple[int, ...]
+    label: bytes
+    broker_label: bytes
+    api_unit_sha256: str
+    broker_unit_sha256: str
+    issuer_entry_sha256: str
+    broker_sources_sha256: str
+
+
+def _installed_principal(value: object) -> InstalledIssuerPrincipal:
+    entry = _object(
+        value,
+        {
+            "service_gid",
+            "supplementary_groups",
+            "selinux_context",
+            "broker_selinux_context",
+            "api_unit_sha256",
+            "broker_unit_sha256",
+            "issuer_entry_sha256",
+            "broker_sources_sha256",
+        },
+    )
+    gid = _integer(entry["service_gid"], 1, 2**32 - 2)
+    groups = entry["supplementary_groups"]
+    _need(groups in ("empty", "primary-gid-only"))
+    labels = (entry["selinux_context"], entry["broker_selinux_context"])
+    _need(
+        all(
+            type(label) is str
+            and re.fullmatch(r"system_u:system_r:[a-z][a-z0-9_]{0,126}_t:s0", label)
+            for label in labels
+        )
+    )
+    return InstalledIssuerPrincipal(
+        gid,
+        () if groups == "empty" else (gid,),
+        cast("str", labels[0]).encode("ascii"),
+        cast("str", labels[1]).encode("ascii"),
+        _digest(entry["api_unit_sha256"]),
+        _digest(entry["broker_unit_sha256"]),
+        _digest(entry["issuer_entry_sha256"]),
+        _digest(entry["broker_sources_sha256"]),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class IssuerArtifactApproval:
     """Inert closed selection data; no file or process authority."""
@@ -179,11 +236,20 @@ class IssuerArtifactApproval:
     artifact_sha256: str
     body: bytes
     systemd_principal: SystemdIssuerPrincipal | None = None
+    installed_service: InstalledIssuerPrincipal | None = None
 
     def require_manifest(self, manifest: IssuerArtifactManifest) -> None:
         """Join the exact approved bytes and the selected principal profile."""
         _need(manifest.digest == self.artifact_sha256)
-        _need(manifest.schema_version == 1 or self.systemd_principal is not None)
+        if self.installed_service is not None:
+            entries = {row.path: row for row in manifest.entries}
+            launcher = entries.get(INSTALLED_ENTRY)
+            _need(
+                launcher is not None
+                and launcher.sha256 == self.installed_service.issuer_entry_sha256
+            )
+        else:
+            _need(manifest.schema_version == 1 or self.systemd_principal is not None)
 
 
 def decode_issuer_artifact_approval(raw: bytes) -> IssuerArtifactApproval:
@@ -191,7 +257,7 @@ def decode_issuer_artifact_approval(raw: bytes) -> IssuerArtifactApproval:
         value = _json(raw, MAX_APPROVAL_BYTES)
         if type(value) is not dict:
             raise ProviderIssuerArtifactError
-        version = _integer(value.get("schema_version"), 1, 2)
+        version = _integer(value.get("schema_version"), 1, 3)
         keys = {
             "schema_version",
             "kind",
@@ -200,7 +266,9 @@ def decode_issuer_artifact_approval(raw: bytes) -> IssuerArtifactApproval:
             "profile",
             "artifact_sha256",
         }
-        row = _object(value, keys | {"systemd_principal"} if version == 2 else keys)
+        row = _object(
+            value, keys | {1: set(), 2: {"systemd_principal"}, 3: {"installed_service"}}[version]
+        )
         _need(
             row["kind"] == "storage-provider-issuer-artifact-approval"
             and row["profile"] == "native"
@@ -232,6 +300,7 @@ def decode_issuer_artifact_approval(raw: bytes) -> IssuerArtifactApproval:
             _digest(row["artifact_sha256"]),
             raw,
             principal,
+            _installed_principal(row["installed_service"]) if version == 3 else None,
         )
     except (ValueError, TypeError, UnicodeError, RecursionError):
         raise ProviderIssuerArtifactError from None
@@ -1080,7 +1149,16 @@ class ProtectedProviderIssuerArtifact:
             self.approval = approval
         else:
             _need(approval == self.approval)
-        root = settings.state_directory / "issuer-artifacts" / approval.artifact_sha256
+        if approval.installed_service is not None:
+            _need(settings.profile == "native" and settings.archive_mode == "manual-writer")
+            _need(
+                settings.state_directory == INSTALLED_STATE
+                and settings.runtime_directory == INSTALLED_RUNTIME
+            )
+            _need(settings.service_gid == approval.installed_service.gid)
+            root = INSTALLED_ARTIFACTS / approval.artifact_sha256
+        else:
+            root = settings.state_directory / "issuer-artifacts" / approval.artifact_sha256
         return root, facts
 
     def _capture(self, *, initial: bool) -> tuple[IssuerArtifactFile, ...]:  # noqa: PLR0912, PLR0915

@@ -454,3 +454,72 @@ def test_unidentified_managed_validation_cannot_select_retained_mount(scope):
         storage_provider_context_manifest.encode_context_manifest(
             json.loads(raw) | {"mounted_id": 20}
         )
+
+
+@pytest.mark.parametrize(
+    "phase", ["initialize-parent", "initialize-archive", "initialize-validate"]
+)
+def test_initialization_binds_the_same_phase_specific_mount_in_stage_and_worker(
+    scope, phase, monkeypatch
+):
+    old, _inputs, _descriptor = context_case(scope, phase)
+    document = json.loads(old)
+    document["mounted_id"] = 20
+    raw = storage_provider_context_manifest.encode_context_manifest(document)
+    inputs = child_guard._inputs(raw)
+    bound = child_guard._decode_manifest(
+        raw,
+        inputs.message,
+        inputs.validation_policy,
+        inputs.inventory,
+        expected_intake=inputs.intake,
+    )
+    request = inputs.message.request
+    assert request is not None
+    assert request.archive_subdirectory
+    base = Path(request.managed_mount_base)
+    parent = base / (".provider-control-" + request.target_id)
+    archive = base / request.target_id
+    child_source = request.parent_export + "/" + request.archive_subdirectory
+    if phase == "initialize-parent":
+        point, export, other_point, other_export = (
+            parent,
+            request.parent_export,
+            archive,
+            child_source,
+        )
+    else:
+        point, export, other_point, other_export = (
+            archive,
+            child_source,
+            parent,
+            request.parent_export,
+        )
+
+    def row(mountpoint, source, mount_id=20):
+        return (
+            f"{mount_id} 1 0:42 / {mountpoint} rw,nosuid,nodev,noexec - nfs4 "
+            f"{request.server}:{source} rw,vers=4.2,hard,proto=tcp,"
+            "port=2049,sec=sys,addr=192.0.2.1\n"
+        ).encode()
+
+    observed = {"/proc/1/mountinfo": row(point, export), "/proc/self/mountinfo": row(point, export)}
+    launch = _launch()
+    launch.update(document["child"])
+    monkeypatch.setattr(stage, "_protected_bytes", lambda *_args: raw)
+    monkeypatch.setattr(
+        Path, "open", lambda path, *_args, **_kwargs: io.BytesIO(observed[str(path)])
+    )
+    monkeypatch.setattr(child_guard, "_read", lambda path, *_args: observed[str(path)])
+    assert stage._sandbox_inputs(launch, _modules())[2] == (point,)
+    child_guard._require_managed_mount(bound, 20)
+    for incorrect in (
+        row(other_point, other_export),
+        row(point, other_export),
+        row(point, export, 21),
+    ):
+        observed["/proc/self/mountinfo"] = incorrect
+        with pytest.raises((stage.ProviderStageError, ValueError)):
+            stage._sandbox_inputs(launch, _modules())
+        with pytest.raises((SafetyError, ValueError)):
+            child_guard._require_managed_mount(bound, 20)

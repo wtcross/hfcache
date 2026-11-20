@@ -19,13 +19,15 @@ if (
     );
     const report = join(evidence, "report.json");
     console.log(`Retaining test evidence in ${evidence}.`);
-    const options =
-        arguments_[0] === "unit"
-            ? ["--project", "unit"]
-            : [
-                  "--coverage",
-                  `--coverage.reportsDirectory=${join(evidence, "coverage")}`,
-              ];
+    const unitOnly = arguments_[0] === "unit";
+    const timeoutMs = unitOnly ? 120_000 : 240_000;
+    const options = unitOnly
+        ? ["--project", "unit"]
+        : [
+              "--coverage",
+              `--coverage.reportsDirectory=${join(evidence, "coverage")}`,
+          ];
+    const started = performance.now();
     const result = spawnSync(
         process.execPath,
         [
@@ -38,15 +40,26 @@ if (
             "--reporter=json",
             `--outputFile=${report}`,
         ],
-        { cwd: root, stdio: "inherit", timeout: 120000 },
+        { cwd: root, stdio: "inherit", timeout: timeoutMs },
     );
     if (
         result.error !== undefined ||
         result.signal !== null ||
         result.status !== 0
     ) {
+        const error = result.error;
+        const code = error && "code" in error ? error.code : null;
         console.error(
-            "Required test subprocess failed, timed out or was signalled; no acceptance recorded.",
+            "Required test subprocess failed; no acceptance recorded.",
+            JSON.stringify({
+                suite: arguments_[0],
+                elapsedMs: Math.round(performance.now() - started),
+                timeoutMs,
+                status: result.status,
+                signal: result.signal,
+                timedOut: code === "ETIMEDOUT",
+                error: error ? { code, message: error.message } : null,
+            }),
         );
         process.exitCode =
             result.status !== null && result.status !== 0 ? result.status : 1;

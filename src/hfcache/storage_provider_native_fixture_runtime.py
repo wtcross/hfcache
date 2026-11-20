@@ -39,7 +39,11 @@ from hfcache.storage_provider_helper_ordinary_unmount_program import (
     ProtectedOrdinaryUnmountEffectProgram,
 )
 from hfcache.storage_provider_helper_program import ProtectedHelperProgram
-from hfcache.storage_provider_issuer_artifact import ProtectedProviderIssuerArtifact
+from hfcache.storage_provider_issuer_artifact import (
+    INSTALLED_RUNTIME,
+    INSTALLED_STATE,
+    ProtectedProviderIssuerArtifact,
+)
 from hfcache.storage_provider_issuer_service import ProtectedNativeIssuerService
 from hfcache.storage_provider_journal import ProviderEffectJournal
 from hfcache.storage_provider_manager import ProtectedManagerScope, SystemManagerMountAdapter
@@ -109,7 +113,10 @@ class DrainedNativeFixtureOwners:
 
 
 def _scope(
-    bootstrap: ProtectedProviderBootstrap, listener: ProtectedProviderOwnerListener
+    bootstrap: ProtectedProviderBootstrap,
+    listener: ProtectedProviderOwnerListener,
+    *,
+    installed: bool = False,
 ) -> tuple[str, ProtectedProviderIssuerArtifact]:
     settings, issuer = bootstrap.settings, listener._issuer
     _need(settings.profile == "native" and settings.archive_mode == "manual-writer")
@@ -121,6 +128,24 @@ def _scope(
     if type(artifact) is not ProtectedProviderIssuerArtifact:
         raise NativeFixtureRuntimeError
     _need(artifact.bootstrap is bootstrap)
+    with listener._mutex:
+        _need(not listener._closed and listener._registration is listener._inspection is None)
+    if installed:
+        _need(
+            artifact.approval.installed_service is not None
+            and issuer._unit == "hfcache-api.service"
+        )
+        _need(
+            settings.state_directory == INSTALLED_STATE
+            and settings.runtime_directory == INSTALLED_RUNTIME
+        )
+        _need(settings.authority_marker == Path("/etc/hfcache/authority.json"))
+        _need(settings.archive_lock == Path("/run/hfcache/hfcache.lock"))
+        _need(
+            listener._paths
+            == (Path("/run/hfcache/api.lock"), Path("/var/lib/hfcache/read-index/.owner.lock"))
+        )
+        return "hfcache-storage-provider.service", artifact
     principal = artifact.approval.systemd_principal
     if principal is None:
         raise NativeFixtureRuntimeError
@@ -137,8 +162,6 @@ def _scope(
         == state.with_name(state.name + "-issuer-control") / "authority.json"
     )
     unit = f"hfcache-storage-provider-test-{suffix[1]}.service"
-    with listener._mutex:
-        _need(not listener._closed and listener._registration is listener._inspection is None)
     return unit, artifact
 
 
@@ -173,6 +196,7 @@ class ProtectedNativeFixtureRuntime:
     ) -> None:
         _need(_key is _KEY)
         self._bootstrap, self._listener = bootstrap, listener
+        self._installed = False
         self._phase = _Phase.PREPARING
         self._mutex = threading.Lock()
         self._components: list[object] = []
@@ -185,7 +209,24 @@ class ProtectedNativeFixtureRuntime:
     def prepare(
         cls, bootstrap: ProtectedProviderBootstrap, listener: ProtectedProviderOwnerListener
     ) -> ProtectedNativeFixtureRuntime:
-        """Reserve a single actual composition before performing any construction."""
+        """Reserve a named disposable fixture; never reinterpret it as installed."""
+        return cls._prepare(bootstrap, listener, installed=False)
+
+    @classmethod
+    def prepare_installed(
+        cls, bootstrap: ProtectedProviderBootstrap, listener: ProtectedProviderOwnerListener
+    ) -> ProtectedNativeFixtureRuntime:
+        """Reserve the separately enrolled public native service."""
+        return cls._prepare(bootstrap, listener, installed=True)
+
+    @classmethod
+    def _prepare(
+        cls,
+        bootstrap: ProtectedProviderBootstrap,
+        listener: ProtectedProviderOwnerListener,
+        *,
+        installed: bool,
+    ) -> ProtectedNativeFixtureRuntime:
         _require_root_process()
         _need(cls is ProtectedNativeFixtureRuntime)
         _need(
@@ -196,14 +237,19 @@ class ProtectedNativeFixtureRuntime:
         with _RESERVATION:
             if _RUNTIME is not None:
                 owner = _RUNTIME
-                if owner._bootstrap is not bootstrap or owner._listener is not listener:
+                if (
+                    owner._bootstrap is not bootstrap
+                    or owner._listener is not listener
+                    or owner._installed != installed
+                ):
                     raise NativeFixtureRuntimeError(owner)
                 with owner._mutex:
                     if owner._phase in {_Phase.PREPARING, _Phase.HELD}:
                         raise NativeFixtureRuntimeError(owner)
                     return owner
-            unit, artifact = _scope(bootstrap, listener)
+            unit, artifact = _scope(bootstrap, listener, installed=installed)
             owner = cls(bootstrap, listener, _key=_KEY)
+            owner._installed = installed
             try:
                 _RUNTIME = owner
                 _need(
@@ -225,19 +271,23 @@ class ProtectedNativeFixtureRuntime:
         self._phase = _Phase.HELD
         self._failure = error
 
-    def _assemble(self, unit: str, artifact: ProtectedProviderIssuerArtifact) -> None:
+    def _assemble(self, unit: str, artifact: ProtectedProviderIssuerArtifact) -> None:  # noqa: PLR0915
         bootstrap = self._bootstrap
         directory = bootstrap.settings.state_directory / "provider-programs"
         journal = self._retain(ProviderEffectJournal)
-        journal._prepare_native_fixture(bootstrap)
+        if self._installed:
+            journal._prepare_native_installed(bootstrap)
+        else:
+            journal._prepare_native_fixture(bootstrap)
         store = self._retain(ProtectedProviderManifestStore)
         store.__init__(bootstrap, journal)
         parent = self._retain(ProtectedProviderCgroupParent)
         parent.__init__(bootstrap, unit=unit)
         # A new fixture process cannot reconstitute an older native owner from
         # leftover durable history or an unexplained kernel cohort.
-        with journal._store._guard(), os.scandir(journal._store._directory) as entries:
-            _need(next(entries, None) is None)
+        if not self._installed:
+            with journal._store._guard(), os.scandir(journal._store._directory) as entries:
+                _need(next(entries, None) is None)
         with store._mutex, os.scandir(store._descriptor) as entries:
             store.validate()
             _need(next(entries, None) is None)
@@ -282,6 +332,20 @@ class ProtectedNativeFixtureRuntime:
             ProtectedManagerScope(protocol, scope, "native", "initialize-control"),
             bootstrap=bootstrap,
         )
+        initialization = None
+        if bootstrap.supports_registered_initialization():
+            from hfcache.storage_provider_initialization_program import (  # noqa: PLC0415
+                ProtectedInitializationPrograms,
+            )
+
+            initialization = ProtectedInitializationPrograms.capture_optional(bootstrap, artifact)
+        if self._installed:
+            from hfcache.storage_provider_installed_history import (  # noqa: PLC0415 - installed opt-in only
+                require_cold_history,
+            )
+
+            with bootstrap.mutation_lock() as lease, lease.commit_guard():
+                require_cold_history(bootstrap, journal, archive)
         coordinator = self._retain(ProtectedProviderCoordinator)
         coordinator.__init__(
             bootstrap,
@@ -293,6 +357,10 @@ class ProtectedNativeFixtureRuntime:
             ordinary_unmount=unmount,
             failed_realization_cleanup=failed,
         )
+        if initialization is not None:
+            coordinator._enroll_initialization(
+                initialization, self._listener, installed=self._installed
+            )
         receiver = self._retain(ProtectedNativeProviderReceiver)
         receiver.__init__(coordinator, self._listener)
         self._coordinator, self._receiver = coordinator, receiver

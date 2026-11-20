@@ -2,17 +2,20 @@
 
 import asyncio
 import os
+import threading
 from pathlib import Path
 
 import httpx
 import pytest
 
+from hfcache.read_database import MIGRATIONS
 from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
 from hfcache.storage_provider_serial_driver import (
     SelectedStorageProviderDriver,
     SelectedStorageProviderPhase,
 )
 from hfcache.storage_provider_state import StorageProviderState
+from tests.unit import test_storage_targets_api
 from tests.unit.test_durable_jobs_api import _tcp
 from tests.unit.test_durable_jobs_api import (
     authority as authority,  # noqa: PLC0414 - shared fixture
@@ -28,11 +31,12 @@ def _select_fixture_provider(app, library, jobs, monkeypatch):
     # Exercise REST admission with the real SQL owner and admission guard.
     # Installed provider readiness is substituted, with no execution pump.
     with library.index.snapshot() as snapshot:
-        assert snapshot.query("SELECT MAX(version) FROM read_index_schema") == ((17,),)
+        assert snapshot.query("SELECT MAX(version) FROM read_index_schema") == ((len(MIGRATIONS),),)
     state = StorageProviderState(app.state.storage_state, job_limits=jobs.limits)
     driver = object.__new__(SelectedStorageProviderDriver)
     driver._storage = state
     driver._pid = os.getpid()
+    monkeypatch.setattr(driver, "current_initialization_policies", lambda: ())
     driver._phase = SelectedStorageProviderPhase.IDLE
     driver._unmount_ready_until = 0.0
     lane = SelectedNativeProviderLane(driver, (1, "0" * 64))
@@ -275,5 +279,89 @@ def test_unmount_key_replays_after_readiness_expires(authority, monkeypatch, gen
             with state.index.snapshot() as snapshot:
                 assert snapshot.query("SELECT COUNT(*) FROM storage_provider_operations") == ((1,),)
                 assert snapshot.query("SELECT COUNT(*) FROM storage_provider_requests") == ((1,),)
+
+    asyncio.run(_tcp(settings, app, journey))
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["whole-export", "named-child"])
+def test_initialize_uses_frozen_binding_and_current_approved_pair(  # noqa: PLR0915 - one TCP/SQLite request and replay history
+    authority, monkeypatch, named
+):
+    document = test_storage_targets_api.policy_payload()
+    binding = document["bindings"][1]
+    binding["allow_initialization"] = True
+    if named:
+        binding["archive_subdirectory"] = "approved-child"
+    monkeypatch.setattr(test_storage_targets_api, "policy_payload", lambda: document)
+    settings, app = _application(authority)
+    _, library, jobs, basic, _ = authority
+
+    async def journey(address):
+        state = _select_fixture_provider(app, library, jobs, monkeypatch)
+        policy = state.targets.policy
+        assert policy is not None
+        approved = ((policy.version, "0" * 64),)
+        driver = app.state.storage_provider_lane._driver
+        monkeypatch.setattr(driver, "current_initialization_policies", lambda: approved)
+        async with httpx.AsyncClient(base_url=address, trust_env=False, headers=basic) as client:
+            create = await client.post(
+                ROOT,
+                json={
+                    "name": "Second",
+                    "expected_archive_id": OTHER_ARCHIVE,
+                    "binding_id": "second",
+                },
+            )
+            assert create.status_code == 200
+            path = ROOT + "/" + create.json()["envelope"]["data"]["target_id"]
+            spec = (await client.get(path + "/spec-identity")).json()["envelope"]["data"]
+            body = {
+                "action": "initialize",
+                "expected_spec_version": spec["spec_version"],
+                "expected_version": spec.pop("version"),
+                "initialize_confirmation": spec | {"confirm_empty_owned_root": True},
+            }
+
+            async def submit(key):
+                return await client.post(
+                    path + "/operations", json=body, headers={"Idempotency-Key": key}
+                )
+
+            wrong = await submit("new")
+            assert (wrong.status_code, wrong.json()["code"]) == (503, "HFAPI023")
+            approved = ((policy.version, policy.digest),)
+            if named:
+                calls = []
+
+                def withdraw_on_writer():
+                    calls.append(threading.current_thread())
+                    return approved if len(calls) == 1 else ()
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(driver, "current_initialization_policies", withdraw_on_writer)
+                    expired = await submit("new")
+                assert (expired.status_code, expired.json()["code"]) == (503, "HFAPI023")
+                assert len(calls) == 2
+                assert calls[0] is not calls[1]
+                assert calls[1] is library.index._thread
+                with library.index.snapshot() as snap:
+                    assert not snap.query("SELECT 1 FROM storage_provider_operations")
+                    assert not snap.query("SELECT 1 FROM storage_provider_requests")
+            first = await submit("new")
+            if named:
+                assert first.status_code == 202, first.text
+                other = await submit("other")
+                assert (other.status_code, other.json()["code"]) == (409, "HFAPI007")
+                approved = ()
+                replay = await submit("new")
+                assert replay.status_code == 202
+                assert replay.headers["Location"] == first.headers["Location"]
+            else:
+                assert (first.status_code, first.json()["code"]) == (422, "HFAPI006")
+            with library.index.snapshot() as snap:
+                assert snap.query("SELECT COUNT(*) FROM storage_provider_operations") == (
+                    (int(named),),
+                )
+                assert not snap.query("SELECT 1 FROM storage_provider_claims")
 
     asyncio.run(_tcp(settings, app, journey))

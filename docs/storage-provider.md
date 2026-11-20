@@ -7,9 +7,11 @@ authenticated v3 REST. See [Storage targets](storage-targets.md).
 Realization, validation and unmount require a qualified provider and the
 `provider_operations_available` capability. The database profile can serve
 target and Library records while this capability is false. On the selected
-native fixture it becomes true while the provider lane for that selected SQL
-owner accepts admissions under a current authenticated readiness observation.
-See [native launch](#prepare-a-native-launch-package).
+native issuer it becomes true while that SQL owner's provider lane accepts
+admissions under a current authenticated readiness observation. For the
+installed native API, select the [storage resource profile](configuration.md#storage-resource-profile)
+and the separately approved service launch. The [native fixture launch](#prepare-a-native-launch-package)
+has its own independently enrolled test identity.
 The NAS administrator owns export provisioning and server configuration.
 
 ## Approve a binding
@@ -61,7 +63,7 @@ requirements for a running provider.
 Legal predecessor history remains backupable above later admission limits.
 Unreviewed active placeholders hold both execution lanes until protected fencing
 and effect inventory permit a separate retained-inert review. The original rows
-stay unchanged and inexecutable. Schema15, schema16 and schema17 maintenance and
+stay unchanged and inexecutable. Schema15, schema16, schema17 and schema18 maintenance and
 backup inspection validate the qualified provider graph. Backup preservation
 keeps older legal history independently of today's job admission ceiling.
 
@@ -220,6 +222,18 @@ initialization permission. The broker must prove owned-child creation and actual
 payload drain, then unmount the parent control before validating the final
 archive mount. Control and archive handles cannot exchange authority.
 
+Choose a parent export that is disjoint from the writer's resident mounts.
+The broker compares the approved parent against both the host and executor
+mount tables before reserving the control mount. It repeats the check for
+each proposed mount immediately before dispatch. An already mounted parent,
+the same export, or a mounted descendant on the same server blocks that
+mount, including when the resident mount is read-only. After the mount
+returns, the broker also checks the observed filesystem and root identities.
+Manager observation timestamps may differ across root capture. The manager
+properties and both kernel views must agree. The broker accepts a reused Linux
+mount ID only after it verifies the original control release and independently
+proves the new mount at the created child's path and inode.
+
 Initialization keeps the same confirmed immutable request across three payload
 phases. `initialize-parent` creates only the absent approved child and reports
 creation facts; it cannot report Ready. The broker must retain the actual stopped
@@ -230,6 +244,37 @@ ownership/timestamps, then uses the existing sentinel-last transaction.
 initialization evidence before performing normal sentinel/semantic validation.
 Only that separate validation can report Ready. Receipt bytes, observed absence
 or a missing sentinel cannot construct any of the live phase capabilities.
+
+The ordinary native API requires selected schema18 and a fresh, separately
+authenticated initialization capability before admitting a new request or
+offering a queued request. The capability requires a qualified receiver for
+the entire control and archive sequence and the complete optional group of
+three [protected role approvals](native-provider-programs.md). The selected owner uses its original
+registration with the installed native service or an independently enrolled
+named disposable service pair. The named case requires its captured systemd
+principal and original delivered registration from the same running API owner.
+The registered receiver can return its approved provider-policy versions and
+digests on a distinct read-only readiness probe. The selected owner requires
+the exact pair frozen in the target spec at fresh admission, queue selection
+and the first execution offer. An earlier receiver that acknowledges
+initialization for a single queried policy qualifies only that pair until
+the observation expires. An older approved policy keeps its original scope.
+Stopped evidence must bind the exact enrolled pair and original cohorts.
+Existing selected receivers that only advertise validation, realization
+or ordinary unmount refuse new initialization while other API operations remain
+available. An idempotent retry observes the original request under its original
+key; it cannot change the confirmation, target or spec. The pre-Library
+disposable provisioning plan has its own authority and cannot admit a selected
+Library operation.
+
+An existing directory, regular file or symlink at the exact approved new
+child can produce a terminal HFMNT014 refusal only when the registered creator
+verified it twice without following it and before attempting `mkdir`. The
+broker must join the original creator, release its same control mount with
+the ordinary helper and verify the original underlays and manager absence.
+The selected owner then records the failed operation and its durable ACK.
+A collision after a creation attempt, uncertain syscall, partial write or
+unverified control release keeps the original custody for recovery.
 
 Each phase can close its unspent dispatch gate and retain the original mount
 reservation while the borrower exits. Before the original mount can be drained,
@@ -350,16 +395,20 @@ current through the helper exchange.
 A disposable manager observation channel uses separate Root-owned,
 single-direction phase request and reply descriptions. Each fresh nonce binds
 the original grant, attempt, broker invocation, selected API pidfd and actual
-registration socket. The approved manager rechecks the typed witness source,
-executable, unit and invocation, both physical mount views, complete live
-process facts, and both current names and donor FLOCK records. The broker
+registration socket. A separately provisioned manager must recheck the typed
+witness source, executable, unit and invocation, both physical mount views,
+complete live process facts, and both current names and donor FLOCK records.
+The broker validates the authenticated response against its selected peer.
+The manager and witness require independent installed qualification. The broker
 requires a fresh exchange for every peer and lock-name validation under the
 original absolute deadline. It still verifies the kernel FLOCK and file
 identity on the two descriptions received over the original API connection.
-After native receipt the protected listener retains both descriptions even if
-the scoped registration packet or a later proof fails. It can retire a refused
-offer explicitly after admission closes, including a refusal during the final
-grant, epoch or deadline check. When observation succeeds, the returned
+Once the kernel identifies the expected sender and delivers exactly one complete
+pair of rights with the expected control records, the protected listener retains
+both descriptions even if the packet body is empty, oversized or truncated, or
+a later proof fails. It can retire a refused offer explicitly after admission
+closes, including a refusal during the final grant, epoch or deadline check.
+When observation succeeds, the returned
 registration owns the descriptions and its caller closes them.
 
 A broker with an empty capability bounding set obtains the two original PID1
@@ -625,6 +674,12 @@ coordinator's retained intake and paired journal. Its ordinary control callback
 reports only scoped progress. The separately typed stopped report, ACK and
 completion retain their own receipt checks.
 
+After dispatch, the selected API checks the first bare `uncertain` reply again
+on its next ordinary poll. A second consecutive `uncertain` with no evidence,
+observation or diagnostic schedules the next execution check one second later.
+Readiness probes continue independently. When the API observes and publishes a
+stopped result, it offers the acknowledgement on the next pump step.
+
 Receiver drain closes the dispatch admission gate before stopping coordinator
 admission. The socket remains available for scoped observations and stopped ACKs
 while accepted work or uncertain custody remains. Idle close joins the original
@@ -651,10 +706,22 @@ observations and stopped ACKs. Keep the original registration and any mounted
 manager owner until their separate native retirement proofs. Partial assembly,
 startup or uncertain drain stays held and refuses replacement.
 
-The private paused native fixture can opt in through its captured Root-owned
-`issuer-fixture/storage-provider-policy.json`. Normal API startup continues
-with its existing storage resource and provider capability settings. The
-qualified fixture starts one provider pump on the same selected SQLite owner,
+For the ordinary installed native API, the optional capsule drop-in replaces
+the base unit's console invocation with the approved immutable interpreter
+and fixed entry, invoking the public `serve --server-config /etc/hfcache/server.toml`.
+Retain the canonical system service, unprivileged account and hardening,
+including `ProcSubset=pid`. The selected API compares its original authority,
+archive, service principal and storage policy to the existing protected
+`/etc/hfcache/storage-provider/bootstrap.json`. Provision its group-readable
+mode only for this deployment. The Root service independently verifies the
+current boot, installed capsule, base unit and effective approved drop-in before
+it publishes the fixed original-lock receiver. An absent receiver leaves
+provider admissions closed. Existing SQL resources stay available. Normal
+console startup and the default configuration perform no native registration.
+
+The private paused native fixture instead opts in through its captured
+Root-owned `issuer-fixture/storage-provider-policy.json`. The qualified
+issuer starts one provider pump on the same selected SQLite owner,
 outside HTTP requests. Startup qualifies and retains the exact selected owners
 first. The optional local provider rendezvous then runs on a dedicated thread
 without delaying REST readiness or taking a request worker. Ordinary database
@@ -668,6 +735,14 @@ to the same registration, policy and fresh nonce. The native receiver
 advertises it only with its current protected ordinary runtime and pinned
 unmount program. Older receivers use the original readiness exchange, and a
 baseline response leaves ordinary unmount admission closed.
+
+For initialization, the receiver verifies the entire selected capsule and
+protected role graph after original registration, before opening its transport.
+A fresh nonce then checks the same registration, current policy and epoch,
+available actor and original protected role inputs. A busy role or an
+unqualified initialization graph leaves that capability unavailable. The
+receiver revalidates the complete artifact on the original execution path
+before an effect can proceed. A readiness reply cannot authorize an effect.
 
 The fixture accepts validation and managed realization through the existing
 stopped outcome. SQL-backed operation observations remain available to authorized
@@ -851,7 +926,9 @@ failed or missing return, or unverified stop and absence retain custody.
 If the launched helper stops before any dispatch record or gate release, the
 actor can record a refusal only after it verifies the closed effect gate, the
 actual helper join and empty cohort, every pipe's EOF, and both views of the
-same retained mounted archive. The exact SQL ACK closes this unmount attempt
+same retained mounted archive. After an explicit pre-dispatch stop, the actor
+continues observing the original helper for that fence even when the
+preparation deadline has passed. The exact SQL ACK closes this unmount attempt
 and its lease while the previous realization's manager slot stays mounted.
 
 The same selected SQL owner records the terminal result and acknowledges its

@@ -40,7 +40,8 @@ def schema17(provider):  # noqa: F811 - same-named upstream fixture
 
 def _apply_schema(connection, *, through):
     connection.execute("BEGIN IMMEDIATE")
-    for version in range(16, through + 1):
+    current = connection.execute("SELECT MAX(version) FROM read_index_schema").fetchone()[0]
+    for version in range(current + 1, through + 1):
         migration = MIGRATIONS[version - 1]
         for sql in migration.statements:
             connection.execute(sql)
@@ -284,7 +285,7 @@ def test_catalog_proof_checks_restored_physical_rows_even_with_exact_ddl(schema1
 
 
 @pytest.mark.parametrize("tamper", ["remove", "replace"])
-def test_writer_and_image_refuse_schema17_without_exact_scope(tmp_path, tamper):
+def test_writer_and_image_refuse_missing_schema17_physical_scope(tmp_path, tamper):
     config = bootstrap(tmp_path)
     options = {
         "archive_root": config.storage.archive_root,
@@ -304,6 +305,11 @@ def test_writer_and_image_refuse_schema17_without_exact_scope(tmp_path, tamper):
             "SELECT checksum FROM read_index_schema WHERE version=17"
         ).fetchone() == (MIGRATIONS[16].checksum,)
     with pytest.raises(ReadIndexError):
-        ReadIndex(settings(tmp_path), require_existing=True, expected_schema_version=17, **options)
+        ReadIndex(
+            settings(tmp_path),
+            require_existing=True,
+            expected_schema_version=len(MIGRATIONS),
+            **options,
+        )
     with pytest.raises(OperationError):
         _metadata(image, "a" * 64, deadline=time.monotonic() + 10)

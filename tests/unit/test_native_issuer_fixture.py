@@ -47,7 +47,12 @@ from hfcache.storage_provider_bootstrap import (
     _selected_marker,
     decode_bootstrap,
 )
-from hfcache.storage_provider_issuer_artifact import MAX_MANIFEST_BYTES, OS_PROFILE, RUNTIME_PROFILE
+from hfcache.storage_provider_issuer_artifact import (
+    MAX_MANIFEST_BYTES,
+    OS_PROFILE,
+    RUNTIME_PROFILE,
+    ProviderIssuerArtifactError,
+)
 from tests.fixtures.examples import storage_provider_policy
 from tests.unit.test_authority_import import completed, opened
 
@@ -387,7 +392,7 @@ def _seed_local_selection(base):
         _, identity = completed(service, base)
         assert service.select(identity) == identity
         assert identity.lock_inode == str((base / "database/.owner.lock").stat().st_ino)
-        assert index.runtime["schema_version"] == 17
+        assert index.runtime["schema_version"] == 18
     (base / "database").rename(base / "index")
     (base / "legacy.toml").rename(base / "archive.toml")
     (base / "runtime/companion.lock").touch(mode=0o600)
@@ -471,6 +476,32 @@ def _receive_actual_offer(listener, runtime, rights):
     packet = registration.ProviderOwnerRegistration.decode(raw)
     assert packet.scope.epoch_digest == runtime.barrier.digest
     assert packet.scope.controller_id == runtime.index.runtime["controller_id"]
+
+
+def test_private_fixture_refuses_installed_service_approval_before_lock(prepared):
+    path = prepared.state / "issuer-artifact.json"
+    record = json.loads(path.read_bytes()) | {
+        "schema_version": 3,
+        "installed_service": {
+            "service_gid": os.getegid(),
+            "supplementary_groups": "primary-gid-only",
+            "selinux_context": "system_u:system_r:hfcache_api_t:s0",
+            "broker_selinux_context": "system_u:system_r:hfcache_broker_t:s0",
+            "api_unit_sha256": "1" * 64,
+            "broker_unit_sha256": "2" * 64,
+            "issuer_entry_sha256": "3" * 64,
+            "broker_sources_sha256": "4" * 64,
+        },
+    }
+    path.chmod(0o600)
+    path.write_bytes(_canonical(record))
+    path.chmod(0o400)
+    with (
+        pytest.raises((ProviderIssuerArtifactError, fixture.NativeIssuerFixtureError)),
+        prepared.acquire_original(),
+    ):
+        pytest.fail("installed approval selected a private fixture lock")
+    assert prepared._original is None
 
 
 def _set_named_test_approval(prepared, monkeypatch, *, groups=(981,), epoch_matches=True):
@@ -704,6 +735,10 @@ def test_native_registration_deadline_is_selected_by_captured_approval(
                 await asyncio.to_thread(_join_bootstrap, runtime)
             with _local_registration_listener(path) as listener:
                 await asyncio.to_thread(_join_bootstrap, runtime)
+                assert scope._registration._fixture_startup is scope
+                assert scope._owns_named_registration(runtime, scope._registration) is (
+                    named and delivered
+                )
                 if delivered:
                     assert scope._registration_delivery == "delivered"
                     assert scope._registration._socket.gettimeout() == 2
@@ -1328,7 +1363,7 @@ def test_typed_fixture_entry_opens_real_sqlite_and_unix_listeners_after_proof(
                     await asyncio.to_thread(_join_bootstrap, runtime)
                     assert runtime.barrier == scope.selection
                     assert runtime.index is not None
-                    assert runtime.index.runtime["schema_version"] == 17
+                    assert runtime.index.runtime["schema_version"] == 18
                     assert runtime.server.authority.execution_mode == "paused"
                     assert runtime.server.storage_targets.profile == "disabled"
                     assert scope._files[manifest][1][6] == manifest.stat().st_size

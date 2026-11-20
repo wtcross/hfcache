@@ -39,6 +39,78 @@ def fields(name, section, *, directory=UNITS):
     return result
 
 
+def test_native_storage_provider_has_only_an_explicit_start_and_original_host_views():
+    name = "hfcache-storage-provider.service"
+    unit, service = fields(name, "Unit"), fields(name, "Service")
+    assert not fields(name, "Install")
+    assert (
+        not {
+            "After",
+            "Before",
+            "Wants",
+            "Requires",
+            "Requisite",
+            "RequiresMountsFor",
+            "PartOf",
+        }
+        & unit.keys()
+    )
+    for other in UNITS.glob("*.service"):
+        if other.name != name:
+            assert name not in other.read_text()
+    assert name not in (UNITS / "hfcache.target").read_text()
+    assert unit["AssertPathExists"] == ["/etc/hfcache/storage-provider/bootstrap.json"]
+    assert unit["AssertPathIsDirectory"] == [
+        "/run/hfcache-storage-provider",
+        "/var/lib/hfcache-storage-provider",
+    ]
+    assert service["WorkingDirectory"] == ["/"]
+    assert service["User"] == ["root"]
+    assert service["Group"] == ["hfcache"]
+    assert service["Type"] == ["simple"]
+    assert shlex.split(service["ExecStart"][0]) == [
+        "/usr/bin/python3",
+        "-I",
+        "-S",
+        "-B",
+        "/usr/local/libexec/hfcache-storage-provider-broker",
+    ]
+    assert (
+        not {
+            "PrivateTmp",
+            "PrivateDevices",
+            "PrivateMounts",
+            "ProtectProc",
+            "ProcSubset",
+            "ProtectSystem",
+            "ProtectControlGroups",
+            "RuntimeDirectory",
+            "StateDirectory",
+        }
+        & service.keys()
+    )
+    assert service["Delegate"] == ["yes"]
+    assert service["KillMode"] == ["mixed"]
+    assert service["SendSIGKILL"] == ["no"]
+    assert service["TimeoutStopSec"] == ["infinity"]
+    assert service["Restart"] == ["no"]
+    assert service["NoNewPrivileges"] == ["yes"]
+    assert service["AmbientCapabilities"] == [""]
+    assert set(service["CapabilityBoundingSet"][0].split()) == {
+        "CAP_DAC_OVERRIDE",
+        "CAP_KILL",
+        "CAP_SETGID",
+        "CAP_SETUID",
+        "CAP_SETPCAP",
+        "CAP_SYS_PTRACE",
+        "CAP_SYS_ADMIN",
+    }
+    assert service["SystemCallArchitectures"] == ["native"]
+    assert service["RestrictAddressFamilies"] == ["AF_UNIX AF_INET"]
+    assert not {key for key in service if "Credential" in key}
+    assert TOKEN_ENV | {"CREDENTIALS_DIRECTORY"} <= set(service["UnsetEnvironment"][0].split())
+
+
 def test_rootless_api_waits_for_worker_readiness_without_host_socket_activation():
     directory = PACKAGING / "containers"
     api = fields("hfcache-api.service", "Unit", directory=directory)

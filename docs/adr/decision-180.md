@@ -240,6 +240,14 @@ release. A new ordinary unmount owner requires this version. Preserve the
 version 1 source and decoder with historical operations. Any unresolved
 predecessor keeps its own fences and original claim for reconciliation.
 
+Registered initialization uses three separately approved ordinary-effect
+source roles under [decision 175](decision-175.md). The fixed parent control
+mount, parent control release and exclusively created archive mount have
+distinct scopes. Reusing the captured ordinary kernel and geometry verifiers
+preserves the role-specific descriptor, gate, journal and fence requirements.
+The current optional source group leaves the historical program and launch
+grammars intact. See the [native release inputs](../native-provider-programs.md).
+
 Ordinary unmount uses a separately selected pinned helper and the exact current
 SQL drain claim for a disabled managed target. It requires the live manager
 owner of its own earlier ordinary realization and the same global archive

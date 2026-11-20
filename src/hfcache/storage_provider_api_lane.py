@@ -84,19 +84,30 @@ class SelectedNativeProviderLane:
         """Resolve the immutable key under the same lock that gates fresh SQL admission."""
         self._owner()
 
-        def require_new_admission() -> None:
+        def require_new_admission() -> tuple[tuple[int, str], ...]:
+            policies = (
+                self._driver.current_initialization_policies()
+                if submission.action == "initialize"
+                else ()
+            )
             if not self.can_admit(state) or not supports_selected_provider_action(
                 target_id,
                 submission.action,
                 ordinary_unmount=self._driver.has_current_ordinary_unmount(),
+                ordinary_initialize=bool(policies),
             ):
                 raise unavailable()
+            return policies
 
         with self._admissions:
             if not self.can_observe(state):
                 raise unavailable()
             return state.admit(
-                target_id, submission, principal, key, require_new_admission=require_new_admission
+                target_id,
+                submission,
+                principal,
+                key,
+                require_new_admission=require_new_admission,
             )
 
     def _run(self) -> None:

@@ -154,6 +154,10 @@ def _run_phase(
     from hfcache.storage_provider_child_guard import (  # noqa: PLC0415
         load_inherited_creation_custody,
     )
+    from hfcache.storage_provider_initialization_refusal import (  # noqa: PLC0415
+        EXISTING_CHILD_MESSAGE,
+        ExistingChildFacts,
+    )
     from hfcache.storage_provider_initialize import (  # noqa: PLC0415
         create_storage_archive_child,
         initialize_storage_provider,
@@ -167,9 +171,21 @@ def _run_phase(
             raise SafetyError.single(reason, code="HFMNT010")
         if inputs.phase == "initialize-parent":
             created = create_storage_archive_child(
-                request, guard=guard, other_identities=inputs.inventory
+                request,
+                guard=guard,
+                other_identities=inputs.inventory,
+                registered_intake=inputs.intake,
             )
             evidence = created.evidence
+            if isinstance(created, ExistingChildFacts):
+                return {
+                    "phase": "refused",
+                    "observed_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                    "error_code": "HFMNT014",
+                    "message": EXISTING_CHILD_MESSAGE,
+                    "evidence_json": evidence.decode(),
+                    "evidence_digest": hashlib.sha256(evidence).hexdigest(),
+                }
         elif inputs.phase == "initialize-archive":
             custody = load_inherited_creation_custody(guard)
             initialized = initialize_storage_provider(

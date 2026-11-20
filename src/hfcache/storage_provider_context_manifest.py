@@ -221,8 +221,18 @@ def decode_context_manifest(raw: bytes) -> ProviderContextManifest:
         _metadata(value)
         phase, creation = _phase(value, intake)
         if "mounted_id" in value:
-            _need(phase == "validate" and request.target_id != "default")
-            if request.action == "validate":
+            _need(request.target_id != "default")
+            if request.action == "initialize":
+                _need(
+                    any(
+                        owner.target_id == request.target_id
+                        and not owner.original
+                        and not owner.possibly_realized
+                        and owner.identity is None
+                        for owner in intake.context.owners
+                    )
+                )
+            elif request.action == "validate":
                 _need(
                     any(
                         owner.target_id == request.target_id

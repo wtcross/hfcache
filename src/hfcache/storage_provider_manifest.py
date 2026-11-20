@@ -397,6 +397,48 @@ class ProtectedProviderManifestStore:
                 manifest._portable = portable
             return manifest
 
+    def _seal_registered_initialization(
+        self, context: QualifiedProviderExecutionContext
+    ) -> FrozenProviderManifest:
+        from hfcache.storage_provider_broker import (  # noqa: PLC0415 - optional registered phase
+            QualifiedProviderExecutionContext,
+        )
+        from hfcache.storage_provider_context_manifest import (  # noqa: PLC0415 - optional registered phase
+            encode_context_manifest,
+        )
+        from hfcache.storage_provider_registered_initialization import (  # noqa: PLC0415 - optional registered phase
+            RegisteredInitialization,
+        )
+
+        self.require_known()
+        _need(
+            type(context) is QualifiedProviderExecutionContext
+            and context._receiver.executor.store is self
+        )
+        owner, lease = context._item.initialization, context._lease
+        if type(owner) is not RegisteredInitialization or lease is None:
+            raise ProviderManifestError
+        context.validate()
+        received = context.intake
+        with (
+            owner.phase_inputs(context) as (phase, mount_id, creation),
+            self._mutex,
+            lease.borrow_descriptor(bootstrap=self.bootstrap) as lock_fd,
+        ):
+            self.validate()
+            raw = encode_context_manifest(
+                {
+                    "schema_version": _CONTEXT_MANIFEST_VERSION,
+                    "intake_json": received.intake.canonical_bytes.decode(),
+                    **_validation_policy(received.message),
+                    **self._launch_metadata(lock_fd, lease),
+                    "phase": phase,
+                    "creation": creation,
+                    "mounted_id": mount_id,
+                }
+            )
+            return self._seal_prepared(received.message, lease=lease, raw=raw, phase=phase)
+
     def create_initialization_parent(
         self,
         message: ProviderMessage,

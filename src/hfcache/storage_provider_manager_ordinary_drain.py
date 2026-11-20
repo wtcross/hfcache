@@ -48,6 +48,7 @@ if TYPE_CHECKING:
         HelperMountTargetFacts,
         HelperTargetDirectoryFacts,
     )
+    from hfcache.storage_provider_initialization_physical import _CapturedRoot
     from hfcache.storage_provider_journal import JournalEvent
     from hfcache.storage_provider_manager_mounted import _MountedView
     from hfcache.storage_provider_manager_ordinary import _NativeOrdinaryMountedObservation
@@ -202,14 +203,14 @@ class _LocalUnmountParent[Scope: _RetainedUnmountScope]:
         """Retain the exact local parent through sealed source capture and gated spawn."""
         self._verify_group(group)
         self._refresh_before_launch(group)
-        saved = self._mounted._reservation._preparation._inputs
+        saved = self._mounted._reservation.resident_origin().target_facts
         event, geometry = self._event, self._geometry
         if saved is None or event is None or geometry is None:
             reason = "unapproved-scope"
             raise ManagerAdapterError(reason)
         _need(not self._loan_attempted and self._parent_loan is None, "unresolved-scope")
         self._loan_attempted = True
-        target, custody = saved[2], self._descriptors
+        target, custody = saved, self._descriptors
         try:
             descriptor = self._open_parent(target)
             self._refresh_before_launch(group)
@@ -234,18 +235,18 @@ class ManagedTargetDrain(_LocalUnmountParent[RetainedManagedMount]):
 
     def _require_idle(
         self,
-        native: _NativeOrdinaryMountedObservation,
+        native: _NativeOrdinaryMountedObservation | _CapturedRoot,
         group: ProviderHelperCgroup | None = None,
     ) -> None:
         held = self._mounted
         receiver, item = held._receiver, held._item
         runtime = receiver._ordinary_runtime
         reservation = held._reservation
-        previous = reservation._preparation
-        previous_group = previous._group
-        target = previous._target
+        previous = reservation.resident_origin()
+        previous_group = previous.group
+        target = previous.target
         _need(
-            native.execution is previous._execution
+            native.execution is previous.execution
             and native.execution._group is previous_group
             and native.execution._detached
             and native.execution._result_eof
@@ -317,8 +318,8 @@ class ManagedTargetDrain(_LocalUnmountParent[RetainedManagedMount]):
         held = self._mounted
         receiver, item, reservation = held._receiver, held._item, held._reservation
         message = item.message
-        preparation = reservation._preparation
-        request, saved, address = message.request, preparation._inputs, preparation._approved_ipv4
+        origin = reservation.resident_origin()
+        request, saved, address = message.request, origin.target_facts, origin.address
         if request is None or saved is None or address is None:
             reason = "unapproved-scope"
             raise ManagerAdapterError(reason)
@@ -326,7 +327,7 @@ class ManagedTargetDrain(_LocalUnmountParent[RetainedManagedMount]):
         _need(self._event is self._geometry is None, "unresolved-scope")
         with held._guard() as (native, ack):
             self._require_idle(native)
-            geometry = _UnmountGeometry.from_mounted(native.view, saved[2], address)
+            geometry = _UnmountGeometry.from_mounted(native.view, saved, address)
             operation = receiver.bootstrap.authorize(message)
             reader = _KernelReader(reservation._adapter)
             for path in _PROC_PATHS:
@@ -349,7 +350,7 @@ class ManagedTargetDrain(_LocalUnmountParent[RetainedManagedMount]):
                     "mount_id": geometry.mounted.mount_id,
                     "realization_operation_id": native.execution.message.operation_id,
                     "realization_ack_digest": ack.digest,
-                    "underlay_geometry_digest": saved[2].geometry_digest,
+                    "underlay_geometry_digest": saved.geometry_digest,
                 }
             )
             receipt = decode_reply(

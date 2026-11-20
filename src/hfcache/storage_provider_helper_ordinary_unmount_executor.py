@@ -115,7 +115,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             if type(drain) is FailedRealizationDrain
             else HelperPhase.UNMOUNT_ARCHIVE,
             lease,
-            held._reservation._preparation._target,
+            held._reservation.resident_origin().target,
             observation_seconds,
         )
         self._drain, self._unmount_program = drain, program
@@ -750,7 +750,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
     ) -> OrdinaryUnmountAbsence:
         held = self._drain._mounted
         receiver, item, reservation = held._receiver, held._item, held._reservation
-        geometry, saved = self._drain._geometry, reservation._preparation._inputs
+        geometry, saved = self._drain._geometry, reservation.resident_origin().target_facts
         if geometry is None or saved is None:
             raise HelperExecutorError
         adapter = reservation._adapter
@@ -767,7 +767,7 @@ class _OrdinaryUnmountExecution(HelperPreparedExecution):
             for path in _PROC_PATHS:
                 geometry.require_absent(reader._table(path))
             # Only the double-view absence check permits opening the local leaf.
-            target, custody = saved[2], self._drain._descriptors
+            target, custody = saved, self._drain._descriptors
             try:
                 directory = self._drain._open_parent(target)
                 leaf = custody.open(target.target.name, target.target.flags, directory=directory)

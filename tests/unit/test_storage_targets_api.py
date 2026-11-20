@@ -16,7 +16,7 @@ from hfcache.job_state import JobState
 from hfcache.library_state import LibraryState
 from hfcache.read_database import ReadIndex
 from hfcache.server_config import StorageTargetsConfig
-from hfcache.storage_models import StorageProviderPolicy
+from hfcache.storage_models import StorageProviderPolicy, storage_spec_digest
 from tests.fixtures import examples
 from tests.intent_fixtures import create_app
 from tests.unit.test_durable_jobs_api import READER_TOKEN, Authority, _tcp
@@ -317,6 +317,21 @@ def test_real_sql_registration_placement_and_queued_job_keep_original_scope(  # 
             target = created.json()["envelope"]["data"]
             assert target["health"]["status"] == "unchecked"
             assert target["target_id"] != "default"
+            digest_url = prefix + ROOT + "/" + target["target_id"] + "/spec-identity"
+            identity = await client.get(digest_url)
+            assert identity.status_code == 200, identity.text
+            observed = identity.json()["envelope"]["data"]
+            assert observed == {
+                "target_id": target["target_id"],
+                "archive_id": target["archive_id"],
+                "version": target["version"],
+                "spec_version": target["spec_version"],
+                "spec_digest": storage_spec_digest(
+                    app.state.storage_state.get_spec(target["target_id"], target["spec_version"])
+                ),
+            }
+            assert "spec_digest" not in target
+            assert (await client.get(digest_url + "?override=1")).status_code == 422
             current = library.get("model", examples.REPOSITORY_ID)
             saved = await client.post(
                 prefix + LIBRARY + "/entries/save",

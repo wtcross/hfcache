@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
-from threading import Event, RLock
+from threading import Condition, Event, RLock
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
+from hfcache import storage_provider_broker as broker
 from hfcache import storage_provider_native_fixture_runtime as runtime
 from hfcache.storage_provider_cgroup import _KernelParentOwner
+from hfcache.storage_provider_initialization_program import ProtectedInitializationPrograms
 from hfcache.storage_provider_issuer_artifact import SystemdIssuerPrincipal
 from hfcache.storage_provider_owner_registration import _RegisteredOwnerLocks
 
@@ -80,6 +83,9 @@ def assembly(monkeypatch, tmp_path):  # noqa: PLR0915 - concrete installed const
         path.mkdir()
     calls = []
     failure = OSError("owned prospective fixture failure")
+    monkeypatch.setattr(
+        bootstrap, "admission_epoch", lambda: b'{"selection":{"schema_version":17}}'
+    )
     setup = SimpleNamespace(
         bootstrap=bootstrap,
         artifact=artifact,
@@ -373,3 +379,73 @@ def test_concurrent_prepare_joins_the_same_actual_owner(assembly):
         runtime.ProtectedNativeFixtureRuntime.prepare(assembly.bootstrap, different)
     assert caught.value.owner is first.result()
     assert [name for name, *_ in assembly.calls] == list(_ROLES)
+
+
+@pytest.mark.parametrize("schema", [17, 18])
+def test_only_schema18_named_fixture_captures_optional_program_set(assembly, monkeypatch, schema):
+    captured = []
+    bootstrap, artifact, listener = assembly.bootstrap, assembly.artifact, assembly.listener
+    monkeypatch.setattr(
+        bootstrap,
+        "admission_epoch",
+        lambda: json.dumps({"selection": {"schema_version": schema}}).encode(),
+    )
+    monkeypatch.setattr(
+        ProtectedInitializationPrograms,
+        "capture_optional",
+        lambda selected, release: captured.append((selected, release)),
+    )
+    runtime.ProtectedNativeFixtureRuntime.prepare(bootstrap, listener)
+    assert captured == ([(bootstrap, artifact)] if schema == 18 else [])
+
+
+@pytest.mark.parametrize("fault", [None, "other-unit", "other-api", "other-artifact", "schema17"])
+def test_initialization_enrollment_joins_existing_case_scope_and_exact_root_cgroup(
+    assembly, monkeypatch, fault
+):
+    bootstrap, artifact, listener = assembly.bootstrap, assembly.artifact, assembly.listener
+    group = "/system.slice/" + _UNIT
+    coordinator = object.__new__(runtime.ProtectedProviderCoordinator)
+    coordinator._pid, coordinator._condition = os.getpid(), Condition(RLock())
+    coordinator._thread, coordinator._ledger, coordinator._closed = (
+        None,
+        broker._WorkLedger(),
+        False,
+    )
+    coordinator.bootstrap = bootstrap
+    coordinator._initialization_programs = coordinator._initialization_listener = (
+        coordinator._initialization_group
+    ) = None
+    parent = object.__new__(runtime.ProtectedProviderCgroupParent)
+    parent.bootstrap, parent.path = bootstrap, Path("/sys/fs/cgroup" + group)
+    monkeypatch.setattr(parent, "validate", lambda: None)
+    coordinator.executor = object.__new__(runtime.ProtectedProviderExecutor)
+    coordinator.executor.parent = parent
+    programs = object.__new__(ProtectedInitializationPrograms)
+    programs.bootstrap, programs.artifact = bootstrap, artifact
+    monkeypatch.setattr(programs, "validate", lambda: None)
+    marker = b'{"selection":{"schema_version":18}}'
+    if fault == "schema17":
+        marker = marker.replace(b"18", b"17")
+    if fault == "other-api":
+        listener._issuer._unit = "hfcache-api-test-111111111111.service"
+    if fault == "other-artifact":
+        programs.artifact = object.__new__(runtime.ProtectedProviderIssuerArtifact)
+    monkeypatch.setattr(bootstrap, "admission_epoch", lambda: marker)
+    observed = "0::" + (
+        "/system.slice/hfcache-storage-provider.service" if fault == "other-unit" else group
+    )
+    monkeypatch.setattr(
+        broker,
+        "_read",
+        lambda path: observed.encode() if path == Path("/proc/self/cgroup") else b"",
+    )
+    if fault:
+        with pytest.raises((broker.ProviderCoordinatorError, runtime.NativeFixtureRuntimeError)):
+            coordinator._enroll_initialization(programs, listener, installed=False)
+        return
+    coordinator._enroll_initialization(programs, listener, installed=False)
+    assert coordinator._initialization_listener is listener
+    assert coordinator._initialization_kernel_group() == group
+    assert coordinator._initialization_programs is programs
+    assert not coordinator.ordinary_initialization_ready()  # No original registered offer.

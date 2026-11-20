@@ -1337,6 +1337,7 @@ Neither refusal commits a target or changes the allowlist.
 | GET `/api/v3/storage-targets` | At most256 targets, current default ID/version and approved binding choices |
 | GET `/api/v3/storage-targets/{target_id}` | Current target version, spec version, lifecycle, safe binding metadata and observed health |
 | POST `/api/v3/storage-targets` | `name`, canonical `expected_archive_id` and approved `binding_id`; return the server-assigned target identity |
+| GET `/api/v3/storage-targets/{target_id}/spec-identity` | Current `target_id`, `archive_id`, resource `version`, `spec_version` and verified immutable `spec_digest` from one local database snapshot |
 | POST `/api/v3/storage-targets/{target_id}/edit` | `expected_version`, `name`, complete `desired_state` |
 | POST `/api/v3/storage-targets/{target_id}/bind` | `expected_version`, `expected_spec_version`, approved `binding_id`; bind only the unbound original target |
 | POST `/api/v3/storage-targets/default` | Default-selection `expected_version`, `target_id`, `expected_target_version`; return the updated default and targets |
@@ -1398,7 +1399,9 @@ at resource version 2 and spec version 1.
 Use `realize` to establish and then validate an approved managed mount. For either
 action, submit `Idempotency-Key` with the request. Follow `Location` to observe the
 operation and read the target detail for observed health and its timestamp.
-Initialization alone requires the full target/spec/digest/archive UUID
+Read `GET /api/v3/storage-targets/{target_id}/spec-identity` to obtain the five
+fields for an initialization request. The operator separately confirms the
+new empty-owned root. Initialization alone requires the full target/spec/digest/archive UUID
 confirmation in the
 [provider submission contract](schemas.md#storage-authority-and-placement-resources).
 Unknown fields, client policy bodies, host paths and commands refuse. Unmount

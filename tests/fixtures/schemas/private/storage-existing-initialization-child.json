@@ -1,0 +1,22 @@
+{
+  "action": "mkdir-not-attempted",
+  "archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+  "archive_subdirectory": ".owned-development-archive",
+  "control_root_inode": 100,
+  "endpoint": "192.0.2.10",
+  "executor_mount_id": 11,
+  "filesystem_id": "nfs4:0000000000001234:0000000000000000",
+  "host_mount_id": 10,
+  "kind": "existing-initialization-child",
+  "leaf_device": 42,
+  "leaf_inode": 101,
+  "leaf_type": "directory",
+  "operation_id": "11111111111111111111111111111111",
+  "parent_device": 42,
+  "parent_inode": 100,
+  "parent_mountpoint": "/var/lib/hfcache/storage-targets/.provider-control-development-archive",
+  "parent_source": "nas.example.test:/archive-test-1",
+  "request_digest": "4eb1a809c4565707cc1fe949e58a9ba0d2d307b72673c2e37c0faad6c02b55c9",
+  "schema_version": 1,
+  "target_id": "development-archive"
+}

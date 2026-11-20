@@ -371,3 +371,24 @@ Restore stays on hold while the operator reconciles the native journal,
 executor drain and actual mounts. A retained VFS identity continues to use
 its original comparison method. Registering a destination or upgrading the
 database leaves existing archive copies at their recorded locations.
+
+## Upgrade a selected schema17 owner
+
+Schema18 retains schema17's physical IDs and all migration checksums. It adds
+a second permitted record to the existing first-operation absence table.
+A confirmed initialization can now record that the creator inspected a
+pre-existing child before attempting mkdir and the ordinary helper released
+the original control mount. This record, the unavailable observation and
+its failed SQL result commit together. The next provider claim can exclude
+only this proven absent operation from its inventory. An unverified attempt
+still counts as possibly realized.
+
+Freeze the selected owner and verify the complete schema17 preimage with its
+matching maintenance wheel before preparing the schema18 successor. Keep
+the original image and selector for the documented protected rollback
+procedure. Publish the prepared successor and its verified backup through the
+selected upgrade. The schema17 binary refuses a selected schema18 database.
+Use the matching schema17 release to examine or rehearse recovery from a
+copy of the preserved schema17 preimage. Restore of a schema18 backup stays
+on hold until the retained native journal, actual executor and mounts have
+been reconciled.

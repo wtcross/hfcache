@@ -2,6 +2,7 @@
 
 import contextlib
 import dataclasses
+import errno
 import fcntl
 import hashlib
 import json
@@ -136,15 +137,16 @@ def _selection_marker(*, schema=17):
     }
 
 
-@pytest.mark.parametrize("schema", [15, 16, 18, True, "17", 17.0, None])
+@pytest.mark.parametrize("schema", [15, 16, 19, True, "18", 18.0, None])
 def test_only_current_integer_schema_can_authorize_new_work(schema):
     settings, marker = _selection_marker(schema=schema)
     with pytest.raises(ProviderBootstrapError):
         _selected_marker(json.dumps(marker).encode(), settings)
 
 
-def test_selected_marker_requires_exact_protected_controller_epoch():
-    settings, marker = _selection_marker()
+@pytest.mark.parametrize("schema", [17, 18])
+def test_selected_marker_requires_exact_protected_controller_epoch(schema):
+    settings, marker = _selection_marker(schema=schema)
     _selected_marker(json.dumps(marker).encode(), settings)
     marker["selection"]["generation"] = "0" * 32
     with pytest.raises(ProviderBootstrapError):
@@ -185,6 +187,41 @@ def test_capture_retains_real_local_identity_and_detects_replacement(tmp_path):
     other.replace(path)
     with pytest.raises(ProviderBootstrapError):
         captured.validate()
+
+
+def test_capture_reads_and_revalidates_through_search_only_directories(tmp_path):
+    assert os.geteuid() != 0, "This test requires unprivileged directory traversal"
+    ancestor = tmp_path / "protected"
+    parent = ancestor / "config"
+    parent.mkdir(parents=True)
+    path = _private(parent / "bootstrap.json")
+    path.chmod(0o440)
+    (parent / "alias.json").symlink_to(path.name)
+    (ancestor / "alias").symlink_to(parent.name, target_is_directory=True)
+    # The login user owns this fixture. Give it the same search-only access
+    # that the enrolled API group has on a Root-owned 0710 parent.
+    ancestor.chmod(0o110)
+    parent.chmod(0o110)
+    try:
+        for directory in (ancestor, parent):
+            with pytest.raises(PermissionError):
+                list(directory.iterdir())
+        captured = _capture(path, owner_uid=os.getuid())
+        assert captured.body == b"fixture"
+        assert captured.identity == _stamp(path.stat())
+        captured.validate()
+        for alias, expected_errno in (
+            (parent / "alias.json", errno.ELOOP),
+            (ancestor / "alias" / path.name, errno.ENOTDIR),
+        ):
+            with pytest.raises(OSError, match=os.strerror(expected_errno)):
+                _capture(alias, owner_uid=os.getuid())
+        path.chmod(0o444)
+        with pytest.raises(ProviderBootstrapError):
+            captured.validate()
+    finally:
+        ancestor.chmod(0o700)
+        parent.chmod(0o700)
 
 
 @pytest.mark.parametrize(

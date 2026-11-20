@@ -19,12 +19,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap
+from hfcache.storage_provider_bootstrap import MAX_APPROVED_POLICIES, ProtectedProviderBootstrap
 from hfcache.storage_provider_intake import OriginalCheckpointIntake, decode_checkpoint_intake
 from hfcache.storage_provider_inventory_codec import ProviderInventoryScope, _load, _text, canonical
 from hfcache.storage_provider_issuer_service import ProtectedNativeIssuerService
+from hfcache.storage_provider_protocol import (
+    MAX_EVIDENCE_BYTES,
+    _digest,
+    _version,
+    decode_request,
+    encode_request,
+)
 from hfcache.storage_provider_protocol import _canonical as _wire_canonical
-from hfcache.storage_provider_protocol import decode_request, encode_request
 from hfcache.storage_provider_received_intake import ReceivedProviderIntake
 from hfcache.storage_provider_transport import (
     _MAX_RIGHTS,
@@ -57,6 +63,8 @@ if TYPE_CHECKING:
 _MAX_PACKET_BYTES = 512
 _NATIVE_IO_SECONDS = 2
 _SOCKET_NAME = "owner-registration.sock"
+_NATIVE_ENDPOINT = Path("/run/hfcache-storage-provider") / _SOCKET_NAME
+_NATIVE_PUBLICATION_SECONDS = 300
 _FDINFO_BYTES = 16384
 _OWNER_RIGHTS = 2
 _ROOTLESS_EXCHANGE_SECONDS = 2
@@ -65,6 +73,18 @@ _INSPECTION_KEY = object()
 _KIND = "storage-provider-owner-registration"
 _READINESS_OPERATION = "0" * 32  # Generated provider operation UUIDs cannot have this value.
 _UNMOUNT_READINESS_OPERATION = "0" * 16 + "f" * 16  # Also outside the generated UUIDv4 space.
+_INITIALIZE_READINESS_OPERATION = "0" * 16 + "e" * 16
+_INITIALIZATION_POLICIES_OPERATION = "0" * 16 + "d" * 16
+_NATIVE_INITIALIZE_READY_EVIDENCE = _wire_canonical(
+    {"kind": "storage-provider-native-receiver-ready", "ordinary_initialize": True}
+)
+_NATIVE_INITIALIZE_UNMOUNT_READY_EVIDENCE = _wire_canonical(
+    {
+        "kind": "storage-provider-native-receiver-ready",
+        "ordinary_initialize": True,
+        "ordinary_unmount": True,
+    }
+)
 _NATIVE_READY_EVIDENCE = _wire_canonical({"kind": "storage-provider-native-receiver-ready"})
 _NATIVE_UNMOUNT_READY_EVIDENCE = _wire_canonical(
     {"kind": "storage-provider-native-receiver-ready", "ordinary_unmount": True}
@@ -129,6 +149,8 @@ class ProviderOwnerRegistration:
 class ProviderOwnerRegistrationSession(_ProviderPeerSession):
     """One original-lock offer to the dedicated protected Root endpoint."""
 
+    _fixture_startup: HeldNativeIssuerFixtureStartup | None = None
+
     def __init__(self, path: Path, *, timeout: float = 5) -> None:
         self._connect_registration(path, timeout=timeout)
 
@@ -140,15 +162,22 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
         wait_for_listener: float | None = None,
         bind_socket_peer: bool = False,
         _fixture: HeldNativeIssuerFixtureStartup | None = None,
+        _operator_stop: threading.Event | None = None,
     ) -> None:
         """Attach only once after a caller has retained the exact session."""
         _need(not hasattr(self, "_pid"))
         _need(path.name == _SOCKET_NAME)
         self._offered = False
+        self._native_send_attempted = False
         self._projected_helper: HostHelperClient | None = None
         self._offered_packet: ProviderOwnerRegistration | None = None
         self._stopping: threading.Event | None = None
         seconds = _timeout(wait_for_listener) if wait_for_listener is not None else None
+        if _operator_stop is not None:
+            _need(path == _NATIVE_ENDPOINT and _fixture is None and wait_for_listener is None)
+            _need(bind_socket_peer and timeout == _NATIVE_IO_SECONDS)
+            self._stopping = _operator_stop
+            seconds = _NATIVE_PUBLICATION_SECONDS
         if _fixture is not None:
             from hfcache.native_issuer_fixture import (  # noqa: PLC0415 - optional fixture role
                 HeldNativeIssuerFixtureStartup,
@@ -163,6 +192,7 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
                 and bind_socket_peer is True
             )
             seconds, self._stopping = _fixture._registration_publication_budget(self)
+            self._fixture_startup = _fixture
         wait = _RegistrationWait(time.monotonic() + seconds, self._stopping) if seconds else None
         self._prepare_connection(timeout)
         try:
@@ -222,7 +252,7 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
             self._offered = True
             self._offered_packet = packet
             if self._projected_helper is None:
-                _send_registration(self._socket, packet, startup, sql, self._stopping)
+                _send_registration(self._socket, packet, startup, sql, self)
             else:
                 self._offer_projected(self._projected_helper, packet, startup, sql)
 
@@ -262,14 +292,22 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
         # existing bounded client owns this worker through its completion.
 
 
-def _native_readiness_message(
+def _native_readiness_message(  # noqa: PLR0913 - distinct compatible probes on the same observe frame
     registration: ProviderOwnerRegistration,
     policy: tuple[int, str],
     nonce: str,
     *,
     unmount_readiness: bool = False,
+    initialize_readiness: bool = False,
+    initialization_policies: bool = False,
 ) -> ProviderMessage:
     """Read-only nonce correlating the exact live registration and approved policy."""
+    _need(sum((unmount_readiness, initialize_readiness, initialization_policies)) <= 1)
+    operation = _UNMOUNT_READINESS_OPERATION if unmount_readiness else _READINESS_OPERATION
+    if initialize_readiness:
+        operation = _INITIALIZE_READINESS_OPERATION
+    elif initialization_policies:
+        operation = _INITIALIZATION_POLICIES_OPERATION
     scope = hashlib.sha256(
         canonical(
             {
@@ -283,15 +321,43 @@ def _native_readiness_message(
             {
                 "schema_version": 1,
                 "controller_id": registration.scope.controller_id,
-                "operation_id": (
-                    _UNMOUNT_READINESS_OPERATION if unmount_readiness else _READINESS_OPERATION
-                ),
+                "operation_id": operation,
                 "owner_id": nonce,
                 "request_digest": scope,
                 "command": "observe",
             }
         )
     )
+
+
+def _initialization_policy_evidence(
+    policies: tuple[tuple[int, str], ...], *, unmount: bool
+) -> bytes:
+    """Protected pairs from this receiver's qualified bootstrap for this observation."""
+    return _wire_canonical(
+        {
+            "kind": "storage-provider-native-initialization-policies",
+            "approved_policies": sorted(policies),
+            "ordinary_unmount": unmount,
+        }
+    )
+
+
+def _decode_initialization_policies(raw: bytes) -> tuple[tuple[tuple[int, str], ...], bool]:
+    value = _load(raw, MAX_EVIDENCE_BYTES)
+    _need(set(value) == {"kind", "approved_policies", "ordinary_unmount"})
+    _need(value["kind"] == "storage-provider-native-initialization-policies")
+    rows, unmount = value["approved_policies"], value["ordinary_unmount"]
+    _need(type(rows) is list and 1 <= len(rows) <= MAX_APPROVED_POLICIES)
+    _need(type(unmount) is bool)
+    pairs: list[tuple[int, str]] = []
+    for pair in rows:
+        _need(type(pair) is list and len(pair) == 2)  # noqa: PLR2004 - version/digest pair
+        version, digest = _version(pair[0]), _digest(pair[1])
+        _need(not pairs or pairs[-1][0] < version)
+        pairs.append((version, digest))
+    _need(raw == _wire_canonical(value))
+    return tuple(pairs), unmount
 
 
 def _packet_socket(connection: socket.socket) -> None:
@@ -306,13 +372,16 @@ def _send_registration(
     packet: ProviderOwnerRegistration,
     startup: int,
     sql: int,
-    stopping: threading.Event | None = None,
+    native: ProviderOwnerRegistrationSession | None = None,
 ) -> None:
     """Send the exact loaned descriptors once on the separate registration socket."""
     _packet_socket(connection)
     raw = packet.encode()
     rights = array.array("i", (startup, sql))
-    _need(stopping is None or not stopping.is_set())
+    if native is not None:
+        _need(native._stopping is None or not native._stopping.is_set())
+        _need(native._socket is connection and not native._native_send_attempted)
+        native._native_send_attempted = True
     _need(connection.sendmsg([raw], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)]) == len(raw))
 
 
@@ -371,13 +440,14 @@ def _receive_registration(
         else:
             unexpected = True
     expected = peer.expected
+    complete_body = not flags & socket.MSG_TRUNC and 0 < len(raw) <= _MAX_PACKET_BYTES
     if (
         credentials != [(expected.pid, expected.uid, expected.gid)]
         or unexpected
-        or flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC)
-        or not 0 < len(raw) <= _MAX_PACKET_BYTES
+        or flags & socket.MSG_CTRUNC
         or rights_records != 1
         or len(rights) != _OWNER_RIGHTS
+        or (adopt is None and not complete_body)
     ):
         if rights:
             _UnexpectedRights(tuple(rights))
@@ -385,7 +455,9 @@ def _receive_registration(
     _retain_rights(peer, rights)
     first, second = rights
     if adopt is not None:
+        # ADR177 keeps the authenticated pair even when its application packet is unusable.
         adopt((first, second))
+        _need(complete_body)
     return ProviderOwnerRegistration.decode(raw), (first, second)
 
 

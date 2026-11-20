@@ -333,7 +333,7 @@ def _epoch(raw: bytes, message: ProviderMessage, selection_digest: str, boot_id:
         # Only the active bootstrap can grant fresh work under the selected epoch.
         _need(
             type(selection.get("schema_version")) is int
-            and selection["schema_version"] in {15, 16, 17}
+            and selection["schema_version"] in {15, 16, 17, 18}
         )
         _need(hashlib.sha256(_canonical(selection)).hexdigest() == selection_digest)
         _need(
@@ -504,6 +504,19 @@ def _decode_stopped_ack_record(raw: bytes, record: JournalRecord) -> JournalStop
             and dispatch.receipt.phase == "running"
             and dispatch.receipt.message == "ordinary-mount-effect-possible"
         )
+    if outcome.initialization is not None or outcome.initialization_refusal is not None:
+        from hfcache.storage_provider_initialization_events import (  # noqa: PLC0415 - registered native initialization
+            require_existing_child_events,
+            require_initialized_events,
+        )
+
+        try:
+            if outcome.initialization is not None:
+                require_initialized_events(record, outcome)
+            else:
+                require_existing_child_events(record, outcome)
+        except ValueError:
+            raise ProviderJournalError(_UNSAFE) from None
     if outcome.unmount is not None:
         _require_unmount_events(record, outcome)
     acknowledgement = decode_stopped_ack(len(ack_raw).to_bytes(4, "big") + ack_raw)
@@ -1113,6 +1126,24 @@ class ProviderEffectJournal:
             settings.authority_marker
             == state.with_name(state.name + "-issuer-control") / "authority.json"
         )
+        self._open_native_leaf(state)
+
+    def _prepare_native_installed(self, bootstrap: ProtectedProviderBootstrap) -> None:
+        from hfcache.storage_provider_issuer_artifact import INSTALLED_STATE  # noqa: PLC0415
+
+        _need(type(self) is ProviderEffectJournal and not hasattr(self, "_bootstrap"))
+        _need(os.getresuid() == (0, 0, 0) and type(bootstrap) is ProtectedProviderBootstrap)
+        _fd_known()
+        bootstrap.validate()
+        _need(
+            bootstrap.settings.profile == "native"
+            and bootstrap.settings.archive_mode == "manual-writer"
+        )
+        _need(bootstrap.settings.state_directory == INSTALLED_STATE)
+        self._bootstrap = bootstrap
+        self._open_native_leaf(INSTALLED_STATE)
+
+    def _open_native_leaf(self, state: Path) -> None:
         parent, _ = _capture_directory(state, 0, required_mode=None)
         try:
             with os.scandir(parent.descriptor) as entries:

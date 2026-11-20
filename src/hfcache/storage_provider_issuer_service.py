@@ -16,7 +16,10 @@ from typing import TYPE_CHECKING
 
 from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap
 from hfcache.storage_provider_bus import _INTERFACE, _MANAGER_PATH, ProtectedSystemManagerBus
-from hfcache.storage_provider_issuer_artifact import ProtectedProviderIssuerArtifact
+from hfcache.storage_provider_issuer_artifact import (
+    INSTALLED_ENTRY,
+    ProtectedProviderIssuerArtifact,
+)
 from hfcache.storage_provider_issuer_maps import MAX_ISSUER_MAP_BYTES, require_issuer_mappings
 from hfcache.storage_provider_transport import ProtectedProviderPeer, _PeerPin
 
@@ -69,6 +72,15 @@ def _require_principal(
         return
     _need(type(artifact) is ProtectedProviderIssuerArtifact and artifact.bootstrap is bootstrap)
     approval = artifact.approval
+    if (installed := approval.installed_service) is not None:
+        _need(
+            (approval.controller_id, approval.selection_digest)
+            == (peer.controller_id, peer.selection_digest)
+        )
+        _need(_service_name(peer.cgroup) == "hfcache-api.service")
+        _need(peer.gid == installed.gid == bootstrap.settings.service_gid)
+        _need(peer.groups == installed.groups and peer.security_label == installed.label)
+        return
     if (principal := approval.systemd_principal) is None:
         _need(peer.groups == ())
         return
@@ -209,6 +221,10 @@ class ProtectedNativeIssuerService:
         self.bootstrap, self._bus, self._peer = bootstrap, bus, peer
         self._unit = _service_name(expected.cgroup)
         self._epoch = bootstrap.admission_epoch()
+        self._installed = artifact.approval.installed_service if artifact is not None else None
+        self._installed_root = (
+            artifact.root if self._installed is not None and artifact is not None else None
+        )
         self._facts = self._observe()
         self._artifact: ProtectedProviderIssuerArtifact | None = None
 
@@ -263,7 +279,16 @@ class ProtectedNativeIssuerService:
             _need(_property(bus, path, _UNIT, "SubState", "s") == "running")
             _need(_property(bus, path, _SERVICE, "NoNewPrivileges", "b") is True)
             _need(_property(bus, path, _SERVICE, "ProtectProc", "s") == "invisible")
-            _need(_property(bus, path, _SERVICE, "ProcSubset", "s") == "all")
+            _need(
+                _property(bus, path, _SERVICE, "ProcSubset", "s")
+                == ("pid" if self._installed else "all")
+            )
+            if self._installed is not None:
+                from hfcache.storage_provider_installed_profile import (  # noqa: PLC0415 - installed opt-in only
+                    require_api_unit,
+                )
+
+                require_api_unit(bus, path, self._installed, self._installed_root)
             _need(_property(bus, path, _SERVICE, "ControlGroup", "s") == expected.cgroup)
             _need(_property(bus, path, _SERVICE, "MainPID", "u") == expected.pid)
             argv = _exec_start(bus, path, expected.pid)
@@ -283,8 +308,11 @@ class ProtectedNativeIssuerService:
         artifact.require_known()
         _need(artifact.bootstrap is self.bootstrap)
         executable = artifact.root / "bin/python3.14"
-        launcher = artifact.root / "libexec/hfcache-issuer.py"
+        enrolled = artifact.approval.installed_service is not None
+        launcher = artifact.root / (INSTALLED_ENTRY if enrolled else "libexec/hfcache-issuer.py")
         argv = (str(executable), "-I", "-S", "-B", str(launcher))
+        if enrolled:
+            argv += ("serve", "--server-config", "/etc/hfcache/server.toml")
         _need(self._facts.argv == argv)
         self.validate()
         proc = Path("/proc") / str(self._peer.expected.pid)

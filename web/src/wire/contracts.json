@@ -23856,6 +23856,70 @@
       "kind": "object",
       "semantic_ids": []
     },
+    "StorageTargetSpecIdentity": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "target_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "version",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "spec_version",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "spec_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
     "StorageTargetView": {
       "extra": "forbid",
       "fields": [
@@ -31360,6 +31424,36 @@
     {
       "binding_ids": [],
       "commands": [
+        "storage spec identity"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "storage_spec_identity",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v3/storage-targets/{target_id}/spec-identity",
+      "path_parameters": [
+        {
+          "name": "target_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": []
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "StorageTargetSpecIdentity"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
         "storage edit"
       ],
       "cursor": "none",
@@ -32925,12 +33019,12 @@
     },
     "ui.bootstrap": {
       "phase": "context",
-      "source_hash": "af850627f0ad2431ae04ac89750e93a49f0a383eb3bfe0dc76e390abd18e0d7e"
+      "source_hash": "eb335cce5c86c5e76ef18c7de4347e69b04783fce470dd894017cf0905122f81"
     },
     "ui.html": {
       "phase": "context",
       "source_hash": "befbd761d7f3d2b5dab739f9953e2923efb208a269ba3064d5a6b9140280cfef"
     }
   },
-  "source_digest": "3674c095536a2d34ee567c74f23785891b814783fd8040a9b8312465a10e0032"
+  "source_digest": "10f97607ceaedc1dbc87f89834168cfd727767770ce9eb9aa7e2619e0c14b49a"
 }

@@ -776,6 +776,10 @@ class SystemManagerMountAdapter:
             return _run_command(self, argv, timeout)
 
     def _show(self, handle: ManagerMountHandle, timeout: float) -> ManagerUnitFacts:
+        return self._read_mount_unit(handle.unit, timeout)
+
+    def _read_mount_unit(self, unit: str, timeout: float) -> ManagerUnitFacts:
+        """Read the single manager unit already derived from a protected binding."""
         result = self._run(
             (
                 "/usr/bin/systemctl",
@@ -786,12 +790,12 @@ class SystemManagerMountAdapter:
                 "--property=" + ",".join(_PROPERTIES),
                 "show",
                 "--",
-                handle.unit,
+                unit,
             ),
             timeout,
         )
         # systemctl show can return nonzero while supplying a valid not-found unit.
-        facts = parse_manager_properties(result.stdout, handle.unit)
+        facts = parse_manager_properties(result.stdout, unit)
         _need(result.returncode == 0 or facts.load_state == "not-found", "cli-failed")
         return facts
 

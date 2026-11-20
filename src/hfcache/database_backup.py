@@ -27,11 +27,8 @@ from hfcache.job_bootstrap import bootstrap_digest as fingerprint_bootstrap
 from hfcache.job_models import JobEvent
 from hfcache.read_database import APPLICATION_ID, MIGRATIONS, ReadIndex, ReadSnapshot
 from hfcache.server_config import ReadIndexConfig
-from hfcache.storage_provider_absence_schema import has_absence_schema
-from hfcache.storage_provider_physical_schema import has_physical_id_schema
+from hfcache.storage_provider_initialization_absence_schema import provider_evidence_schema_current
 from hfcache.storage_sql import (
-    PHYSICAL_ID_VERSION,
-    REALIZATION_ABSENCE_VERSION,
     STORAGE_PROVIDER_VERSION,
 )
 
@@ -174,8 +171,7 @@ def _metadata(  # noqa: PLR0912, PLR0915 - bounded native lineage and every owne
         if (
             type(version) is not int
             or not 1 <= version <= len(MIGRATIONS)
-            or (version >= REALIZATION_ABSENCE_VERSION and not has_absence_schema(connection))
-            or (version >= PHYSICAL_ID_VERSION and not has_physical_id_schema(connection))
+            or not provider_evidence_schema_current(connection, version)
         ):
             raise unavailable()
         checksums = connection.execute(

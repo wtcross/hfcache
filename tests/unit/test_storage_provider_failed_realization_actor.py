@@ -17,6 +17,7 @@ import pytest
 from hfcache import storage_provider_failed_realization_actor as actor
 from hfcache import storage_provider_failed_realization_stage as cleanup_stage
 from hfcache import storage_provider_helper_effect_stage as verifier
+from hfcache import storage_provider_manager_ordinary as manager_ordinary
 from hfcache import storage_provider_manager_ordinary_drain as mounted
 from hfcache import storage_provider_protocol as protocol
 from hfcache.storage_provider_broker import (
@@ -174,6 +175,7 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
         native_receipt=None,
         intakes_retired=False,
         failed_realization=None,
+        initialization=None,
     )
     receiver = SimpleNamespace(
         _condition=threading.RLock(),
@@ -236,6 +238,8 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
         view=_MountedView(geometry.mounted, (geometry.mounted, *reversed(geometry.underlay))),
     )
     prep = SimpleNamespace(
+        _receiver=receiver,
+        _item=item,
         _inputs=(record, None, target_facts),
         _approved_ipv4=geometry.ipv4,
         _execution=helper,
@@ -249,7 +253,13 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
         _cleanup_program=program,
         _cleanup_program_digest=history._PROGRAM,
     )
-    prep._manager_reservation = SimpleNamespace(_preparation=prep, _native=native)
+    prep._manager_reservation = SimpleNamespace(
+        _preparation=prep,
+        _native=native,
+        resident_origin=lambda: manager_ordinary.ManagerOrdinaryMountReservation.resident_origin(
+            prep._manager_reservation
+        ),
+    )
     context = item.qualification = object.__new__(QualifiedProviderExecutionContext)
     for key, value in (
         ("_ordinary", prep),
@@ -655,7 +665,8 @@ def test_normal_broker_routes_exact_worker_to_captured_cleanup_before_sql(
     assert item.execution is payload
 
 
-def test_overdue_prepared_cleanup_preserves_retention_without_dispatch(captured, monkeypatch):
+@pytest.mark.parametrize("prepared", [False, True])
+def test_overdue_cleanup_preserves_retention_without_dispatch(captured, monkeypatch, prepared):
     context, payload, fence, report, receipt, journal = captured
     item, receiver = context._item, context._receiver
     drain = FailedRealizationDrain(context, payload, fence, report, receipt)
@@ -666,10 +677,15 @@ def test_overdue_prepared_cleanup_preserves_retention_without_dispatch(captured,
     drain._retain()
     original_events = journal.lookup(item.message.operation_id).events
     observed = SimpleNamespace(
-        prepared=True, observation_overdue=True, failure=None, process_exited=False
+        prepared=prepared,
+        observation_overdue=True,
+        failure=None,
+        process_exited=False,
+        cohort_fenced=False,
     )
     execution = object.__new__(_OrdinaryUnmountExecution)
-    execution._aborted, execution._dispatch_event = False, None
+    execution._aborted, execution._effect_possible = False, False
+    execution._dispatch_event = execution._raw_result = None
     monkeypatch.setattr(execution, "observe", lambda: observed)
     drain._unmount_execution = execution
     receiver._state = ProtectedProviderCoordinator._state.__get__(receiver)
@@ -685,7 +701,19 @@ def test_overdue_prepared_cleanup_preserves_retention_without_dispatch(captured,
     assert original_events[-1].receipt.message == FAILED_REALIZATION_RETAINED
     assert item.lease is payload._lease
     assert drain._unmount_execution is execution
+    assert not contender(item.lease._bootstrap.settings.archive_lock)
     assert item.stopped_outcome is None
+
+    # Even a fenced, undispatched cleanup worker leaves the failed mount resident.
+    item.stop_requested = item.stop_dispatched = execution._aborted = True
+    observed.prepared = False
+    observed.cohort_fenced = True
+    cleanup.observe()
+    assert item.state is CoordinatorState.UNCERTAIN
+    assert item.reason == "failed-realization-cleanup-held"
+    assert journal.lookup(item.message.operation_id).events == original_events
+    assert item.stopped_outcome is None
+    assert not contender(item.lease._bootstrap.settings.archive_lock)
 
 
 def test_product_cleanup_manifest_joins_child_decoder_to_actual_retention_event(

@@ -12,6 +12,7 @@ import pytest
 
 from hfcache import storage_provider_owner_registration as registration
 from hfcache import storage_provider_transport as ipc
+from hfcache.storage_provider_installed_broker import _exited
 from hfcache.storage_provider_inventory_codec import canonical
 
 GOLDEN = Path("tests/fixtures/schemas/private/storage-provider-owner-registration.json")
@@ -125,8 +126,12 @@ def test_owner_registration_uses_actual_packet_credentials_and_original_flocks(t
                         )
                         try:
                             owner.validate()
+                            assert not _exited(owner._peer)
                             connection.sendall(b"x")
                             assert process.wait(timeout=5) == 0
+                            assert _exited(owner._peer)
+                            for fd, path in zip(owner._descriptors, paths, strict=True):
+                                registration._require_lock(owner._peer, fd, path)
                             _ensure_locks_still_held(paths)
                         finally:
                             owner.close()

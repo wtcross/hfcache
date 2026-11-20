@@ -80,9 +80,11 @@ observed health and timestamp. A `202` acknowledges only admission. When the
 capability is false, the separate test is unavailable and local SQL resources
 retain their own capabilities.
 See [provider admission and observation](api.md#provider-admission-and-observation).
-The operator's [provider qualification procedure](storage-provider.md#prepare-a-native-launch-package)
-covers the service identity, approved artifact and original lock custody needed
-to make the capability available.
+The [native storage resource profile](configuration.md#storage-resource-profile)
+selects the installed provider. Verify the service identity, approved artifact
+and original lock custody before using it. The
+[fixture qualification procedure](storage-provider.md#prepare-a-native-launch-package)
+applies to separately enrolled disposable issuers.
 
 Validation runs asynchronously outside HTTP workers. Checking, Ready and
 Unavailable describe observations, with their times and errors; they do not
@@ -116,6 +118,28 @@ The default is false. Neither an empty-looking export nor a missing sentinel
 supplies ownership or initialization authority. Validate/realize never initialize.
 Changing either protected field requires a new policy version and corresponding
 new admitted scope; accepted work retains its exact frozen policy.
+
+An initialization request for an approved export without a named child refuses
+with 422/HFAPI006. The receiver must currently approve the frozen target
+policy version and digest. Missing approval refuses with 503/HFAPI023.
+Existing or possible ownership, or pending provider work on that target,
+makes a new initialization key conflict with 409/HFAPI007.
+Read the original operation by its ID or retry its identical key. A previously
+accepted, incompatible unclaimed initialization stays queued for review.
+Operations behind it keep their order on that target. Other eligible targets
+can proceed.
+
+An administrator can read `GET /api/v3/storage-targets/{target_id}/spec-identity`
+to obtain the current `target_id`, `archive_id`, `version`, `spec_version` and
+`spec_digest` together. After independently verifying ownership of the new
+location, submit `POST /api/v3/storage-targets/{target_id}/operations` with
+an `Idempotency-Key`, `action: initialize`, `expected_version: version` and
+`expected_spec_version: spec_version`. Set `initialize_confirmation` to the
+four identity fields other than `version`, plus `confirm_empty_owned_root: true`.
+Follow the returned `Location` for the operation. The native broker must
+currently qualify the separate initialization actors and approved policy.
+Missing capability refuses fresh admission with 503/HFAPI023. Retrying an
+already accepted key preserves its exact request and original operation.
 
 ## Select a Library destination
 
@@ -230,6 +254,13 @@ approved parent export before any owned-root creation, with no nested mount or
 symlink alias, then proven as the exact client source at the target mountpoint.
 Initialization uses a separately confirmed empty-owned inspection;
 it never treats a failed adoption check as permission to create identity.
+
+Use the [guarded writer-side probe](storage-provider.md#observe-a-bare-export-from-the-writer)
+to verify a provisioned server-read-only test share through a client mount with
+`rw` enabled. A passing probe records the server's `EROFS` refusal and confirms no
+entry appeared, without requiring an archive sentinel or producing a SQLite
+outcome. A NAS installation receipt is needed only to identify an independently
+prepared archive fixture imported for archive validation.
 
 Target selection is not an ACL. REST/browser/MCP retain whole-Library metadata
 trust; MCP retains exactly fourteen read-only tools. Each consumer must be entitled

@@ -3,26 +3,31 @@
 import hashlib
 import json
 import os
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from datetime import timedelta
 from pathlib import Path
 from threading import Event, Lock, RLock
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from hfcache import authority_runtime, read_database
 from hfcache import storage_provider_api_lane as lane_module
+from hfcache import storage_provider_serial_driver as driver_module
 from hfcache.authority_runtime import AuthorityRuntime
 from hfcache.authority_selection import decode_marker
-from hfcache.errors import SafetyError
+from hfcache.errors import RequestError, SafetyError
 from hfcache.job_controller import JobController
 from hfcache.job_protocol import Claimed
 from hfcache.job_state import JobState
 from hfcache.library_state import LibraryState
 from hfcache.read_database import Statement
 from hfcache.storage_models import RegisterStorageTarget
+from hfcache.storage_provider_absence_history import validate_absence_history
 from hfcache.storage_provider_broker import _control_reply
+from hfcache.storage_provider_contract import StorageProviderSubmission
 from hfcache.storage_provider_intake import decode_checkpoint_intake, decode_execution_intake
 from hfcache.storage_provider_original_checkpoint import (
     OriginalCheckpointReply,
@@ -30,16 +35,19 @@ from hfcache.storage_provider_original_checkpoint import (
     encode_original_checkpoint,
 )
 from hfcache.storage_provider_owner_registration import (
+    _INITIALIZATION_POLICIES_OPERATION,
+    _NATIVE_INITIALIZE_READY_EVIDENCE,
     _NATIVE_READY_EVIDENCE,
     _NATIVE_UNMOUNT_READY_EVIDENCE,
     _UNMOUNT_READINESS_OPERATION,
     ProviderOwnerRegistration,
     ProviderOwnerRegistrationSession,
+    _initialization_policy_evidence,
     _native_readiness_message,
 )
 from hfcache.storage_provider_protocol import decode_reply, encode_reply
 from hfcache.storage_provider_serial_driver import SelectedStorageProviderPhase as Phase
-from hfcache.storage_provider_state import StorageProviderState
+from hfcache.storage_provider_state import StorageProviderState, validate_storage_provider_state
 from hfcache.storage_provider_stopped_outcome import (
     UNMOUNT_GATE_CLOSED,
     decode_stopped_outcome,
@@ -54,15 +62,18 @@ from hfcache.storage_provider_transport import (
     _failure,
 )
 from hfcache.storage_state import TargetState
-from tests.fixtures.storage_examples import bootstrap, policy
+from tests.fixtures.storage_examples import SQLiteIndex, bootstrap, policy
+from tests.unit import test_authority_owner_loans
 from tests.unit.test_authority_owner_loans import owners
 from tests.unit.test_job_controller import KEY, _claim, _worker
 from tests.unit.test_job_state import _admit
 from tests.unit.test_library_state import ADMIN
+from tests.unit.test_storage_provider_existing_child_stopped import refusal_report
 from tests.unit.test_storage_provider_inventory_codec import AT
 from tests.unit.test_storage_provider_original_checkpoint_sql import checkpoint_facts
 from tests.unit.test_storage_provider_original_claim import admitted_original
 from tests.unit.test_storage_provider_state import OTHER_ARCHIVE, edit, submission
+from tests.unit.test_storage_provider_stopped_outcome import initialization_report
 
 if TYPE_CHECKING:
     from hfcache.storage_provider_transport import _ClientPin
@@ -92,6 +103,9 @@ def _session(_client, *, timeout, _native_registration):
     session._pid = os.getpid()
     session._custody = cast("_ClientPin", SimpleNamespace(require_known=_known))
     session._checkpoint_key, session._outcome_key = object(), object()
+    session._outcome_publication = None
+    session._bare_uncertain_outcome = False
+    session._native_registration = _native_registration
     return session
 
 
@@ -105,15 +119,26 @@ def selected(tmp_path, monkeypatch, request):
     monkeypatch.setattr(ProviderBrokerSession, "borrow_server", _borrow)
     monkeypatch.setattr(ProviderBrokerSession, "close", _close)
     monkeypatch.setattr(ProviderOwnerRegistrationSession, "borrow_server", _borrow)
+    profile = getattr(request, "param", None)
+    if profile == "schema17":
+        prefix = read_database.MIGRATIONS[:17]
+        for module in (read_database, authority_runtime, test_authority_owner_loans):
+            monkeypatch.setattr(module, "MIGRATIONS", prefix)
     with owners(tmp_path / "selected") as (index, startup, barrier):
         config = bootstrap(tmp_path / "selected" / "archive")
         LibraryState(index, config).initialize(ADMIN)
-        targets = TargetState(index, config, policy())
+        protected_policy = policy()
+        if profile == "initialize":
+            document = protected_policy.model_dump(mode="json")
+            document["bindings"][2].update(
+                allow_initialization=True, archive_subdirectory="approved-new"
+            )
+            protected_policy = type(protected_policy).model_validate(document)
+        targets = TargetState(index, config, protected_policy)
         state = StorageProviderState(targets)
         original = admitted_original((None, config, targets, None, state))
-        ordinary_unmount = getattr(request, "param", None)
         earlier_unmount = None
-        if ordinary_unmount is not None:
+        if type(profile) is bool:
             third = targets.create(
                 RegisterStorageTarget(
                     name="Third",
@@ -142,7 +167,10 @@ def selected(tmp_path, monkeypatch, request):
         runtime._opened, runtime._closed = True, False
         runtime._storage_provider_mutex, runtime._storage_provider_key = Lock(), object()
         runtime._storage_provider_driver = None
-        runtime._rootless_registration = None
+        runtime._rootless_registration = runtime._operator_registration = None
+        runtime.server = cast(
+            "Any", SimpleNamespace(storage_targets=SimpleNamespace(provider="disabled"))
+        )
         registration = object.__new__(ProviderOwnerRegistrationSession)
         monkeypatch.setattr(
             registration,
@@ -153,9 +181,7 @@ def selected(tmp_path, monkeypatch, request):
         monkeypatch.setattr(registration, "_custody", SimpleNamespace(live=_live), raising=False)
         runtime._storage_provider_registration = registration
         runtime._storage_provider_registration_delivered = True
-        driver = runtime._bind_storage_provider_driver(
-            state, ordinary_unmount=ordinary_unmount is True
-        )
+        driver = runtime._bind_storage_provider_driver(state, ordinary_unmount=profile is True)
         yield SimpleNamespace(
             driver=driver,
             runtime=runtime,
@@ -184,8 +210,7 @@ def _original_proof(h, session, frame):
     return result
 
 
-def _stopped_proof(session, frame):
-    intake = decode_execution_intake(frame)
+def _stopped_report(intake):
     message = intake.message
     cgroup = (
         f"/system.slice/hfcache-storage-provider.service/payload-{message.operation_id}-validate"
@@ -202,7 +227,7 @@ def _stopped_proof(session, frame):
             }
         )
     )
-    raw = encode_stopped_outcome(
+    return encode_stopped_outcome(
         {
             "schema_version": 1,
             "kind": "storage-provider-stopped-outcome",
@@ -220,14 +245,46 @@ def _stopped_proof(session, frame):
         context=intake.context,
         message=message,
     )
-    outcome = decode_stopped_outcome(raw, context=intake.context, message=message)
+
+
+def _stopped_proof(session, frame):
+    intake = decode_execution_intake(frame)
+    outcome = decode_stopped_outcome(
+        _stopped_report(intake), context=intake.context, message=intake.message
+    )
     publication = StoppedOutcomePublication(session, intake, outcome, _key=session._outcome_key)
     session._outcome_publication = publication
     return publication
 
 
-def test_selected_owner_holds_across_lost_egress_until_read_only_completion(selected, monkeypatch):
+def _operator_without_proc_boot(h, monkeypatch):
+    # Independent bootstrap and Root peer qualification are fixtures; actual
+    # selected locks, both SQLite publications and the durable ACK are real.
+    h.runtime.server.storage_targets.provider = "native"
+    registration = h.runtime._operator_registration = h.driver._registration
+    registration._offered_packet = ProviderOwnerRegistration(h.driver._scope, _BOOT)
+    validations = []
+    h.runtime._operator_bootstrap = (
+        SimpleNamespace(validate=lambda: validations.append(True)),
+        SimpleNamespace(boot_id=_BOOT),
+    )
+    open_path = Path.open
+
+    def hide_boot_id(path, *args, **kwargs):
+        if path == Path("/proc/sys/kernel/random/boot_id"):
+            raise PermissionError
+        return open_path(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", hide_boot_id)
+    return validations
+
+
+@pytest.mark.parametrize("operator", [False, True])
+def test_selected_owner_holds_across_lost_egress_until_read_only_completion(
+    selected, monkeypatch, operator
+):
     h = selected
+    validations = _operator_without_proc_boot(h, monkeypatch) if operator else []
     calls, execute_frames, acks = [], [], []
 
     def checkpoint(session, frame, *, read_only):
@@ -288,6 +345,31 @@ def test_selected_owner_holds_across_lost_egress_until_read_only_completion(sele
         "ack-observe",
     ]
 
+    if operator:
+        assert validations == [True, True]
+
+
+def test_operator_publication_refuses_other_session_and_changed_boot(selected, monkeypatch):
+    h = selected
+    validations = _operator_without_proc_boot(h, monkeypatch)
+    assert h.driver.step() == Phase.OFFER_CHECKPOINT
+    with h.driver._exchange() as session:
+        publication = _original_proof(h, session, h.driver._checkpoint)
+        session._native_registration = None
+        with pytest.raises(SafetyError, match="HFAPI023"):
+            h.runtime.publish_original_storage_checkpoint(h.state, publication)
+        assert not validations
+        session._native_registration = h.runtime._operator_registration
+        h.runtime._operator_bootstrap[1].boot_id = "33333333-3333-4333-8333-333333333333"
+        with pytest.raises(SafetyError, match="HFAPI023"):
+            h.runtime.publish_original_storage_checkpoint(h.state, publication)
+        assert validations == [True]
+    with h.state.index.snapshot() as snapshot:
+        assert snapshot.query("SELECT COUNT(*) FROM storage_provider_original_checkpoints") == (
+            (0,),
+        )
+    assert h.state.get(h.original.operation_id).state == "running"
+
 
 def test_selected_driver_binding_and_steps_are_exclusive(selected):
     with pytest.raises(SafetyError, match="HFAPI023"):
@@ -295,6 +377,91 @@ def test_selected_driver_binding_and_steps_are_exclusive(selected):
     with selected.driver._mutex, pytest.raises(SafetyError, match="HFAPI023"):
         selected.driver.step()
     assert selected.driver.phase == Phase.IDLE
+
+
+def test_lane_limits_repeated_uncertain_observations_and_keeps_ready_and_ack_cadence(
+    selected, monkeypatch
+):
+    h = selected
+    tick = 0
+    probes, observations, offers, acknowledgements, sql_reads = [], [], [], [], []
+    phases = iter(
+        (
+            "uncertain",
+            "uncertain",
+            "uncertain",
+            "running",
+            "uncertain",
+            "accepted",
+            "uncertain",
+            "diagnostic",
+            "uncertain",
+            "observed",
+        )
+    )
+
+    def poll(seconds):
+        nonlocal tick
+        assert seconds == 0.05
+        tick += 1
+        assert tick < 75
+
+    clock = SimpleNamespace(monotonic=lambda: tick / 20, sleep=poll)
+    monkeypatch.setattr(driver_module, "time", clock)
+    monkeypatch.setattr(lane_module, "time", clock)
+    packet = ProviderOwnerRegistration(h.driver._scope, _BOOT)
+    h.driver._registration._offered_packet = packet
+    policy = (h.state.targets.policy.version, h.state.targets.policy.digest)
+    lane = lane_module.SelectedNativeProviderLane(h.driver, policy)
+    read_intake = h.state.committed_execution_intake
+
+    def measured_read(*args, **kwargs):
+        sql_reads.append(tick)
+        return read_intake(*args, **kwargs)
+
+    def checkpoint(session, frame, *, read_only):
+        assert not read_only
+        return _original_proof(h, session, frame)
+
+    def exchange(_session, message, frame):
+        if message.operation_id == _UNMOUNT_READINESS_OPERATION:
+            probes.append(tick)
+            return _control_reply(
+                message, phase="observed", observed_at=AT, evidence=_NATIVE_UNMOUNT_READY_EVIDENCE
+            )
+        if message.command == "execute":
+            offers.append(decode_execution_intake(frame))
+            return _control_reply(message, phase="accepted", observed_at=AT)
+        assert message.command == "observe"
+        observations.append(tick)
+        phase = next(phases)
+        if phase == "diagnostic":
+            return decode_reply(_failure(message, "uncertain", "HFMNT010"))
+        evidence = _stopped_report(offers[0]) if phase == "observed" else None
+        return _control_reply(message, phase=phase, observed_at=AT, evidence=evidence)
+
+    def ack(_session, publication):
+        acknowledgements.append((tick, publication.committed_acknowledgement()))
+
+    def complete(_session, frame):
+        assert acknowledgements == [(tick - 1, frame)]
+        lane.stop_admission()
+        return True
+
+    monkeypatch.setattr(ProviderBrokerSession, "_exchange_frame", exchange)
+    monkeypatch.setattr(h.state, "committed_execution_intake", measured_read)
+    monkeypatch.setattr(ProviderBrokerSession, "observe_original_checkpoint", checkpoint)
+    monkeypatch.setattr(ProviderBrokerSession, "offer_stopped_ack", ack)
+    monkeypatch.setattr(ProviderBrokerSession, "observe_stopped_completion", complete)
+    lane._run()
+    assert probes == [0, 20, 40]
+    assert observations == [4, 5, 25, 45, 46, 47, 48, 49, 50, 51]
+    assert sql_reads == observations
+    assert len(offers) == 1
+    assert acknowledgements[0][0] == observations[-1] + 1
+    assert h.state.get(h.original.operation_id).state == "failed"
+    assert h.state.get(h.second.operation_id).state == "queued"
+    assert lane._drained
 
 
 def test_native_lane_qualifies_before_claim_and_retains_sql_on_busy_drain(selected, monkeypatch):
@@ -436,6 +603,329 @@ def test_negotiated_unmount_expires_and_downgrades_without_changing_claim_owners
     assert state.request(pending.operation_id) == frozen
 
 
+@pytest.mark.parametrize("selected", ["initialize"], indirect=True)
+@pytest.mark.parametrize("completion", ["ready", "existing"])
+def test_confirmed_initialize_retains_exact_unsent_claim_through_capability_expiry(  # noqa: PLR0915 - committed owner and exact network boundary
+    selected, monkeypatch, completion, tmp_path
+):
+    h = selected
+    _complete_original(h, monkeypatch)
+    state, driver = h.state, h.driver
+    _operator_without_proc_boot(h, monkeypatch)
+    scope = state.targets.policy.version, state.targets.policy.digest
+    packet = ProviderOwnerRegistration(driver._scope, _BOOT)
+    monkeypatch.setattr(driver._registration, "_offered_packet", packet, raising=False)
+    evidence = _NATIVE_READY_EVIDENCE
+
+    def readiness(_session, message):
+        if message.operation_id == _INITIALIZATION_POLICIES_OPERATION:
+            assert message == _native_readiness_message(
+                packet, scope, message.owner_id, initialization_policies=True
+            )
+            return decode_reply(_failure(message, "refused", "HFMNT010"))
+        assert message == _native_readiness_message(
+            packet, scope, message.owner_id, initialize_readiness=True
+        )
+        return _control_reply(message, phase="observed", observed_at=AT, evidence=evidence)
+
+    monkeypatch.setattr(ProviderBrokerSession, "exchange", readiness)
+    target = state.targets.create(
+        RegisterStorageTarget(
+            name="New owned child",
+            binding_id="third",
+            expected_archive_id="907cdaef-94ff-41b3-92b6-b4dcabfb060c",
+        ),
+        ADMIN,
+    )
+    spec = state.targets.spec_identity(target.target_id)
+    intent = StorageProviderSubmission.model_validate(
+        {
+            "action": "initialize",
+            "expected_version": spec.version,
+            "expected_spec_version": spec.spec_version,
+            "initialize_confirmation": spec.model_dump(exclude={"version"})
+            | {"confirm_empty_owned_root": True},
+        }
+    )
+    lane = lane_module.SelectedNativeProviderLane(driver, scope)
+    lane._qualified, lane._ready_until = True, float("inf")
+    monkeypatch.setattr(lane._thread, "is_alive", lambda: True)
+    assert driver.observe_readiness(scope)
+    with pytest.raises(SafetyError, match="HFAPI023"):
+        lane.submit(state, target.target_id, intent, ADMIN, "explicit-new-root")
+
+    evidence = _NATIVE_INITIALIZE_READY_EVIDENCE
+    assert driver.observe_readiness(scope)
+    wrong_digest = intent.model_dump(mode="json")
+    wrong_digest["initialize_confirmation"]["spec_digest"] = "b" * 64
+    with pytest.raises(RequestError) as mismatched:
+        lane.submit(
+            state,
+            target.target_id,
+            StorageProviderSubmission.model_validate(wrong_digest),
+            ADMIN,
+            "different-spec",
+        )
+    assert mismatched.value.status_code == 422
+    # A broker capability cannot authorize a protected binding which did not opt in.
+    blocked = state.targets.spec_identity(h.second.target_id)
+    unapproved = StorageProviderSubmission.model_validate(
+        {
+            "action": "initialize",
+            "expected_version": blocked.version,
+            "expected_spec_version": blocked.spec_version,
+            "initialize_confirmation": blocked.model_dump(exclude={"version"})
+            | {"confirm_empty_owned_root": True},
+        }
+    )
+    with pytest.raises(RequestError) as denied:
+        lane.submit(state, blocked.target_id, unapproved, ADMIN, "no-policy-init")
+    assert denied.value.status_code == 422
+    clock = state._clock
+    state._clock = lambda: clock() - timedelta(days=1)
+    pending = lane.submit(state, target.target_id, intent, ADMIN, "explicit-new-root")
+    state._clock = clock
+    frozen = state.request(pending.operation_id)
+    assert frozen.initialize_confirmation == intent.initialize_confirmation
+    assert state.next_queued_request() != frozen
+    assert state.next_queued_request(initialization_policies=(scope,)) == frozen
+    assert driver.step() is Phase.OFFER_EXECUTION
+    evidence = _NATIVE_READY_EVIDENCE
+    assert driver.observe_readiness(scope)
+    assert lane.submit(state, target.target_id, intent, ADMIN, "explicit-new-root") == pending
+    with pytest.raises(SafetyError, match="HFAPI023"):
+        lane.submit(state, target.target_id, intent, ADMIN, "different-new-root")
+    assert driver.step() is Phase.IDLE
+    assert state._unclaimed_request(pending.operation_id, frozen.digest)
+
+    evidence = _NATIVE_INITIALIZE_READY_EVIDENCE
+    assert driver.observe_readiness(scope)
+    assert driver.step() is Phase.OFFER_EXECUTION
+    claim = driver._claim
+    actual_prepare = h.runtime.prepare_storage_provider_execution
+    sent = []
+
+    def expired_after_commit(*args):
+        frame = actual_prepare(*args)
+        assert frame is not None
+        # Another policy is still usable, but the sealed frame's pair has expired.
+        driver._initialization_readiness = (float("inf"), ((2, "f" * 64),))
+        return frame
+
+    def capture(_session, frame):
+        sent.append(decode_execution_intake(frame))
+        return object()
+
+    monkeypatch.setattr(h.runtime, "prepare_storage_provider_execution", expired_after_commit)
+    monkeypatch.setattr(ProviderBrokerSession, "exchange_committed_execution", capture)
+    assert driver.step() is Phase.OFFER_EXECUTION
+    assert state.get(pending.operation_id).state == "running"
+    context = state.execution_context(pending.operation_id)
+    assert context is not None
+    assert driver.step() is Phase.OFFER_EXECUTION
+    assert claim is not None
+    assert driver._claim == claim
+    assert not sent
+    monkeypatch.setattr(h.runtime, "prepare_storage_provider_execution", actual_prepare)
+    assert driver.observe_readiness(scope)
+    assert driver.step() is Phase.OBSERVE_EXECUTION
+    (delivered,) = sent
+    assert delivered.context == context
+    assert (
+        delivered.message.operation_id,
+        delivered.message.owner_id,
+        delivered.message.request_digest,
+    ) == claim
+    evidence = _NATIVE_READY_EVIDENCE
+    assert driver.observe_readiness(scope)
+    monkeypatch.setattr(ProviderBrokerSession, "observe_stopped_outcome", lambda *_: None)
+    assert driver.step() is Phase.OBSERVE_EXECUTION
+    assert driver._claim == claim
+    assert len(sent) == 1
+
+    def stopped(session, frame):
+        intake = decode_execution_intake(frame)
+        if completion == "ready":
+            report, _ = initialization_report(frozen, intake.context, boot_id=_BOOT)
+        else:
+            event_ids = tuple(char * 64 for char in "12345")
+            report, _ = refusal_report(intake.message, intake.context, _BOOT, event_ids)
+        raw = encode_stopped_outcome(report, context=intake.context, message=intake.message)
+        outcome = decode_stopped_outcome(raw, context=intake.context, message=intake.message)
+        publication = StoppedOutcomePublication(session, intake, outcome, _key=session._outcome_key)
+        session._outcome_publication = publication
+        return publication
+
+    monkeypatch.setattr(ProviderBrokerSession, "observe_stopped_outcome", stopped)
+    assert driver.step() is Phase.OFFER_ACK
+    expected = "succeeded" if completion == "ready" else "failed"
+    assert state.get(pending.operation_id).state == expected
+    assert state.targets.get(target.target_id).health.status == (
+        "ready" if completion == "ready" else "unavailable"
+    )
+    assert driver.step() is Phase.VERIFY_COMPLETION
+    assert driver.step() is Phase.IDLE
+    assert driver._claim is None
+    assert len(sent) == 1
+    assert state.next_queued_request() == state.request(h.second.operation_id)
+    assert driver.step() is Phase.OFFER_EXECUTION
+    assert driver.step() is Phase.OBSERVE_EXECUTION
+    next_context = state.execution_context(h.second.operation_id)
+    assert next_context is not None
+    retained = next(owner for owner in next_context.owners if owner.target_id == pending.target_id)
+    assert retained.possibly_realized is (completion == "ready")
+    assert state.admit(target.target_id, intent, ADMIN, "explicit-new-root").operation_id == (
+        pending.operation_id
+    )
+    if completion == "ready":
+        with pytest.raises(RequestError) as known:
+            state.admit(target.target_id, intent, ADMIN, "new-after-stopped")
+        assert known.value.status_code == 409
+    else:
+        # Authenticated control-release absence still permits a future fresh check.
+        again = state.admit(target.target_id, intent, ADMIN, "new-after-stopped")
+        assert again.state == "queued"
+        assert again.operation_id != pending.operation_id
+    with state.index.snapshot() as saved:
+        rows = saved.query(
+            "SELECT report_json FROM storage_provider_realization_absences WHERE operation_id=?",
+            (pending.operation_id,),
+        )
+    validate_storage_provider_state(state.index)
+    if completion == "existing":
+        assert len(rows) == 1
+        assert "initialization_refusal" in json.loads(rows[0][0])
+        _verify_copied_initialization_history(state, tmp_path)
+    else:
+        assert not rows
+
+
+def _verify_copied_initialization_history(state, tmp_path):
+    from hfcache.storage_provider_inventory_codec import ProviderInventoryError  # noqa: PLC0415
+
+    copy = SQLiteIndex(tmp_path / "copied-initialization.sqlite")
+    source = (state.index.root / read_database.DATABASE_NAME).as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(source, uri=True)) as reader, closing(copy.connection):
+        reader.backup(copy.connection)
+        with copy.index.snapshot() as snapshot:
+            validate_absence_history(snapshot)
+        assert not copy.query("PRAGMA foreign_key_check")
+        copy.connection.execute("DROP TRIGGER storage_provider_realization_absences_retain_UPDATE")
+        copy.connection.execute("PRAGMA ignore_check_constraints=ON")
+        copy.connection.execute(
+            "UPDATE storage_provider_realization_absences SET validation_event_digest=?",
+            ("f" * 64,),
+        )
+        with copy.index.snapshot() as snapshot, pytest.raises(ProviderInventoryError):
+            validate_absence_history(snapshot)
+
+
+def test_initialization_readiness_expires_as_one_policy_set(selected, monkeypatch):
+    h = selected
+    driver = h.driver
+    _operator_without_proc_boot(h, monkeypatch)
+    current = h.state.targets.policy.version, h.state.targets.policy.digest
+    previous = (current[0] + 1, "f" * 64)
+    packet = driver._registration._offered_packet
+    clock = [100.0]
+    monkeypatch.setattr(driver_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    evidence = _initialization_policy_evidence((current, previous), unmount=False)
+
+    def exchange(_session, message):
+        assert message == _native_readiness_message(
+            packet, current, message.owner_id, initialization_policies=True
+        )
+        return _control_reply(message, phase="observed", observed_at=AT, evidence=evidence)
+
+    monkeypatch.setattr(ProviderBrokerSession, "exchange", exchange)
+    assert driver.observe_readiness(current)
+    assert driver.current_initialization_policies() == (current, previous)
+    assert not driver.has_current_ordinary_unmount()
+    with monkeypatch.context() as lost:
+        lost.setattr(h.runtime, "_storage_provider_registration", None)
+        assert driver.current_initialization_policies() == ()
+    clock[0] += driver_module._READINESS_FRESH_SECONDS
+    assert driver.current_initialization_policies() == ()
+    for invalid in [
+        _initialization_policy_evidence((previous,), unmount=True),
+        _initialization_policy_evidence((current, current), unmount=True),
+        _NATIVE_INITIALIZE_READY_EVIDENCE,
+    ]:
+        evidence = invalid
+        assert not driver.observe_readiness(current)
+        assert driver.current_initialization_policies() == ()
+        assert not driver.has_current_ordinary_unmount()
+
+
+@pytest.mark.parametrize("selected", ["schema17"], indirect=True)
+def test_schema17_provider_has_no_initialize_even_if_peer_advertises_new_capability(
+    selected, monkeypatch
+):
+    driver = selected.driver
+    _operator_without_proc_boot(selected, monkeypatch)
+    scope = selected.state.targets.policy.version, selected.state.targets.policy.digest
+    packet = driver._registration._offered_packet
+
+    def advertised(_session, message):
+        assert message == _native_readiness_message(
+            packet, scope, message.owner_id, initialization_policies=True
+        )
+        return _control_reply(
+            message,
+            phase="observed",
+            observed_at=AT,
+            evidence=_initialization_policy_evidence((scope,), unmount=False),
+        )
+
+    monkeypatch.setattr(ProviderBrokerSession, "exchange", advertised)
+    assert driver.observe_readiness(scope)
+    assert not selected.state.has_initialization_absence_schema
+    assert not driver.has_current_ordinary_initialize()
+
+
+@pytest.mark.parametrize("old_unmount", [False, True])
+def test_operator_registered_to_older_receiver_cannot_admit_initialize(
+    selected, monkeypatch, old_unmount
+):
+    driver = selected.driver
+    _operator_without_proc_boot(selected, monkeypatch)
+    scope = selected.state.targets.policy.version, selected.state.targets.policy.digest
+    packet = driver._registration._offered_packet
+    probes = []
+
+    def oldest_supported(_session, message):
+        probes.append(message.operation_id)
+        if message == _native_readiness_message(
+            packet, scope, message.owner_id, initialization_policies=True
+        ):
+            return decode_reply(_failure(message, "refused", "HFMNT010"))
+        if message == _native_readiness_message(
+            packet, scope, message.owner_id, initialize_readiness=True
+        ):
+            return decode_reply(_failure(message, "refused", "HFMNT010"))
+        if message == _native_readiness_message(
+            packet, scope, message.owner_id, unmount_readiness=True
+        ):
+            if old_unmount:
+                return _control_reply(
+                    message,
+                    phase="observed",
+                    observed_at=AT,
+                    evidence=_NATIVE_UNMOUNT_READY_EVIDENCE,
+                )
+            return decode_reply(_failure(message, "refused", "HFMNT010"))
+        assert message == _native_readiness_message(packet, scope, message.owner_id)
+        return _control_reply(
+            message, phase="observed", observed_at=AT, evidence=_NATIVE_READY_EVIDENCE
+        )
+
+    monkeypatch.setattr(ProviderBrokerSession, "exchange", oldest_supported)
+    assert driver.observe_readiness(scope)
+    assert len(set(probes)) == (3 if old_unmount else 4)
+    assert driver.has_current_ordinary_unmount() is old_unmount
+    assert not driver.has_current_ordinary_initialize()
+
+
 def _unmount_stopped_proof(session, frame):
     intake = decode_execution_intake(frame)
     message = intake.message
@@ -539,6 +1029,92 @@ def _complete_original(selected, monkeypatch):
         Phase.IDLE,
     ):
         assert selected.driver.step() is expected
+
+
+@pytest.mark.parametrize("selected", ["initialize"], indirect=True)
+@pytest.mark.parametrize("change", ["before-context", "before-write", "before-commit"])
+def test_unclaimed_initialize_reselects_after_inventory_or_policy_changes(
+    selected, monkeypatch, change
+):
+    _complete_original(selected, monkeypatch)
+    _operator_without_proc_boot(selected, monkeypatch)
+    state, driver = selected.state, selected.driver
+    approved = ((state.targets.policy.version, state.targets.policy.digest),)
+    monkeypatch.setattr(driver, "current_initialization_policies", lambda: approved)
+    target = state.targets.create(
+        RegisterStorageTarget(
+            name="Fresh child",
+            binding_id="third",
+            expected_archive_id="907cdaef-94ff-41b3-92b6-b4dcabfb060c",
+        ),
+        ADMIN,
+    )
+    spec = state.targets.spec_identity(target.target_id)
+    intent = StorageProviderSubmission.model_validate(
+        {
+            "action": "initialize",
+            "expected_version": spec.version,
+            "expected_spec_version": spec.spec_version,
+            "initialize_confirmation": spec.model_dump(exclude={"version"})
+            | {"confirm_empty_owned_root": True},
+        }
+    )
+    with monkeypatch.context() as patch:
+        clock = state._clock
+        patch.setattr(state, "_clock", lambda: clock() - timedelta(days=1))
+        pending = state.admit(target.target_id, intent, ADMIN, "first-queued")
+    frozen = state.request(pending.operation_id)
+    assert driver.step() is Phase.OFFER_EXECUTION
+    assert driver._claim is not None
+    assert driver._claim[0] == pending.operation_id
+
+    def record_catalog():
+        state.index.submit(
+            (
+                Statement(
+                    "INSERT INTO catalog_generations(target_id,state,policy_fingerprint,"
+                    "curation_fingerprint,coverage,created_at,policy_at) "
+                    "VALUES (?,'staging',?,?,'incomplete',?,?)",
+                    (target.target_id, "a" * 64, "b" * 64, AT, AT),
+                ),
+            )
+        ).result()
+
+    write = state._write
+
+    def change_before_write(units, **options):
+        record_catalog()
+        return write(units, **options)
+
+    def expire_before_commit(units, *, before_commit, **options):
+        def expire():
+            nonlocal approved
+            approved = ()
+            return before_commit()
+
+        return write(units, before_commit=expire, **options)
+
+    sent = []
+    monkeypatch.setattr(
+        ProviderBrokerSession, "exchange_committed_execution", lambda *_args: sent.append(True)
+    )
+    if change == "before-context":
+        record_catalog()
+    else:
+        monkeypatch.setattr(
+            state,
+            "_write",
+            change_before_write if change == "before-write" else expire_before_commit,
+        )
+    assert driver.step() is Phase.IDLE
+    assert not sent
+    assert state.get(pending.operation_id) == pending
+    assert state.request(pending.operation_id) == frozen
+    assert state.execution_context(pending.operation_id) is None
+    assert state._unclaimed_request(pending.operation_id, frozen.digest)
+    assert driver.step() is Phase.OFFER_EXECUTION
+    assert driver._claim is not None
+    assert driver._claim[0] == selected.second.operation_id
 
 
 @pytest.mark.parametrize("existing_owner", [False, True])

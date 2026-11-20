@@ -1,0 +1,29 @@
+# Explicit native enrollment only. Keep the API and host-helper units unchanged.
+[Unit]
+Description=hfcache protected native storage provider
+Documentation=file:///opt/hfcache/current/docs/storage-provider.md
+AssertPathExists=/etc/hfcache/storage-provider/bootstrap.json
+AssertPathIsDirectory=/run/hfcache-storage-provider
+AssertPathIsDirectory=/var/lib/hfcache-storage-provider
+
+[Service]
+Type=simple
+User=root
+Group=hfcache
+UMask=0027
+WorkingDirectory=/
+ExecStart=/usr/bin/python3 -I -S -B /usr/local/libexec/hfcache-storage-provider-broker
+# The supervisor retains custody and controls retirement of its own child scopes.
+Delegate=yes
+KillMode=mixed
+SendSIGKILL=no
+TimeoutStopSec=infinity
+Restart=no
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_KILL CAP_SETGID CAP_SETUID CAP_SETPCAP CAP_SYS_PTRACE CAP_SYS_ADMIN
+AmbientCapabilities=
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET
+UnsetEnvironment=CREDENTIALS_DIRECTORY HF_TOKEN HUGGING_FACE_HUB_TOKEN HUGGINGFACE_HUB_TOKEN HUGGINGFACEHUB_API_TOKEN HF_TOKEN_PATH HFCACHE_API_TOKEN HFCACHE_MCP_TOKEN
+# Use the original host mount and PID views. The provider confines each payload.

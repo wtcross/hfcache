@@ -38,7 +38,8 @@ if TYPE_CHECKING:
 MAX_BOOTSTRAP_BYTES = 1048576
 MAX_APPROVED_POLICIES = 256
 MAX_PATH_BYTES = 4096
-PROVIDER_SCHEMA_VERSION = 17
+PROVIDER_SCHEMA_VERSION = 18
+_SUPPORTED_PROVIDER_SCHEMAS = frozenset({17, PROVIDER_SCHEMA_VERSION})
 ARCHIVE_LOCK_MODE = 0o600
 MAX_FDINFO_BYTES = 16384
 _LOCAL_FILESYSTEMS = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
@@ -91,16 +92,14 @@ def _absolute(value: object) -> Path:
     return path
 
 
-def _directory(path: Path, *, owner_uid: int) -> int:
+def _directory(path: Path, *, owner_uid: int, search_only: bool = False) -> int:
     """No-follow ancestry; a sticky root-owned ancestor may contain a pinned leaf."""
-    descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    access = os.O_PATH if search_only else os.O_RDONLY
+    flags = access | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open("/", flags)
     try:
         for component in path.parts[1:]:
-            child = os.open(
-                component,
-                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                dir_fd=descriptor,
-            )
+            child = os.open(component, flags, dir_fd=descriptor)
             try:
                 info = os.fstat(child)
                 _need(info.st_uid in {0, owner_uid})
@@ -133,7 +132,7 @@ class _CapturedFile:
 def _capture(path: Path, *, owner_uid: int = 0) -> _CapturedFile:
     """The production caller always uses root; owner override is private test scope."""
     _local(path)
-    parent = _directory(path.parent, owner_uid=owner_uid)
+    parent = _directory(path.parent, owner_uid=owner_uid, search_only=True)
     descriptor = -1
     try:
         descriptor = os.open(
@@ -378,7 +377,7 @@ def _selected_marker(raw: bytes, settings: ProviderBootstrapSettings) -> None:
     _need(selection["archive_id"] == settings.scope.original_archive_id)
     _need(
         type(selection["schema_version"]) is int
-        and selection["schema_version"] == PROVIDER_SCHEMA_VERSION
+        and selection["schema_version"] in _SUPPORTED_PROVIDER_SCHEMAS
     )
     _digest(selection["bootstrap_digest"])
     _digest(selection["verification_digest"])
@@ -488,6 +487,11 @@ class ProtectedProviderBootstrap:
         _local(settings.authority_marker)
         barrier.validate()
         _selected_marker(barrier.body, settings)
+
+    def supports_registered_initialization(self) -> bool:
+        """Check the selected schema supports durable existing-child refusals."""
+        marker = json.loads(self.admission_epoch())
+        return marker["selection"]["schema_version"] == PROVIDER_SCHEMA_VERSION
 
     def admission_epoch(self) -> bytes:
         """Retain exact selected provenance; bytes cannot reconstruct permission."""

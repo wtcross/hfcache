@@ -71,6 +71,7 @@ class HelperPhase(StrEnum):
     MOUNT_ARCHIVE = "mount-archive"
     MOUNT_CONTROL = "mount-control"
     UNMOUNT_CONTROL = "unmount-control"
+    MOUNT_CREATED_ARCHIVE = "mount-created-archive"
     UNMOUNT_ARCHIVE = "unmount-archive"
     UNMOUNT_FAILED_REALIZATION = "unmount-failed-realization"
 

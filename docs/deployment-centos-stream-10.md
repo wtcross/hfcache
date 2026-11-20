@@ -237,7 +237,12 @@ Switching, same-version rebuilding and offline intent activation accept an
 intentionally masked unit only when it is inactive. A masked service must still
 prove zero main/control processes and no remaining tasks, with the same cgroup
 checks as a loaded service. Other unexplained states refuse. Keep legacy writers
-and calendars masked; never unmask them to satisfy the installer.
+and calendars masked; never unmask them to satisfy the installer. The native
+storage provider service must likewise be quiescent. Its service state alone
+does not prove the provider's independently managed mount and effect cohorts
+have drained. Preserve original locks and pending operation evidence, and
+prove those cohorts stopped separately before any permitted release change.
+The legacy release installer still refuses a selected database authority.
 
 Explicit `--with-mcp` stages server+MCP only during build/stage. It is refused with
 list/switch, does not enable config/provision credentials/start services and cannot
@@ -268,6 +273,163 @@ and filesystem socket ownership are independently configured below, never
 inferred from manager `%U` or a universal numeric service UID.
 Disabling TCP requires both server policy and a socket drop-in resetting listeners
 consistently. One API application adopts all configured descriptors.
+
+### Optional native storage provider
+
+The stock `hfcache-api.service` and its socket activation stay unchanged. The
+native provider uses a separate, static system unit and an optional drop-in for
+the API. Ordinary native installs have no provider activation dependency, and
+the provider selector defaults to `disabled`.
+
+Use the provider only with a reviewed release that implements the normal native
+startup checks and a separately provisioned, protected provider bootstrap and
+release reference. Verify the exact database selection, current original locks
+and the approved host, principal and confinement before activation. The optional unit requires the existing protected bootstrap at
+`/etc/hfcache/storage-provider/bootstrap.json`, runtime at
+`/run/hfcache-storage-provider` and state at
+`/var/lib/hfcache-storage-provider`. The unit creates none of these. Preserve
+their approved ownership, modes, labels and inode identity. Provision the
+existing bootstrap as Root-owned, read-only to the API group. Its protected
+parent grants the API only the required search access. The native API and
+broker each verify the same protected bootstrap and selection. The provider's
+program enrollment uses the five independently approved files `payload.json`,
+`prepare.json`, `mount.json`, `unmount.json` and `failed.json` under
+`/var/lib/hfcache-storage-provider/provider-programs/`. Use the offline
+[program renderer](native-provider-programs.md) with the independently
+approved inputs. Preserve their approval and provenance.
+
+Registered initialization is a separate opt-in for a native manual-writer
+release. Follow the [program enrollment procedure](native-provider-programs.md#provisioning-and-activation-checks)
+for all three records and verify the selected schema18 owner and fresh
+initialization readiness after start. An independently enrolled named
+disposable pair also needs its exact systemd principal and original
+API/broker unit bindings. The baseline programs suffice for a deployment
+without initialization.
+
+Render a source manifest proposal from the reviewed versioned release
+directory. The
+[release-side renderer](../scripts/render-native-provider-broker-manifest.py)
+reads the fixed source-module list without executing staged code. It emits
+deterministic JSON to standard output.
+
+```bash
+python3 scripts/render-native-provider-broker-manifest.py '/opt/hfcache/releases/<version>'
+```
+
+Capture that output and independently compare it to the approved staged
+release before installing it or approving its digest. Use the same approved
+digest in the native issuer approval. The renderer never selects a release,
+writes approvals or starts the broker. In
+`/etc/hfcache/storage-provider/broker-sources.json`, schema version 1 binds
+`release` (the exact selected native version) and `files` (release-relative
+Python source paths and lowercase SHA-256 digests). The file map lists
+exactly the fixed launcher and the Root broker's compiled-in product source
+allowlist, including the normal broker entry. The bootstrap creates an empty
+package namespace and never runs the application's initializer. The separately
+protected `broker-sources.sha256` contains the manifest digest followed by a
+newline. Both files are root-owned with group root and mode `0400`, `0444`,
+`0600` or `0644`. The broker matches the captured manifest digest to the
+independent issuer approval.
+Install the approved broker bootstrap from
+`scripts/storage-provider-broker.py` as a separate Root-owned file at
+`/usr/local/libexec/hfcache-storage-provider-broker` with mode `0555`. The system
+unit invokes this fixed bootstrap with the system interpreter. Install or
+replace it only with the provider and original effect cohorts stopped. Verify
+the system interpreter and bootstrap installations are on protected local
+system storage before any unit start. Changes to the selected release do not
+select this executable. Its installed file
+readback must match the approved staged copy. Before importing a product
+module it verifies the host mount view and takes a bounded mount-table
+snapshot. Each input, including approvals and the installed bootstrap
+readback, must have unique visible local mount ancestry. Every opened
+directory and file descriptor must match its proven mount, and the final
+capture repeats the checks for changes to the relevant mount records or
+selection. It then imports only approved bytes from memory.
+
+Prepare the first capsule offline as the login user in the reviewed source
+checkout. Supply the independently pinned Python archive described by the
+[release Python pin](../packaging/containers/images.json), a local wheelhouse
+with the exact Linux x86-64 server dependencies in the checkout's `uv.lock`,
+and the independently hashed application wheel. The capsule uses the bundled
+public API launcher stamped from this checkout. The loader reference is the
+canonical `os_loader` JSON object for the approved schema-3 OS profile,
+including its separately captured file and alias facts. Supply its SHA-256
+from the reviewed reference. The builder does not measure or approve the
+host's OS files.
+
+```bash
+uv run --offline --locked --extra server --no-dev python scripts/build-native-provider-capsule.py \
+  --python-archive '<pinned-python-archive>' \
+  --wheelhouse '<locked-local-server-wheels>' \
+  --wheel '<reviewed-hfcache-wheel>' --wheel-sha256 '<app-wheel-sha256>' \
+  --os-loader-reference '<reviewed-os-loader-json>' --os-loader-sha256 '<loader-reference-sha256>' \
+  --output '<new-owned-local-build-directory>'
+```
+
+The build exports the hashed server closure from the lockfile and installs
+only matching binary wheels from the local wheelhouse. It prints the
+candidate path under the new directory. That path ends in the SHA-256 of the
+canonical `artifact.json`. Review the candidate and the independently verified
+loader reference before enrolling its digest and installing the capsule with
+its protected owner, modes and labels. The generated manifest alone supplies
+no execution approval.
+
+In the reviewed native database maintenance window, install the optional
+[provider unit](../packaging/systemd/hfcache-storage-provider.service) from the
+selected release. Render the API drop-in from the digest in the independently
+approved issuer artifact reference. The
+[renderer](../scripts/render-native-provider-api-drop-in.py) writes only the
+unit text to standard output.
+
+```bash
+python3 scripts/render-native-provider-api-drop-in.py '<approved-artifact-sha256>'
+```
+
+Install the reviewed output as
+`/etc/systemd/system/hfcache-api.service.d/60-storage-provider.conf`. It sets
+the original public `serve` entry to the approved immutable interpreter and
+entry under `/opt/hfcache/storage-provider/issuer-artifacts/<artifact-sha256>`.
+The service's account, credentials, socket and hardening remain in the stock
+unit. In the protected server configuration for the selected, paused database,
+update the existing sections using the path to the approved storage policy.
+
+```toml
+[storage_targets]
+profile = "database"
+policy_file = "/etc/hfcache/storage-policy.json"
+provider = "native"
+
+[host_helper]
+enabled = false
+```
+
+Reload manager configuration and start the API against the paused database
+authority. Explicitly start `hfcache-storage-provider.service` after the API
+has started. The broker independently qualifies the original API and selection.
+Confirm authenticated provider readiness before admitting work. The two units
+have no automatic start or stop relationship. A manager
+running state alone does not establish that readiness. The protected broker
+verifies its current effective, permitted and bounding capability sets, empty
+ambient/inheritable sets, no-new-privileges, and its independently approved
+enforcing SELinux context. The service's bounding set matches the qualified
+native broker roles: selection and process observation, signaling owned
+cohorts, process credential and capability reduction, and the constrained
+mount/unmount child. Per-payload restrictions remain separate. This unit adds
+no SELinux rule or relabel, and an unapproved host context cannot authorize
+work.
+
+Stop admission and drain accepted effects before changing the selection or
+rolling back. Stop the API and prove the original API process has exited
+before retiring the broker. The broker retains the original API lock loans
+until that exit is proven. Confirm the original custody and effect cohorts have
+drained. Preserve the selected release
+reference, bootstrap, storage state, original sockets and lock inodes, and
+unfinished operation records. Restore a target-compatible protected server
+configuration while the provider is stopped. Retain the reviewed optional
+drop-in as evidence and remove it from the effective unit before returning to
+the disabled profile. Resume only under separately approved, verified
+authority. The legacy release installer cannot switch a selected database
+authority.
 
 ### Native verifier identity
 

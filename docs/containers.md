@@ -637,6 +637,15 @@ SQL owner and receiving broker independently agree on the selection epoch.
 The private offer opens no admission lane. Releases that only request
 projection retain version 1 of the binding and never initiate the offer.
 
+The packaged `hfcache-storage-provider.service` starts only the native broker.
+Completing a rootless registration requires a separately provisioned Root
+manager and broker launcher. The broker must retain the original host namespace
+descriptors. After the grant replaces the pending policy and the manager selects
+the API, the manager supplies the granted policy descriptor, the selected API
+pidfd and the descriptors pinning both original lock names. The confined
+helper lends its API pidfd later, during the authenticated
+status exchange. See the [manager input and custody requirements](storage-provider.md#keep-blocked-work-owned).
+
 Actual enforcing policy, the projection and service-account metadata access
 must be qualified under the existing masked observer and rootless API roles.
 The observer uses bounded metadata reads of the exact init's proc root and

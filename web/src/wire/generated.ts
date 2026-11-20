@@ -1,6 +1,6 @@
-/** Generated from source digest 3674c095536a2d34ee567c74f23785891b814783fd8040a9b8312465a10e0032. Run generate:wire; do not edit. */
+/** Generated from source digest 10f97607ceaedc1dbc87f89834168cfd727767770ce9eb9aa7e2619e0c14b49a. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "3674c095536a2d34ee567c74f23785891b814783fd8040a9b8312465a10e0032";
+    "10f97607ceaedc1dbc87f89834168cfd727767770ce9eb9aa7e2619e0c14b49a";
 import {
     wireObject,
     wireRequestObject,
@@ -2327,6 +2327,13 @@ export type StorageResourceProfileView = {
     readonly ["provider_operations_available"]: boolean;
     readonly ["target_aware_execution_available"]: boolean;
     readonly ["provider_policy_version"]: number | null;
+};
+export type StorageTargetSpecIdentity = {
+    readonly ["target_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["version"]: number;
+    readonly ["spec_version"]: number;
+    readonly ["spec_digest"]: string;
 };
 export type StorageTargetView = {
     readonly ["target_id"]: string;
@@ -14417,6 +14424,45 @@ export function decodeStorageResourceProfileView(
         });
     })(value);
 }
+export function decodeStorageTargetSpecIdentity(
+    value: unknown,
+): StorageTargetSpecIdentity {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "target_id",
+            "archive_id",
+            "version",
+            "spec_version",
+            "spec_digest",
+        ]);
+        return Object.freeze({
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["archive_id"]: checked(
+                wireString(object["archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["version"]: wireInteger(
+                object["version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["spec_version"]: wireInteger(
+                object["spec_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["spec_digest"]: checked(
+                wireString(object["spec_digest"], null, null, null),
+                ["hfcache.models._parse_sha256"],
+            ),
+        });
+    })(value);
+}
 export function decodeStorageTargetView(value: unknown): StorageTargetView {
     return ((input: unknown) => {
         const object = wireObject(input, [
@@ -16087,6 +16133,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeStorageProviderOperationView(value);
         case "StorageResourceProfileView":
             return decodeStorageResourceProfileView(value);
+        case "StorageTargetSpecIdentity":
+            return decodeStorageTargetSpecIdentity(value);
         case "StorageTargetView":
             return decodeStorageTargetView(value);
         case "StorageTargetsView":
@@ -20775,6 +20823,36 @@ export const routeContracts = {
             })(value),
         repeated: [],
         decodeSuccess: decodeStorageTargetView,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    storage_spec_identity_default: {
+        method: "GET",
+        path: "/api/v3/storage-targets/{target_id}/spec-identity",
+        commands: ["storage spec identity"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        256,
+                        null,
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetSpecIdentity,
         decodeFailure: (value: unknown): EmptyPayload =>
             wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
         decodeBody: wireNull,
@@ -26108,6 +26186,32 @@ export const routeDefinitions = [
         request_body: null,
         response_kind: "read",
         success: "StorageTargetView",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage spec identity"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_spec_identity",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/storage-targets/{target_id}/spec-identity",
+        path_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "StorageTargetSpecIdentity",
     },
     {
         binding_ids: [],
