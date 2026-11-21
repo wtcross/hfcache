@@ -27,7 +27,7 @@ from hfcache.host_models import HostStatus
 from hfcache.models import dump
 from hfcache.ui_models import UiAssetManifest
 from tests.fixtures.ui_examples import UI_BODIES, ui_asset_manifest
-from tests.unit.test_container_host_helper_rendering import input_file
+from tests.unit.test_container_host_helper_rendering import capture_stock_inputs, input_file
 from tests.unit.test_container_release_installer import (
     deployment as deployment,  # noqa: PLC0414 - original indexed-stage fixture
 )
@@ -503,6 +503,8 @@ def enrolled_rootless(
     if getattr(request, "param", None) is not None:
         options += b'provider_custody_profile="' + request.param.encode() + b'"\n'
     input_file(deployment, options)
+    if getattr(request, "param", None) == policy.STOCK_CUSTODY_PROFILE:
+        capture_stock_inputs(deployment)
     selected = staged(deployment)
     (deployment.prefix / "current").unlink()
     (deployment.prefix / "current").symlink_to("releases/" + selected.name)

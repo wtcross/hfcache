@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_owner_registration import ProviderOwnerRegistration
     from hfcache.storage_provider_rootless_enrollment import _ManagerPins
     from hfcache.storage_provider_rootless_phase import ManagerPhaseChannel
+    from hfcache.storage_provider_stock_phase import StockPhaseChannel
 
 _KEY = object()
 _FIXTURE_PARENT_MODE = 0o750
@@ -145,7 +146,7 @@ class _RootlessRegistrationPin(_PeerPin):
     """Retain the original helper loan and obtain fresh manager observations on each use."""
 
     registered = False
-    phases: ManagerPhaseChannel | None = None
+    phases: ManagerPhaseChannel | StockPhaseChannel | None = None
     endpoint: _Endpoint
     deadline: float
 
@@ -441,7 +442,8 @@ class ProtectedRootlessIssuerService:
             raise RootlessProviderIssuerError
         pin.endpoint, pin.deadline = endpoint, deadline
         if self._manager_pins is not None:
-            pin.phases = self._manager_pins.inputs.phase_channel
+            inputs = self._manager_pins.inputs
+            pin.phases = inputs.stock_phase or inputs.phase_channel
         try:
             before = self._phase_state(pin, endpoint, "before-intake")
             self.require_registration_peer(self._bootstrap, self._expected)

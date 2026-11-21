@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import stat
 from dataclasses import dataclass
@@ -16,6 +17,9 @@ from pathlib import Path
 PRODUCTION_SELECTION_FILE = Path("/etc/hfcache/authority.json")
 DEFAULT_SELECTION_FILE = PRODUCTION_SELECTION_FILE
 MAXIMUM_SELECTION_BYTES = 16384
+STOCK_UNMAPPED_UID = 65534
+STOCK_CONTAINER_ID = 981
+STOCK_MARKER_CONTEXT = b"system_u:object_r:hfcache_stock_rootless_marker_t:s0"
 
 
 class AuthorityGuardError(ValueError):
@@ -41,15 +45,23 @@ def _metadata(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def _parent(path: Path) -> int:
+def _parent(path: Path, *, stock: bool = False, host_stock: bool = False) -> int:
+    _require(not (stock or host_stock) or path == PRODUCTION_SELECTION_FILE)
     descriptor = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         for name in (*path.parts[1:-1], None):
             info = os.fstat(descriptor)
-            _require(
-                info.st_uid in {0, os.geteuid()}
-                and (not info.st_mode & 0o022 or (info.st_uid == 0 and info.st_mode & stat.S_ISVTX))
-            )
+            if stock or host_stock:
+                _require(info.st_uid == (STOCK_UNMAPPED_UID if stock and name is None else 0))
+                _require(not info.st_mode & 0o022)
+            else:
+                _require(
+                    info.st_uid in {0, os.geteuid()}
+                    and (
+                        not info.st_mode & 0o022
+                        or (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)
+                    )
+                )
             if name is None:
                 break
             child = os.open(
@@ -63,18 +75,38 @@ def _parent(path: Path) -> int:
     return descriptor
 
 
+def marker_projection_digest(parent: os.stat_result, metadata: tuple[int, ...], body: bytes) -> str:
+    """Join the original publication across keep-id after each side proves its own UID/GID view."""
+    # A sibling write can change directory times. The fixed parent must retain its
+    # original device, inode and permissions. The marker includes both timestamps.
+    record = [
+        parent.st_dev,
+        parent.st_ino,
+        parent.st_mode,
+        *metadata[:3],
+        *metadata[5:],
+        hashlib.sha256(body).hexdigest(),
+    ]
+    return hashlib.sha256(json.dumps(record, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class AuthorityBarrier:
     path: Path
     body: bytes
     metadata: tuple[int, ...]
+    stock_marker_sha256: str | None = None
 
     @property
     def digest(self) -> str:
         return hashlib.sha256(self.body).hexdigest()
 
     def validate(self) -> None:
-        current = read_barrier(self.path)
+        current = (
+            read_barrier(self.path)
+            if self.stock_marker_sha256 is None
+            else read_projected_stock_marker(self.stock_marker_sha256)
+        )
         if current is None or current != self:
             raise AuthorityGuardError
 
@@ -84,6 +116,8 @@ def _read_barrier(  # noqa: PLR0912 - absent/opened/raced inode paths must remai
     *,
     allow_empty: bool = False,
     maximum_links: int = 1,
+    stock_marker_sha256: str | None = None,
+    attest_stock: bool = False,
 ) -> AuthorityBarrier | None:
     """Pin and recheck a bounded ordinary inode; an absent legacy barrier is legal."""
     if path is None:
@@ -96,10 +130,15 @@ def _read_barrier(  # noqa: PLR0912 - absent/opened/raced inode paths must remai
         or any(not char.isprintable() for char in str(path))
     ):
         raise AuthorityGuardError
+    stock = stock_marker_sha256 is not None
+    if stock:
+        _require(
+            path == PRODUCTION_SELECTION_FILE and os.geteuid() == os.getegid() == STOCK_CONTAINER_ID
+        )
     parent = descriptor = current_parent = -1
     opened = False
     try:
-        parent = _parent(path)
+        parent = _parent(path, stock=stock, host_stock=attest_stock)
         try:
             descriptor = os.open(
                 path.name,
@@ -110,9 +149,18 @@ def _read_barrier(  # noqa: PLR0912 - absent/opened/raced inode paths must remai
             return None
         opened = True
         info = os.fstat(descriptor)
+        if stock or attest_stock:
+            _require(
+                os.getxattr(descriptor, "security.selinux").removesuffix(b"\0")
+                == STOCK_MARKER_CONTEXT
+            )
         if (
             not stat.S_ISREG(info.st_mode)
-            or info.st_uid not in {0, os.geteuid()}
+            or (
+                info.st_uid != STOCK_UNMAPPED_UID or info.st_gid != STOCK_CONTAINER_ID
+                if stock
+                else info.st_uid not in {0, os.geteuid()}
+            )
             or stat.S_IMODE(info.st_mode) not in {0o400, 0o440, 0o600, 0o640}
             or (
                 info.st_mode & stat.S_IRGRP
@@ -131,7 +179,7 @@ def _read_barrier(  # noqa: PLR0912 - absent/opened/raced inode paths must remai
             raw.extend(part)
         after = os.fstat(descriptor)
         linked = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
-        current_parent = _parent(path)
+        current_parent = _parent(path, stock=stock, host_stock=attest_stock)
         if (
             _metadata(info) != _metadata(after)
             or _metadata(info) != _metadata(linked)
@@ -139,7 +187,13 @@ def _read_barrier(  # noqa: PLR0912 - absent/opened/raced inode paths must remai
             or _metadata(os.fstat(parent)) != _metadata(os.fstat(current_parent))
         ):
             raise AuthorityGuardError
-        return AuthorityBarrier(path, bytes(raw), _metadata(info))
+        if stock:
+            _require(stat.S_IMODE(info.st_mode) in {0o440, 0o640})
+            _require(
+                marker_projection_digest(os.fstat(parent), _metadata(info), bytes(raw))
+                == stock_marker_sha256
+            )
+        return AuthorityBarrier(path, bytes(raw), _metadata(info), stock_marker_sha256)
     except FileNotFoundError:
         # A missing protected parent is an absent legacy selection, not creation.
         if opened:
@@ -158,6 +212,34 @@ def _read_barrier(  # noqa: PLR0912 - absent/opened/raced inode paths must remai
 
 def read_barrier(path: Path | None = None) -> AuthorityBarrier | None:
     return _read_barrier(path)
+
+
+def attest_stock_marker(service_gid: int) -> str:
+    """The armed stock helper attests the fixed Root publication in its host user namespace."""
+    _require(os.geteuid() == 0 and service_gid > 0)
+    path = PRODUCTION_SELECTION_FILE
+    parent = _parent(path, host_stock=True)
+    try:
+        directory = os.fstat(parent)
+        _require(directory.st_uid == 0 and not directory.st_mode & 0o022)
+        barrier = _read_barrier(path, attest_stock=True)
+        if barrier is None:
+            raise AuthorityGuardError
+        metadata = barrier.metadata
+        _require(metadata[3:5] == (0, service_gid) and stat.S_IMODE(metadata[2]) in {0o440, 0o640})
+        _require(_metadata(os.stat(path.name, dir_fd=parent, follow_symlinks=False)) == metadata)
+        _require(os.path.samestat(directory, path.parent.stat(follow_symlinks=False)))
+        return marker_projection_digest(directory, metadata, barrier.body)
+    finally:
+        os.close(parent)
+
+
+def read_projected_stock_marker(approval: str) -> AuthorityBarrier:
+    """Use the original protected helper's attestation on the fixed marker only."""
+    current = _read_barrier(PRODUCTION_SELECTION_FILE, stock_marker_sha256=approval)
+    if current is None:
+        raise AuthorityGuardError
+    return current
 
 
 def refuse_legacy(path: Path | None = None) -> None:

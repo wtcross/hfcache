@@ -1,0 +1,44 @@
+# Explicit, one-attempt stock enrollment. The manager starts the enrolled cohort.
+[Unit]
+Description=hfcache stock rootless registration publisher
+Documentation=file:///opt/hfcache/current/docs/stock-rootless-registration.md
+After=local-fs.target
+AssertPathExists=/etc/hfcache/storage-provider/stock-sources.sha256
+AssertPathExists=/etc/hfcache/storage-provider/bootstrap.json
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=root
+Group=root
+SupplementaryGroups=hfcache
+WorkingDirectory=/
+ExecStart=/usr/local/libexec/hfcache-stock-rootless-manager
+OpenFile=/etc/hfcache/host-helper-deployment.json:stock-deployment:read-only
+UMask=0027
+Restart=no
+TimeoutStartSec=30
+KillMode=mixed
+SendSIGKILL=no
+TimeoutStopSec=infinity
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+AmbientCapabilities=CAP_SETUID
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadOnlyPaths=/home /root
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=user
+IPAddressDeny=any
+InaccessiblePaths=-/srv/hfcache -/run/credentials -/run/secrets -/etc/credstore -/etc/credstore.encrypted -/etc/hfcache/credentials -/var/lib/hfcache/hf-home -/var/cache/hfcache -/var/lib/hfcache/.local/share/containers/storage/secrets -/var/lib/hfcache/container-home/.local/share/containers/storage/secrets
+ReadWritePaths=/etc/hfcache /run/hfcache-storage-provider/stock -/run/user -/var/lib/hfcache/.local/share/containers -/var/lib/hfcache/container-home/.local/share/containers
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+UnsetEnvironment=CREDENTIALS_DIRECTORY HF_TOKEN HUGGING_FACE_HUB_TOKEN HUGGINGFACE_HUB_TOKEN HUGGINGFACEHUB_API_TOKEN HF_TOKEN_PATH HFCACHE_API_TOKEN HFCACHE_MCP_TOKEN

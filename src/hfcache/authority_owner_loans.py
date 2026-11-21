@@ -13,7 +13,15 @@ import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-from hfcache.authority_guard import MAXIMUM_SELECTION_BYTES, AuthorityBarrier
+from hfcache.authority_guard import (
+    MAXIMUM_SELECTION_BYTES,
+    PRODUCTION_SELECTION_FILE,
+    STOCK_CONTAINER_ID,
+    STOCK_MARKER_CONTEXT,
+    STOCK_UNMAPPED_UID,
+    AuthorityBarrier,
+    marker_projection_digest,
+)
 from hfcache.authority_selection import decode_marker
 from hfcache.errors import Problem, SafetyError
 
@@ -278,13 +286,20 @@ class _OriginalOFDCustody:
                 if _identity(current) != self.identity:
                     raise OwnerLoanError(self.owner)
 
-    def _parent(self, path: Path) -> int:
+    def _parent(self, path: Path, *, stock: bool = False) -> int:
         if not path.is_absolute() or ".." in path.parts or len(path.parts) > _MAXIMUM_PATH_PARTS:
             raise OwnerLoanError(self.owner)
         current = self._open("/", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         for name in (*path.parts[1:-1], None):
             info = self._prove(current)
-            if info.st_uid not in {0, os.geteuid()} or (
+            if stock:
+                if (
+                    path != PRODUCTION_SELECTION_FILE
+                    or info.st_uid != (STOCK_UNMAPPED_UID if name is None else 0)
+                    or info.st_mode & 0o022
+                ):
+                    raise OwnerLoanError(self.owner)
+            elif info.st_uid not in {0, os.geteuid()} or (
                 info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)
             ):
                 raise OwnerLoanError(self.owner)
@@ -307,16 +322,33 @@ class _OriginalOFDCustody:
         if type(selection) is not AuthorityBarrier:
             raise OwnerLoanError(self.owner)
         with self._temporary():
-            parent = self._parent(selection.path)
+            stock = selection.stock_marker_sha256 is not None
+            parent = self._parent(selection.path, stock=stock)
             descriptor = self._open(
                 selection.path.name,
                 os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
                 parent=parent,
             )
             before = self._prove(descriptor)
+            if stock:
+                try:
+                    label = os.getxattr(descriptor, "security.selinux").removesuffix(b"\0")
+                except OSError:
+                    raise OwnerLoanError(self.owner) from None
+                if (
+                    label != STOCK_MARKER_CONTEXT
+                    or os.geteuid() != STOCK_CONTAINER_ID
+                    or os.getegid() != STOCK_CONTAINER_ID
+                    or stat.S_IMODE(before.st_mode) not in {0o440, 0o640}
+                ):
+                    raise OwnerLoanError(self.owner)
             if (
                 not stat.S_ISREG(before.st_mode)
-                or before.st_uid not in {0, os.geteuid()}
+                or (
+                    (before.st_uid, before.st_gid) != (STOCK_UNMAPPED_UID, STOCK_CONTAINER_ID)
+                    if stock
+                    else before.st_uid not in {0, os.geteuid()}
+                )
                 or stat.S_IMODE(before.st_mode) not in {0o400, 0o440, 0o600, 0o640}
                 or before.st_nlink != 1
                 or not 1 <= before.st_size <= MAXIMUM_SELECTION_BYTES
@@ -333,6 +365,12 @@ class _OriginalOFDCustody:
                 raw != selection.body
                 or _full(after) != selection.metadata
                 or _full(named) != selection.metadata
+            ):
+                raise OwnerLoanError(self.owner)
+            if (
+                stock
+                and marker_projection_digest(self._prove(parent), _full(before), raw)
+                != selection.stock_marker_sha256
             ):
                 raise OwnerLoanError(self.owner)
             marker = decode_marker(selection)

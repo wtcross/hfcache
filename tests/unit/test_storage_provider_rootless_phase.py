@@ -136,6 +136,28 @@ def test_selected_phase_scope_and_pidfd():
         replace(binding, host_projection="/run/other").scope(peer)
 
 
+def test_stock_phase_requires_exclusive_creator_record_on_each_original_named_inode():
+    peer, binding, endpoint, kernel = sample()
+    locks: object = kernel["locks"]
+    assert isinstance(locks, list)
+    for row in locks:
+        assert isinstance(row, dict)
+        row.pop("donor_fd")
+        evidence = row.pop("fdinfo")
+        row.update(mount_id=evidence["mount_id"], flock=evidence["flock"])
+    phase.validate_kernel(kernel, peer, binding, endpoint, stock=True)
+    with pytest.raises(phase.RootlessPhaseError):
+        phase.validate_kernel(kernel, peer, binding, endpoint)
+    first_original_lock = locks[0]
+    assert isinstance(first_original_lock, dict)
+    creator_record = first_original_lock["flock"]
+    assert isinstance(creator_record, list)
+    different_pid: int = peer.pid + 1
+    creator_record[3] = different_pid
+    with pytest.raises(phase.RootlessPhaseError):
+        phase.validate_kernel(kernel, peer, binding, endpoint, stock=True)
+
+
 @pytest.mark.parametrize(
     ("path", "changed"),
     [

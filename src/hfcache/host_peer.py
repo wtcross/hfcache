@@ -1687,7 +1687,8 @@ def _rootless_runtime_mode(profile: dict[str, Any]) -> str:
     if "provider_custody_profile" in profile:
         fields.add("provider_custody_profile")
         _need(
-            profile["provider_custody_profile"] == "isolated-registration-v1"
+            profile["provider_custody_profile"]
+            in ("isolated-registration-v1", "stock-registration-v1")
             and profile.get("provider_owner_registration") is True
         )
     _need(profile["schema_version"] == _RUNTIME_MODE_SCHEMA and set(profile) == fields)
@@ -1721,7 +1722,10 @@ def _expected_container(
     _need(role in {"api", "worker", "caddy"})
     projection = (
         _helper_projection(
-            deployment, budget, enrolled=profile.get("provider_owner_registration") is True
+            deployment,
+            budget,
+            enrolled=profile.get("provider_owner_registration") is True,
+            stock=profile.get("provider_custody_profile") == "stock-registration-v1",
         )
         if role == "api"
         else None
@@ -1752,7 +1756,7 @@ def _expected_container(
 
 
 def _helper_projection(
-    deployment: dict[str, Any], budget: _Budget, *, enrolled: bool = False
+    deployment: dict[str, Any], budget: _Budget, *, enrolled: bool = False, stock: bool = False
 ) -> dict[str, Any]:
     parent = Path(HELPER_PARENT).lstat()
     gid = deployment["api_principal"]["host_gid"]
@@ -1778,10 +1782,17 @@ def _helper_projection(
             "helper",
         }
         | ({"provider_owner_registration"} if enrolled else set())
+        | ({"stock_marker_sha256"} if stock else set())
     )
+    if stock:
+        _need(
+            enrolled
+            and type(runtime["stock_marker_sha256"]) is str
+            and _HEX64.fullmatch(runtime["stock_marker_sha256"])
+        )
     _need(
         type(runtime["schema_version"]) is int
-        and runtime["schema_version"] == (2 if enrolled else 1)
+        and runtime["schema_version"] == (3 if stock else 2 if enrolled else 1)
     )
     if enrolled:
         registration = runtime["provider_owner_registration"]
@@ -1937,6 +1948,19 @@ def _writer_process_label(
         _need(context == info["ProcessLabel"])
 
 
+def _stock_process_peer(pid: int, label: str, budget: _Budget) -> dict[str, Any]:
+    """Export only the stock writer's already joined label and supplemental groups."""
+    proc = Path(f"/proc/{pid}")
+    context = _read(proc / "attr/current", budget, maximum=4096).decode().strip().rstrip("\0")
+    _need(context == label)
+    status = _read(proc / "status", budget, maximum=MAX_PROC).splitlines()
+    rows = [row.removeprefix(b"Groups:").split() for row in status if row.startswith(b"Groups:")]
+    _need(len(rows) == 1 and all(group.isdigit() for group in rows[0]))
+    groups = [int(group) for group in rows[0]]
+    _need(len(groups) == len(set(groups)))
+    return {"groups": sorted(groups), "label": context}
+
+
 def _container_provider_mount(
     provider: tuple[types.ModuleType, dict[str, Any], str] | None,
     config: dict[str, Any],
@@ -2047,6 +2071,12 @@ def _container(
         ).hexdigest(),
         "helper_mount": mount,
         **_container_provider_mount(provider, config, expected, process["pid"], budget),
+        **(
+            {"stock_peer": _stock_process_peer(process["pid"], info["ProcessLabel"], budget)}
+            if provider is not None
+            and provider[1].get("provider_custody_profile") == "stock-registration-v1"
+            else {}
+        ),
     }
 
 
@@ -2987,6 +3017,9 @@ def observe_peer(
             process, container = _container(manager, deployment, budget)
         _need(_show(profile, uid, budget, home=home) == manager)
         _need(_process(process["pid"], budget, namespaces=profile == "rootless") == process)
+        if container is not None and "stock_peer" in container:
+            peer = container["stock_peer"]
+            _need(_stock_process_peer(process["pid"], peer["label"], budget) == peer)
         _need(_read(DEPLOYMENT, budget, maximum=MAX_READ, protected=True) == before)
         if profile == "rootless":
             _need(_account_home(deployment) == home)

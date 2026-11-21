@@ -10,13 +10,27 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from hfcache import host_peer
+from hfcache import authority_guard, host_peer
 from hfcache import storage_provider_rootless_issuer as issuer
+from hfcache.api.auth import CredentialClass, Principal
+from hfcache.server_config import load_server_config
+from hfcache.verification_protocol import ROUTE
+from tests.intent_fixtures import OperationStore
 from tests.unit.test_container_host_helper import PROFILE, runtime
+from tests.unit.test_container_host_helper_rendering import (
+    capture_stock_inputs,
+    input_file,
+    installer,
+    rendered,
+)
 from tests.unit.test_container_host_helper_rendering import (
     deployment as deployment,  # noqa: PLC0414 - existing hermetic release fixture
 )
-from tests.unit.test_container_host_helper_rendering import input_file, installer, rendered
+from tests.unit.test_container_release_installer import staged
+from tests.unit.test_verification_executor import (
+    policy as policy,  # noqa: PLC0414 - existing hermetic verification fixture
+)
+from tests.unit.test_verification_executor import submission
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -299,3 +313,250 @@ def test_root_registration_dedicated_directory_preserves_the_general_runtime(dis
         settings.state_directory = parent / "payloads"
     with pytest.raises(issuer.RootlessProviderIssuerError):
         parent_for_admitted_peer(owner, bootstrap, None)
+
+
+_STOCK_INPUT = (
+    _OPTION
+    + b'provider_owner_registration=true\nprovider_custody_profile="stock-registration-v1"\n'
+)
+
+
+def test_stock_custody_optin_is_captured_in_the_manual_writer_runtime(deployment, monkeypatch):
+    # Restore the production default for parsing only. This test opens no marker.
+    monkeypatch.setattr(
+        authority_guard, "DEFAULT_SELECTION_FILE", authority_guard.PRODUCTION_SELECTION_FILE
+    )
+    deployment.release.update(
+        schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
+    )
+    input_file(deployment, _STOCK_INPUT)
+    capture_stock_inputs(deployment)
+    output = rendered(deployment)
+    profile = json.loads(output["runtime.json"])
+    assert profile["provider_custody_profile"] == "stock-registration-v1"
+    assert (
+        host_peer._rootless_runtime_mode(profile)
+        == runtime.archive_mode(profile)
+        == "manual-writer"
+    )
+    path = deployment.source / "server.toml"
+    path.write_bytes(output["server.toml"])
+    server = load_server_config(path)
+    assert server.state_directory == Path("/var/lib/hfcache/api")
+    assert server.read_index.profile == "indexed"
+    assert server.read_index.directory == Path("/var/lib/hfcache/read-index")
+    assert server.authority.profile == "database"
+    assert server.authority.execution_mode == "paused"
+    assert server.authority.rootless_stock_marker is True
+    assert server.authority.selection_file == Path("/etc/hfcache/authority.json")
+    jobs = server.authority.jobs
+    assert jobs is not None
+    assert jobs.worker_secret.file == Path("/run/secrets/hfcache.job-worker")
+    assert jobs.writer_socket == Path("/run/hfcache/jobs/writer.sock")
+    assert jobs.verifier_socket == Path("/run/hfcache/jobs/verifier.sock")
+    assert jobs.companion_lock == Path("/run/hfcache/hfcache.lock.intent")
+    assert jobs.instance_lock_directory == Path("/run/hfcache/jobs/instances")
+    assert jobs.writer_uid == jobs.verifier_uid == 981
+    assert jobs.qualification_file is None
+    assert server.storage_targets.profile == "database"
+    assert server.storage_targets.provider == "disabled"
+
+    input_file(deployment, _STOCK_INPUT.replace(b"stock-registration", b"isolated-registration"))
+    isolated_output = rendered(deployment)
+    path.write_bytes(isolated_output["server.toml"])
+    isolated = load_server_config(path)
+    assert isolated.state_directory == server.state_directory
+    assert isolated.authority.profile == isolated.read_index.profile == "legacy"
+    assert isolated.authority.rootless_stock_marker is None
+    assert isolated.authority.jobs is None
+    assert isolated.storage_targets.profile == "disabled"
+    assert b"Requires=hfcache-verification.service\n" in isolated_output["hfcache-api.service"]
+    assert b"After=hfcache-verification.service\n" in isolated_output["hfcache-api.service"]
+    assert (
+        b"Wants=hfcache-caddy.service hfcache-api.service hfcache-verification.service\n"
+        in isolated_output["hfcache.target"]
+    )
+    for name in (
+        "hfcache-verification.service",
+        "hfcache-verification.socket",
+        "hfcache-containers.service",
+    ):
+        assert output[name] == isolated_output[name]
+
+
+def test_stock_release_stage_requires_and_indexes_all_service_sources(deployment):
+    deployment.release.update(
+        schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
+    )
+    input_file(deployment, _STOCK_INPUT)
+    inputs = capture_stock_inputs(deployment)
+    observer = "src/hfcache/storage_provider_stock_observer.py"
+    digest = deployment.release["files"].pop(observer)
+    with pytest.raises(ValueError, match="incomplete captured stock service closure"):
+        staged(deployment)
+    assert deployment.calls == []
+    deployment.release["files"][observer] = digest
+    directory = staged(deployment)
+    assert installer._verify_stage(directory) == deployment.release
+    index = json.loads((directory / "artifact-index.json").read_bytes())["files"]
+    assert index.items() >= inputs.items()
+    api = (directory / "rendered/hfcache-api.service").read_bytes()
+    assert b"hfcache-verification." not in api
+    assert b"PartOf=hfcache.target\n" in api
+    assert b"ExecStart=/usr/local/libexec/hfcache-container-service api\n" in api
+    target = (directory / "rendered/hfcache.target").read_bytes()
+    assert b"hfcache-verification." not in target
+    assert b"Wants=hfcache-caddy.service hfcache-api.service\n" in target
+    assert index["rendered/hfcache-api.service"] == hashlib.sha256(api).hexdigest()
+    assert index["rendered/hfcache.target"] == hashlib.sha256(target).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _STOCK_INPUT.replace(b"provider_api_projection=true\n", b""),
+        _STOCK_INPUT.replace(b"provider_owner_registration=true\n", b""),
+        _STOCK_INPUT.replace(b"stock-registration-v1", b"future-registration-v1"),
+    ],
+)
+def test_stock_custody_refuses_unapproved_or_incomplete_input(deployment, body):
+    deployment.release.update(
+        schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
+    )
+    input_file(deployment, body)
+    with pytest.raises(ValueError, match=r"owner registration|custody profile"):
+        rendered(deployment)
+
+
+@pytest.mark.parametrize("role", ["api", "worker", "caddy", "client"])
+def test_stock_mounts_the_separate_database_and_private_job_bindings_only_in_api(role):
+    parent = runtime.helper_parent_projection(
+        "b" * 64, "8ee81fa2-685b-435b-a312-c8f4195036d0", 5, 7
+    )
+    profile = writer() | {
+        "provider_api_projection": True,
+        "provider_owner_registration": True,
+    }
+    options = {"helper_projection": parent, "provider_projection": _STAMP} if role == "api" else {}
+    baseline = runtime.command(profile, role, **options)
+    assert (
+        runtime.command(
+            profile | {"provider_custody_profile": "isolated-registration-v1"},
+            role,
+            **options,
+        )
+        == baseline
+    )
+    stock_profile = profile | {"provider_custody_profile": "stock-registration-v1"}
+    if role == "worker":
+        with pytest.raises(ValueError, match="legacy verification starts are disabled"):
+            runtime.command(stock_profile, role)
+        return
+    stock = runtime.command(stock_profile, role, **options)
+    if role != "api":
+        assert stock == baseline
+        return
+    startup = "/run/hfcache/api.lock:/run/hfcache/api.lock:rw"
+    legacy = "/var/lib/hfcache/api:/var/lib/hfcache/api:rw,z"
+    assert legacy in stock
+    assert "/etc/hfcache:/etc/hfcache:ro" in stock
+    assert "/run/hfcache/hfcache.lock.intent:/run/hfcache/hfcache.lock.intent:rw" in stock
+    assert "--user=981:981" in stock
+    assert "--userns=keep-id:uid=981,gid=981" in stock
+    changed = list(baseline)
+    original_socket_bind = changed.index("/run/hfcache/verification:/run/hfcache/verification:ro,z")
+    del changed[original_socket_bind - 1 : original_socket_bind + 1]
+    changed[changed.index(startup + ",z")] = startup
+    following = changed.index(legacy) + 1
+    changed[following:following] = [
+        "--volume",
+        "/var/lib/hfcache/read-index:/var/lib/hfcache/read-index:rw",
+        "--volume",
+        "/run/hfcache/jobs:/run/hfcache/jobs:rw,z",
+        "--secret",
+        "hfcache.job-worker,type=mount,target=hfcache.job-worker,uid=981,gid=981,mode=0400",
+    ]
+    assert stock == changed
+
+
+def test_stock_worker_start_refuses_before_touching_original_verification_store(
+    policy, tmp_path, monkeypatch
+):
+    profile = writer() | {
+        "provider_api_projection": True,
+        "provider_owner_registration": True,
+        "provider_custody_profile": "stock-registration-v1",
+    }
+    request = submission(policy)
+    assert request.scope is not None
+    assert request.operation_id is not None
+    state = tmp_path / "verification"
+    with OperationStore(state) as store:
+        original = store.admit(
+            Principal(CredentialClass.REST_WRITER),
+            request.operation_id,
+            ROUTE,
+            request.scope.canonical() | {"config_fingerprint": request.config_fingerprint},
+            policy.snapshot,
+            operation_id=request.operation_id,
+        )
+    before = {
+        path.relative_to(state): (path.stat().st_ino, path.read_bytes())
+        for path in state.rglob("*")
+        if path.is_file()
+    }
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("stock worker reached the runtime preflight or container engine")
+
+    monkeypatch.setattr(runtime, "load_profile", lambda: profile)
+    monkeypatch.setattr(runtime, "protected_runtime", forbidden)
+    monkeypatch.setattr(runtime, "prepare_start", forbidden)
+    monkeypatch.setattr(runtime.os, "execv", forbidden)
+    monkeypatch.setattr(runtime.sys, "argv", ["hfcache-container-service", "worker"])
+    assert runtime.main() == 20
+    after = {
+        path.relative_to(state): (path.stat().st_ino, path.read_bytes())
+        for path in state.rglob("*")
+        if path.is_file()
+    }
+    assert original.receipt.state == "queued"
+    assert before == after
+
+
+def test_stock_api_preflight_checks_the_two_original_labels(monkeypatch):
+    profile = writer() | {
+        "provider_api_projection": True,
+        "provider_owner_registration": True,
+        "provider_custody_profile": "stock-registration-v1",
+    }
+    checked = []
+    monkeypatch.setattr(
+        runtime,
+        "_coordination_lock",
+        lambda _profile, path, label: checked.append((str(path), label)),
+    )
+    monkeypatch.setattr(runtime, "provider_api_projection", lambda _profile: {"pin_sha256": _STAMP})
+    assert runtime._provider_pin(profile, "api") == _STAMP
+    assert checked == [
+        ("/run/hfcache/api.lock", "hfcache_stock_rootless_lock_t"),
+        ("/var/lib/hfcache/read-index/.owner.lock", "hfcache_stock_rootless_lock_t"),
+    ]
+
+
+def test_stock_offline_intent_activation_keeps_the_original_legacy_state_bind(deployment):
+    deployment.release.update(
+        schema_version=2, archive_mode="manual-writer", release_id="0.2.0-manual-writer"
+    )
+    input_file(deployment, _STOCK_INPUT)
+    command = installer._activation_command(
+        deployment.release,
+        SimpleNamespace(pw_dir="/var/lib/hfcache"),
+        deployment.lock.parent,
+        "8ee81fa2-685b-435b-a312-c8f4195036d0",
+        deployment.source,
+    )
+    assert "--volume=/var/lib/hfcache/api:/var/lib/hfcache/api:rw,z" in command
+    assert not any("/var/lib/hfcache/read-index" in option for option in command)
+    assert not any("/run/hfcache/jobs" in option for option in command)
+    assert not any("hfcache.job-worker" in option for option in command)

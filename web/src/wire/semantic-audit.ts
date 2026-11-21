@@ -217,10 +217,10 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         // advertises that fixed read without consulting the helper or archive.
         // WEB013 registers strict repository presentation routes in the reviewed
         // server context; bootstrap JSON, permissions and decoder rules are unchanged.
-        // The native provider selection affects daemon startup. The existing
-        // UI bootstrap fields and browser capabilities retain their wire semantics.
+        // Native provider selection and the stock authority marker affect daemon
+        // startup. UI bootstrap fields and capabilities retain their wire semantics.
         "ui.bootstrap":
-            "eb335cce5c86c5e76ef18c7de4347e69b04783fce470dd894017cf0905122f81",
+            "9e89f9023fed4d32d36b7f7cba084311fa572427e815a7229dd758533b524918",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":

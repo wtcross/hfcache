@@ -681,6 +681,7 @@ class HostDaemon:
         self.configuration = modules["host_configuration"]
         self.actions = modules["host_actions"]
         self.labels = modules["host_selinux"]
+        self.authority_guard = modules.get("authority_guard")
         self.hashes = hashes
         self.stop = threading.Event()
         self.capacity = threading.BoundedSemaphore(MAX_EXCHANGES)
@@ -1069,6 +1070,10 @@ class HostDaemon:
                 enrollment := startup.owner_registration_binding()
             ):
                 binding.update(schema_version=2, provider_owner_registration=enrollment)
+                if startup.stock_provider_custody() and self.provider_custody is not None:
+                    refuse(self.provider_custody.enrolled is not None)
+                    marker = self.authority_guard.attest_stock_marker(gid)
+                    binding.update(schema_version=3, stock_marker_sha256=marker)
             self.binding_identity = write_binding(self.parent, binding, gid)
             listener.listen(MAX_EXCHANGES)
             listener.settimeout(0.2)

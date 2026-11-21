@@ -14,7 +14,10 @@ No request starts a daemon/worker or falls back to local verification.
 | Guarded rootless | Fixed `/usr/local/libexec/hfcache-client` and container-service launcher; image Python/application under `/opt/hfcache/.venv/bin`; user API/worker/Caddy services behind system bridge/independent host guard | Unix-only API `/run/hfcache/api/api.sock` behind Caddy TLS; notify-ready worker-created `/run/hfcache/verification/verification.sock`; explicit Podman secret files, none in worker |
 | Native | Host release `.venv/bin`, system API/worker services and named socket activation | API `/run/hfcache/api.sock`, private `/run/hfcache/verification.sock`; systemd named credentials, worker receives none |
 
-The rootless API requires the ready worker **service**. The indexed rootless `.socket`
+The legacy rootless API requires the ready verification **service**. The
+paused stock database profile starts the API and Caddy with the legacy
+verification service stopped. This preserves unfinished verification records
+in the original operation store. The indexed rootless `.socket`
 artifact stays dormant with `RefuseManualStart=yes`; native named-FD3 activation
 remains supported. Native tools positively classify release layouts and refuse
 container/mixed/unknown targets. No identical unit name implicitly selects another
@@ -1170,6 +1173,15 @@ database as a writer. The service account prepares native state; root independen
 verifies its quiesced read-only replica before publishing selection. Interrupted
 first publication leaves an empty/partial closed barrier, preserved for explicit
 verified repair. Later changes replace the complete marker atomically.
+
+The enrolled stock rootless release sets `authority.rootless_stock_marker = true`
+for its paused database API. A Podman keep-id container cannot identify host
+root from the UID it sees on the marker. The API therefore checks its view
+against the enrolled host helper's observation of the root-owned directory
+and the published marker at the fixed selection path. A missing or changed
+observation stops selection. The option requires the indexed rootless
+manual-writer profile and separate provisioning of the two original owner
+locks. See [stock rootless registration](stock-rootless-registration.md).
 
 `authority.execution_mode` is `"paused"` by default. `"running"` requires exact
 selected native/external identity, no restore hold and fresh protected deployment

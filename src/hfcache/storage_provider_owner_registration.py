@@ -461,19 +461,32 @@ def _receive_registration(
     return ProviderOwnerRegistration.decode(raw), (first, second)
 
 
-def _require_lock(peer: _PeerPin, descriptor: int, path: Path) -> tuple[int, ...]:
+def _stock_lock_label(address: int | str) -> None:
+    _need(
+        os.getxattr(address, "security.selinux").removesuffix(b"\0")
+        == b"system_u:object_r:hfcache_stock_rootless_lock_t:s0"
+    )
+
+
+def _require_lock_description(
+    peer: _PeerPin, descriptor: int, *, stock: bool = False
+) -> tuple[int, ...]:
     peer._matches(descriptor)
     try:
         identity = peer._owned[descriptor]
         if identity is None:
             raise ProviderOwnerRegistrationError
-        device, inode, mode, uid, _gid, links = identity
+        device, inode, mode, uid, gid, links = identity
         _need(stat.S_ISREG(mode) and stat.S_IMODE(mode) == _LOCK_MODE)
         _need(uid == peer.expected.uid and links == 1)
         _need(fcntl.fcntl(descriptor, fcntl.F_GETFD) == fcntl.FD_CLOEXEC)
         flags = fcntl.fcntl(descriptor, fcntl.F_GETFL)
         _need(flags & os.O_ACCMODE == os.O_RDWR and not flags & os.O_PATH)
         fdinfo = peer._read_proc(Path(f"/proc/self/fdinfo/{descriptor}"), _FDINFO_BYTES)
+        if stock:
+            _need(gid == peer.expected.gid)
+            _stock_lock_label(descriptor)
+            _need(sum(line.startswith(b"lock:") for line in fdinfo.splitlines()) == 1)
         match = _SOURCE_LOCK.findall(fdinfo)
         _need(
             len(match) == 1
@@ -483,6 +496,14 @@ def _require_lock(peer: _PeerPin, descriptor: int, path: Path) -> tuple[int, ...
     except OSError:
         peer._lose(descriptor)
         raise ProviderPeerCustodyError(peer) from None
+    peer._matches(descriptor)
+    return identity
+
+
+def _require_lock(
+    peer: _PeerPin, descriptor: int, path: Path, *, stock: bool = False
+) -> tuple[int, ...]:
+    identity = _require_lock_description(peer, descriptor, stock=stock)
     # Verify the protected local name without opening the lock itself or
     # dropping any OFD. The configured paths never come from the peer packet.
     _need(peer.registered_lock_name(path) == identity)
@@ -493,24 +514,27 @@ def _require_lock(peer: _PeerPin, descriptor: int, path: Path) -> tuple[int, ...
 class _RegisteredOwnerLocks:
     """Retain actual lock custody and live peer provenance; no issuer/effect grant."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - actual pair, fixed names and optional enforcing stock role
         self,
         peer: _PeerPin,
         descriptors: tuple[int, int],
         registration: ProviderOwnerRegistration,
         paths: tuple[Path, Path],
         sql_inode: int,
+        *,
+        stock: bool = False,
     ) -> None:
         self._peer = peer
         self._descriptors = descriptors
         self._paths = paths
         self._sql_inode = sql_inode
+        self._stock = stock
         self.registration = registration
 
     def validate(self) -> None:
         self._peer.validate()
         first, second = (
-            _require_lock(self._peer, descriptor, path)
+            _require_lock(self._peer, descriptor, path, stock=self._stock)
             for descriptor, path in zip(self._descriptors, self._paths, strict=True)
         )
         _need(first[:2] != second[:2] and second[1] == self._sql_inode)
@@ -668,7 +692,13 @@ class ProtectedProviderOwnerListener:
                         packet, descriptors = _receive_registration(connection, pin, adopt=retain)
                         _need(packet == self._packet)
                         pending = _RegisteredOwnerLocks(
-                            pin, descriptors, packet, self._paths, self._sql_inode
+                            pin,
+                            descriptors,
+                            packet,
+                            self._paths,
+                            self._sql_inode,
+                            stock=issuer._manager_pins is not None
+                            and issuer._manager_pins.inputs.stock_phase is not None,
                         )
                         pending.validate()
                     if issuer._manager_pins is not None:

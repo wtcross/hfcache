@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from hfcache.authority_guard import read_barrier
+from hfcache.authority_guard import PRODUCTION_SELECTION_FILE, read_barrier
 from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES, parse_mountinfo
 from hfcache.storage_provider_protocol import (
     ProviderMessage,
@@ -391,6 +391,7 @@ def _selected_marker(raw: bytes, settings: ProviderBootstrapSettings) -> None:
 
 _DISPOSABLE_STATE = Path("/opt/hfcache-stg003-rootless-fixture/state")
 _DISPOSABLE_BOOTSTRAP = _DISPOSABLE_STATE / "bootstrap.json"
+_STOCK_BOOTSTRAP = Path("/etc/hfcache/storage-provider/bootstrap.json")
 
 
 @dataclass(frozen=True, slots=True)
@@ -445,6 +446,16 @@ class ProtectedProviderBootstrap:
         """Open the fixed registration-only host view in the protected system-manager broker."""
         return cls(_DISPOSABLE_BOOTSTRAP, _registration=True)
 
+    @classmethod
+    def for_stock_rootless_registration(cls) -> ProtectedProviderBootstrap:
+        """Bind the stock original and both manager namespaces without obtaining an effect lease."""
+        from hfcache.authority_guard import attest_stock_marker  # noqa: PLC0415
+
+        original = cls(_STOCK_BOOTSTRAP, _registration=True)
+        attest_stock_marker(original.settings.service_gid)
+        original.validate()
+        return original
+
     def _namespace(self, settings: ProviderBootstrapSettings | None = None) -> None:
         if self._registration_view is None:
             _host_namespace(settings)
@@ -453,7 +464,7 @@ class ProtectedProviderBootstrap:
 
     def __init__(self, path: Path, *, _registration: bool = False) -> None:
         if _registration:
-            _need(path == _DISPOSABLE_BOOTSTRAP)
+            _need(path in {_DISPOSABLE_BOOTSTRAP, _STOCK_BOOTSTRAP})
             self._registration_view = _RegistrationHostNamespaces.capture()
         self._namespace()
         path = _absolute(str(path))
@@ -466,7 +477,14 @@ class ProtectedProviderBootstrap:
                 self.settings.profile == "rootless"
                 and self.settings.archive_mode == "manual-writer"
             )
-            _need(self.settings.authority_marker == _DISPOSABLE_STATE / "authority.json")
+            if path == _STOCK_BOOTSTRAP:
+                _need(self.settings.authority_marker == PRODUCTION_SELECTION_FILE)
+                _need(self.settings.scope.original_root == "/srv/hfcache")
+                _need(self.settings.archive_lock == Path("/run/hfcache/hfcache.lock"))
+                _need(self.settings.runtime_directory == Path("/run/hfcache-storage-provider"))
+                _need(self.settings.state_directory == Path("/var/lib/hfcache-storage-provider"))
+            else:
+                _need(self.settings.authority_marker == _DISPOSABLE_STATE / "authority.json")
         _local(self.settings.authority_marker)
         self._barrier = read_barrier(self.settings.authority_marker)
         _need(self._barrier is not None)

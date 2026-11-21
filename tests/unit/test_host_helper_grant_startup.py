@@ -520,6 +520,60 @@ def test_identical_replacement_invalidates_private_grant_and_old_capture(pending
             candidate.require_custody_policy(*pinned)
 
 
+@pytest.mark.parametrize("enrolled_rootless", [policy.STOCK_CUSTODY_PROFILE], indirect=True)
+@pytest.mark.parametrize("label_after", [policy.STOCK_CUSTODY_TYPE, "hfcache_host_helper_conf_t"])
+def test_stock_grant_keeps_original_dedicated_type_through_replacement(
+    pending, monkeypatch, label_after
+):
+    host, body = pending
+    actual = os.getxattr
+    label = [policy.STOCK_CUSTODY_TYPE]
+
+    def xattr(path, attr, **kwargs):
+        if path == host.policy and attr == "security.selinux":
+            return f"system_u:object_r:{label[0]}:s0".encode()
+        return actual(path, attr, **kwargs)
+
+    monkeypatch.setattr(os, "getxattr", xattr)
+    snapshot = policy.inspect_authority()
+    assert snapshot.pending_provider_custody()
+    with contextlib.closing(policy.PendingProviderPolicy(snapshot)) as publication:
+        label[0] = label_after
+        _replace(host.policy, _encoded(_grant(body, "f" * 32, _peer(os.getpid()))))
+        if label_after != policy.STOCK_CUSTODY_TYPE:
+            with pytest.raises(policy.InspectionError):
+                publication.replacement()
+            return
+        granted = publication.replacement()
+        assert granted is not None
+        granted.require_custody_policy(granted.policy_sha256, granted.custody_policy_identity())
+
+
+@pytest.mark.parametrize(
+    "enrolled_rootless", [None, policy.DISPOSABLE_CUSTODY_PROFILE], indirect=True
+)
+def test_stock_grant_type_requires_explicit_stock_custody(pending, monkeypatch):
+    host, _body = pending
+    actual = os.getxattr
+    monkeypatch.setattr(
+        os,
+        "getxattr",
+        lambda p, a, **kw: (
+            f"system_u:object_r:{policy.STOCK_CUSTODY_TYPE}:s0".encode()
+            if p == host.policy and a == "security.selinux"
+            else actual(p, a, **kw)
+        ),
+    )
+    with pytest.raises(policy.InspectionError):
+        policy.inspect_authority()
+
+
+@pytest.mark.parametrize("enrolled_rootless", [policy.STOCK_CUSTODY_PROFILE], indirect=True)
+def test_stock_release_requires_dedicated_pending_type(pending):
+    with pytest.raises(policy.InspectionError):
+        policy.inspect_authority()
+
+
 @pytest.mark.parametrize("enrolled_rootless", ["isolated-registration-v1"], indirect=True)
 def test_broker_fixture_selection_requires_original_v2_grant_and_both_indexed_documents(pending):
     from hfcache import storage_provider_rootless_enrollment as enrollment  # noqa: PLC0415

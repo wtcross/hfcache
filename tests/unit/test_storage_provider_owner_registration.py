@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -84,7 +85,9 @@ def test_registration_packet_is_closed(changes):
 
 
 @pytest.mark.parametrize("mode", ["exact", "swapped", "reopened", "extra", "oversize", "fork"])
-def test_owner_registration_uses_actual_packet_credentials_and_original_flocks(tmp_path, mode):
+def test_owner_registration_uses_actual_packet_credentials_and_original_flocks(
+    tmp_path, mode, monkeypatch
+):
     paths = (tmp_path / "api.lock", tmp_path / ".owner.lock")
     for path in paths:
         path.touch(mode=0o600)
@@ -127,9 +130,11 @@ def test_owner_registration_uses_actual_packet_credentials_and_original_flocks(t
                         try:
                             owner.validate()
                             assert not _exited(owner._peer)
+                            _check_stock_lock_descriptions(owner, monkeypatch)
                             connection.sendall(b"x")
                             assert process.wait(timeout=5) == 0
                             assert _exited(owner._peer)
+                            _check_stock_lock_descriptions(owner, monkeypatch)
                             for fd, path in zip(owner._descriptors, paths, strict=True):
                                 registration._require_lock(owner._peer, fd, path)
                             _ensure_locks_still_held(paths)
@@ -148,6 +153,25 @@ def test_owner_registration_uses_actual_packet_credentials_and_original_flocks(t
                 if process.poll() is None:
                     process.kill()
                     process.wait(timeout=5)
+
+
+def _check_stock_lock_descriptions(owner, monkeypatch):
+    # Keep the two real transferred OFDs and their kernel fdinfo; model only the site label.
+    label = b"system_u:object_r:hfcache_stock_rootless_lock_t:s0\0"
+
+    def actual(fd, key):
+        assert fd in owner._descriptors
+        assert key == "security.selinux"
+        return label
+
+    with monkeypatch.context() as capture:
+        capture.setattr(os, "getxattr", actual)
+        for fd in owner._descriptors:
+            registration._require_lock_description(owner._peer, fd, stock=True)
+        label = b"system_u:object_r:container_file_t:s0"
+        for fd in owner._descriptors:
+            with pytest.raises(registration.ProviderOwnerRegistrationError):
+                registration._require_lock_description(owner._peer, fd, stock=True)
 
 
 def _peer(pid: int, packet: registration.ProviderOwnerRegistration) -> ipc.ProtectedProviderPeer:

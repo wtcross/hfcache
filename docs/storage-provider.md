@@ -429,6 +429,8 @@ effect authority.
 
 The paused rootless API can enroll through its protected
 [release input](containers.md#rootless-provider-owner-registration-projection).
+For the stock manual writer, provision and start the
+[registration services](stock-rootless-registration.md) before starting the API.
 After verifying the private startup binding it waits for the registration
 socket outside REST startup. The one-use offer requires the same binding
 generation, selected SQL owner and archive, and both authenticated HPA

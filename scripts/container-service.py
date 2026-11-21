@@ -36,6 +36,10 @@ HOST_HELPER_PREFIX = Path("/opt/hfcache")
 HOST_HELPER_DEPLOYMENT = Path("/etc/hfcache/host-helper-deployment.json")
 HOST_HELPER_PARENT = Path("/run/hfcache-host-helper/api")
 PROVIDER_API_PARENT = Path("/run/hfcache-storage-provider/api")
+STOCK_CUSTODY_PROFILE = "stock-registration-v1"
+STOCK_LOCK_TYPE = "hfcache_stock_rootless_lock_t"
+STOCK_READ_INDEX = Path("/var/lib/hfcache/read-index")
+STOCK_LOCKS = (Path("/run/hfcache/api.lock"), STOCK_READ_INDEX / ".owner.lock")
 PROVIDER_API_OPTION = "provider_api_projection"
 PROVIDER_API_LABEL = "io.hfcache.storage-provider-api"
 _PROVIDER_PATH_FLAGS = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -420,7 +424,8 @@ def archive_mode(profile):
         if "provider_custody_profile" in profile:
             fields.add("provider_custody_profile")
             _helper_need(
-                profile["provider_custody_profile"] == "isolated-registration-v1"
+                profile["provider_custody_profile"]
+                in ("isolated-registration-v1", STOCK_CUSTODY_PROFILE)
                 and profile.get("provider_owner_registration") is True
             )
     if set(profile) != fields:
@@ -574,6 +579,7 @@ class _HelperProjectionRead:
             or (
                 path
                 in {
+                    *STOCK_LOCKS,
                     HOST_HELPER_ARCHIVE_LOCK,
                     HOST_HELPER_ARCHIVE_LOCK.with_name(HOST_HELPER_ARCHIVE_LOCK.name + ".intent"),
                 }
@@ -708,7 +714,7 @@ def host_helper_archive_lock(profile):
     )
 
 
-def _coordination_lock(profile, path):
+def _coordination_lock(profile, path, label=HOST_HELPER_ARCHIVE_LOCK_TYPE):
     """Observe only the fixed existing coordination inode and its full context."""
     capture = _HelperProjectionRead()
     parent = capture.parent(path, archive_owner=profile["service_uid"])
@@ -721,12 +727,10 @@ def _coordination_lock(profile, path):
             and before.st_nlink == 1
         )
         context = os.getxattr(path, "security.selinux", follow_symlinks=False)
+        label_user = rb"system_u" if label == STOCK_LOCK_TYPE else rb"[A-Za-z0-9_]+"
         _helper_need(
             0 < len(context) <= HOST_HELPER_MAX_CONTEXT
-            and re.fullmatch(
-                rb"[A-Za-z0-9_]+:object_r:" + HOST_HELPER_ARCHIVE_LOCK_TYPE.encode() + rb":s0\0?",
-                context,
-            )
+            and re.fullmatch(label_user + rb":object_r:" + label.encode() + rb":s0\0?", context)
         )
         after = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         _helper_need(
@@ -858,6 +862,7 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
     finally:
         os.close(parent_fd)
     enrolled = profile.get("provider_owner_registration") is True
+    stock = profile.get("provider_custody_profile") == STOCK_CUSTODY_PROFILE
     binding = _helper_object(
         _inspection_json(
             capture.read(
@@ -876,11 +881,14 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
             "parent",
             "helper",
         }
-        | ({"provider_owner_registration"} if enrolled else set()),
+        | ({"provider_owner_registration"} if enrolled else set())
+        | ({"stock_marker_sha256"} if stock else set()),
     )
+    if stock:
+        _helper_digest(binding["stock_marker_sha256"])
     _helper_need(
         type(binding["schema_version"]) is int
-        and binding["schema_version"] == (2 if enrolled else 1)
+        and binding["schema_version"] == (3 if stock else 2 if enrolled else 1)
     )
     if enrolled:
         registration = _helper_object(
@@ -1066,6 +1074,12 @@ def provider_api_projection(profile, *, read=_inspection_accounting, container_p
     return result
 
 
+def _require_start_role(profile, role):
+    if role == "worker" and profile.get("provider_custody_profile") == STOCK_CUSTODY_PROFILE:
+        msg = "legacy verification starts are disabled for stock rootless registration"
+        raise ValueError(msg)
+
+
 def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlist
     profile,
     role,
@@ -1080,6 +1094,8 @@ def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlis
     if role not in {*NAMES, "client"} or (role != "client" and arguments):
         msg = "unknown fixed container role"
         raise ValueError(msg)
+    _require_start_role(profile, role)
+    stock = profile.get("provider_custody_profile") == STOCK_CUSTODY_PROFILE
     projected_environment = ""
     if helper_projection is not None:
         _helper_need(role == "api")
@@ -1148,7 +1164,7 @@ def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlis
         argv += volume("/run/hfcache/hfcache.lock", writable=True, shared=not preserve_archive_lock)
     if role in {"api", "client", "caddy"}:
         argv += volume("/run/hfcache/api", writable=role == "api", shared=True)
-    if role in {"api", "worker"}:
+    if role in {"api", "worker"} and not stock:
         argv += volume("/run/hfcache/verification", writable=role == "worker", shared=True)
     if role == "api":
         if helper_projection is not None:
@@ -1157,8 +1173,13 @@ def command(  # noqa: PLR0912, PLR0913, PLR0915 - one closed role/mount allowlis
         if provider_projection is not None:
             argv += volume(PROVIDER_API_PARENT)
             argv += [f"--label={PROVIDER_API_LABEL}={provider_projection}"]
-        argv += volume("/run/hfcache/api.lock", writable=True, shared=True)
+        argv += volume(STOCK_LOCKS[0], writable=True, shared=not stock)
         argv += volume("/var/lib/hfcache/api", writable=True, shared=True)
+        if stock:
+            # ADR182: the existing database bind carries the independently labelled owner lock.
+            argv += volume(STOCK_READ_INDEX, writable=True)
+            argv += volume("/run/hfcache/jobs", writable=True, shared=True)
+            argv += secret("hfcache.job-worker")
         # ADR150: the enabled helper's Hub payload labels must survive Podman.
         argv += volume("/var/lib/hfcache/hf-home", writable=True, shared=helper_projection is None)
         argv += volume("/var/cache/hfcache", writable=True, shared=helper_projection is None)
@@ -1387,6 +1408,9 @@ def drain(profile, role):
 
 def _provider_pin(profile, role):
     if role == "api" and profile.get(PROVIDER_API_OPTION) is True:
+        if profile.get("provider_custody_profile") == STOCK_CUSTODY_PROFILE:
+            for path in STOCK_LOCKS:
+                _coordination_lock(profile, path, STOCK_LOCK_TYPE)
         return provider_api_projection(profile)["pin_sha256"]
     return None
 
@@ -1421,6 +1445,7 @@ def main():
             drain(profile, sys.argv[2])
             return 0
         role = sys.argv[1] if len(sys.argv) > 1 else ""
+        _require_start_role(profile, role)
         if profile["schema_version"] == MODE_SCHEMA and role in {"api", "worker"}:
             protected_runtime(profile)
             # Validate the same independently protected mode/index for both roles.

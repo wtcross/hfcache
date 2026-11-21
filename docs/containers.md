@@ -590,6 +590,12 @@ earlier source/INFO checks alone do not close this requirement.
 
 ### Rootless provider owner-registration projection
 
+For ordinary installed enrollment, follow the
+[stock rootless registration procedure](stock-rootless-registration.md). Its
+indexed API service and user target start independently of the legacy verifier.
+The stock launcher refuses verifier starts, preserving the original
+verification store and its unfinished records.
+
 The separately enrolled disposable registration profile adds the literal
 `provider_custody_profile = "isolated-registration-v1"` to the protected
 enabled host-helper input. It requires both `provider_api_projection = true`

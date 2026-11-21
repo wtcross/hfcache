@@ -24,12 +24,16 @@ from hfcache.storage_provider_bootstrap import (
     _local,
     _require_local_mount,
 )
-from hfcache.storage_provider_owner_registration import ProtectedProviderOwnerListener
+from hfcache.storage_provider_owner_registration import (
+    ProtectedProviderOwnerListener,
+    _stock_lock_label,
+)
 from hfcache.storage_provider_rootless_issuer import ProtectedRootlessIssuerService
 from hfcache.storage_provider_transport import ProtectedProviderPeer, _live, _read_proc, _stamp
 
 if TYPE_CHECKING:
     from hfcache.storage_provider_rootless_phase import ManagerPhaseChannel
+    from hfcache.storage_provider_stock_phase import StockPhaseChannel
 
 _GRANT_BYTES = 4096
 _PRIVATE_MODE = 0o600
@@ -37,6 +41,7 @@ _RELEASE_DOCUMENTS = 2
 _GRANT_LIFETIME_NS = 60_000_000_000
 _BROKER = b"system_u:system_r:hfcache_storage_provider_broker_t:s0"
 _POLICY_TYPE = host_policy.SELINUX_LABELS["configuration"].encode("ascii")
+_STOCK_POLICY_TYPE = b"hfcache_stock_rootless_grant_t"
 _POLICY_DIRECTORY_TYPE = host_policy.SELINUX_LABELS["configuration_directory"].encode("ascii")
 
 
@@ -115,11 +120,14 @@ def _policy_label(address: int | str, expected: bytes) -> None:
     parts = label.split(b":", 3)
     _require(len(parts) == host_policy.SELINUX_CONTEXT_FIELDS and parts[0])
     _require(parts[1:] == [b"object_r", expected, b"s0"])
+    if expected == _STOCK_POLICY_TYPE:
+        _require(parts[0] == b"system_u")
 
 
 def _original_grant(
-    descriptor: int, fixture: RootlessFixtureGrant | None, helper_pid: int
+    descriptor: int, fixture: RootlessFixtureGrant | None, helper_pid: int, *, stock: bool = False
 ) -> tuple[bytes, tuple[int, ...]]:
+    _require(not stock or fixture is None)
     try:
         if fixture is None:
             _local(host_policy.POLICY)
@@ -133,7 +141,7 @@ def _original_grant(
     flags = fcntl.fcntl(descriptor, fcntl.F_GETFL)
     _require(not flags & os.O_PATH and flags & os.O_ACCMODE == os.O_RDONLY)
     _require((info.st_uid, info.st_gid) == (host_policy.OWNER, host_policy.OWNER_GID))
-    _policy_label(descriptor, _POLICY_TYPE)
+    _policy_label(descriptor, _STOCK_POLICY_TYPE if stock else _POLICY_TYPE)
     body = os.pread(descriptor, _GRANT_BYTES + 1, 0)
     _require(0 < len(body) == info.st_size <= _GRANT_BYTES)
     after = _held_name(descriptor, host_policy.POLICY)
@@ -141,9 +149,15 @@ def _original_grant(
     return body, (*_stamp(after), after.st_ctime_ns)
 
 
-def _lock(descriptor: int, path: Path, uid: int) -> tuple[int, ...]:
+def _lock(
+    descriptor: int, path: Path, uid: int, *, stock_gid: int | None = None
+) -> tuple[int, ...]:
     info = _held_name(descriptor, path)
     _require(info.st_uid == uid and fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_PATH)
+    if stock_gid is not None:
+        _require(info.st_gid == stock_gid)
+        # fgetxattr rejects O_PATH. The proc magic link refers to our held inode.
+        _stock_lock_label(f"/proc/self/fd/{descriptor}")
     return _stamp(info)
 
 
@@ -164,6 +178,7 @@ class RootlessEnrollmentInputs:
     disposable_release: tuple[bytes, bytes] | None = None
     fixture_grant: RootlessFixtureGrant | None = None
     phase_channel: ManagerPhaseChannel | None = None
+    stock_phase: StockPhaseChannel | None = None
 
 
 def _disposable_release(evidence: tuple[bytes, bytes] | None, deployment_sha256: str) -> bool:
@@ -214,6 +229,7 @@ class _ManagerPins:
     api_pid: int
     helper_pid: int
     api_uid: int
+    stock_gid: int | None
     grant: tuple[bytes, tuple[int, ...]]
     expires: int
     namespaces: tuple[tuple[int, ...], tuple[int, ...]]
@@ -224,14 +240,23 @@ class _ManagerPins:
         _require(time.clock_gettime_ns(time.CLOCK_BOOTTIME) < self.expires)
         inputs = self.inputs
         _require(
-            _original_grant(inputs.grant_fd, inputs.fixture_grant, self.helper_pid) == self.grant
+            _original_grant(
+                inputs.grant_fd,
+                inputs.fixture_grant,
+                self.helper_pid,
+                stock=inputs.stock_phase is not None,
+            )
+            == self.grant
         )
         self.require_api(inputs.api_pidfd)
         pid, mnt = self.namespaces
         _require(_host_namespace(inputs.host_pidns_fd, "pid", pid[1]) == pid)
         _require(_host_namespace(inputs.host_mountns_fd, "mnt", mnt[1]) == mnt)
-        _require(_lock(inputs.startup_path_fd, inputs.startup_lock, self.api_uid) == self.locks[0])
-        _require(_lock(inputs.sql_path_fd, inputs.sql_lock, self.api_uid) == self.locks[1])
+        for descriptor, path, expected in (
+            (inputs.startup_path_fd, inputs.startup_lock, self.locks[0]),
+            (inputs.sql_path_fd, inputs.sql_lock, self.locks[1]),
+        ):
+            _require(_lock(descriptor, path, self.api_uid, stock_gid=self.stock_gid) == expected)
 
     def require_api(self, descriptor: int) -> None:
         _live(descriptor)
@@ -245,7 +270,7 @@ class _ManagerPins:
         _live(descriptor)
 
 
-def open_manager_rootless_registration(
+def open_manager_rootless_registration(  # noqa: PLR0915 - one ordered cross-role authority join
     bootstrap: ProtectedProviderBootstrap,
     expected: ProtectedProviderPeer,
     helper: RootlessCustodyPeer,
@@ -266,7 +291,13 @@ def open_manager_rootless_registration(
     epoch = bootstrap.admission_epoch()
     _require(startup_lock.name == "api.lock" and sql_lock.name == ".owner.lock")
     _require((inputs.fixture_grant is None) == (inputs.disposable_release is None))
-    original = _original_grant(inputs.grant_fd, inputs.fixture_grant, helper.pid)
+    _require(
+        inputs.stock_phase is None
+        or (inputs.disposable_release is None and inputs.phase_channel is None)
+    )
+    original = _original_grant(
+        inputs.grant_fd, inputs.fixture_grant, helper.pid, stock=inputs.stock_phase is not None
+    )
     body, _ = original
     policy = host_policy._policy(body)  # noqa: SLF001 - identical closed helper policy grammar
     _require("provider_custody" in policy)
@@ -297,8 +328,9 @@ def open_manager_rootless_registration(
     )
     now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
     _require(now < grant["expires_boottime_ns"] <= now + _GRANT_LIFETIME_NS)
-    startup = _lock(inputs.startup_path_fd, startup_lock, expected.uid)
-    sql = _lock(inputs.sql_path_fd, sql_lock, expected.uid)
+    stock_gid = expected.gid if inputs.stock_phase is not None else None
+    startup = _lock(inputs.startup_path_fd, startup_lock, expected.uid, stock_gid=stock_gid)
+    sql = _lock(inputs.sql_path_fd, sql_lock, expected.uid, stock_gid=stock_gid)
     _require(startup[:2] != sql[:2] and sql[1] == int(json.loads(epoch)["selection"]["lock_inode"]))
     held = _ManagerPins(
         os.getpid(),
@@ -307,6 +339,7 @@ def open_manager_rootless_registration(
         expected.pid,
         helper.pid,
         expected.uid,
+        stock_gid,
         original,
         grant["expires_boottime_ns"],
         (
@@ -350,6 +383,12 @@ def open_manager_rootless_registration(
         _require(binding.original_locks == ((str(startup_lock), startup), (str(sql_lock), sql)))
     else:
         _require(inputs.phase_channel is None)
+        if inputs.stock_phase is not None:
+            from hfcache.storage_provider_stock_phase import StockPhaseChannel  # noqa: PLC0415
+
+            channel = inputs.stock_phase
+            _require(type(channel) is StockPhaseChannel)
+            channel.require_enrollment(bootstrap, expected, launch, held, body)
     held.validate()
     issuer = ProtectedRootlessIssuerService.capture(
         bootstrap, expected, helper, launch=launch, manager_helper_files=True, _manager_pins=held

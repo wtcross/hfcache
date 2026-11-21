@@ -350,12 +350,21 @@ def _selection_file() -> Path:
     return DEFAULT_SELECTION_FILE
 
 
+def _stock_marker_enabled(value: object) -> Literal[True]:
+    if value is not True:
+        _invalid("stock marker projection must be explicitly enabled")
+    return True
+
+
 class AuthorityConfig(_Strict):
     """Explicit protected authority selection; absence never selects a database."""
 
     profile: Literal["legacy", "database"] = "legacy"
     selection_file: AbsolutePath = Field(default_factory=_selection_file)
     execution_mode: Literal["paused", "running"] = "paused"
+    rootless_stock_marker: (
+        Annotated[Literal[True], BeforeValidator(_stock_marker_enabled)] | None
+    ) = None
     jobs: JobRuntimeConfig | None = None
     _source_selection_file: Path | None = PrivateAttr(default=None)
 
@@ -428,6 +437,17 @@ class ServerConfig(_Strict):
     @model_validator(mode="after")
     def separate_authority(self) -> Self:
         authority = self.authority
+        if authority.rootless_stock_marker is True and not (
+            authority.profile == "database"
+            and authority.execution_mode == "paused"
+            and authority._source_selection_file is None  # noqa: SLF001 - exclude fixture selection
+            and self.read_index.profile == "indexed"
+            and self.host_helper.enabled
+            and self.host_helper.profile == "rootless"
+            and self.storage_targets.profile == "database"
+            and self.storage_targets.provider == "disabled"
+        ):
+            _invalid("stock marker projection requires the paused, enrolled rootless controller")
         if authority.profile == "database" and self.read_index.profile != "indexed":
             _invalid("database authority requires the explicit indexed controller profile")
         if self.storage_targets.profile == "database" and (

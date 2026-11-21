@@ -165,7 +165,12 @@ def live_pidfd(filename: int, pid: int) -> list[int]:
 
 
 def validate_kernel(
-    value: dict, expected: ProtectedProviderPeer, binding: PhaseBinding, endpoint: tuple[int, ...]
+    value: dict,
+    expected: ProtectedProviderPeer,
+    binding: PhaseBinding,
+    endpoint: tuple[int, ...],
+    *,
+    stock: bool = False,
 ) -> None:
     """Compare original OFD and kernel observations to the independently selected peer."""
     require(
@@ -317,27 +322,37 @@ def validate_kernel(
     )
     require(type(value["locks"]) is list and len(value["locks"]) == _IDENTITY_FIELDS)
     for received, (name, original) in zip(value["locks"], binding.original_locks, strict=True):
+        fields = {"name", "host", "container"}
+        fields.update(("mount_id", "flock") if stock else ("donor_fd", "fdinfo"))
         require(
-            set(received) == {"name", "host", "container", "donor_fd", "fdinfo"}
+            type(received) is dict
+            and set(received) == fields
             and received["name"] == name
             and received["host"] == received["container"] == list(original)
         )
-        require(type(received["donor_fd"]) is int and received["donor_fd"] >= _MIN_PASSED_FD)
-        evidence = received["fdinfo"]
+        if stock:
+            # The observer receives PID 1's /proc/locks file. The broker checks
+            # F_GETFL and its own fdinfo on the two actual transferred OFDs.
+            require(type(received["mount_id"]) is int and received["mount_id"] > 0)
+            creator = received["flock"]
+        else:
+            require(type(received["donor_fd"]) is int and received["donor_fd"] >= _MIN_PASSED_FD)
+            evidence = received["fdinfo"]
+            require(
+                type(evidence) is dict
+                and set(evidence) == {"flags", "mount_id", "inode", "flock"}
+                and evidence["inode"] == original[1]
+                and type(evidence["mount_id"]) is int
+                and evidence["mount_id"] > 0
+            )
+            require(
+                strictly_int(evidence["flags"])
+                and evidence["flags"] & os.O_ACCMODE == os.O_RDWR
+                and not evidence["flags"] & os.O_PATH
+            )
+            creator = evidence["flock"]
         require(
-            type(evidence) is dict
-            and set(evidence) == {"flags", "mount_id", "inode", "flock"}
-            and evidence["inode"] == original[1]
-            and type(evidence["mount_id"]) is int
-            and evidence["mount_id"] > 0
-        )
-        require(
-            strictly_int(evidence["flags"])
-            and evidence["flags"] & os.O_ACCMODE == os.O_RDWR
-            and not evidence["flags"] & os.O_PATH
-        )
-        require(
-            evidence["flock"]
+            creator
             == [
                 "FLOCK",
                 "ADVISORY",
@@ -350,7 +365,8 @@ def validate_kernel(
                 "EOF",
             ]
         )
-    require(value["locks"][0]["donor_fd"] != value["locks"][1]["donor_fd"])
+    if not stock:
+        require(value["locks"][0]["donor_fd"] != value["locks"][1]["donor_fd"])
     w = value["witness"]
     require(
         set(w)

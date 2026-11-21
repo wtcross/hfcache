@@ -371,6 +371,10 @@ remain under listener custody until observation returns a registration. A
 caller whose observation raised can retire the retained descriptions after
 closing admission. A caller that received a registration closes its handle.
 
+[Decision182](decision-182.md) defines the installed stock registration
+publisher, metadata observer and receiver. The stock API and helper keep the
+same independent challenge and custody checks.
+
 The [cohort backend](../../src/hfcache/storage_provider_cgroup.py) and its
 [local process/refusal tests](../../tests/unit/test_storage_provider_cgroup.py)
 implement the kernel boundary. Actual owned transient-service probes additionally

@@ -1,8 +1,10 @@
 """Verify closed native provider packaging without Root, systemd or archive use."""
 
+import fcntl
 import hashlib
 import importlib.util
 import json
+import os
 import runpy
 import stat
 import subprocess
@@ -284,3 +286,187 @@ def test_capsule_seal_has_exact_public_entry_and_canonical_manifest(tmp_path):
     preserved = output / "libexec/hfcache-provider-api.py"
     assert preserved.read_bytes() == b"# pinned public entry fixture\n"
     assert stat.S_IMODE(preserved.stat().st_mode) == 0o444
+
+
+def test_stock_manifest_binds_interpreter_and_closed_stdlib_actors(launcher, tmp_path):
+    release = tmp_path / "0.3.4"
+    for relative in launcher.STOCK_SOURCE_FILES:
+        path = release / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / relative).read_bytes())
+    host = Path("/usr/bin/python3.12")
+    interpreter = host if host.is_file() else Path(sys.executable).resolve()
+    rendered = subprocess.check_output(
+        [
+            str(interpreter),
+            "-ISB",
+            str(MANIFEST_RENDERER),
+            "--stock-interpreter",
+            str(interpreter),
+            str(release),
+        ]
+    )
+    digest = hashlib.sha256(rendered).hexdigest().encode() + b"\n"
+    files, executable_digest = launcher.approved_sources(rendered, digest, release.name, stock=True)
+    assert executable_digest == hashlib.sha256(interpreter.read_bytes()).hexdigest()
+    assert files == {
+        name: hashlib.sha256((release / name).read_bytes()).hexdigest()
+        for name in launcher.STOCK_SOURCE_FILES
+    }
+    assert not (release / "stock-sources.sha256").exists()
+    with pytest.raises(launcher.StartupRefusalError):
+        launcher.approved_sources(rendered, digest, release.name)
+    subprocess.run(
+        [
+            str(interpreter),
+            "-ISB",
+            "-c",
+            """
+import importlib
+import runpy
+import sys
+from pathlib import Path
+
+release = Path(sys.argv[1])
+launcher = runpy.run_path(str(release / 'scripts/storage-provider-broker.py'))
+wanted = {'hfcache.' + name for name in launcher['STOCK_SOURCE_MODULES']}
+sources = {}
+for name in wanted:
+    path = release / 'src/hfcache' / (name.rsplit('.', 1)[1] + '.py')
+    sources[name] = (path, path.read_bytes())
+sys.meta_path.insert(0, launcher['ApprovedPackage'](sources))
+assert 'site' not in sys.modules
+for role in launcher['STOCK_ROLES']:
+    actor = importlib.import_module('hfcache.storage_provider_stock_' + role)
+    assert callable(actor.run)
+assert wanted == {name for name in sys.modules if name.startswith('hfcache.')}
+""",
+            str(release),
+        ],
+        check=True,
+        cwd=tmp_path,
+    )
+
+
+@pytest.mark.parametrize("stock", [False, True])
+def test_stock_loader_traverses_with_path_only_descriptors(launcher, stock):
+    with Path("/proc/self/mountinfo").open("rb") as source:
+        # Use the original root mount ID with a synthetic local row, independently of
+        # the unit test process's filesystem type. The loader checks the actual fdinfo.
+        root_row = next(line.split() for line in source if line.split()[4] == b"/")
+    identifier = int(root_row[0])
+    mounts = launcher.LocalMounts(
+        f"{identifier} {identifier + 1} 8:0 / / rw - xfs /dev/root rw\n".encode(), stock=stock
+    )
+    with launcher.directory(Path("/"), mounts) as fd:
+        assert bool(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_PATH) == stock
+        assert stat.S_ISDIR(os.fstat(fd).st_mode)
+
+
+def test_stock_units_use_the_direct_fixed_launcher_and_keep_original_broker_inputs(launcher):
+    assert LAUNCHER.read_text().splitlines()[0] == "#!/usr/bin/python3 -ISB"
+    for role in launcher.STOCK_ROLES:
+        suffix = ".service" if role == "manager" else "@.service"
+        installed = launcher.LIBEXEC / (launcher.STOCK_PREFIX + role)
+        fragment = ROOT / "packaging/systemd" / (installed.name + suffix)
+        unit = fragment.read_text().splitlines()
+        assert launcher.stock_role(installed) == role
+        assert launcher.stock_role(Path("/tmp") / installed.name) is None
+        assert f"ExecStart={installed}" in unit
+        assert "[Install]" not in unit
+        assert "NoNewPrivileges=yes" in unit
+        if role != "manager":
+            assert "CapabilityBoundingSet=" in unit
+            assert not any(
+                line.startswith(("PrivateTmp=", "ProtectSystem=", "ProtectProc=")) for line in unit
+            )
+        if role == "broker":
+            assert "Slice=system.slice" in unit
+            assert [line for line in unit if line.startswith("OpenFile=")] == [
+                "OpenFile=/proc/%i/stat:custody-helper-stat:read-only",
+                "OpenFile=/proc/%i/cgroup:custody-helper-cgroup:read-only",
+                "OpenFile=/proc/1/ns/pid:custody-host-pidns:read-only",
+                "OpenFile=/proc/1/ns/mnt:custody-host-mountns:read-only",
+                "OpenFile=/etc/hfcache/host-helper-deployment.json:stock-deployment:read-only",
+            ]
+        elif role == "observer":
+            assert "User=hfcache" in unit
+            assert "After=hfcache-stock-rootless-manager.service" in unit
+            assert "Slice=system.slice" in unit
+            assert [line for line in unit if line.startswith("OpenFile=")] == [
+                "OpenFile=/proc/%i/stat:api-stat:read-only",
+                "OpenFile=/proc/%i/status:api-status:read-only",
+                "OpenFile=/proc/%i/cgroup:api-cgroup:read-only",
+                "OpenFile=/proc/%i/cmdline:api-cmdline:read-only",
+                "OpenFile=/proc/%i/uid_map:api-uid_map:read-only",
+                "OpenFile=/proc/%i/gid_map:api-gid_map:read-only",
+                "OpenFile=/proc/%i/mountinfo:api-mountinfo:read-only",
+                "OpenFile=/proc/%i/attr/current:api-context:read-only",
+                "OpenFile=/proc/locks:host-locks:read-only",
+            ]
+        else:
+            assert "Type=notify" in unit
+            assert "NotifyAccess=main" in unit
+            assert [line for line in unit if line.startswith("OpenFile=")] == [
+                "OpenFile=/etc/hfcache/host-helper-deployment.json:stock-deployment:read-only"
+            ]
+            assert "CapabilityBoundingSet=CAP_SETUID CAP_SETGID" in unit
+
+
+@pytest.mark.parametrize("changed", ["launcher", "unit", "interpreter", "source", None])
+def test_stock_capture_refuses_changed_installed_or_release_bytes(launcher, monkeypatch, changed):
+    release = Path("releases/1.0")
+    interpreter = Path("/proc/self/exe").resolve()
+    monkeypatch.setattr(launcher, "STOCK_INTERPRETER", interpreter)
+    monkeypatch.setattr(launcher, "selection", lambda _mounts: (release, (123,)))
+    monkeypatch.setattr(
+        launcher, "local_mounts", lambda **_kwargs: SimpleNamespace(prove=lambda _path: 123)
+    )
+    selected = launcher.PREFIX / release
+    raw = {name: f"captured {name}".encode() for name in launcher.STOCK_SOURCE_FILES}
+    binds = {name: hashlib.sha256(body).hexdigest() for name, body in raw.items()}
+    executable = b"captured interpreter"
+    manifest = json.dumps(
+        {
+            "schema_version": 1,
+            "release": release.name,
+            "files": binds,
+            "interpreter_sha256": hashlib.sha256(executable).hexdigest(),
+        }
+    ).encode()
+    installed = launcher.LIBEXEC / (launcher.STOCK_PREFIX + "broker")
+    monkeypatch.setattr(launcher, "__file__", str(installed))
+    bodies = {
+        launcher.APPROVAL / "stock-sources.json": manifest,
+        launcher.APPROVAL / "stock-sources.sha256": (
+            hashlib.sha256(manifest).hexdigest().encode() + b"\n"
+        ),
+        interpreter: executable,
+    }
+    bodies.update({selected / name: body for name, body in raw.items()})
+    bodies.update(
+        {
+            launcher.LIBEXEC / (launcher.STOCK_PREFIX + role): raw[launcher.LAUNCHER]
+            for role in launcher.STOCK_ROLES
+        }
+    )
+    bodies.update(
+        {
+            Path("/etc/systemd/system") / Path(name).name: raw[name]
+            for name in launcher.STOCK_UNIT_FILES
+        }
+    )
+    monkeypatch.setattr(launcher, "protected_read", lambda path, _mounts, _limit=None: bodies[path])
+    if changed is None:
+        sources = launcher.capture_stock_release("broker")
+        assert sources.keys() == {"hfcache." + name for name in launcher.STOCK_SOURCE_MODULES}
+        return
+    changed_paths = {
+        "launcher": installed,
+        "unit": Path("/etc/systemd/system") / Path(launcher.STOCK_UNIT_FILES[0]).name,
+        "interpreter": interpreter,
+        "source": selected / "src/hfcache/storage_provider_stock_broker.py",
+    }
+    bodies[changed_paths[changed]] = b"altered"
+    with pytest.raises(launcher.StartupRefusalError, match="source digest mismatch"):
+        launcher.capture_stock_release("broker")

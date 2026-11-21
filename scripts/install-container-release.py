@@ -7,6 +7,7 @@ the atomic current link; normal runtime startup remains a separate operation.
 """
 
 import argparse
+import ast
 import contextlib
 import fcntl
 import hashlib
@@ -75,6 +76,41 @@ _MAX_SOURCE_FILES = 1000
 _MAX_WEB_FILES = 4097
 _HOST_HELPER_INPUT = "packaging/containers/host-helper.toml"
 _MAX_HOST_HELPER_INPUT = 4096
+_STOCK_CUSTODY_PROFILE = "stock-registration-v1"
+_STOCK_LAUNCHER = "scripts/storage-provider-broker.py"
+_STOCK_PREPARATION = {
+    _STOCK_LAUNCHER,
+    "scripts/render-native-provider-broker-manifest.py",
+    "packaging/selinux/hfcache-stock-rootless.cil",
+    "packaging/systemd/hfcache-stock-rootless-manager.service",
+    "packaging/systemd/hfcache-stock-rootless-broker@.service",
+    "packaging/systemd/hfcache-stock-rootless-observer@.service",
+}
+_STOCK_SERVER_CONFIG = b"""
+[read_index]
+profile = "indexed"
+directory = "/var/lib/hfcache/read-index"
+
+[authority]
+profile = "database"
+execution_mode = "paused"
+rootless_stock_marker = true
+
+[authority.jobs]
+writer_socket = "/run/hfcache/jobs/writer.sock"
+verifier_socket = "/run/hfcache/jobs/verifier.sock"
+companion_lock = "/run/hfcache/hfcache.lock.intent"
+instance_lock_directory = "/run/hfcache/jobs/instances"
+writer_uid = 981
+verifier_uid = 981
+
+[authority.jobs.worker_secret]
+file = "/run/secrets/hfcache.job-worker"
+
+[storage_targets]
+profile = "database"
+provider = "disabled"
+"""
 _WEB_INPUT = "packaging/containers/web.toml"
 _WEB_VERIFIER = "scripts/web-release.py"
 _MAX_WEB_INPUT = 4096
@@ -395,6 +431,41 @@ def _template_names(release):
     )
 
 
+def _stock_release_inputs(source, release):
+    """Rootless staging only copies indexed inputs. Inspect the launcher without executing it."""
+    files = release["files"]
+    if not _STOCK_PREPARATION.issubset(files):
+        refuse("incomplete captured stock service closure")
+    raw = read_file(source / _STOCK_LAUNCHER, maximum=1048576)
+    if hashlib.sha256(raw).hexdigest() != files[_STOCK_LAUNCHER]:
+        refuse("stock service launcher changed")
+    try:
+        nodes = ast.parse(raw, filename=_STOCK_LAUNCHER).body
+    except SyntaxError:
+        refuse("invalid stock service launcher")
+    declarations = [
+        node.value
+        for node in nodes
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(ref, ast.Name) and ref.id == "STOCK_SOURCE_MODULES" for ref in node.targets
+        )
+    ]
+    if len(declarations) != 1:
+        refuse("invalid stock service module declaration")
+    names = ast.literal_eval(declarations[0])
+    if (
+        not isinstance(names, tuple)
+        or not names
+        or not all(
+            isinstance(n, str) and re.fullmatch(r"[a-z_][a-z_0-9]*", n, re.ASCII) for n in names
+        )
+        or len(set(names)) != len(names)
+        or not {f"src/hfcache/{n}.py" for n in names} <= files.keys()
+    ):
+        refuse("incomplete captured stock service closure")
+
+
 def _host_helper_options(source, release):
     """Require the complete captured closure before any enabled staging effects."""
     if _HOST_HELPER_INPUT not in release["files"]:
@@ -406,11 +477,11 @@ def _host_helper_options(source, release):
     provider = "provider_api_projection" in options
     enrollment = "provider_owner_registration" in options
     fields = {"schema_version", "enabled"}
-    fixture = options.get("provider_custody_profile")
+    custody = options.get("provider_custody_profile")
     if "provider_custody_profile" in options:
         fields.add("provider_custody_profile")
-        if fixture != "isolated-registration-v1" or not enrollment:
-            refuse("unknown disposable custody profile or missing enrollment")
+        if custody not in ("isolated-registration-v1", _STOCK_CUSTODY_PROFILE) or not enrollment:
+            refuse("unknown provider custody profile or missing enrollment")
     if enrollment:
         fields.add("provider_owner_registration")
     if provider:
@@ -433,17 +504,19 @@ def _host_helper_options(source, release):
         refuse("storage provider projection requires a protected manual-writer helper release")
     if enrollment and (not provider or options["provider_owner_registration"] is not True):
         refuse("owner registration requires the protected provider projection")
-    return options["enabled"], provider, enrollment, fixture
+    if custody == _STOCK_CUSTODY_PROFILE:
+        _stock_release_inputs(source, release)
+    return options["enabled"], provider, enrollment, custody
 
 
-def _provider_runtime_options(projection, enrollment, fixture):
+def _provider_runtime_options(projection, enrollment, custody):
     result = {}
     if projection:
         result["provider_api_projection"] = True
     if enrollment:
         result["provider_owner_registration"] = True
-    if fixture is not None:
-        result["provider_custody_profile"] = fixture
+    if custody is not None:
+        result["provider_custody_profile"] = custody
     return result
 
 
@@ -504,6 +577,28 @@ def _web_assets(source, release):
     return expected
 
 
+def _stock_user_units(output):
+    """Derive the registration-only units from the indexed ordinary templates."""
+    api = "hfcache-api.service"
+    target = "hfcache.target"
+    for name, before, after in (
+        (api, b"Requires=hfcache-verification.service\n", b""),
+        (api, b"After=hfcache-verification.service\n", b""),
+        (
+            target,
+            b"Wants=hfcache-caddy.service hfcache-api.service hfcache-verification.service\n",
+            b"Wants=hfcache-caddy.service hfcache-api.service\n",
+        ),
+    ):
+        lines = output[name].splitlines(keepends=True)
+        if lines.count(before) != 1:
+            refuse("ambiguous stock rootless user unit")
+        lines[lines.index(before)] = after
+        output[name] = b"".join(lines)
+    if any(b"hfcache-verification." in output[name] for name in (api, target)):
+        refuse("ambiguous stock rootless verification dependency")
+
+
 def _rendered(source, release, base):
     web_manifest = _web_assets(source, release)
     output = {}
@@ -524,7 +619,7 @@ def _rendered(source, release, base):
         if target in output or target in _DERIVED:
             refuse("colliding rendered artifact")
         output[target] = body.encode()
-    helper_enabled, provider_projection, enrollment, fixture = _host_helper_options(source, release)
+    helper_enabled, provider_projection, enrollment, custody = _host_helper_options(source, release)
     if helper_enabled:
         if "host_helper" in tomllib.loads(output["server.toml"].decode("utf-8")):
             refuse("ambiguous host helper server configuration")
@@ -532,6 +627,15 @@ def _rendered(source, release, base):
             '\n[host_helper]\nenabled = true\nprofile = "rootless"\n'
             f"api_host_gid = {release['service_gid']}\n"
         ).encode("ascii")
+    if custody == _STOCK_CUSTODY_PROFILE:
+        server = tomllib.loads(output["server.toml"].decode("utf-8"))
+        if (
+            server.get("state_directory") != "/var/lib/hfcache/api"
+            or {"authority", "read_index", "storage_targets"} & server.keys()
+        ):
+            refuse("ambiguous stock rootless server configuration")
+        output["server.toml"] += _STOCK_SERVER_CONFIG
+        _stock_user_units(output)
     if web_manifest is not None:
         server = tomllib.loads(output["server.toml"].decode("utf-8"))
         if {"basic", "web"} & server.keys():
@@ -553,7 +657,7 @@ def _rendered(source, release, base):
     }
     if release["schema_version"] == MODE_SCHEMA:
         runtime["archive_mode"] = release["archive_mode"]
-    runtime.update(_provider_runtime_options(provider_projection, enrollment, fixture))
+    runtime.update(_provider_runtime_options(provider_projection, enrollment, custody))
     output["runtime.json"] = encoded(runtime)
     output["default-seccomp.json"] = base
     output["worker-seccomp.json"] = encoded(worker_seccomp(decode(base)))
@@ -1042,7 +1146,8 @@ def prepare_intents(archive_id):
         os.close(parent)
     destination = local(PREFIX / selected)
     release = _verify_stage(destination)
-    if selected != "releases/" + release.get("release_id", release["version"]):
+    name = release.get("release_id", release["version"])
+    if not isinstance(name, str) or selected != "releases/" + name:
         refuse("selected physical release identity mismatch")
     _verify_bindings()
     with _original_archive_lock(release):

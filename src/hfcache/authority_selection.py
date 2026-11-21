@@ -19,6 +19,7 @@ from hfcache.authority_guard import (
     _parent,
     _read_barrier,
     read_barrier,
+    read_projected_stock_marker,
 )
 from hfcache.authority_models import (
     AuthorityModel,
@@ -140,8 +141,41 @@ def decode_marker(barrier: AuthorityBarrier) -> AuthorityMarker:
         raise unavailable() from None
 
 
+def _stock_selection(server: ServerConfig) -> tuple[AuthorityBarrier, AuthorityMarker]:
+    from hfcache.host_helper_client import EndpointBinding  # noqa: PLC0415 - stock only
+    from hfcache.host_protocol import HostProtocolError  # noqa: PLC0415
+
+    gid = server.host_helper.api_host_gid
+    if gid is None or server.authority.selection_file != PRODUCTION_SELECTION_FILE:
+        raise unavailable()
+    try:
+        binding = EndpointBinding.from_startup(
+            profile="rootless",
+            api_host_gid=gid,
+            deployment_sha256=server.host_helper.deployment_sha256,
+        )
+        try:
+            barrier = read_projected_stock_marker(binding.stock_marker_approval())
+            enrollment = binding.owner_registration_enrollment
+            marker = decode_marker(barrier)
+            if (
+                enrollment is None
+                or marker.phase != "selected"
+                or marker.selection is None
+                or marker.selection.archive_id != enrollment.archive_id
+            ):
+                raise unavailable()
+            return barrier, marker
+        finally:
+            binding.close()
+    except OSError, ValueError, HostProtocolError:
+        raise unavailable() from None
+
+
 def startup_selection(server: ServerConfig) -> tuple[AuthorityBarrier, AuthorityMarker] | None:
     """Run inside the lifetime instance lock, before credentials, SQL or runtime."""
+    if server.authority.rootless_stock_marker:
+        return _stock_selection(server)
     try:
         barrier = read_barrier(server.authority.selection_file)
         if server.authority.profile == "legacy":

@@ -67,6 +67,8 @@ SELINUX_LABELS = {
     "engine_locks": "hfcache_host_helper_engine_lock_t",
     "engine_shared_memory": "hfcache_host_helper_engine_shm_t",
 }
+STOCK_CUSTODY_TYPE = "hfcache_stock_rootless_grant_t"
+_CUSTODY_LABELS = (SELINUX_LABELS["configuration"], STOCK_CUSTODY_TYPE)
 MOUNTINFO = Path("/proc/1/mountinfo")
 LOCKS = Path("/proc/locks")
 LOCK = Path("/run/hfcache/hfcache.lock")
@@ -103,6 +105,7 @@ START_TICKS_FIELD = 19
 LOCK_MODE = 0o600
 SCHEDULE_HISTORY_MODE = 0o700
 DISPOSABLE_CUSTODY_PROFILE = "isolated-registration-v1"
+STOCK_CUSTODY_PROFILE = "stock-registration-v1"
 _CUSTODY_POLICY_VERSION = 2
 ACTIONS = ("archive", "hub", "control", "schedule", "configuration", "observer")
 UNITS = (
@@ -551,7 +554,11 @@ class _Capture:
         }
 
     def label(
-        self, path: Path, expected_type: str, *, owner: tuple[int, int] | None = None
+        self,
+        path: Path,
+        expected_type: str | tuple[str, str],
+        *,
+        owner: tuple[int, int] | None = None,
     ) -> None:
         """Capture visible fixed-object label metadata without reading its body."""
         self.budget.consume(files=1)
@@ -576,6 +583,15 @@ class _Capture:
             _need(0 < len(value) <= MAX_SELINUX_CONTEXT)
             context = value.removesuffix(b"\0").decode("ascii")
             fields = context.split(":", 3)
+            if isinstance(expected_type, tuple):
+                # The one optional stock grant inode has a separate publisher.
+                # All later checks bind the original full label and file identity.
+                _need(path == POLICY and expected_type == _CUSTODY_LABELS)
+                expected_type = (
+                    STOCK_CUSTODY_TYPE
+                    if context == "system_u:object_r:" + STOCK_CUSTODY_TYPE + ":s0"
+                    else SELINUX_LABELS["configuration"]
+                )
             _need(
                 len(fields) == SELINUX_CONTEXT_FIELDS
                 and fields[1] == "object_r"
@@ -1016,6 +1032,11 @@ class AuthoritySnapshot:
             "runtime_profile_sha256": self.deployment["profile_evidence"]["runtime_profile_sha256"],
         }
 
+    def stock_provider_custody(self) -> bool:
+        if self._inspection.stock_custody:
+            self._inspection.capture.local(Path("/etc/hfcache/authority.json"))
+        return self._inspection.stock_custody
+
     def disposable_provider_custody(self) -> bool:
         """Only the independently indexed, explicitly enrolled manual-writer release selects it."""
         return self.owner_registration_binding() is not None and self._inspection.disposable_custody
@@ -1068,7 +1089,7 @@ class AuthoritySnapshot:
             capture.read(POLICY, maximum=4096, mode=0o600, gid=OWNER_GID)
             == self._inspection.policy_body
         )
-        capture.label(POLICY, SELINUX_LABELS["configuration"])
+        capture.label(POLICY, capture.labels[POLICY][1])
 
     def status(self) -> dict[str, Any]:
         """Keep the original public enum closed while a oneshot is starting."""
@@ -1305,6 +1326,7 @@ class _Inspection:
         self.guard = ""
         self.provider_owner_registration = False
         self.disposable_custody = False
+        self.stock_custody = False
         self.schedule_files: tuple[bytes, bytes | None] | None = None
         self.package_files: set[str] | None = None
         self.unit_states: dict[str, dict[str, str]] = {}
@@ -1360,6 +1382,16 @@ class _Inspection:
         else:
             self.rootless()
         self.configuration()
+        policy_label = self.capture.labels.get(POLICY)
+        dedicated_leaf = policy_label is not None and policy_label[1] == STOCK_CUSTODY_TYPE
+        _need(self.stock_custody == dedicated_leaf)
+        if self.stock_custody:
+            # rootless() replayed the independently indexed release and runtime;
+            # configuration() captured the selected original archive identity.
+            _need(
+                self.provider_owner_registration
+                and self.policy["provider_custody"]["archive_id"] == self.archive_id
+            )
 
     def bindings(self) -> None:
         profile = self.deployment["profile"]
@@ -1452,7 +1484,15 @@ class _Inspection:
             "helper_selinux_policy",
         ):
             self.capture.label(paths[role][0], SELINUX_LABELS["helper_code"])
-        for path in (POLICY, DEPLOYMENT, REVISION_KEY, SELINUX_INSTALLATION):
+        if (
+            self.deployment["profile"] == "rootless"
+            and self.deployment["profile_evidence"].get("archive_mode") == "manual-writer"
+            and "provider_custody" in self.policy
+        ):
+            self.capture.label(POLICY, _CUSTODY_LABELS)
+        else:
+            self.capture.label(POLICY, SELINUX_LABELS["configuration"])
+        for path in (DEPLOYMENT, REVISION_KEY, SELINUX_INSTALLATION):
             self.capture.label(path, SELINUX_LABELS["configuration"])
         self.capture.label(CONFIGURATION.parent, SELINUX_LABELS["configuration_directory"])
         self.capture.label(CONFIGURATION, SELINUX_LABELS["application_config"])
@@ -1702,11 +1742,13 @@ class _Inspection:
             )
             self.provider_owner_registration = True
         if "provider_custody_profile" in profile:
+            custody = profile["provider_custody_profile"]
             _need(
                 self.provider_owner_registration
-                and profile["provider_custody_profile"] == DISPOSABLE_CUSTODY_PROFILE
+                and custody in (DISPOSABLE_CUSTODY_PROFILE, STOCK_CUSTODY_PROFILE)
             )
-            self.disposable_custody = True
+            self.disposable_custody = custody == DISPOSABLE_CUSTODY_PROFILE
+            self.stock_custody = custody == STOCK_CUSTODY_PROFILE
 
     def configuration(self) -> None:
         try:
@@ -2383,7 +2425,7 @@ class PendingProviderPolicy:
             _policy_bytes(policy | {"provider_custody": original.policy["provider_custody"]})
             == original.policy_body
         )
-        capture.label(POLICY, SELINUX_LABELS["configuration"])
+        capture.label(POLICY, original.capture.labels[POLICY][1])
         _need(capture.labels[POLICY][1:] == original.capture.labels[POLICY][1:])
         inspection.policy, inspection.policy_body = policy, body
         inspection.legacy = inspection.legacy_namespace()

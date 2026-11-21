@@ -2125,12 +2125,23 @@ schema 2 with required `schema_version`, `service_uid`, `service_gid`, `app_imag
 host helper may also carry `provider_api_projection = true`. With that projection
 a separately indexed `provider_owner_registration = true` enrolls the selected
 API to offer its original startup and SQL locks. Both options accept only the
-literal boolean true when present. Other fields refuse. The enrolled helper
-startup binding uses integer schema version 2 and adds exactly one field to
-version 1. Its `provider_owner_registration` object contains the canonical
+literal boolean true when present. An enrolled release may also choose
+`provider_custody_profile` with the literal `isolated-registration-v1` or
+`stock-registration-v1`. The stock profile requires the separately enrolled
+system services and the selected, paused database API.
+
+The enrolled helper startup binding uses integer schema version 2 and adds
+one field to version 1. Its `provider_owner_registration` object contains the canonical
 `archive_id` UUID and the 64-character lowercase `runtime_profile_sha256` from
-the independently verified deployment index. Earlier releases retain their
-version 1 binding. See the [registration lifecycle](storage-provider.md#keep-blocked-work-owned).
+the independently verified deployment index. The armed stock helper uses
+schema version 3, adding `stock_marker_sha256` to the version 2 fields.
+This lowercase SHA-256 binds the original parent directory's device, inode
+and mode, the selected marker's device, inode, mode, link count, size and
+nanosecond modification and change times, and the SHA-256 of its bytes.
+It lets the keep-id API check the same publication seen by the host helper.
+Earlier unenrolled releases retain their version 1 binding. See
+[stock enrollment](stock-rootless-registration.md) and the
+[registration lifecycle](storage-provider.md#keep-blocked-work-owned).
 
 Existing field constraints remain; mode is
 exactly `guarded-readonly` or `manual-writer`. Existing runtime schema 1 remains

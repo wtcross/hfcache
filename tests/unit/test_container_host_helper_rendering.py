@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import shutil
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -34,6 +37,27 @@ def capture_helpers(deployment):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
         deployment.release["files"][name] = hashlib.sha256(body).hexdigest()
+
+
+def capture_stock_inputs(deployment):
+    root = Path(__file__).resolve().parents[2]
+    inputs = json.loads(
+        subprocess.check_output(
+            [
+                sys.executable,
+                "-ISB",
+                str(root / "scripts/render-native-provider-broker-manifest.py"),
+                "--stock-inputs",
+                str(root),
+            ]
+        )
+    )
+    for name, digest in inputs.items():
+        path = deployment.source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, path)
+        deployment.release["files"][name] = digest
+    return inputs
 
 
 def input_file(deployment, body, *, listed=True, capture=True):

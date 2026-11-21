@@ -1893,6 +1893,9 @@ registration bootstrap compares original manager-supplied host namespace
 descriptions to the actual process and thread and grants no mutation lease.
 An ambiguous descriptor send keeps both original loans. Registration alone
 cannot start checkpoint or effect processing.
+[Decision182](adr/decision-182.md) joins fresh stock observer evidence to
+the broker's actual host endpoint, projected kernel objects and donated OFDs.
+It requires the original API exit and both current lock names for retirement.
 Installed native issuer loader paths follow only the exact manifest pinned by
 protected approval. The July profile requires the named native test-unit approval
 and keeps eight fixed files, two exact aliases and the captured cache. The

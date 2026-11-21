@@ -20,7 +20,7 @@ import time
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
 from hfcache.host_protocol import (
@@ -280,6 +280,7 @@ class EndpointBinding:
     def _runtime_binding(self) -> dict[str, object]:
         value = self._read_binding()
         enrolled = "provider_owner_registration" in value
+        stock = "stock_marker_sha256" in value
         _need(
             set(value)
             == {
@@ -292,11 +293,15 @@ class EndpointBinding:
                 "helper",
             }
             | ({"provider_owner_registration"} if enrolled else set())
+            | ({"stock_marker_sha256"} if stock else set())
         )
         _need(
             type(value["schema_version"]) is int
-            and value["schema_version"] == (2 if enrolled else 1)
+            and value["schema_version"] == (3 if stock else 2 if enrolled else 1)
         )
+        if stock:
+            _need(enrolled)
+            _digest(value["stock_marker_sha256"])
         if enrolled:
             _need(self.profile == "rootless")
             approval = _record(value["provider_owner_registration"])
@@ -324,6 +329,67 @@ class EndpointBinding:
         _need(type(helper["uid"]) is int and helper["uid"] == 0)
         _need(type(helper["gid"]) is int and helper["gid"] == 0)
         return value
+
+    def stock_marker_approval(self) -> str:
+        """Authenticate the live stock helper and its fixed marker measurement."""
+        from hfcache.authority_guard import PRODUCTION_SELECTION_FILE  # noqa: PLC0415
+        from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES  # noqa: PLC0415
+        from hfcache.storage_provider_rootless_projection import _visible  # noqa: PLC0415
+
+        enrollment = self.owner_registration_enrollment
+        if self.profile != "rootless" or enrollment is None:
+            raise HostProtocolError(_DEPLOYMENT)
+        with Path("/proc/self/mountinfo").open("rb") as stream:
+            mounts = stream.read(MAX_MOUNTINFO_BYTES + 1)
+        _need(len(mounts) <= MAX_MOUNTINFO_BYTES)
+        # A child bind over the marker, socket or binding cannot substitute separate origins.
+        for path, target in (
+            (_PARENT, _PARENT),
+            (PRODUCTION_SELECTION_FILE, PRODUCTION_SELECTION_FILE.parent),
+        ):
+            record = _visible(PurePosixPath(path), mounts, require_local_ancestry=False)
+            _need(
+                record.mount_point == target
+                and "ro" in record.options
+                and "rw" not in record.options
+            )
+        context = b"system_u:object_r:hfcache_host_helper_runtime_t:s0"
+        _need(
+            os.getxattr(f"/proc/self/fd/{self._parent}/.", "security.selinux").removesuffix(b"\0")
+            == context
+        )
+        for name in (_BINDING, _SOCKET):
+            _need(
+                os.getxattr(
+                    f"/proc/self/fd/{self._parent}/{name}",
+                    "security.selinux",
+                    follow_symlinks=False,
+                ).removesuffix(b"\0")
+                == context
+            )
+        self.require_owner_registration(enrollment)
+        connection, peer, _ = self.connect(
+            deadline=time.monotonic() + CLIENT_SECONDS,
+            own_socket=lambda _socket: None,
+            enrollment=enrollment,
+        )
+        with connection:
+            try:
+                _need(peer is not None)
+                _need(
+                    connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERSEC, 1024).removesuffix(
+                        b"\0"
+                    )
+                    == b"system_u:system_r:hfcache_host_helper_t:s0"
+                )
+                approved = _digest(self._runtime_binding().get("stock_marker_sha256"))
+                self.require_owner_registration(enrollment)
+                if peer is not None:
+                    peer.check()
+                return approved
+            finally:
+                if peer is not None:
+                    peer.close()
 
     def require_owner_registration(self, enrollment: OwnerRegistrationEnrollment) -> None:
         """Bind the same current named parent and original helper generation."""

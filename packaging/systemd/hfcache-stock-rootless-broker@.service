@@ -1,0 +1,31 @@
+# The instance is the exact enrolled helper PID, not a controller argument.
+[Unit]
+Description=hfcache stock rootless registration receiver for helper PID %i
+Documentation=file:///opt/hfcache/current/docs/stock-rootless-registration.md
+
+[Service]
+Type=simple
+Slice=system.slice
+User=root
+Group=root
+SupplementaryGroups=hfcache
+WorkingDirectory=/
+ExecStart=/usr/local/libexec/hfcache-stock-rootless-broker
+OpenFile=/proc/%i/stat:custody-helper-stat:read-only
+OpenFile=/proc/%i/cgroup:custody-helper-cgroup:read-only
+OpenFile=/proc/1/ns/pid:custody-host-pidns:read-only
+OpenFile=/proc/1/ns/mnt:custody-host-mountns:read-only
+OpenFile=/etc/hfcache/host-helper-deployment.json:stock-deployment:read-only
+UMask=0027
+Restart=no
+KillMode=mixed
+SendSIGKILL=no
+TimeoutStopSec=infinity
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+UnsetEnvironment=CREDENTIALS_DIRECTORY HF_TOKEN HUGGING_FACE_HUB_TOKEN HUGGINGFACE_HUB_TOKEN HUGGINGFACEHUB_API_TOKEN HF_TOKEN_PATH HFCACHE_API_TOKEN HFCACHE_MCP_TOKEN
+# Keep the original host namespace. The receiver's domain governs access.

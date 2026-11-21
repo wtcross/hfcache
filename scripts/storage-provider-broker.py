@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -ISB
 """Load the normal native provider from independently approved source bytes (ADR177)."""
 
 import argparse
@@ -8,6 +8,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import pwd
 import re
 import stat
 import sys
@@ -17,6 +18,11 @@ from pathlib import Path
 PREFIX = Path("/opt/hfcache")
 APPROVAL = Path("/etc/hfcache/storage-provider")
 INSTALLED_LAUNCHER = Path("/usr/local/libexec/hfcache-storage-provider-broker")
+LIBEXEC = INSTALLED_LAUNCHER.parent
+STOCK_PREFIX = "hfcache-stock-rootless-"
+STOCK_ROLES = ("manager", "broker", "observer")
+STOCK_INTERPRETER = Path("/usr/bin/python3.12")
+MAX_INTERPRETER_BYTES = 32 << 20
 INSTALLED_MODE = 0o555
 LAUNCHER = "scripts/storage-provider-broker.py"
 ENTRY = "hfcache.storage_provider_installed_broker"
@@ -127,6 +133,50 @@ SOURCE_MODULES = (
 )
 SOURCE_FILES = frozenset({LAUNCHER, *(f"src/hfcache/{name}.py" for name in SOURCE_MODULES)})
 
+# ADR182. The registration-only actors do not import the effect supervisor.
+STOCK_SOURCE_MODULES = (
+    "authority_guard",
+    "host_peer",
+    "host_policy",
+    "host_protocol",
+    "storage_mounts",
+    "storage_provider_bootstrap",
+    "storage_provider_bus",
+    "storage_provider_bus_abi",
+    "storage_provider_intake",
+    "storage_provider_inventory_codec",
+    "storage_provider_issuer_artifact",
+    "storage_provider_issuer_maps",
+    "storage_provider_issuer_service",
+    "storage_provider_journal",
+    "storage_provider_original_checkpoint",
+    "storage_provider_owner_registration",
+    "storage_provider_protocol",
+    "storage_provider_received_intake",
+    "storage_provider_rootless_enrollment",
+    "storage_provider_rootless_issuer",
+    "storage_provider_rootless_phase",
+    "storage_provider_rootless_projection",
+    "storage_provider_rootless_rendezvous",
+    "storage_provider_stock_broker",
+    "storage_provider_stock_manager",
+    "storage_provider_stock_observer",
+    "storage_provider_stock_phase",
+    "storage_provider_stock_selection",
+    "storage_provider_stock_wire",
+    "storage_provider_stopped_ack",
+    "storage_provider_stopped_outcome",
+    "storage_provider_transport",
+)
+STOCK_UNIT_FILES = (
+    "packaging/systemd/hfcache-stock-rootless-manager.service",
+    "packaging/systemd/hfcache-stock-rootless-broker@.service",
+    "packaging/systemd/hfcache-stock-rootless-observer@.service",
+)
+STOCK_SOURCE_FILES = frozenset(
+    {LAUNCHER, *STOCK_UNIT_FILES, *(f"src/hfcache/{name}.py" for name in STOCK_SOURCE_MODULES)}
+)
+
 
 class StartupRefusalError(RuntimeError):
     """Protected launch inputs could not be established."""
@@ -144,8 +194,11 @@ def protected(info):
 class LocalMounts:
     """Qualify relevant visible mounts before walking protected locations."""
 
-    def __init__(self, raw):
+    def __init__(self, raw, *, stock=False):
         require(0 < len(raw) <= MAX_MOUNTINFO_BYTES, "unbounded native provider mountinfo")
+        # The stock actors need search and metadata on protected ancestors,
+        # including the system unit directory. No directory listing is performed.
+        self.directory_flags = DIRECTORY_FLAGS | (os.O_PATH if stock else 0)
         self.rows, self.locations = {}, {}
         for line in raw.splitlines():
             left, separator, right = line.partition(b" - ")
@@ -186,15 +239,17 @@ class LocalMounts:
         return visible, ancestors
 
 
-def local_mounts():
-    names = ("1", "self", "thread-self")
+def local_mounts(*, stock=False):
+    # Stock actors join authenticated host namespace evidence in their enrollment
+    # protocol. The unprivileged observer cannot open PID 1's namespace directly.
+    names = ("self", "thread-self") if stock else ("1", "self", "thread-self")
     namespaces = [Path(f"/proc/{name}/ns/mnt").stat() for name in names]
     require(
         all(os.path.samestat(namespaces[0], item) for item in namespaces[1:]),
         "native provider requires the initial mount namespace",
     )
     with Path("/proc/self/mountinfo").open("rb") as source:
-        return LocalMounts(source.read(MAX_MOUNTINFO_BYTES + 1))
+        return LocalMounts(source.read(MAX_MOUNTINFO_BYTES + 1), stock=stock)
 
 
 def require_descriptor_mount(fd, expected):
@@ -210,13 +265,13 @@ def directory(path, mounts):
     require(path.is_absolute() and ".." not in path.parts, "unsafe native provider path")
     prefix = Path("/")
     mount_id, _ = mounts.prove(prefix)
-    fd = os.open(prefix, DIRECTORY_FLAGS)
+    fd = os.open(prefix, mounts.directory_flags)
     try:
         require_descriptor_mount(fd, mount_id)
         for name in path.parts[1:]:
             prefix /= name
             mount_id, _ = mounts.prove(prefix)
-            child = os.open(name, DIRECTORY_FLAGS, dir_fd=fd)
+            child = os.open(name, mounts.directory_flags, dir_fd=fd)
             os.close(fd)
             fd = child
             require_descriptor_mount(fd, mount_id)
@@ -250,7 +305,10 @@ def protected_read(path, mounts, maximum=MAX_SOURCE_BYTES):
                     and stat.S_IMODE(before.st_mode) in {0o400, 0o444, 0o600, 0o644},
                     "native provider source approval is not Root-only to administer",
                 )
-            elif path == INSTALLED_LAUNCHER:
+            elif path == INSTALLED_LAUNCHER or (
+                path.parent == LIBEXEC
+                and path.name in {STOCK_PREFIX + role for role in STOCK_ROLES}
+            ):
                 require(
                     before.st_gid == 0 and stat.S_IMODE(before.st_mode) == INSTALLED_MODE,
                     "invalid fixed native provider launcher mode",
@@ -293,15 +351,18 @@ def unique_fields(pairs):
     return result
 
 
-def approved_sources(manifest, digest, release):
+def approved_sources(manifest, digest, release, *, stock=False):
     require(
         digest == hashlib.sha256(manifest).hexdigest().encode("ascii") + b"\n",
         "native provider source manifest digest disagrees with protected approval",
     )
     value = json.loads(manifest, object_pairs_hook=unique_fields)
+    fields = {"schema_version", "release", "files"}
+    if stock:
+        fields.add("interpreter_sha256")
     require(
         isinstance(value, dict)
-        and set(value) == {"schema_version", "release", "files"}
+        and set(value) == fields
         and type(value["schema_version"]) is int
         and value["schema_version"] == 1
         and value["release"] == release,
@@ -309,13 +370,20 @@ def approved_sources(manifest, digest, release):
     )
     files = value["files"]
     require(
-        isinstance(files, dict) and files.keys() == SOURCE_FILES,
+        isinstance(files, dict) and files.keys() == (STOCK_SOURCE_FILES if stock else SOURCE_FILES),
         "native provider manifest differs from the fixed Root source closure",
     )
     require(
         all(isinstance(digest, str) and SHA256.fullmatch(digest) for digest in files.values()),
         "invalid native provider source binding",
     )
+    if stock:
+        interpreter = value["interpreter_sha256"]
+        require(
+            isinstance(interpreter, str) and SHA256.fullmatch(interpreter),
+            "invalid stock provider interpreter binding",
+        )
+        return files, interpreter
     return files
 
 
@@ -389,8 +457,91 @@ def capture_release():
     return sources, hashlib.sha256(manifest_bytes).hexdigest()
 
 
+def capture_stock_release(role):
+    mounts = local_mounts(stock=True)
+    link, identity = selection(mounts)
+    release = PREFIX / link
+    manifest = APPROVAL / "stock-sources.json"
+    approval = APPROVAL / "stock-sources.sha256"
+    files, interpreter = approved_sources(
+        protected_read(manifest, mounts),
+        protected_read(approval, mounts, 65),
+        link.name,
+        stock=True,
+    )
+    launchers = {LIBEXEC / (STOCK_PREFIX + name): files[LAUNCHER] for name in STOCK_ROLES}
+    units = {
+        Path("/etc/systemd/system") / Path(name).name: files[name] for name in STOCK_UNIT_FILES
+    }
+    checked = {**launchers, **units, STOCK_INTERPRETER: interpreter}
+    for path, expected in checked.items():
+        maximum = MAX_INTERPRETER_BYTES if path == STOCK_INTERPRETER else MAX_SOURCE_BYTES
+        require(
+            hashlib.sha256(protected_read(path, mounts, maximum)).hexdigest() == expected,
+            "installed stock provider source digest mismatch",
+        )
+    executable = Path("/proc/self/exe")
+    require(
+        executable.readlink() == STOCK_INTERPRETER
+        and os.path.samestat(executable.stat(), STOCK_INTERPRETER.stat()),
+        "stock provider is not running the approved interpreter",
+    )
+    sources, total = {}, 0
+    for name, expected in files.items():
+        path = release / name
+        body = protected_read(path, mounts)
+        total += len(body)
+        require(total <= MAX_TOTAL_BYTES, "stock provider source closure exceeds its byte limit")
+        require(
+            hashlib.sha256(body).hexdigest() == expected, "stock provider source digest mismatch"
+        )
+        if name.startswith("src/hfcache/"):
+            sources[f"hfcache.{path.stem}"] = (path, body)
+    final_mounts = local_mounts(stock=True)
+    require(selection(final_mounts) == (link, identity), "stock provider release selection changed")
+    checked_paths = (PREFIX, manifest, approval, *checked, *(release / p for p in files))
+    require(
+        all(mounts.prove(path) == final_mounts.prove(path) for path in checked_paths),
+        "stock provider mount observations changed",
+    )
+    require(Path(__file__) == LIBEXEC / (STOCK_PREFIX + role), "stock provider launcher changed")
+    return sources
+
+
+def stock_role(launcher):
+    if launcher.parent != LIBEXEC:
+        return None
+    return next((role for role in STOCK_ROLES if launcher.name == STOCK_PREFIX + role), None)
+
+
+def run_stock(role):
+    uid = gid = 0
+    if role == "observer":
+        account = pwd.getpwnam("hfcache")
+        uid, gid = account.pw_uid, account.pw_gid
+        require(uid > 0 and gid > 0, "stock observer requires the enrolled service identity")
+    require(
+        os.getresuid() == (uid,) * 3 and os.getresgid() == (gid,) * 3 and os.getppid() == 1,
+        "stock provider requires the fixed system manager invocation and role identity",
+    )
+    sys.meta_path.insert(0, ApprovedPackage(capture_stock_release(role)))
+    importlib.import_module(f"hfcache.storage_provider_stock_{role}").run()
+
+
 def main():
     argparse.ArgumentParser(description=__doc__).parse_args()
+    role = stock_role(Path(__file__))
+    if role is not None:
+        require(
+            len(sys.argv) == 1
+            and sys.flags.isolated
+            and sys.flags.no_site
+            and sys.flags.dont_write_bytecode
+            and all(name != "hfcache" and not name.startswith("hfcache.") for name in sys.modules),
+            "stock provider requires the fixed isolated launcher",
+        )
+        run_stock(role)
+        return
     require(
         os.getresuid() == (0, 0, 0)
         and len(sys.argv) == 1
