@@ -1116,6 +1116,7 @@ def failure_metadata(error, operation):
     if operation not in {
         "serve",
         "observe-peer",
+        "observe-stock-peer",
         "observe-guard",
         "observe-intent-locks",
         "observe-engine",
@@ -1209,6 +1210,7 @@ def main():
         choices=(
             "serve",
             "observe-peer",
+            "observe-stock-peer",
             "observe-guard",
             "observe-intent-locks",
             "observe-engine",
@@ -1247,6 +1249,13 @@ def main():
                 bootstrap_work=bootstrap_work, started_at=started_at
             )
             refuse(False)  # noqa: FBT003 - a fixed exec must replace this child
+        if operation == "observe-stock-peer":
+            modules["host_peer"].observe_stock_peer(
+                modules["host_protocol"].require_procfs_descriptor,
+                bootstrap_work=bootstrap_work,
+                started_at=started_at,
+            )
+            return 0
         if operation in {"observe-peer", "observe-guard", "observe-intent-locks"}:
             if operation == "observe-peer":
                 observer = modules["host_peer"].observe_peer

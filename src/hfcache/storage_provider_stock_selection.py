@@ -14,8 +14,6 @@ from hfcache.storage_provider_bootstrap import _directory, _local, _stamp
 from hfcache.storage_provider_stock_wire import require
 
 _BROKER_FILES = {
-    "custody-helper-stat",
-    "custody-helper-cgroup",
     "custody-host-pidns",
     "custody-host-mountns",
 }

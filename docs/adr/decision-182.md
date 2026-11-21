@@ -53,11 +53,20 @@ service GID and the host proof are required together. Subsequent authority
 checks and owner loans retain the same inode and measurement. Earlier binding
 schemas carry no projected authority proof.
 
-PID 1 supplies both host namespace descriptors and the selected helper's stat
-and cgroup files to the broker. Its unit instance names that helper PID. The
-broker compares the PID and mount namespaces to itself and its calling
-thread. It opens the fixed local bootstrap and authority marker in
-registration-only mode. That bootstrap grants no archive mutation lease.
+PID 1 supplies both fixed host namespace descriptors to the broker, which
+compares them to its process and calling thread. The broker's unit instance
+names the selected helper PID. On systemd 257, `OpenFile=` passes a path with
+`%i` literally. The unit uses only fixed paths for `OpenFile=`. Both instance
+units use `Type=exec`. The publisher waits for systemd to report the instance
+active before checking the executable, invocation, credentials, cgroup,
+SELinux context and original pidfd. The protected
+stock manager opens the selected helper's `stat` and `cgroup` read-only and
+sends those two original descriptions to the broker over the authenticated
+private channel before the grant. The broker checks its unit instance against
+the helper PID, process birth and cgroup. Its acknowledgement binds the
+challenge, helper identity and original recipient broker. The broker opens
+the fixed local bootstrap and authority marker in registration-only mode.
+That bootstrap grants no archive mutation lease.
 
 The publisher delivers the granted policy, selected API pidfd and two original
 path-only lock names to that broker after API startup. Private Unix SEQPACKET
@@ -68,12 +77,17 @@ and lends its pidfd. The receiver compares both originals to the API connection
 and measures the observer's selected code, installed unit and interpreter.
 
 Each new observation binds a challenge to the attempt, selection epoch,
-deadline, peer and socket. The observer resolves the projected registration
-directory in the API's current mount view. Its reply includes the actual
-directory and socket as path-only kernel descriptions. PID 1 opens eight
-fixed proc metadata leaves for the enrolled API PID and the host lock table
-for the observer. The observer joins each original named inode to its
-exclusive whole-file FLOCK and creator PID in that table. The broker compares
+deadline, peer and socket. The fixed confined `observe-stock-peer` companion runs
+as the enrolled service identity and independently authenticates the actual
+API. It opens exactly eight canonical read-only proc leaves for that process
+(`stat`, `status`, `cgroup`, `cmdline`, `uid_map`, `gid_map`, `mountinfo` and
+`attr/current`). The manager relays the original descriptions to the stock
+observer in two authenticated groups of four tied to the same selection and
+original API pidfd. PID 1 supplies the fixed `/proc/locks` description. The
+observer resolves the projected registration directory in the API's current
+mount view and returns the actual directory and socket as path-only kernel
+descriptions. It joins each original named inode to its exclusive whole-file
+FLOCK and creator PID in the host lock table. The broker compares
 the projected directory and socket to its own host registration endpoint, including observed
 mount ID and actual read-only mount flags. For each of the two original
 descriptions donated directly by the API it checks read/write mode, service
@@ -82,21 +96,31 @@ creator, device and inode in its own fdinfo. A mutable
 request-supplied path, an old helper snapshot or a receipt from an exited
 process cannot establish these facts.
 
+SELinux checks the `ioctl` permission when the publisher or broker receives
+an `O_PATH` description through `SCM_RIGHTS`. The stock policy grants it on
+the dedicated lock file, registration directory and registration socket
+types and restricts the extended ioctl permission to `FIONREAD` (0x541b).
+
 After the original API pidfd signals exit, the observer resolves the two fixed
 host lock names again. The receiver verifies both against its original path
-pins, retained OFDs and FLOCK records before releasing them. Ambiguous custody
+pins, retained OFDs and FLOCK records before releasing them. The broker
+stays live after reporting retirement. The publisher obtains the observer's
+authenticated acknowledgement, closes its write half to that observer and
+relays the acknowledgement to the broker. The broker closes its write half
+after verifying the acknowledgement. This ordering keeps each sender's
+original pidfd live through the receiver's final packet check. Ambiguous custody
 remains held for reconciliation. The receiver has no public endpoint, archive
 data access, mount operation or scheduling authority.
 
 ## Consequences
 
-Deployment must qualify both the helper and the independent observer's
-read-mode proc access under enforcing policy. Manager and receiver retain
-their original generations. Policy publication, credential installation and
-activation require site authorization. Installed acceptance requires the
-actual transfer, observation of original-owner exit, retention of both locks
-and verified retirement. The selected native provider retains operation-time
-authority.
+Deployment must qualify the manager's and confined companion's read-mode proc
+access and the independent observer's receipt and validation under enforcing
+policy. Manager and receiver retain their original generations. Policy
+publication, credential installation and activation require site authorization.
+Installed acceptance requires the actual transfer, observation of original-owner
+exit, retention of both locks and verified retirement. The selected native
+provider retains operation-time authority.
 
 This decision amends [177](decision-177.md) and preserves
 [INV-026](../invariants.md#storage-target-identity-and-placement).

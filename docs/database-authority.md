@@ -96,6 +96,14 @@ separately. Root raw-store backup/workspaces are root-only0700 with0600 leaves.
 Service workspaces and database state belong to the approved service UID. Root
 proposals expose only the nonsecret delegation/attestation needed by that service;
 raw protected host originals, credential material and backup bodies remain private.
+
+Before `prepare`, verify that the approved service UID can read and traverse each
+ancestor directory of its backup output. The backup opens each ancestor with
+`O_RDONLY | O_DIRECTORY`, so search permission alone is insufficient. Scope any
+additional access to the service account and give it write access only within its
+own branch. Keep the root-only and service leaves private under their respective
+owners.
+
 Storage-provider bootstrap, protected program/source approvals and effect journals
 also remain outside SQL backup authority. Preserve and reconcile those protected
 host inputs separately; restoring rows cannot recreate their custody or authorize

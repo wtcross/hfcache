@@ -2,8 +2,8 @@
 """Immutable local staging and guarded rootless release selection.
 
 No pulls, secrets, service activation or NAS file I/O. Unknown artifacts/process
-state are preserved and refuse selection. Only a noncreating domain flock guards
-the atomic current link; normal runtime startup remains a separate operation.
+state are preserved and refuse selection. Original owner locks guard atomic
+selection. Runtime startup remains a separate operation.
 """
 
 import argparse
@@ -12,14 +12,17 @@ import contextlib
 import fcntl
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import pwd
 import re
+import secrets
 import stat
 import subprocess
 import sys
 import tomllib
+import zipfile
 from pathlib import Path, PurePosixPath
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -775,11 +778,17 @@ def stage(source, release, default_seccomp):
         return _stage(source, release, default_seccomp)
 
 
-def _stage(source, release, default_seccomp):
+def _stage(source, release, default_seccomp, *, attempt=None, approved_index=None):
     """Copy authenticated local inputs only inside the retained readonly window."""
     destination = local(PREFIX / "releases" / release.get("release_id", release["version"]))
     staging = local(
-        PREFIX / "releases" / (".container-stage-" + release.get("release_id", release["version"]))
+        PREFIX
+        / "releases"
+        / (
+            ".container-stage-"
+            + release.get("release_id", release["version"])
+            + ("-" + attempt if attempt else "")
+        )
     )
     parent = _parent(staging, protected=True)
     try:
@@ -818,6 +827,8 @@ def _stage(source, release, default_seccomp):
             ),
         )
         _verify_stage(staging)
+        if approved_index is not None:
+            _require_index(staging, approved_index)
         for directory, _, _ in os.walk(staging, topdown=False):
             sync_directory(Path(directory))
         os.rename(staging.name, destination.name, src_dir_fd=parent, dst_dir_fd=parent)
@@ -945,6 +956,13 @@ def quiescent(release):
     )
     if decode(result.stdout) != []:
         refuse("surviving rootless executor preserved")
+    _readonly_archive()
+    scopes = CGROUP_ROOT / f"user.slice/user-{release['service_uid']}.slice"
+    for group in scopes.glob("**/libpod*.scope"):
+        _empty_cgroup("/" + group.relative_to(CGROUP_ROOT).as_posix())
+
+
+def _readonly_archive():
     mounts = [row for row in mount_rows() if row[0] == Path("/srv/hfcache") and row[1] != "autofs"]
     if (
         len(mounts) != 1
@@ -953,9 +971,6 @@ def quiescent(release):
         or "rw" in mounts[0][2]
     ):
         refuse("read-only NAS barrier is not established")
-    scopes = CGROUP_ROOT / f"user.slice/user-{release['service_uid']}.slice"
-    for group in scopes.glob("**/libpod*.scope"):
-        _empty_cgroup("/" + group.relative_to(CGROUP_ROOT).as_posix())
 
 
 def _previous_selector(parent):
@@ -1199,11 +1214,511 @@ def prepare_intents(archive_id):
     return destination
 
 
-def main():
+_IDENTITY_FIELDS = ("marker_identity", "archive_lock", "startup_lock", "sql_lock")
+_DEVICE_INODE_FIELDS = 2
+_PROC_ID_FIELDS = 4
+_UPGRADE_DIGESTS = {
+    "previous_index_sha256",
+    "target_manifest_sha256",
+    "target_index_sha256",
+    "marker_sha256",
+    "root_proposal_sha256",
+    "service_proposal_sha256",
+    "backup_manifest_sha256",
+    "pending_policy_sha256",
+    "deployment_sha256",
+}
+_HELPER_POLICY = Path("/etc/hfcache/host-helper-policy.json")
+_HELPER_DEPLOYMENT = Path("/etc/hfcache/host-helper-deployment.json")
+_STOCK_SOCKETS = tuple(
+    Path(path)
+    for path in (
+        "/etc/hfcache/.host-helper-policy.grant",
+        "/run/hfcache-storage-provider/stock/broker.sock",
+        "/run/hfcache-storage-provider/stock/observer.sock",
+        "/run/hfcache-storage-provider/api/owner-registration.sock",
+        "/run/hfcache-host-helper/api/binding.json",
+        "/run/hfcache-host-helper/api/helper.sock",
+        "/run/hfcache-host-helper/provider-custody.sock",
+        "/run/hfcache/api/api.sock",
+        "/run/hfcache/jobs/writer.sock",
+        "/run/hfcache/jobs/verifier.sock",
+    )
+)
+
+
+def _sha(body):
+    return hashlib.sha256(body).hexdigest()
+
+
+def _upgrade_approval(raw):
+    value = decode(raw)
+    fields = _UPGRADE_DIGESTS | {
+        "schema_version",
+        "previous_release",
+        *_IDENTITY_FIELDS,
+        "archive_id",
+        "controller_id",
+        "generation",
+        "archive_mount",
+        "app_image",
+        "caddy_image",
+        "closed_assertion",
+    }
+    if (
+        not isinstance(value, dict)
+        or set(value) != fields
+        or type(value["schema_version"]) is not int
+        or value["schema_version"] != 1
+        or any(
+            not isinstance(value[k], str) or HEX.fullmatch(value[k]) is None
+            for k in _UPGRADE_DIGESTS
+        )
+        or any(
+            not isinstance(value[k], str) or IMAGE.fullmatch(value[k]) is None
+            for k in ("app_image", "caddy_image")
+        )
+        or not isinstance(value["previous_release"], str)
+        or not RELEASE_ID.fullmatch(value["previous_release"])
+        or any(
+            not isinstance(value[k], list)
+            or len(value[k]) != _DEVICE_INODE_FIELDS
+            or any(type(n) is not int or n <= 0 for n in value[k])
+            for k in _IDENTITY_FIELDS
+        )
+        or not isinstance(value["archive_mount"], dict)
+        or set(value["archive_mount"]) != {"id", "device", "source"}
+        or any(not isinstance(x, str) or not x for x in value["archive_mount"].values())
+        or any(
+            not isinstance(value[k], str) or not value[k]
+            for k in ("archive_id", "controller_id", "generation")
+        )
+        or not isinstance(value["closed_assertion"], str)
+    ):
+        refuse("invalid independent selected release approval")
+    return value
+
+
+def _selected_pair(previous, target):
+    keys = ("hostname", "service_uid", "service_gid", "archive_mode", "schema_version")
+    if (
+        previous["schema_version"] != MODE_SCHEMA
+        or previous["archive_mode"] != "manual-writer"
+        or any(previous[k] != target.get(k) for k in keys)
+        or tuple(map(int, target["version"].split(".")))
+        <= tuple(map(int, previous["version"].split(".")))
+    ):
+        refuse("selected release requires a newer manual writer for the original account and host")
+
+
+# The system interpreter supplies the host's D-Bus binding. Keep one connection
+# and PID 1 references while inspecting even a stopped, garbage-collectable unit.
+_GATE_OBSERVER = """import dbus, sys
+bus = dbus.SystemBus(private=True)
+name = "org.freedesktop.systemd1"
+manager = dbus.Interface(bus.get_object(name, "/org/freedesktop/systemd1"), name + ".Manager")
+for unit in sys.argv[2:]:
+    manager.RefUnit(unit)
+    path = manager.GetUnit(unit)
+    p = dbus.Interface(bus.get_object(name, path), "org.freedesktop.DBus.Properties")
+    iface = name + ".Unit"
+    load = str(p.Get(iface, "LoadState"))
+    if load == "masked":
+        continue
+    if load != "loaded" or bool(p.Get(iface, "NeedDaemonReload")):
+        sys.exit("unknown or stale launcher: " + unit)
+    rules = p.Get(iface, "Asserts")
+    if not any(str(kind) == "AssertPathExists" and not trigger and not negate
+               and str(argument) == sys.argv[1] for kind,trigger,negate,argument,result in rules):
+        sys.exit("missing effective activation assertion: " + unit)
+"""
+
+
+def _selected_mount(approval):
+    _readonly_archive()
+    mounts = [
+        line.split()
+        for line in MOUNTINFO.read_text().splitlines()
+        if line.split()[4] == "/srv/hfcache" and " - nfs" in line
+    ]
+    expected = approval["archive_mount"]
+    if len(mounts) != 1:
+        refuse("selected archive mount is ambiguous")
+    row = mounts[0]
+    tail = row[row.index("-") + 1 :]
+    if (
+        row[0] != expected["id"]
+        or row[2] != expected["device"]
+        or tail[1] != expected["source"]
+        or "ro" not in tail[2].split(",")
+        or "rw" in tail[2].split(",")
+    ):
+        refuse("original read-only mount and superblock must match the approval")
+
+
+def _selected_window(release, approval):
+    _selected_mount(approval)
+    sentinel = Path(approval["closed_assertion"])
+    if (
+        not Path("/proc/self/ns/mnt").samefile("/proc/1/ns/mnt")
+        or Path("/sys/fs/selinux/enforce").read_bytes() != b"1"
+    ):
+        refuse("selected upgrade requires enforcing policy in the system manager mount namespace")
+    if not sentinel.is_absolute() or sentinel != local(sentinel) or os.path.lexists(sentinel):
+        refuse("closed activation assertion is unavailable")
+    for ancestor in sentinel.parents:
+        info = ancestor.stat(follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            refuse("unprotected activation assertion")
+    account = pwd.getpwnam("hfcache")
+    if (account.pw_uid, account.pw_gid) != (release["service_uid"], release["service_gid"]):
+        refuse("selected writer account changed")
+    launchers = (
+        f"user@{account.pw_uid}.service",
+        "hfcache-containers.service",
+        "hfcache-host-helper.service",
+        "hfcache-stock-rootless-manager.service",
+    )
+    subprocess.run(  # noqa: S603 - fixed host observer and validated assertion
+        ["/usr/bin/python3", "-IB", "-c", _GATE_OBSERVER, str(sentinel), *launchers],
+        check=True,
+        capture_output=True,
+        timeout=15,
+    )
+    for unit in (
+        "hfcache-sync.timer",
+        "hfcache-verify.timer",
+        "hfcache-sync.service",
+        "hfcache-verify.service",
+    ):
+        state = system_show(unit)
+        if state.get("LoadState") != "masked":
+            refuse("native owner or calendar is not masked")
+        _quiescent_unit(unit, state)
+    observed = subprocess.run(
+        [
+            "/usr/bin/systemctl",
+            "--system",
+            "--no-pager",
+            "--plain",
+            "--no-legend",
+            "list-units",
+            "--all",
+            "hfcache-stock-rootless-broker@*.service",
+            "hfcache-stock-rootless-observer@*.service",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    instances = []
+    for row in observed.stdout.splitlines():
+        if not row.strip():
+            continue
+        name = row.split()[0]
+        if (
+            re.fullmatch(r"hfcache-stock-rootless-(?:broker|observer)@[1-9][0-9]*\.service", name)
+            is None
+        ):
+            refuse("unknown stock cohort")
+        instances.append(name)
+    for unit in (
+        *launchers,
+        *instances,
+        "hfcache-api.service",
+        "hfcache-api.socket",
+        "hfcache-verification.service",
+        "hfcache-verification.socket",
+        "hfcache-storage-provider.service",
+        "hfcache-readonly-guard.service",
+    ):
+        _quiescent_unit(unit, system_show(unit))
+    _empty_service_processes(account)
+    if any(os.path.lexists(path) for path in _STOCK_SOCKETS):
+        refuse("stock grant, binding or endpoint remains")
+
+
+def _empty_service_processes(account, *, proc=Path("/proc"), subids=Path("/etc")):
+    """Check even a rootless process moved out of the original user slice."""
+    ranges = {}
+    for key, name, primary in (
+        ("Uid:", "subuid", account.pw_uid),
+        ("Gid:", "subgid", account.pw_gid),
+    ):
+        assigned = [range(primary, primary + 1)]
+        for row in (subids / name).read_text().splitlines():
+            owner, _, spec = row.partition(":")
+            if owner in {account.pw_name, str(account.pw_uid)}:
+                start, count = map(int, spec.split(":"))
+                if start < 1 or count < 1:
+                    refuse("unusable subordinate identity mapping")
+                assigned.append(range(start, start + count))
+        ranges[key] = assigned
+    for entry in proc.iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            data = (entry / "status").read_text().splitlines()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        identities = {
+            row.split()[0]: row.split()[1:] for row in data if row.startswith(("Uid:", "Gid:"))
+        }
+        if identities.keys() != ranges.keys() or any(
+            len(ids) != _PROC_ID_FIELDS for ids in identities.values()
+        ):
+            refuse("incomplete process identity while proving service-account drain")
+        if any(
+            int(i) in group for key, ids in identities.items() for i in ids for group in ranges[key]
+        ):
+            refuse("service account or mapped container process survives")
+
+
+def _pending_selected(approval, previous, archive_id):
+    raw = read_file(_HELPER_POLICY, protected=True, maximum=4096)
+    policy = decode(raw)
+    deployment = read_file(_HELPER_DEPLOYMENT, protected=True, maximum=_MAX_MANIFEST)
+    decl = decode(deployment)
+    target = previous["release_id"]
+    if (
+        _sha(raw) != approval["pending_policy_sha256"]
+        or _sha(deployment) != approval["deployment_sha256"]
+        or not isinstance(policy, dict)
+        or set(policy) != {"schema_version", "permissions", "provider_custody", "deployment_sha256"}
+        or type(policy["schema_version"]) is not int
+        or policy["schema_version"] != MODE_SCHEMA
+        or policy["provider_custody"] != {"archive_id": archive_id, "state": "pending"}
+        or policy["deployment_sha256"] != _sha(deployment)
+        or not isinstance(policy["permissions"], dict)
+        or set(policy["permissions"])
+        != {"archive", "configuration", "control", "hub", "observer", "schedule"}
+        or any(type(v) is not bool for v in policy["permissions"].values())
+        or not isinstance(decl, dict)
+        or decl.get("profile") != "rootless"
+        or decl.get("release")
+        != {
+            "release_id": target,
+            "selector_target": "releases/" + target,
+            "version": previous["version"],
+        }
+    ):
+        refuse("selected upgrade requires the exact pending policy bound to the previous writer")
+    return [(p.stat().st_dev, p.stat().st_ino) for p in (_HELPER_POLICY, _HELPER_DEPLOYMENT)]
+
+
+def _installed_wheel(release, path):
+    from importlib.metadata import distribution
+
+    raw = read_file(path, protected=True)
+    if _sha(raw) != release["wheel_sha256"]:
+        refuse("maintenance wheel differs from the approved target")
+    if not sys.flags.isolated or not sys.dont_write_bytecode:
+        refuse("use the protected matching isolated maintenance installation")
+    dist = distribution("hfcache")
+    package = Path(dist.locate_file("hfcache"))
+    spec = importlib.util.find_spec("hfcache")
+    if (
+        dist.version != release["version"]
+        or spec is None
+        or spec.origin is None
+        or Path(spec.origin) != package / "__init__.py"
+        or not package.is_relative_to(Path(sys.prefix))
+        or package.is_relative_to(PREFIX / "releases")
+        or package.is_relative_to(REPOSITORY / "src")
+    ):
+        refuse("selected database verifier requires an independent matching installation")
+    with zipfile.ZipFile(io.BytesIO(raw)) as wheel:
+        members = set()
+        for entry in wheel.infolist():
+            if not entry.filename.startswith("hfcache/") or entry.is_dir():
+                continue
+            name = _relative(entry.filename).relative_to("hfcache").as_posix()
+            if name in members or entry.file_size > _MAX_ARTIFACT:
+                refuse("ambiguous approved wheel member")
+            members.add(name)
+            if read_file(package / name, protected=True, allow_empty=True) != wheel.read(entry):
+                refuse("installed maintenance package differs from approved wheel")
+        if "selected_release.py" not in members or {
+            p.relative_to(package).as_posix() for p in package.rglob("*.py")
+        } != {name for name in members if name.endswith(".py")}:
+            refuse("unexpected maintenance package source closure")
+
+
+def _selected_db_hold(release, wheel):
+    # Import only after independently verifying the installed maintenance code.
+    _installed_wheel(release, wheel)
+    from hfcache.errors import HfcacheError
+    from hfcache.selected_release import hold_selected_release
+
+    @contextlib.contextmanager
+    def verified(*args, **kwargs):
+        try:
+            with hold_selected_release(*args, **kwargs) as recheck:
+                yield recheck
+        except HfcacheError as error:
+            message = "selected database authority verification held"
+            raise ValueError(message) from error
+
+    return verified
+
+
+def _require_index(directory, expected):
+    if _sha(read_file(directory / _INDEX, protected=True, maximum=_MAX_MANIFEST)) != expected:
+        refuse("release index differs from independent approval")
+
+
+def _receipt(path, value):
+    """Publish complete bytes once. A killed attempt only leaves its private scratch file."""
+    raw = encoded(value)
+    if not os.path.lexists(path):
+        temporary = path.with_name(path.name + "-" + secrets.token_hex(12))
+        write_file(temporary, raw, mode=0o600)
+        # Every invocation holds the same verified original archive interlock;
+        # the directory and its complete intents are writable only by root.
+        temporary.rename(path)
+    if read_file(path, protected=True) != raw:
+        refuse("existing selected release intent or receipt differs")
+    sync_directory(path.parent)
+
+
+def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capability through durable selection
+    raw = read_file(options.approval, protected=True, maximum=8192)
+    approval = _upgrade_approval(raw)
+    old = approval["previous_release"]
+    previous_dir = local(PREFIX / "releases" / old)
+    previous = _verify_stage(previous_dir)
+    if previous.get("release_id") != old:
+        refuse("previous physical release differs")
+    _require_index(previous_dir, approval["previous_index_sha256"])
+    manifest_bytes = read_file(options.manifest, protected=True, maximum=_MAX_MANIFEST)
+    target = manifest(decode(manifest_bytes))
+    if _sha(manifest_bytes) != approval["target_manifest_sha256"] or any(
+        target[k] != approval[k] for k in ("app_image", "caddy_image")
+    ):
+        refuse("target manifest or independently approved images differ")
+    _selected_pair(previous, target)
+    source = local(options.source)
+    for tree, release in ((previous_dir, previous), (source, target)):
+        if _host_helper_options(tree, release) != (True, True, True, _STOCK_CUSTODY_PROFILE):
+            refuse("both artifacts must be stock enrolled manual writers")
+    for path, field, root in (
+        (options.root_proposal, "root_proposal_sha256", True),
+        (options.service_proposal, "service_proposal_sha256", False),
+    ):
+        if _sha(read_file(path, protected=root, maximum=_MAX_MANIFEST)) != approval[field]:
+            refuse("approved database publication proposal differs")
+    try:
+        hold = _selected_db_hold(target, options.maintenance_wheel)
+    except ImportError as error:
+        message = "independent installed maintenance verifier unavailable"
+        raise ValueError(message) from error
+    next_id = target["release_id"]
+    dest = local(PREFIX / "releases" / next_id)
+    intent = PREFIX / (".selected-upgrade-" + next_id + ".json")
+    complete = PREFIX / (".selected-upgrade-" + next_id + ".complete.json")
+    _selected_window(previous, approval)
+    with hold(
+        options.server_config,
+        options.root_proposal,
+        options.service_proposal,
+        options.workspace,
+        approval_sha256=_sha(raw),
+        marker_sha256=approval["marker_sha256"],
+        marker_identity=tuple(approval["marker_identity"]),
+    ) as verify:
+        proof = verify()
+        if any(
+            proof[key] != approval[key]
+            for key in (
+                "archive_id",
+                "controller_id",
+                "generation",
+                "archive_lock",
+                "startup_lock",
+                "sql_lock",
+                "backup_manifest_sha256",
+            )
+        ):
+            refuse("verified selected backup differs from approval")
+        lineage = _pending_selected(approval, previous, proof["archive_id"])
+        prefix = _parent(PREFIX / "current", protected=True)
+        try:
+            _previous_selector(prefix)
+            selected = os.stat("current", dir_fd=prefix, follow_symlinks=False)
+            if (
+                not stat.S_ISLNK(selected.st_mode)
+                or selected.st_uid != OWNER_UID
+                or selected.st_nlink != 1
+            ):
+                refuse("unprotected current selector")
+            before = os.readlink("current", dir_fd=prefix)
+            earlier, later = "releases/" + old, "releases/" + next_id
+            persisted = os.path.lexists(intent)
+            temporary = ".current-selected-" + _sha(raw)
+            if before != earlier and not (before == later and persisted):
+                refuse("current selector differs from recorded upgrade")
+            if (os.path.lexists(complete) and (not persisted or before != later)) or (
+                os.path.lexists(PREFIX / temporary) and (not persisted or before != earlier)
+            ):
+                refuse("unexplained selection evidence preserved")
+            record = {
+                "approval_sha256": _sha(raw),
+                "previous": earlier,
+                "target": later,
+                "database": proof,
+                "policy_and_deployment": lineage,
+            }
+            _verify_bindings()
+            _receipt(intent, record)
+            if not os.path.lexists(dest):
+                if before != earlier:
+                    refuse("occupied selector has no physical stage")
+                _stage(
+                    source,
+                    target,
+                    options.default_seccomp,
+                    attempt=secrets.token_hex(12),
+                    approved_index=approval["target_index_sha256"],
+                )
+            if _verify_stage(dest) != target or _verify_stage(previous_dir) != previous:
+                refuse("staged writer identity changed")
+            _require_index(previous_dir, approval["previous_index_sha256"])
+            _require_index(dest, approval["target_index_sha256"])
+            _selected_window(previous, approval)
+            _verify_bindings()
+            if (
+                verify() != proof
+                or _pending_selected(approval, previous, proof["archive_id"]) != lineage
+                or os.readlink("current", dir_fd=prefix) != before
+            ):
+                refuse("qualified selection boundary changed")
+            if before == earlier:
+                if not os.path.lexists(PREFIX / temporary):
+                    os.symlink(later, temporary, dir_fd=prefix)
+                item = os.stat(temporary, dir_fd=prefix, follow_symlinks=False)
+                if (
+                    not stat.S_ISLNK(item.st_mode)
+                    or item.st_uid != OWNER_UID
+                    or item.st_nlink != 1
+                    or os.readlink(temporary, dir_fd=prefix) != later
+                ):
+                    refuse("unexplained pending selector preserved")
+                os.replace(temporary, "current", src_dir_fd=prefix, dst_dir_fd=prefix)
+            os.fsync(prefix)
+            if os.readlink("current", dir_fd=prefix) != later or verify() != proof:
+                refuse("selected upgrade confirmation held")
+            _receipt(complete, record)
+        finally:
+            os.close(prefix)
+    return dest
+
+
+def main():  # noqa: PLR0912 - four separately guarded installation modes and local render
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "mode",
-        choices=("render", "stage", "switch", "prepare-intent-state"),
+        choices=("render", "stage", "switch", "prepare-intent-state", "upgrade-selected"),
         help="render: new local artifact tree; stage: protected immutable release; "
         "switch: inspect system/user managers and local Podman, retain original lock, "
         "then atomically select; no activation or credential delivery",
@@ -1218,11 +1733,34 @@ def main():
     parser.add_argument(
         "--default-seccomp", type=Path, default=Path("/usr/share/containers/seccomp.json")
     )
+    for argument in (
+        "approval",
+        "server-config",
+        "root-proposal",
+        "service-proposal",
+        "workspace",
+        "maintenance-wheel",
+    ):
+        parser.add_argument("--" + argument, type=Path, help="stopped selected upgrade only")
     options = parser.parse_args()
     if options.mode != "render" and os.geteuid() != 0:
         parser.error("stage/switch require root")
     try:
-        if options.mode == "prepare-intent-state":
+        if options.mode == "upgrade-selected":
+            if not all(
+                (
+                    options.approval,
+                    options.maintenance_wheel,
+                    options.manifest,
+                    options.server_config,
+                    options.root_proposal,
+                    options.service_proposal,
+                    options.workspace,
+                )
+            ):
+                refuse("upgrade-selected requires complete protected approval and database inputs")
+            destination = upgrade_selected(options)
+        elif options.mode == "prepare-intent-state":
             destination = prepare_intents(options.archive_id)
         elif options.mode == "switch":
             if not options.version:

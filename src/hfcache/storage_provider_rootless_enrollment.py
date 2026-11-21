@@ -389,9 +389,16 @@ def open_manager_rootless_registration(  # noqa: PLR0915 - one ordered cross-rol
             channel = inputs.stock_phase
             _require(type(channel) is StockPhaseChannel)
             channel.require_enrollment(bootstrap, expected, launch, held, body)
+            _require(helper._manager_files is not None)  # noqa: SLF001 - stock publisher's held originals
+            helper.require_generation()
     held.validate()
     issuer = ProtectedRootlessIssuerService.capture(
-        bootstrap, expected, helper, launch=launch, manager_helper_files=True, _manager_pins=held
+        bootstrap,
+        expected,
+        helper,
+        launch=launch,
+        manager_helper_files=inputs.stock_phase is None,
+        _manager_pins=held,
     )
     return ProtectedProviderOwnerListener(
         bootstrap, expected, startup_lock=startup_lock, sql_lock=sql_lock, issuer=issuer

@@ -4,15 +4,13 @@ Description=hfcache stock rootless registration receiver for helper PID %i
 Documentation=file:///opt/hfcache/current/docs/stock-rootless-registration.md
 
 [Service]
-Type=simple
+Type=exec
 Slice=system.slice
 User=root
 Group=root
 SupplementaryGroups=hfcache
 WorkingDirectory=/
 ExecStart=/usr/local/libexec/hfcache-stock-rootless-broker
-OpenFile=/proc/%i/stat:custody-helper-stat:read-only
-OpenFile=/proc/%i/cgroup:custody-helper-cgroup:read-only
 OpenFile=/proc/1/ns/pid:custody-host-pidns:read-only
 OpenFile=/proc/1/ns/mnt:custody-host-mountns:read-only
 OpenFile=/etc/hfcache/host-helper-deployment.json:stock-deployment:read-only

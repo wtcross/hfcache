@@ -3,6 +3,21 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## 0.3.6 — 2026-11-21
+
+- Fix stock rootless registration on systemd versions that treat `%i` in
+  `OpenFile=` as literal text. The publisher and confined helper open the
+  process metadata for the selected helper and API. The receiver and observer
+  verify the descriptors against the original processes before accepting
+  custody of the API's two locks.
+- Correct the SELinux rules for PID 1 to mount the publisher's private runtime
+  directory and for the publisher to send its readiness notification. Document
+  systemd unit labels and backup-directory access during SQLite migration.
+- Add `upgrade-selected` for a stopped stock rootless writer. The installer
+  compares the selected database, including committed WAL, with its verified
+  backup and holds the original locks while switching releases. The archive,
+  database authority and paused schedules retain their identities and state.
+
 ## 0.3.5 — 2026-11-21
 
 - Add opt-in local SQLite observations for Library, repository details and metadata

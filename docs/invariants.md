@@ -1895,7 +1895,15 @@ An ambiguous descriptor send keeps both original loans. Registration alone
 cannot start checkpoint or effect processing.
 [Decision182](adr/decision-182.md) joins fresh stock observer evidence to
 the broker's actual host endpoint, projected kernel objects and donated OFDs.
-It requires the original API exit and both current lock names for retirement.
+The protected stock manager supplies the broker with the selected helper's
+two read-only proc descriptions over the authenticated channel before the
+grant. The confined `observe-stock-peer` companion independently authenticates the
+actual API and opens its eight canonical proc leaves read-only. Both relayed
+groups bind to the same API pidfd and selection and go to the original stock
+observer. PID 1 supplies the fixed namespace, deployment and host lock-table
+descriptions through the reviewed units.
+The broker requires the original API exit and both current lock names for
+retirement.
 Installed native issuer loader paths follow only the exact manifest pinned by
 protected approval. The July profile requires the named native test-unit approval
 and keeps eight fixed files, two exact aliases and the captured cache. The

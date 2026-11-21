@@ -28,6 +28,8 @@ def _file_writer(tmp_path, monkeypatch):  # noqa: PLR0915 - shared actual-filesy
     """
     directory = tmp_path / "etc"
     directory.mkdir(mode=0o750)
+    # Checkpoint discovery also constructs this writer during pytest collection.
+    monkeypatch.setattr(authority_guard, "DEFAULT_SELECTION_FILE", directory / "authority.json")
     monkeypatch.setattr(configuration, "OWNER", os.getuid())
     monkeypatch.setattr(configuration, "OWNER_GID", os.getgid())
     for name, basename in {

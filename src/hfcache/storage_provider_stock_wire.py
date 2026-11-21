@@ -7,6 +7,7 @@ import json
 import os
 import pwd
 import re
+import select
 import socket
 import stat
 import struct
@@ -240,6 +241,19 @@ class StockChannel:
         finally:
             for fd in (*senders, *received):
                 os.close(fd)
+
+    def finish_writing(self) -> None:
+        self.connection.shutdown(socket.SHUT_WR)
+
+    def wait_for_write_shutdown(self) -> None:
+        """Keep the last authenticated sender live while its peer verifies that packet."""
+        poller = select.poll()
+        poller.register(self.connection, select.POLLIN | select.POLLRDHUP)
+        events = poller.poll(5000)
+        require(len(events) == 1 and events[0][0] == self.connection.fileno())
+        flags = events[0][1]
+        require(flags & select.POLLRDHUP and not flags & (select.POLLERR | select.POLLNVAL))
+        require(self.connection.recv(1, socket.MSG_DONTWAIT) == b"")
 
 
 def connect_manager(role: str) -> StockChannel:

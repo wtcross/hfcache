@@ -475,6 +475,62 @@ def test_readiness_send_is_only_to_fixed_manager_socket_domains():
     )
 
 
+def test_stock_publisher_readiness_send_is_scoped_to_pid1_socket_labels(monkeypatch):
+    monkeypatch.setitem(globals(), "POLICY", POLICY.with_name("hfcache-stock-rootless.cil"))
+    publisher = "hfcache_storage_provider_manager_t"
+    assert {
+        (source, target, cls, rights)
+        for source, target, cls, rights in access_rules("allow")
+        if target == "kernel_t" or (cls == "unix_dgram_socket" and target != "self")
+    } == {
+        (publisher, "init_t", "unix_dgram_socket", frozenset({"sendto"})),
+        (publisher, "kernel_t", "unix_dgram_socket", frozenset({"sendto"})),
+    }
+
+
+def test_stock_registration_path_pins_limit_ioctl_and_proc_openers(monkeypatch):
+    monkeypatch.setitem(globals(), "POLICY", POLICY.with_name("hfcache-stock-rootless.cil"))
+    publisher = "hfcache_storage_provider_manager_t"
+    witness = "hfcache_storage_provider_witness_t"
+    actors = "hfcache_stock_rootless_actors"
+    writer = "hfcache_archive_writer_t"
+    pins = {
+        (role, target, cls)
+        for role in (publisher, PROVIDER_BROKER)
+        for target, cls in (
+            ("hfcache_stock_rootless_lock_t", "file"),
+            (REGISTRATION_DIR, "dir"),
+            (REGISTRATION_SOCKET, "sock_file"),
+        )
+    }
+    rules = access_rules("allow")
+    assert {
+        (s, t, cls) for s, t, cls, perms in rules if cls != "fifo_file" and "ioctl" in perms
+    } == pins
+    assert {
+        (s, t, command, cls, tuple(numbers))
+        for kind, s, t, (command, cls, numbers) in (row for row in forms() if row[0] == "allowx")
+    } == {(s, t, "ioctl", cls, ("0x541b",)) for s, t, cls in pins}
+    assert {
+        (source, perms)
+        for source, target, cls, perms in rules
+        if target == writer and cls == "file"
+    } == {(role, frozenset({"getattr", "read"})) for role in (publisher, witness)}
+    assert (
+        actors,
+        writer,
+        "file",
+        frozenset({"open", "write", "append", "map", "execute", "setattr"}),
+    ) in access_rules("neverallow")
+    for role in (publisher, witness):
+        assert (role, SUBJECT, "fd", frozenset({"use"})) in rules
+    assert {
+        perms
+        for source, target, cls, perms in rules
+        if source == SUBJECT and target == publisher and cls == "unix_stream_socket"
+    } == {frozenset({"getattr", "getopt", "read", "write"})}
+
+
 def test_indexed_systemd_link_observation_grants_only_metadata_and_target_text():
     rules = access_rules("allow")
     assert [
@@ -827,6 +883,20 @@ def test_manager_mask_mounton_never_becomes_helper_mount_or_payload_authority():
         source == SUBJECT and "mounton" in rights
         for source, _target, _cls, rights in access_rules("allow")
     )
+
+
+def test_stock_manager_readwritepaths_requires_pid1_mounton_the_private_runtime(monkeypatch):
+    unit = (ROOT / "packaging/systemd/hfcache-stock-rootless-manager.service").read_text()
+    writable = next(
+        line.removeprefix("ReadWritePaths=")
+        for line in unit.splitlines()
+        if line.startswith("ReadWritePaths=")
+    )
+    assert "/run/hfcache-storage-provider/stock" in writable.split()
+    monkeypatch.setitem(globals(), "POLICY", POLICY.with_name("hfcache-stock-rootless.cil"))
+    assert [rule for rule in access_rules("allow") if "mounton" in rule[3]] == [
+        ("init_t", "hfcache_stock_rootless_runtime_t", "dir", frozenset({"mounton"}))
+    ]
 
 
 def test_rootless_network_state_directory_only_getattr_is_allowed():

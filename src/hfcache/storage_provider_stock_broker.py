@@ -53,17 +53,36 @@ _GROUP = re.compile(
 )
 
 
-def _open(
+def _receive_helper(channel: StockChannel, held: ExitStack) -> RootlessCustodyPeer:
+    """Acknowledge the publisher's original helper proc files before granting enrollment."""
+    group = _GROUP.fullmatch(_read_proc(Path("/proc/self/cgroup"), 4096))
+    if group is None:
+        raise StockRegistrationError
+    body, fds = channel.receive(rights=2)
+    for fd in fds:
+        held.callback(os.close, fd)
+    require(
+        set(body) == {"kind", "challenge", "pid", "birth"}
+        and body["kind"] == "helper-files"
+        and _TOKEN.fullmatch(body["challenge"])
+        and type(body["pid"]) is int
+        and body["pid"] == int(group[1])
+    )
+    helper = RootlessCustodyPeer(body["pid"], body["birth"], _HELPER_GROUP, _HELPER_LABEL)
+    helper = helper._with_helper_files(*fds)  # noqa: SLF001 - authenticated stock publisher
+    channel.send(body | {"kind": "helper-files-bound"})
+    return helper
+
+
+def _open(  # noqa: PLR0913, PLR0917 - checked helper, original release and enrollment inputs
     channel: StockChannel,
     original: ProtectedProviderBootstrap,
     body: dict,
     fds: tuple[int, ...],
     approved: tuple[Path, dict, str],
+    helper: RootlessCustodyPeer,
 ) -> tuple[ProtectedProviderOwnerListener, RootlessEnrollmentInputs, PhaseBinding]:
-    group = _GROUP.fullmatch(_read_proc(Path("/proc/self/cgroup"), 4096))
-    if group is None:
-        raise StockRegistrationError
-    helper_pid = int(group[1])
+    helper.require_generation()
     require(
         set(body) == {"kind", "attempt", "pending_sha256", "helper_generation", "peer", "witness"}
         and body["kind"] == "enroll"
@@ -74,7 +93,7 @@ def _open(
         and _SOURCE.fullmatch(body["pending_sha256"])
     )
     grant_fd, api_pidfd, startup_fd, sql_fd = fds
-    raw_grant, _ = _original_grant(grant_fd, None, helper_pid, stock=True)
+    raw_grant, _ = _original_grant(grant_fd, None, helper.pid, stock=True)
     policy = host_policy._policy(raw_grant)  # noqa: SLF001 - stock canonical helper policy
     require(
         selected_release(broker=True) == approved and policy["deployment_sha256"] == approved[2]
@@ -83,10 +102,8 @@ def _open(
     require(grant["state"] == "granted" and grant["attempt_id"] == body["attempt"])
     require(
         grant["helper"]["generation"] == body["helper_generation"]
-        and grant["helper"]["pid"] == helper_pid
-    )
-    helper = RootlessCustodyPeer(
-        helper_pid, grant["helper"]["start_ticks"], _HELPER_GROUP, _HELPER_LABEL
+        and grant["helper"]["pid"] == helper.pid
+        and grant["helper"]["start_ticks"] == helper.start_ticks
     )
     peer = decode_peer(body["peer"])
     settings = original.settings
@@ -233,10 +250,11 @@ def run() -> None:
     with connect_manager("broker") as channel, ExitStack() as inputs_owner:
         approved = selected_release(broker=True)
         bootstrap = ProtectedProviderBootstrap.for_stock_rootless_registration()
+        helper = _receive_helper(channel, inputs_owner)
         body, fds = channel.receive(rights=4)
         for fd in fds:
             inputs_owner.callback(os.close, fd)
-        listener, inputs, binding = _open(channel, bootstrap, body, fds, approved)
+        listener, inputs, binding = _open(channel, bootstrap, body, fds, approved, helper)
         owner = None
         try:
             while (
@@ -265,4 +283,7 @@ def run() -> None:
                 _hold()
             raise
         channel.send({"kind": "retired", "attempt": binding.attempt})
+        receipt, _ = channel.receive()
+        require(receipt == {"kind": "retirement-observed", "attempt": binding.attempt})
+        channel.finish_writing()
         print("stock rootless registration retired after original API exit", flush=True)  # noqa: T201

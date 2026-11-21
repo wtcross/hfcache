@@ -66,7 +66,13 @@ class OwnedFactory:
             )
 
         interlocks = list(self.interlocks)
-        if operation in {"freeze_bootstrap", "freeze", "publish", "repair_bootstrap"}:
+        if operation in {
+            "freeze_bootstrap",
+            "freeze",
+            "publish",
+            "repair_bootstrap",
+            "selected_release",
+        }:
             original = self.root / "root-helper"
             if any(
                 (original / name).exists() for name in (".configuration.lock", ".host-actions.lock")

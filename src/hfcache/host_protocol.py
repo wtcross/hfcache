@@ -860,8 +860,6 @@ class RootlessCustodyPeer:
 
     def with_manager_helper_files(self) -> RootlessCustodyPeer:
         """Use the two read-only helper proc files inherited by this system manager broker."""
-        _need(self._manager_files is None and self.security_label == _FIXED_HELPER_LABEL)
-        _require_manager_broker()
         _need(os.environ.get("LISTEN_PID") == str(os.getpid()), _PEER_REFUSED)
         names = os.environ.get("LISTEN_FDNAMES", "").split(":")
         _need(
@@ -870,21 +868,33 @@ class RootlessCustodyPeer:
         )
         _need(os.environ.get("LISTEN_FDS") == str(len(names)), _PEER_REFUSED)
 
-        def capture(leaf: str) -> _HelperProcFile:
-            role = "custody-helper-" + leaf
-            _need(role in names, _PEER_REFUSED)
-            descriptor = _SYSTEMD_FD_FIRST + names.index(role)
+        _need({"custody-helper-stat", "custody-helper-cgroup"} <= set(names), _PEER_REFUSED)
+        return self._with_helper_files(
+            _SYSTEMD_FD_FIRST + names.index("custody-helper-stat"),
+            _SYSTEMD_FD_FIRST + names.index("custody-helper-cgroup"),
+            inherited=True,
+        )
+
+    def _with_helper_files(
+        self, stat_fd: int, cgroup_fd: int, *, inherited: bool = False
+    ) -> RootlessCustodyPeer:
+        """Bind original read-only proc descriptions to this broker and helper generation."""
+        _need(self._manager_files is None and self.security_label == _FIXED_HELPER_LABEL)
+        _require_manager_broker()
+
+        def capture(leaf: str, descriptor: int) -> _HelperProcFile:
             info = os.fstat(descriptor)
             # ProtectProc may give this broker a different procfs superblock from PID 1.
             require_procfs_descriptor(descriptor)
-            # These two named slots stay owned by the broker service through its channel.
-            # Systemd initially clears close-on-exec to supply them to this executable.
-            os.set_inheritable(descriptor, False)  # noqa: FBT003 - positional-only native option
+            if inherited:
+                os.set_inheritable(descriptor, False)  # noqa: FBT003 - PID 1 supplied this slot
             return _HelperProcFile(
                 descriptor, info.st_dev, info.st_ino, os.geteuid(), f"/proc/{self.pid}/{leaf}"
             )
 
-        files = _HelperGenerationFiles(os.getpid(), capture("stat"), capture("cgroup"))
+        files = _HelperGenerationFiles(
+            os.getpid(), capture("stat", stat_fd), capture("cgroup", cgroup_fd)
+        )
         _need(files.stat.device == files.cgroup.device and files.stat.inode != files.cgroup.inode)
         result = RootlessCustodyPeer(self.pid, self.start_ticks, self.cgroup, self.security_label)
         object.__setattr__(result, "_manager_files", files)

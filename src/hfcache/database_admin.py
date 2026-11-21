@@ -92,7 +92,9 @@ _ROOT_MODE = 0o640
 _PRIVATE_MODE = 0o600
 _ROW_LIMIT = 100
 _DIRECTORY_MODE = 0o700
-_ROOT_PHASES = frozenset({"freeze_bootstrap", "freeze", "publish", "repair_bootstrap"})
+_ROOT_PHASES = frozenset(
+    {"freeze_bootstrap", "freeze", "publish", "repair_bootstrap", "selected_release"}
+)
 _ROOT_QUALIFICATION = Path("/etc/hfcache/authority-maintenance-qualification.json")
 
 type GuardFactory = Callable[[str, str], AuthorityMaintenanceGuard]

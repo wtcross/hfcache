@@ -11,6 +11,7 @@ import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from hfcache.authority_fencing import TransitionGuard, canonical_digest, unavailable
@@ -27,6 +28,7 @@ from hfcache.job_bootstrap import bootstrap_digest as fingerprint_bootstrap
 from hfcache.job_models import JobEvent
 from hfcache.read_database import APPLICATION_ID, MIGRATIONS, ReadIndex, ReadSnapshot
 from hfcache.server_config import ReadIndexConfig
+from hfcache.storage_provider_bootstrap import MAX_FDINFO_BYTES, _require_flock
 from hfcache.storage_provider_initialization_absence_schema import provider_evidence_schema_current
 from hfcache.storage_sql import (
     STORAGE_PROVIDER_VERSION,
@@ -34,7 +36,6 @@ from hfcache.storage_sql import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
     from hfcache.authority_models import SelectionIdentity
     from hfcache.config import ApplicationConfig
@@ -664,6 +665,17 @@ class UnselectedVerification:
         )
 
 
+def _require_owner_flock(descriptor: int, original: os.stat_result) -> None:
+    """An existing read-only description must still carry this process's whole-file flock."""
+    if (
+        not os.path.samestat(os.fstat(descriptor), original)
+        or (fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_ACCMODE) != os.O_RDONLY
+    ):
+        raise unavailable()
+    with Path(f"/proc/self/fdinfo/{descriptor}").open("rb") as stream:
+        _require_flock(stream.read(MAX_FDINFO_BYTES + 1), original, os.getpid())
+
+
 def inspect_native_replica(  # noqa: PLR0912, PLR0913, PLR0915 - complete quiesced copy/verify lifetime
     directory: Path,
     *,
@@ -671,6 +683,7 @@ def inspect_native_replica(  # noqa: PLR0912, PLR0913, PLR0915 - complete quiesc
     guard: TransitionGuard,
     workspace: Path,
     owner_uid: int | None = None,
+    owner_lock_fd: int | None = None,
     checkpoint: Callable[[str], None] | None = None,
 ) -> NativeReplica:
     """Privileged publication reads originals, opens SQLite ONLY on a private copy.
@@ -701,10 +714,19 @@ def inspect_native_replica(  # noqa: PLR0912, PLR0913, PLR0915 - complete quiesc
         ):
             raise unavailable()
         lock_info = _private(directory / ".owner.lock", owner_uid=expected_uid)
-        lock = os.open(directory / ".owner.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        # An installer retaining the original flock across selector publication
+        # lends its open file description. Closing our duplicate preserves its lock.
+        lock = (
+            os.open(directory / ".owner.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            if owner_lock_fd is None
+            else os.dup(owner_lock_fd)
+        )
         if (os.fstat(lock).st_dev, os.fstat(lock).st_ino) != (lock_info.st_dev, lock_info.st_ino):
             raise unavailable()
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if owner_lock_fd is None:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            _require_owner_flock(lock, lock_info)
         workspace.mkdir(mode=_DIRECTORY_MODE)
         _private(workspace, directory=True)
         facts: list[tuple[str, int, int, int, int, str]] = []
@@ -821,6 +843,7 @@ def verify_live_replica(  # noqa: PLR0913 - explicit protected readonly replica 
     guard: TransitionGuard,
     workspace: Path,
     owner_uid: int | None = None,
+    owner_lock_fd: int | None = None,
     checkpoint: Callable[[str], None] | None = None,
 ) -> ReplicaVerification:
     if proposal.manifest.selection is None:
@@ -839,6 +862,7 @@ def verify_live_replica(  # noqa: PLR0913 - explicit protected readonly replica 
         guard=guard,
         workspace=workspace,
         owner_uid=owner_uid,
+        owner_lock_fd=owner_lock_fd,
         checkpoint=checkpoint,
     )
     actual, expected = replica.metadata, current.manifest

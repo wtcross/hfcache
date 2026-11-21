@@ -78,3 +78,16 @@ now supplies the closed immutable sibling/mode, original-inode offline activatio
 role/domain and preserving procedure source. The original rationale and unrelated
 requirements remain. Source/binary/current-boolean checks establish no installed
 Enforcing, actual NFS or unattended-boot acceptance; those scopes remain explicit.
+
+### Stopped selected stock release upgrade (2026-11-21)
+
+A same-schema successor of an already selected database manual writer may
+advance the release selector under a fresh deployment maintenance fence,
+an independently authorized immutable release pair and a recomputed equality
+proof between the original live SQL files and the verified selected backup.
+The installer retains the original archive, startup and database owner locks
+across the selector replacement and parent directory fsync. Its existing
+legacy installation and downgrade guards remain in force. Profile, schema or
+authority changes use their own transition. An interruption preserves both
+releases, the original database and the durable upgrade intent. The operator
+can resume the same approval once the proved stopped conditions hold again.

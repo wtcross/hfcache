@@ -42,6 +42,8 @@ from hfcache.storage_provider_transport import ProtectedProviderPeer, _stamp
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from hfcache.storage_provider_stock_wire import StockChannel
+
 _UNIT = "hfcache-stock-rootless-observer@.service"
 _WITNESS = "system_u:system_r:hfcache_storage_provider_witness_t:s0"
 _RELEASES = Path("/opt/hfcache/releases")
@@ -60,6 +62,7 @@ _PHASE_SECONDS = 2
 _FDINFO = 16384
 _MODE = 0o600
 _SOCKET_MODE = 0o660
+_SYSTEMD_FD_FIRST = 3
 _FLOCK = re.compile(
     rb"\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+([1-9][0-9]*)\s+"
     rb"([0-9a-fA-F]+):([0-9a-fA-F]+):([1-9][0-9]*)\s+0\s+EOF"
@@ -83,44 +86,38 @@ def _fields(data: bytes) -> dict[bytes, bytes]:
     return fields
 
 
-_LEAVES = {
-    "api-stat": "stat",
-    "api-status": "status",
-    "api-cgroup": "cgroup",
-    "api-cmdline": "cmdline",
-    "api-uid_map": "uid_map",
-    "api-gid_map": "gid_map",
-    "api-mountinfo": "mountinfo",
-    "api-context": "attr/current",
-    "host-locks": "/proc/locks",
-}
-
-
 class _Inputs:
-    """PID 1 opened exactly these proc files for the selected API instance."""
+    """Pin PID 1's host lock table and the enrolled observer's original API proc files."""
 
-    def __init__(self, pid: int, owned: ExitStack) -> None:
+    def __init__(self, pid: int, owned: ExitStack, channel: StockChannel, selection: dict) -> None:
         self.pid = pid
-        names = os.environ.get("LISTEN_FDNAMES", "").split(":")
         require(
             os.environ.get("LISTEN_PID") == str(os.getpid())
-            and os.environ.get("LISTEN_FDS") == str(len(_LEAVES))
-            and len(names) == len(_LEAVES)
-            and set(names) == set(_LEAVES)
+            and os.environ.get("LISTEN_FDS") == "1"
+            and os.environ.get("LISTEN_FDNAMES") == "host-locks"
         )
-        self.leaves: dict[str, int] = {}
-        for fd, name in enumerate(names, 3):
-            owned.callback(os.close, fd)
-            os.set_inheritable(fd, False)  # noqa: FBT003 - original PID 1 file
-            leaf = _LEAVES[name]
-            expected = Path("/proc", str(pid), leaf)
-            self._original(fd, expected)
-            self.leaves[leaf] = fd
+        locks = _SYSTEMD_FD_FIRST
+        owned.callback(os.close, locks)
+        os.set_inheritable(locks, False)  # noqa: FBT003 - original PID 1 file
+        self._original(locks, Path("/proc/locks"))
+        self.leaves = {"/proc/locks": locks}
+        deadline = time.monotonic() + _PHASE_SECONDS
+        leaves_in_order = host_peer.STOCK_API_PROC_LEAVES
+        for batch, leaves in enumerate((leaves_in_order[:4], leaves_in_order[4:])):
+            body, fds = channel.receive(rights=len(leaves), deadline=deadline)
+            for fd in fds:
+                owned.callback(os.close, fd)
+            require(body == selection | {"kind": "api-proc-files", "batch": batch})
+            require(type(body["batch"]) is int)
+            for leaf, fd in zip(leaves, fds, strict=True):
+                self._original(fd, Path("/proc", str(pid), leaf))
+                self.leaves[leaf] = fd
 
     @staticmethod
     def _original(fd: int, expected: Path) -> None:
         flags = fcntl.fcntl(fd, fcntl.F_GETFL)
         require(flags & os.O_ACCMODE == os.O_RDONLY and not flags & os.O_PATH)
+        require(not os.get_inheritable(fd))
         require_procfs_descriptor(fd)
         require(
             Path("/proc/self/fd", str(fd)).readlink() == expected
@@ -130,12 +127,15 @@ class _Inputs:
 
     def read(self, name: str, budget: host_peer._Budget, maximum: int) -> bytes:
         fd = self.leaves[name]
+        expected = Path("/proc", str(self.pid), name)
+        self._original(fd, expected)
         budget.consume()
         raw = bytearray()
         while True:
             budget.remaining()
             chunk = os.pread(fd, min(65536, maximum + 1 - len(raw)), len(raw))
             if not chunk:
+                self._original(fd, expected)
                 return bytes(raw)
             raw.extend(chunk)
             budget.consume(size=len(chunk))
@@ -522,7 +522,7 @@ def run() -> None:
         )
         identity = live_pidfd(fd, pid)
         witness = _witness(pid)
-        inputs = _Inputs(pid, held)
+        inputs = _Inputs(pid, held, channel, selection)
         facts = _process(inputs, _budget(time.monotonic() + _PHASE_SECONDS))
         original_locks = held.enter_context(_host_locks(_budget(time.monotonic() + _PHASE_SECONDS)))
         peer = ProtectedProviderPeer(
@@ -573,6 +573,8 @@ def run() -> None:
                     channel.send({"kind": "retiring", "request": request}, current)
                 done, _ = channel.receive(rights=0)
                 require(done == {"kind": "retired", "attempt": attempt})
+                channel.send({"kind": "retirement-observed", "attempt": attempt})
+                channel.wait_for_write_shutdown()
                 return
             require(
                 len(nonces) < _MAX_REQUESTS

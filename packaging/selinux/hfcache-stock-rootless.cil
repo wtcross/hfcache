@@ -107,6 +107,8 @@
 (allow hfcache_stock_rootless_actors self (unix_stream_socket (create connect read write getattr getopt setopt shutdown)))
 (allow hfcache_storage_provider_manager_t self (unix_dgram_socket (create connect write getattr getopt setopt)))
 (allow hfcache_storage_provider_manager_t init_t (unix_dgram_socket (sendto)))
+; PID 1's notification socket can carry the kernel_t SID.
+(allow hfcache_storage_provider_manager_t kernel_t (unix_dgram_socket (sendto)))
 (allow hfcache_storage_provider_manager_t cgroup_t (dir (getattr search)))
 (allow hfcache_storage_provider_manager_t hfcache_host_helper_t (dir (getattr search)))
 (allow hfcache_storage_provider_manager_t hfcache_host_helper_t (file (getattr open read)))
@@ -158,6 +160,8 @@
 (neverallow hfcache_host_helper_t hfcache_stock_rootless_marker_t (file (write create append link unlink rename setattr relabelfrom relabelto)))
 (neverallow hfcache_archive_writer_t hfcache_stock_rootless_marker_t (file (write create append link unlink rename setattr relabelfrom relabelto)))
 
+; PID 1 attaches the manager's ReadWritePaths before entering its domain.
+(allow init_t hfcache_stock_rootless_runtime_t (dir (mounton)))
 ; Root-only receiver and service-account observer sockets have separate labels.
 (allow hfcache_storage_provider_manager_t hfcache_stock_rootless_runtime_t (dir (getattr search open read write add_name remove_name)))
 (allow hfcache_stock_rootless_actors hfcache_stock_rootless_runtime_t (dir (getattr search)))
@@ -174,6 +178,20 @@
 (allow hfcache_storage_provider_manager_t hfcache_storage_provider_witness_t (fd (use)))
 (allow hfcache_storage_provider_broker_t hfcache_storage_provider_witness_t (fd (use)))
 (allow hfcache_storage_provider_broker_t hfcache_archive_writer_t (fd (use)))
+; SCM_RIGHTS receive checks ioctl on an O_PATH descriptor with neither access
+; mode. Allow only FIONREAD in the extended ioctl rules for these three pins.
+(allow hfcache_storage_provider_manager_t hfcache_stock_rootless_lock_t (file (ioctl)))
+(allowx hfcache_storage_provider_manager_t hfcache_stock_rootless_lock_t (ioctl file (0x541b)))
+(allow hfcache_storage_provider_broker_t hfcache_stock_rootless_lock_t (file (ioctl)))
+(allowx hfcache_storage_provider_broker_t hfcache_stock_rootless_lock_t (ioctl file (0x541b)))
+(allow hfcache_storage_provider_manager_t hfcache_storage_provider_registration_dir_t (dir (ioctl)))
+(allowx hfcache_storage_provider_manager_t hfcache_storage_provider_registration_dir_t (ioctl dir (0x541b)))
+(allow hfcache_storage_provider_broker_t hfcache_storage_provider_registration_dir_t (dir (ioctl)))
+(allowx hfcache_storage_provider_broker_t hfcache_storage_provider_registration_dir_t (ioctl dir (0x541b)))
+(allow hfcache_storage_provider_manager_t hfcache_storage_provider_registration_sock_t (sock_file (ioctl)))
+(allowx hfcache_storage_provider_manager_t hfcache_storage_provider_registration_sock_t (ioctl sock_file (0x541b)))
+(allow hfcache_storage_provider_broker_t hfcache_storage_provider_registration_sock_t (sock_file (ioctl)))
+(allowx hfcache_storage_provider_broker_t hfcache_storage_provider_registration_sock_t (ioctl sock_file (0x541b)))
 (allow hfcache_host_helper_t hfcache_storage_provider_registration_dir_t (dir (getattr search)))
 (allow hfcache_stock_rootless_actors hfcache_storage_provider_registration_dir_t (dir (getattr search)))
 (allow hfcache_stock_rootless_actors hfcache_storage_provider_registration_sock_t (sock_file (getattr)))
@@ -212,11 +230,17 @@
 (neverallow hfcache_stock_rootless_actors domain (process (ptrace)))
 (neverallow hfcache_stock_rootless_actors systemd_unit_file_t (service (start stop enable disable reload)))
 
-; PID 1 opens the exact selected instance's stat/status/maps/cgroup/etc. The
-; service UID owns the child user namespace. The read-mode kernel check for
+; The existing confined metadata helper opens the selected API's proc files.
+; Its dedicated child inherits a full-duplex socketpair across exec. SELinux
+; checks both access modes at transition. The publisher and witness can read
+; the transferred descriptions while API files remain closed to pathname open.
+(allow hfcache_host_helper_t hfcache_storage_provider_manager_t (unix_stream_socket (getattr getopt read write)))
+(allow hfcache_storage_provider_manager_t hfcache_host_helper_t (fd (use)))
+(allow hfcache_storage_provider_witness_t hfcache_host_helper_t (fd (use)))
+(allow hfcache_storage_provider_manager_t hfcache_archive_writer_t (file (getattr read)))
+; The service UID owns the child user namespace. The read-mode kernel check for
 ; /proc/<pid>/root and ns/* requires cap_userns sys_ptrace there. The initial
 ; capability and SELinux process:ptrace are independently prohibited above.
-(allow init_t hfcache_archive_writer_t (file (getattr open read)))
 (allow hfcache_storage_provider_witness_t hfcache_archive_writer_t (process (getattr)))
 (allow hfcache_storage_provider_witness_t hfcache_archive_writer_t (dir (getattr search)))
 (allow hfcache_storage_provider_witness_t hfcache_archive_writer_t (lnk_file (getattr read)))

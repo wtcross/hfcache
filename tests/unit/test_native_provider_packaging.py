@@ -376,6 +376,7 @@ def test_stock_units_use_the_direct_fixed_launcher_and_keep_original_broker_inpu
         assert "[Install]" not in unit
         assert "NoNewPrivileges=yes" in unit
         if role != "manager":
+            assert "Type=exec" in unit
             assert "CapabilityBoundingSet=" in unit
             assert not any(
                 line.startswith(("PrivateTmp=", "ProtectSystem=", "ProtectProc=")) for line in unit
@@ -383,8 +384,6 @@ def test_stock_units_use_the_direct_fixed_launcher_and_keep_original_broker_inpu
         if role == "broker":
             assert "Slice=system.slice" in unit
             assert [line for line in unit if line.startswith("OpenFile=")] == [
-                "OpenFile=/proc/%i/stat:custody-helper-stat:read-only",
-                "OpenFile=/proc/%i/cgroup:custody-helper-cgroup:read-only",
                 "OpenFile=/proc/1/ns/pid:custody-host-pidns:read-only",
                 "OpenFile=/proc/1/ns/mnt:custody-host-mountns:read-only",
                 "OpenFile=/etc/hfcache/host-helper-deployment.json:stock-deployment:read-only",
@@ -394,14 +393,6 @@ def test_stock_units_use_the_direct_fixed_launcher_and_keep_original_broker_inpu
             assert "After=hfcache-stock-rootless-manager.service" in unit
             assert "Slice=system.slice" in unit
             assert [line for line in unit if line.startswith("OpenFile=")] == [
-                "OpenFile=/proc/%i/stat:api-stat:read-only",
-                "OpenFile=/proc/%i/status:api-status:read-only",
-                "OpenFile=/proc/%i/cgroup:api-cgroup:read-only",
-                "OpenFile=/proc/%i/cmdline:api-cmdline:read-only",
-                "OpenFile=/proc/%i/uid_map:api-uid_map:read-only",
-                "OpenFile=/proc/%i/gid_map:api-gid_map:read-only",
-                "OpenFile=/proc/%i/mountinfo:api-mountinfo:read-only",
-                "OpenFile=/proc/%i/attr/current:api-context:read-only",
                 "OpenFile=/proc/locks:host-locks:read-only",
             ]
         else:

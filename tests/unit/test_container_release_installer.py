@@ -874,7 +874,7 @@ def test_host_installer_runs_with_its_system_python_without_the_application_envi
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "{render,stage,switch,prepare-intent-state}" in result.stdout
+    assert "{render,stage,switch,prepare-intent-state,upgrade-selected}" in result.stdout
 
 
 @pytest.mark.parametrize("installed", tuple(installer.BINDINGS))

@@ -22,6 +22,10 @@ import sys
 from pathlib import Path
 from hfcache import server
 from hfcache.errors import HfcacheError
+from hfcache.server_config import load_server_config
+server.load_server_config = lambda path: load_server_config(
+    path, authority_selection_file=path.parent/'authority.json'
+)
 original = server.create_app
 server.create_app = lambda policy, **options: original(
     policy, instance_lock_path=Path(sys.argv[1]).parent/'daemon.lock', **options
@@ -75,6 +79,7 @@ def _settings(policy):
     text = (
         f'schema_version=1\narchive_config="{policy.archive_config}"\n'
         f'state_directory="{policy.state_directory}"\n'
+        f'[authority]\nselection_file="{path.parent / "authority.json"}"\n'
         f'[credentials.writer]\nfile="{policy.credentials.writer.file}"\n'
         f'[listener]\nunix_socket="{policy.listener.unix_socket}"\n'
         f"unix_enabled={str(policy.listener.unix_enabled).lower()}\n"

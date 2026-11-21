@@ -428,8 +428,10 @@ unfinished operation records. Restore a target-compatible protected server
 configuration while the provider is stopped. Retain the reviewed optional
 drop-in as evidence and remove it from the effective unit before returning to
 the disabled profile. Resume only under separately approved, verified
-authority. The legacy release installer cannot switch a selected database
-authority.
+authority. For an already selected, stopped database writer, a newer stock manual
+writer with the same schema can be selected under the [backed-up selected upgrade
+procedure](containers.md#stopped-selected-stock-upgrade). The ordinary legacy
+installer verbs retain their database barrier.
 
 ### Native verifier identity
 

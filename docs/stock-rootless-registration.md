@@ -4,6 +4,8 @@ Stock enrollment transfers custody of the original startup and SQLite owner
 locks from the selected manual-writer API to a registration-only system service.
 It requires an explicit enrollment under [decision 182](adr/decision-182.md).
 Registration itself grants no archive operation, public endpoint or schedule.
+For an existing legacy writer, start with the
+[cutover sequence](#switch-an-existing-legacy-writer) below.
 
 ## Provision the selected release
 
@@ -43,16 +45,22 @@ Registration itself grants no archive operation, public endpoint or schedule.
    `/var/lib/hfcache/read-index`. It selects paused database authority and
    database storage targets with the native provider disabled. Its user
    target starts Caddy and the API. The legacy verifier stays dormant to
-   preserve unfinished records in its original store. Complete the
+   preserve unfinished records in its original store. Prepare for the
    protected [authority transition](database-authority.md#prepare-the-transition)
    with the services cold. The rootless installer stages and selects the
    release before publication of the database barrier. Use a separately
    protected host configuration with the host service identity, host
    credential paths and `authority.jobs.qualification_file` for maintenance.
 
-   Provision the database directory as service-owned with mode `0700` and
-   ordinary container-readable labels. Label `/run/hfcache/api.lock` and
-   `/var/lib/hfcache/read-index/.owner.lock` with exactly
+   Preserve any existing read index and its owner lock. If the entire
+   database directory is absent, leave it absent through Root's
+   `freeze-bootstrap`. That phase records the parent identity. The service
+   account's `prepare` creates the local database directory and owner lock.
+   Before API startup, verify the directory is service-owned, mode `0700`.
+   Verify and apply the ordinary `container_file_t` type to the directory,
+   `read-index.sqlite` and each existing `-wal`, `-shm` or `-journal` sidecar
+   by its exact path, preserving each original inode. Label the original
+   `/run/hfcache/api.lock` and `/var/lib/hfcache/read-index/.owner.lock` with
    `system_u:object_r:hfcache_stock_rootless_lock_t:s0`. Both leaves stay
    owned by the enrolled host service UID/GID with mode `0600`. The API binds
    the startup lock and database directory writable with their existing labels.
@@ -60,24 +68,48 @@ Registration itself grants no archive operation, public endpoint or schedule.
 
    Provision `/run/hfcache/jobs` and its `instances` subdirectory as
    service-owned local directories with mode `0700`. Keep the original
-   `/run/hfcache/hfcache.lock.intent` companion and the two original private
-   maintenance locks `writer.lock` and `verifier.lock` under `instances`.
+   `/run/hfcache/hfcache.lock.intent` companion. If the legacy owners never
+   used `instances/writer.lock` and `instances/verifier.lock`, those two new
+   role locks can be provisioned before drain with the matched release's
+   `hfcache.api.lifecycle.instance_lock` as the service account. Before
+   `freeze-bootstrap`, verify the old owners are stopped and record the
+   device and inode of each original interlock, including both mode-`0600`
+   role locks. Preserve them and the separate legacy verifier store and
+   lifetime locks through the transition.
    The API alone receives the writable jobs directory, where it opens
    `writer.sock` and `verifier.sock` as container UID/GID `981:981`. Provision
    the separate Podman secret `hfcache.job-worker` with 32 to 4096 bytes
    distinct from every public and Hub credential. Podman delivers it only
    to the API at `/run/secrets/hfcache.job-worker` with mode `0400`.
-2. Preserve the approved `/etc/hfcache/storage-provider/bootstrap.json`,
-   the selected authority marker and the original lock names. After
-   the matched release's `python -m hfcache.database_admin` publishes
-   the final selected original, apply
+2. After the matched release's `python -m hfcache.database_admin` publishes
+   the selected authority marker, apply
    `system_u:object_r:hfcache_stock_rootless_marker_t:s0` to that single
    `/etc/hfcache/authority.json` inode. Keep it Root-owned with the enrolled
    service group and mode `0440` or `0640`. The API sees it through its
    read-only configuration directory. A replacement or relabel invalidates
    the captured publication. Finish retirement before maintenance, then
-   verify and enroll the new publication independently. Provision the
-   protected pending host-helper policy with
+   verify and enroll the new publication independently.
+
+   Preserve and verify an existing approved
+   `/etc/hfcache/storage-provider/bootstrap.json` against this selection.
+   On first enrollment, use the controller and archive UUIDs from the final
+   marker, the current boot ID, PID 1's PID and mount namespace inodes, the
+   enrolled UID/GID and the original archive lock's device and inode. The
+   [schema-1 bootstrap](../src/hfcache/storage_provider_bootstrap.py)
+   selects `rootless`, `manual-writer`, runtime `/run/hfcache-storage-provider`
+   and state `/var/lib/hfcache-storage-provider`.
+   The selection digest is SHA-256 of the marker's `selection` object encoded
+   as sorted compact JSON. Each `approved_policies` entry must identify an
+   independently approved [storage policy](storage-targets.md#use-the-database-resource-profile)
+   by its actual version and canonical policy digest. If none is approved,
+   hold enrollment. Install the verified bootstrap as a single-link local
+   file owned by Root, for example mode `0440` with the enrolled service group.
+   Keep the native provider disabled throughout registration.
+
+   Back up the original helper policy. When upgrading version 1, carry its
+   six permission values into the pending version 2 policy and bind the digest
+   of the newly approved deployment receipt. Use the
+   [canonical encoding](host-administration.md#independent-policy-and-deployment-evidence) with
    `"provider_custody": {"state": "pending", "archive_id": "<selected UUID>"}`.
    The policy must carry `system_u:object_r:hfcache_stock_rootless_grant_t:s0`.
    The staged sibling `/etc/hfcache/.host-helper-policy.grant` and the two
@@ -87,7 +119,9 @@ Registration itself grants no archive operation, public endpoint or schedule.
    `hfcache` and mode `0710` or `0750`. Provision the separate
    [registration projection](containers.md#rootless-provider-owner-registration-projection)
    with its existing ownership and mount constraints. The `stock` directory
-   remains host-private.
+   remains host-private. PID 1 needs `dir:mounton` on
+   `hfcache_stock_rootless_runtime_t` to attach this directory for the stock
+   manager's `ReadWritePaths` under `ProtectSystem=strict`.
 4. Stage the exact reviewed launcher, its fixed standard-library source
    closure and the three stock systemd fragments in the same immutable,
    versioned `/opt/hfcache/releases/<release>` that `current` selects. Use
@@ -155,6 +189,16 @@ selector is a Root-owned `usr_t` symlink to `releases/<release>`.
 | Its `broker.sock` and `observer.sock` children, respectively | `hfcache_stock_rootless_manager_sock_t`, `hfcache_stock_rootless_observer_sock_t` |
 | `/run/hfcache-storage-provider/api` and its `owner-registration.sock` child, respectively | `hfcache_storage_provider_registration_dir_t`, `hfcache_storage_provider_registration_sock_t` |
 
+When SELinux substitutes `/usr/lib/systemd/system` for `/etc/systemd/system`
+in file context lookups, declare the types above persistently under
+`/usr/lib/systemd/system` for exactly `hfcache-stock-rootless-manager.service`,
+`hfcache-stock-rootless-broker@.service` and
+`hfcache-stock-rootless-observer@.service`. Preserve the vendor substitution
+and other unit labels. Install the regular unit files in `/etc/systemd/system`
+as shown above. Run `matchpathcon` on those three installed paths to confirm
+their expected types, apply `restorecon` to the same paths, then verify their
+actual labels with `ls -Z`.
+
 The services create the socket leaves and the staged grant using named
 type transitions. Check their actual contexts when they appear. The
 release and approval directories must allow the `hfcache` observer to
@@ -184,31 +228,41 @@ host labels are specified in the
 After independent deployment approval, start
 `hfcache-stock-rootless-manager.service` as one attempt. Manager READY
 means it has pinned the pending policy and bound its host-private sockets.
+The publisher sends `READY=1` to PID 1's notification socket. SELinux
+must allow the publisher's `unix_dgram_socket` `sendto` permission for
+the socket's type, which can be `init_t` or `kernel_t`.
 After READY, start the original `hfcache-host-helper.service`. Start
 the selected API through its existing user manager and helper readiness
 requirements. The selected stock API and its user target leave the legacy
 verification service stopped. Its normal rootless launcher refuses an
 explicit stock worker start before opening or reconciling the historical
 verification store. The protected release switch already requires the
-original executors and containers to have drained. The stock manager starts one broker instance for the
-original helper PID. PID 1 supplies that broker with the helper's stat
-and cgroup files and the host PID and mount namespace descriptors.
+original executors and containers to have drained. The stock manager starts
+one broker instance for the original helper PID. PID 1 supplies the fixed
+host PID and mount namespace descriptors. The manager supplies the original
+helper's two read-only `stat` and `cgroup` descriptions over the authenticated
+private channel. The broker acknowledges them after checking the helper's
+PID, birth and cgroup against the enrolled instance.
 PID 1 separately opens the canonical `/etc/hfcache/host-helper-deployment.json`
 read-only for the publisher and broker as `stock-deployment`. Each checks
 the receipt, selected release, indexed runtime and API principal. The policy
 grant binds the same original deployment digest.
-After independently qualifying the ordinary API, the manager starts
-one observer instance for the selected API PID. PID 1 supplies that
-observer with read-only descriptors for the fixed proc metadata leaves
-and host lock table. Its lock-table rows must identify the selected API PID,
-device and inode for both original FLOCKs. The receiver checks each donated
-read/write file description and its own kernel fdinfo. The observer runs as `hfcache` with an empty
-capability set. Leave both template units under the manager's control.
+The fixed confined `observe-stock-peer` companion independently qualifies the
+actual API and opens its eight canonical proc metadata leaves read-only.
+The manager starts one observer for the selected API PID and relays those
+descriptions in two authenticated groups bound to the same selection and
+original API pidfd. PID 1 supplies the observer's fixed `/proc/locks`
+description. Its rows must identify the selected API PID, device and inode
+for both original FLOCKs. The receiver checks each donated read/write file
+description and its own kernel fdinfo. The observer runs as `hfcache` with
+an empty capability set. Use the exact reviewed template units without
+drop-ins and leave them under the manager's control.
 
-Record original unit invocations, the selected API and the exact receiver
+Record the acknowledged helper metadata handoff and verified API metadata
+handoff with the original unit invocations, selected API and exact receiver
 instance. A running unit or an open socket alone does not establish custody.
-Require the actual transfer, both original FLOCK records and the independent
-observer's projected mount and peer proof. When the original API exits,
+Require the actual lock transfer, both original FLOCK records and the
+independent observer's projected mount and peer proof. When the original API exits,
 require the broker's verified retirement of both locks before changing
 profiles, starting another attempt or replacing artifacts. Preserve enrolled
 processes, locks and policy on ambiguous custody. An uncertain enrollment
@@ -223,9 +277,11 @@ offline checks establish the staging contract.
 
 Use a maintenance window for the release switch and database cutover. Retain
 the original immutable release and its image digests. Give the replacement
-release its own versioned directory. Record the existing archive UUID and a
-published model or dataset's immutable revision, locator and manifest digest
-through the reader so you can check the same publication after the switch.
+release its own versioned directory. Before the switch, use the authenticated
+[v1 reader](consumers.md) to capture a published model or dataset's current
+reference, full-SHA reference and exact manifest. Record the archive UUID,
+commit SHA, publication ID, locator bases and manifest digest. Retain the
+existing v1 operation IDs, states and recorded-result status.
 
 1. Drain the writer, verifier and scheduled observers, preserve their original
    locks and establish the host read-only NFS state required for the
@@ -241,8 +297,9 @@ through the reader so you can check the same publication after the switch.
    selected marker. Preserve its original inode through enrollment. Open the
    existing archive with its configured UUID.
 4. Enroll the paused API and verify its two original locks as described above.
-   Compare the retained publication's revision, locator and manifest digest
-   through the selected reader. Existing publications keep their identities.
+   Repeat the same three v1 reads through the selected reader and compare
+   the captured identities, locator bases and manifest digest. Verify the
+   original operations remain observable under their recorded IDs.
    An interrupted cutover remains under the published barrier. Follow the
    [recovery procedure](database-authority.md#restore-safely) before selecting
    another writer.

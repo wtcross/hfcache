@@ -10,8 +10,10 @@ This bootstrap module supports Python3.12 and imports only the standard library.
 
 from __future__ import annotations
 
+import array
 import ctypes
 import errno
+import fcntl
 import hashlib
 import json
 import math
@@ -21,18 +23,23 @@ import re
 import select
 import selectors
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
 import types
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hfcache.host_policy import AuthoritySnapshot
     from hfcache.host_protocol import LivePeer
 
@@ -2976,7 +2983,10 @@ def intent_review(snapshot: AuthoritySnapshot, *, remaining_seconds: float) -> d
 
 
 def observe_peer(
-    *, bootstrap_work: dict[str, int] | None = None, started_at: float | None = None
+    *,
+    bootstrap_work: dict[str, int] | None = None,
+    started_at: float | None = None,
+    stock_reply: Callable[[dict[str, Any], _Budget], None] | None = None,
 ) -> dict[str, Any]:
     """Fixed unprivileged CLI branch; caller stdin never names a role or PID.
 
@@ -2986,7 +2996,7 @@ def observe_peer(
     """
     request = _json(sys.stdin.buffer.read(4097))
     review = request.pop("intent_review", False)
-    _need(type(review) is bool)
+    _need(type(review) is bool and (stock_reply is None or not review))
     budget = _observer_budget(request, bootstrap_work, started_at)
 
     def expired(_signal: int, _frame: object) -> None:
@@ -3042,6 +3052,9 @@ def observe_peer(
         if review:
             result["executors"] = executor_set
         _need(len(json.dumps(result).encode()) <= MAX_OUTPUT)
+        if stock_reply is not None:
+            _need(profile == "rootless" and container is not None and "stock_peer" in container)
+            stock_reply(result, budget)
     except _CATCH:
         raise PeerError from None
     finally:
@@ -3050,23 +3063,216 @@ def observe_peer(
     return result
 
 
+STOCK_API_PROC_LEAVES = (
+    "stat",
+    "status",
+    "cgroup",
+    "cmdline",
+    "uid_map",
+    "gid_map",
+    "mountinfo",
+    "attr/current",
+)
+_STOCK_PACKET_BYTES = 65536
+_STOCK_MANAGER = b"system_u:system_r:hfcache_storage_provider_manager_t:s0"
+_STOCK_CGROUP = b"0::/system.slice/hfcache-stock-rootless-manager.service\n"
+_UCRED = struct.Struct("=3i")
+_FD_BYTES = array.array("i").itemsize
+
+
+def _stock_proc_fd(directory: int, leaf: str, flags: int, owned: ExitStack) -> int:
+    fd = os.open(leaf, flags | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+    owned.callback(os.close, fd)
+    return fd
+
+
+def _stock_proc_reply(
+    channel: socket.socket,
+    check_procfs: Callable[[int], None],
+    result: dict[str, Any],
+    budget: _Budget,
+) -> None:
+    """INV-026: lend only the fixed leaves of the API selected by observe_peer."""
+    proc = result["process"]
+    pid, birth = proc["pid"], proc["start_ticks"]
+    directory = os.O_PATH | os.O_DIRECTORY
+    with ExitStack() as owned:
+        root = os.open("/proc", directory | os.O_NOFOLLOW | os.O_CLOEXEC)
+        owned.callback(os.close, root)
+        base = _stock_proc_fd(root, str(pid), directory, owned)
+        check_procfs(base)
+        attr = _stock_proc_fd(base, "attr", directory, owned)
+        fds = []
+        for leaf in STOCK_API_PROC_LEAVES:
+            budget.consume()
+            parent, name = (attr, "current") if leaf == "attr/current" else (base, leaf)
+            fd = _stock_proc_fd(parent, name, os.O_RDONLY, owned)
+            check_procfs(fd)
+            _need(stat.S_ISREG(os.fstat(fd).st_mode))
+            named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            _need(os.path.samestat(os.fstat(fd), named))
+            fds.append(fd)
+            if leaf == "stat":
+                _stock_birth(fd, pid, birth, budget)
+        _stock_birth(fds[0], pid, birth, budget)
+        _need(
+            os.path.samestat(os.fstat(base), os.stat(str(pid), dir_fd=root, follow_symlinks=False))
+        )
+        result["work"] = {"files": budget.files, "bytes": budget.bytes}
+        body = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+        _need(0 < len(body) <= _STOCK_PACKET_BYTES)
+        budget.remaining()
+        rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))]
+        _need(channel.sendmsg([body], rights, socket.MSG_DONTWAIT) == len(body))
+        _stock_birth(fds[0], pid, birth, budget)
+        _need(
+            os.path.samestat(os.fstat(base), os.stat(str(pid), dir_fd=root, follow_symlinks=False))
+        )
+
+
+def _stock_birth(fd: int, pid: int, birth: int, budget: _Budget) -> None:
+    raw = os.pread(fd, MAX_PROC + 1, 0)
+    budget.consume(size=len(raw))
+    _need(len(raw) <= MAX_PROC and _stat_identity(raw, pid) == birth)
+
+
+def observe_stock_peer(
+    check_procfs: Callable[[int], None], *, bootstrap_work: dict[str, int], started_at: float
+) -> None:
+    """Send one private reply only to the original stock publisher's socketpair."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET, fileno=os.dup(1)) as channel:
+        _need(channel.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_SEQPACKET)
+        creator = channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, _UCRED.size)
+        _need(_UCRED.unpack(creator) == (os.getppid(), 0, 0))
+        label = channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERSEC, 1024)
+        _need(label.rstrip(b"\0") == _STOCK_MANAGER)
+        with Path("/proc/self/cgroup").open("rb") as cgroup:
+            _need(cgroup.read(len(_STOCK_CGROUP) + 1) == _STOCK_CGROUP)
+        observe_peer(
+            bootstrap_work=bootstrap_work,
+            started_at=started_at,
+            stock_reply=lambda result, budget: _stock_proc_reply(
+                channel, check_procfs, result, budget
+            ),
+        )
+
+
+def _receive_stock_proc(
+    channel: socket.socket, sender: tuple[int, int, int], owned: ExitStack
+) -> tuple[bytes, tuple[int, ...]]:
+    """Take ownership of all received rights before inspecting a possibly partial packet."""
+    space = socket.CMSG_SPACE(len(STOCK_API_PROC_LEAVES) * _FD_BYTES) + socket.CMSG_SPACE(
+        _UCRED.size
+    )
+    body, controls, flags, _address = channel.recvmsg(
+        _STOCK_PACKET_BYTES, space, socket.MSG_CMSG_CLOEXEC | socket.MSG_DONTWAIT
+    )
+    descriptors = []
+    kinds = []
+    credentials = []
+    for level, kind, content in controls:
+        kinds.append((level, kind))
+        if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+            rights = array.array("i")
+            rights.frombytes(content[: len(content) - len(content) % _FD_BYTES])
+            for fd in rights:
+                owned.callback(os.close, fd)
+                descriptors.append(fd)
+        elif (level, kind) == (socket.SOL_SOCKET, socket.SCM_CREDENTIALS):
+            credentials.append(content)
+    _need(
+        body
+        and not flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC)
+        and len(kinds) == 2  # noqa: PLR2004 - one credential and one rights message
+        and credentials == [_UCRED.pack(*sender)]
+        and len(descriptors) == len(STOCK_API_PROC_LEAVES)
+    )
+    process = _json(body)["process"]
+    pid = process["pid"]
+    _need(type(pid) is int and pid > 1)
+    for leaf, fd in zip(STOCK_API_PROC_LEAVES, descriptors, strict=True):
+        flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+        _need(flags & (os.O_ACCMODE | os.O_PATH) == os.O_RDONLY and not os.get_inheritable(fd))
+        _need(stat.S_ISREG(os.fstat(fd).st_mode))
+        _need(Path(f"/proc/self/fd/{fd}").readlink() == Path("/proc", str(pid), leaf))
+    return body, tuple(descriptors)
+
+
+def _observe_stock_as_account(
+    request: dict[str, Any], uid: int, gid: int, home: str, owned: ExitStack
+) -> tuple[bytes, tuple[int, ...]]:
+    """Bind the packet to a still-owned child; transfer eight close callbacks on success."""
+    budget = _observer_budget(request, None, None)
+    _need(uid > 0 and gid > 0 and home in _ROOTLESS_ACCOUNT_HOMES)
+    with ExitStack() as received, ExitStack() as endpoints:
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        endpoints.enter_context(parent)
+        endpoints.enter_context(child)
+        parent.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        try:
+            with subprocess.Popen(  # noqa: S603 - protected fixed CLI and independently indexed account
+                [OBSERVER, "observe-stock-peer"],
+                stdin=subprocess.PIPE,
+                stdout=child.fileno(),
+                stderr=None,
+                env=_environment(uid, home=home),
+                cwd="/",
+                user=uid,
+                group=gid,
+                extra_groups=(),
+            ) as process:
+                child.close()
+                try:
+                    _need(process.stdin is not None)
+                    input_stream = cast("IO[bytes]", process.stdin)
+                    input_stream.write(json.dumps(request, separators=(",", ":")).encode())
+                    input_stream.close()
+                    _need(select.select([parent], [], [], budget.remaining())[0])
+                    body, fds = _receive_stock_proc(parent, (process.pid, uid, gid), received)
+                    _need(select.select([parent], [], [], budget.remaining())[0])
+                    extra, ancillary, flags, _ = parent.recvmsg(1, 0, socket.MSG_DONTWAIT)
+                    _need(not (extra or ancillary or flags))
+                finally:
+                    # EOF on both channels lets the exact child finish even after refusal.
+                    try:
+                        parent.close()
+                        if process.stdin is not None:
+                            _close_observer_stream(process.stdin)
+                    finally:
+                        status = _reap_observer(process)
+                _need(status == 0)
+            budget.remaining()
+        except _CATCH:
+            raise PeerError from None
+        owned.enter_context(received.pop_all())
+        return body, fds
+
+
+def _reap_observer(process: subprocess.Popen[bytes]) -> int:
+    while True:
+        try:
+            return process.wait()
+        except (InterruptedError, KeyboardInterrupt):
+            continue
+
+
+def _close_observer_stream(stream: IO[bytes]) -> None:
+    while True:
+        try:
+            stream.close()
+        except (InterruptedError, KeyboardInterrupt):
+            continue
+        except (OSError, ValueError):
+            return
+        else:
+            return
+
+
 def _drain_observer(
     process: subprocess.Popen[bytes], input_stream: IO[bytes], output: IO[bytes]
 ) -> None:
     """Discard an exact owned observer's output before its exceptional reap."""
-
-    def close_channel(stream: IO[bytes]) -> None:
-        while True:
-            try:
-                stream.close()
-            except (InterruptedError, KeyboardInterrupt):
-                continue
-            except (OSError, ValueError):
-                return
-            else:
-                return
-
-    close_channel(input_stream)
+    _close_observer_stream(input_stream)
     # A failed selector/read must not turn wait() into a full-pipe deadlock.
     # Read bounded chunks through actual EOF independently of that failed path.
     while True:
@@ -3078,15 +3284,9 @@ def _drain_observer(
         except (OSError, ValueError):
             # An unusable owned reader cannot drain. Closing it lets a writer
             # observe the broken pipe before its actual reap.
-            close_channel(output)
+            _close_observer_stream(output)
             break
-    while True:
-        try:
-            process.wait()
-        except (InterruptedError, KeyboardInterrupt):
-            continue
-        else:
-            return
+    _reap_observer(process)
 
 
 def _observe_as_account(

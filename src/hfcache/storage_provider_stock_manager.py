@@ -224,9 +224,18 @@ def _select(unit: str, deadline: float, held: ExitStack) -> _Actor:
         row = _control(unit)
         require(row["ActiveState"] != "failed")
         pid = int(row["MainPID"])
-        if pid > 1 and row["ActiveState"] in {"activating", "active"}:
+        ready_states = {"active"} if role in {"broker", "observer"} else {"activating", "active"}
+        if pid > 1 and row["ActiveState"] in ready_states:
             proc = Path("/proc", str(pid))
-            if _read_proc(proc / "cmdline") == expected:
+            try:
+                cmdline = _read_proc(proc / "cmdline")
+            except PermissionError:
+                # A Type=notify helper can still be PID 1's non-readable pre-exec child.
+                if role != "helper" or row["ActiveState"] != "activating":
+                    raise
+                time.sleep(0.015)
+                continue
+            if cmdline == expected:
                 fd = os.pidfd_open(pid)
                 held.callback(os.close, fd)
                 birth = host_peer._stat_identity(_read_proc(proc / "stat"), pid)
@@ -486,7 +495,31 @@ def _accept(  # noqa: PLR0913 - exact preselected actor and original listener
     return held.enter_context(StockChannel(con, _role(actor.unit), uid=uid, gid=gid, pid=actor.pid))
 
 
-def _api_candidate(sources: _Sources, expires: int, held: ExitStack) -> tuple[int, dict, str]:
+def _offer_helper(helper: _Actor, channel: StockChannel) -> None:
+    deadline = time.monotonic() + 5
+    metadata = {
+        "kind": "helper-files",
+        "challenge": os.urandom(16).hex(),
+        "pid": helper.pid,
+        "birth": helper.birth,
+    }
+    helper.check()
+    with ExitStack() as pins:
+        descriptors = []
+        for leaf in ("stat", "cgroup"):
+            fd = os.open(Path("/proc", str(helper.pid), leaf), _FILE)
+            pins.callback(os.close, fd)
+            descriptors.append(fd)
+        helper.check()
+        channel.send(metadata, tuple(descriptors), deadline=deadline)
+        response, _ = channel.receive(deadline=deadline)
+        require(response == metadata | {"kind": "helper-files-bound"})
+        helper.check()
+
+
+def _api_candidate(
+    sources: _Sources, expires: int, held: ExitStack, proc_owner: ExitStack
+) -> tuple[int, dict, str, tuple[int, ...]]:
     # The existing fixed read-only observer runs the independently indexed Podman and
     # queries the user's real systemd API unit as its principal. It validates the full
     # image, launch argv, manager, actual keep-id init, MAC and kernel projections.
@@ -501,7 +534,9 @@ def _api_candidate(sources: _Sources, expires: int, held: ExitStack) -> tuple[in
             "maximum_bytes": 64 << 20,
         }
         try:
-            raw = host_peer._observe_as_account(request, uid, gid, profile="rootless", home=home)
+            raw, proc_files = host_peer._observe_stock_as_account(
+                request, uid, gid, home, proc_owner
+            )
         except host_peer.PeerError:
             # Normal startup may still be waiting for the enrolled helper's READY.
             time.sleep(min(0.15, left))
@@ -559,7 +594,8 @@ def _api_candidate(sources: _Sources, expires: int, held: ExitStack) -> tuple[in
         material = {
             key: value[key] for key in ("deployment_sha256", "process", "manager", "container")
         }
-        return fd, proc, _sha(encode(material))
+        require(len(proc_files) == len(host_peer.STOCK_API_PROC_LEAVES))
+        return fd, proc, _sha(encode(material)), proc_files
     raise StockRegistrationError
 
 
@@ -727,6 +763,11 @@ def _relay(  # noqa: PLR0913, PLR0917 - retain the original one-shot identities
             terminal, _ = broker.receive()
             require(terminal == {"kind": "retired", "attempt": attempt})
             witness.send(terminal)
+            observation, _ = witness.receive()
+            require(observation == {"kind": "retirement-observed", "attempt": attempt})
+            witness.finish_writing()
+            broker.send(observation)
+            broker.wait_for_write_shutdown()
             sys.stderr.write("registration retired after original API exit and lock verification\n")
             return
         require(
@@ -893,6 +934,7 @@ def run() -> None:  # noqa: PLR0915 - ordered one-shot startup through terminal 
         _control(broker_unit, start=True)
         worker = _select(broker_unit, time.monotonic() + 12, held)
         broker = _accept(bl, worker, 0, 0, held, deadline=time.monotonic() + 2)
+        _offer_helper(helper, broker)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             row = helper.check()
@@ -942,7 +984,8 @@ def run() -> None:  # noqa: PLR0915 - ordered one-shot startup through terminal 
             raise StockRegistrationError
         _armed(helper, grant, grantfd, sources)
         sys.stderr.write("verified enrolled helper binding and custody socket\n")
-        api, proc, qualification = _api_candidate(sources, expires, held)
+        proc_owner = held.enter_context(ExitStack())
+        api, proc, qualification, proc_files = _api_candidate(sources, expires, held, proc_owner)
         observer_unit = _PREFIX + f"observer@{proc['pid']}.service"
         live_pidfd(api, proc["pid"])
         _require_cold(observer_unit)
@@ -962,12 +1005,17 @@ def run() -> None:  # noqa: PLR0915 - ordered one-shot startup through terminal 
             "qualification": qualification,
         }
         witness.send(selected, (api,), deadline=rendezvous)
+        for batch, fds in enumerate((proc_files[:4], proc_files[4:])):
+            witness.send(
+                selected | {"kind": "api-proc-files", "batch": batch}, fds, deadline=rendezvous
+            )
         answer, _ = witness.receive(deadline=rendezvous)
         observer.check()
         worker.check()
         helper.check()
         _selected_reply(answer, proc, selected, sources, observer)
         live_pidfd(api, proc["pid"])
+        proc_owner.close()
         names = tuple(_path_pin(path, uid, gid, held) for path in (STARTUP, SQL))
         require(
             os.fstat(names[1]).st_ino == int(json.loads(barrier.body)["selection"]["lock_inode"])

@@ -1,9 +1,11 @@
 """Actual stock transport descriptors and refusal tests, independent of installed qualification."""
 
+import array
 import contextlib
 import fcntl
 import hashlib
 import json
+import multiprocessing
 import os
 import socket
 import subprocess
@@ -13,10 +15,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from hfcache import host_peer, host_protocol
+from hfcache import storage_provider_stock_broker as broker
+from hfcache import storage_provider_stock_observer as observer
 from hfcache import storage_provider_stock_phase as phase
 from hfcache import storage_provider_stock_selection as selection
 from hfcache import storage_provider_stock_wire as wire
 from hfcache.host_protocol import LivePeer
+from hfcache.storage_provider_rootless_phase import RootlessPhaseError
 from hfcache.storage_provider_stock_broker import _wait_exit
 from hfcache.storage_provider_stock_phase import StockPhaseChannel
 from hfcache.storage_provider_stock_wire import StockRegistrationError
@@ -59,6 +65,70 @@ def test_private_protocol_keeps_only_the_authenticated_path_descriptor(tmp_path)
         os.close(descriptor)
 
 
+@pytest.mark.parametrize(
+    "fault",
+    [None, "short", "extra", "wrong-leaf", "stale-selection", "wrong-batch", "wrong-host-lock"],
+)
+def test_selected_observer_receives_exact_proc_files_and_closes_every_offer(monkeypatch, fault):
+    pid = os.getpid()
+    leaves = (
+        "stat",
+        "status",
+        "cgroup",
+        "cmdline",
+        "uid_map",
+        "gid_map",
+        "mountinfo",
+        "attr/current",
+    )
+    selection = {"kind": "select", "api_pid": pid, "attempt": "1" * 32}
+    monkeypatch.setenv("LISTEN_PID", str(pid))
+    monkeypatch.setenv("LISTEN_FDNAMES", "host-locks")
+    monkeypatch.setenv("LISTEN_FDS", "1")
+    with contextlib.ExitStack() as originals, local_channels() as (sender, receiver):
+        sources = []
+        for leaf in leaves:
+            fd = os.open(Path("/proc", str(pid), leaf), os.O_RDONLY | os.O_CLOEXEC)
+            originals.callback(os.close, fd)
+            sources.append(fd)
+        for batch, originals_in_batch in enumerate((sources[:4], sources[4:])):
+            fds = originals_in_batch
+            body = selection | {"kind": "api-proc-files", "batch": batch}
+            if batch == 1:
+                if fault == "short":
+                    fds = fds[:-1]
+                elif fault == "extra":
+                    # Bypass the sender-side maximum to exercise receiver truncation/refusal.
+                    receiver_fds = [*fds, fds[0]]
+                    sender.connection.sendmsg(
+                        [wire.encode({"version": 1, "body": body})],
+                        [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", receiver_fds))],
+                    )
+                    continue
+                elif fault == "wrong-leaf":
+                    fds = list(reversed(fds))
+                elif fault == "stale-selection":
+                    body["attempt"] = "2" * 32
+                elif fault == "wrong-batch":
+                    body["batch"] = True  # JSON true compares equal to integer batch 1
+            sender.send(body, tuple(fds))
+        fd_directory = Path("/proc/self/fd")
+        before = set(fd_directory.iterdir())
+        locks = os.open("/proc/stat" if fault == "wrong-host-lock" else "/proc/locks", os.O_RDONLY)
+        monkeypatch.setattr(observer, "_SYSTEMD_FD_FIRST", locks)
+        with contextlib.ExitStack() as received:
+            if fault is None:
+                inputs = observer._Inputs(pid, received, receiver, selection)
+                assert tuple(inputs.leaves) == ("/proc/locks", *leaves)
+                assert [os.fstat(inputs.leaves[leaf]).st_ino for leaf in leaves] == [
+                    os.fstat(fd).st_ino for fd in sources
+                ]
+            else:
+                with pytest.raises((RootlessPhaseError, StockRegistrationError)):
+                    observer._Inputs(pid, received, receiver, selection)
+        assert set(fd_directory.iterdir()) == before
+
+
 def test_private_protocol_refuses_inherited_socket_sender():
     with local_channels() as (sender, receiver):
         fd = sender.connection.fileno()
@@ -69,6 +139,98 @@ def test_private_protocol_refuses_inherited_socket_sender():
         subprocess.run([sys.executable, "-c", code, str(fd)], pass_fds=(fd,), check=True)
         with pytest.raises(StockRegistrationError):
             receiver.receive()
+
+
+def _retiring_sender(path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+        wire.configure(connection)
+        connection.connect(str(path))
+        channel = object.__new__(wire.StockChannel)
+        channel.connection = connection
+        with contextlib.closing(LivePeer(connection)) as channel.peer:
+            channel.send({"kind": "retired", "attempt": "a" * 32})
+            reply, fds = channel.receive()
+            assert (reply, fds) == ({"kind": "retirement-observed", "attempt": "a" * 32}, ())
+            channel.finish_writing()
+
+
+def test_original_terminal_sender_lives_through_authentication_and_acknowledgement(
+    tmp_path, monkeypatch
+):
+    # The spawned sender imports this test module by name under pytest's importlib mode.
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2]))
+    # The original peer pidfd must still be live after receiving its final packet.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        wire.configure(listener)
+        path = tmp_path / "stock-retire.sock"
+        listener.bind(str(path))
+        listener.listen(1)
+        listener.settimeout(5)
+        sender = multiprocessing.get_context("spawn").Process(target=_retiring_sender, args=(path,))
+        sender.start()
+        try:
+            conn, _ = listener.accept()
+            with conn, contextlib.closing(LivePeer(conn)) as peer:
+                channel = object.__new__(wire.StockChannel)
+                channel.connection, channel.peer = conn, peer
+                assert channel.receive() == ({"kind": "retired", "attempt": "a" * 32}, ())
+                assert sender.is_alive()
+                channel.send({"kind": "retirement-observed", "attempt": "a" * 32})
+                channel.wait_for_write_shutdown()
+            sender.join(5)
+            assert sender.exitcode == 0
+        finally:
+            if sender.is_alive():
+                sender.kill()
+            sender.join()
+            sender.close()
+
+
+@pytest.mark.parametrize("fault", [None, "wrong-birth", "wrong-instance", "swapped", "extra"])
+def test_broker_acknowledges_only_the_matched_original_helper_files(monkeypatch, fault):
+    pid = os.getpid()
+    proc = Path("/proc", str(pid))
+    birth = host_peer._stat_identity((proc / "stat").read_bytes(), pid)
+    cgroup = (proc / "cgroup").read_text().strip().removeprefix("0::")
+    monkeypatch.setattr(broker, "_HELPER_GROUP", cgroup)
+    monkeypatch.setattr(host_protocol, "_require_manager_broker", lambda: None)
+    instance = pid + 1 if fault == "wrong-instance" else pid
+    monkeypatch.setattr(
+        broker,
+        "_read_proc",
+        lambda *_args: (
+            f"0::/system.slice/hfcache-stock-rootless-broker@{instance}.service\n".encode()
+        ),
+    )
+    packet = {
+        "kind": "helper-files",
+        "challenge": "a" * 32,
+        "pid": pid,
+        "birth": birth + (fault == "wrong-birth"),
+    }
+    with (
+        (proc / "stat").open("rb") as stat_file,
+        (proc / "cgroup").open("rb") as cg_file,
+        local_channels() as (sender, receiver),
+    ):
+        fds = (stat_file.fileno(), cg_file.fileno())
+        if fault == "swapped":
+            fds = tuple(reversed(fds))
+        elif fault == "extra":
+            fds = (*fds, stat_file.fileno())
+        before = set(Path("/proc/self/fd").iterdir())
+        sender.send(packet, fds)
+        with contextlib.ExitStack() as received:
+            if fault is None:
+                peer = broker._receive_helper(receiver, received)
+                reply, extra = sender.receive()
+                assert reply == packet | {"kind": "helper-files-bound"}
+                assert extra == ()
+                peer.require_generation()
+            else:
+                with pytest.raises((host_protocol.HostProtocolError, StockRegistrationError)):
+                    broker._receive_helper(receiver, received)
+        assert set(Path("/proc/self/fd").iterdir()) == before
 
 
 @pytest.mark.parametrize("raw", [b'{"version":2,"body":{}}', b'{"body":{},"version":true}', b"{}"])

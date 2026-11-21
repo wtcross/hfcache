@@ -431,7 +431,13 @@ The paused rootless API can enroll through its protected
 [release input](containers.md#rootless-provider-owner-registration-projection).
 For the stock manual writer, provision and start the
 [registration services](stock-rootless-registration.md) before starting the API.
-After verifying the private startup binding it waits for the registration
+The protected manager supplies the broker with the original helper's two
+read-only proc descriptions before the grant and verifies its acknowledgement.
+The confined `observe-stock-peer` companion independently authenticates the actual
+API and opens its eight canonical read-only proc leaves. The manager relays
+them to the original observer in two authenticated groups bound to the same
+selection and API pidfd. PID 1 supplies only the fixed `OpenFile=` inputs.
+The API verifies the private startup binding, then waits for the registration
 socket outside REST startup. The one-use offer requires the same binding
 generation, selected SQL owner and archive, and both authenticated HPA
 records. Shutdown joins the rendezvous before closing the session and its

@@ -150,6 +150,18 @@ def test_fixed_instance_command_and_active_refusal(monkeypatch, role):
         manager._require_cold(manager._HELPER)
 
 
+@pytest.mark.parametrize("role", ["broker", "observer"])
+def test_exec_instance_is_not_inspected_before_systemd_confirms_exec(monkeypatch, role):
+    states = iter(
+        [{"ActiveState": "activating", "MainPID": "222"}, {"ActiveState": "failed", "MainPID": "0"}]
+    )
+    monkeypatch.setattr(manager, "_control", lambda _unit: next(states))
+    monkeypatch.setattr(manager.time, "sleep", lambda _duration: None)
+    monkeypatch.setattr(manager, "_read_proc", lambda *_args: pytest.fail("inspected pre-exec PID"))
+    with ExitStack() as held, pytest.raises(manager.StockRegistrationError):
+        manager._select(f"hfcache-stock-rootless-{role}@42.service", time.monotonic() + 1, held)
+
+
 class _Channel(manager.StockChannel):
     def __init__(self, response: dict | None = None, fds: tuple[int, ...] = ()):
         self.response = {} if response is None else response
@@ -283,6 +295,9 @@ def test_phase_sequence_captures_one_deadline_and_fences_replay(monkeypatch, rep
     terminal = {"kind": "retired", "attempt": attempt}
     sequence = iter([original, second, quit_request, terminal])
     broker, witness = _Channel(), _Channel()
+    witness.response = {"kind": "retirement-observed", "attempt": attempt}
+    monkeypatch.setattr(witness, "finish_writing", lambda: None)
+    monkeypatch.setattr(broker, "wait_for_write_shutdown", lambda: None)
     phases = []
     monkeypatch.setattr(broker, "receive", lambda: (next(sequence), ()))
     monkeypatch.setattr(manager, "live_pidfd", lambda _fd, _pid: [2, 3])
@@ -304,6 +319,7 @@ def test_phase_sequence_captures_one_deadline_and_fences_replay(monkeypatch, rep
             manager._relay(broker, witness, attempt, epoch, 8, pid, expires, {}, (10, 11))
             assert phases == [(original, ()), (second, ()), (quit_request, (10, 11))]
             assert witness.received == [(terminal, ())]
+            assert broker.received == [(witness.response, ())]
 
 
 @pytest.mark.parametrize(

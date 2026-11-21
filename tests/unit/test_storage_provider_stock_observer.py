@@ -21,6 +21,7 @@ def test_proc_receipt_requires_original_regular_read_description_of_exact_leaf()
     with intended.open("rb") as opened:
         observer._Inputs._original(opened.fileno(), intended)
         inputs = object.__new__(observer._Inputs)
+        inputs.pid = os.getpid()
         inputs.leaves = {"stat": opened.fileno()}
         budget = observer._budget(time.monotonic() + 2)
         before = inputs.read("stat", budget, host_peer.MAX_PROC)
@@ -134,7 +135,7 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
 
     attempt = "a" * 32
     monkeypatch.setattr(observer, "_host_locks", locks)
-    monkeypatch.setattr(observer, "_Inputs", lambda pid, _owned: pid)
+    monkeypatch.setattr(observer, "_Inputs", lambda pid, *_args: pid)
     monkeypatch.setattr(observer, "_witness", lambda _pid: {"source_sha256": "1" * 64})
     with subprocess.Popen(
         [sys.executable, "-I", "-S", "-c", "import sys; sys.stdin.buffer.read(1)"],
@@ -174,6 +175,9 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
         sent = []
 
         class Manager:
+            def wait_for_write_shutdown(self):
+                assert sent[-1] == "retirement-observed"
+
             def receive(self, rights):
                 body, fds = next(requests)
                 assert len(fds) == rights
@@ -188,6 +192,9 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
                     if fault == "replaced-name":
                         unit_locks[0].rename(tmp_path / "old")
                         unit_locks[0].touch(0o600)
+                elif body["kind"] == "retirement-observed":
+                    assert body == {"kind": "retirement-observed", "attempt": attempt}
+                    assert fds == ()
                 else:
                     assert body == {"kind": "retiring", "request": retire}
                     assert len(fds) == 2
@@ -207,7 +214,7 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
         try:
             if fault is None:
                 observer.run()
-                assert sent == ["selected", "retiring"]
+                assert sent == ["selected", "retiring", "retirement-observed"]
             else:
                 with pytest.raises(RootlessPhaseError):
                     observer.run()

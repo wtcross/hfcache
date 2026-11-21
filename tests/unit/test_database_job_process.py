@@ -1072,11 +1072,13 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
                 return controller.control(request, peer, role=role)
 
         handler = CommitAcknowledgementLoss()
+        selection_file = runtime / "authority.json"
         settings = validate_server_config_mapping(
             {
                 "schema_version": 1,
                 "archive_config": spec["config"],
                 "state_directory": str(runtime / "legacy-operations"),
+                "authority": {"selection_file": str(selection_file)},
                 "credentials": {
                     role: {"file": value} for role, value in spec["tokens"].items() if role != "mcp"
                 },
@@ -1087,7 +1089,8 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
                     "allowed_origins": [ORIGIN],
                 },
                 "basic": {"origin": ORIGIN, "administrator": {"file": spec["administrator"]}},
-            }
+            },
+            authority_selection_file=selection_file,
         )
         application = create_app(
             settings,

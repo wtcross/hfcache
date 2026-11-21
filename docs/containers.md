@@ -458,6 +458,91 @@ A bounded root-protected container-release.json authenticates fixed input files
 and immutable identities; [schema 16](schemas.md#16-rootless-release-manifest-and-artifact-index)
 defines it and the independent artifact-index.json.
 
+A stopped, already selected stock manual writer has a separate
+`upgrade-selected` operation. It advances only the immutable release selector
+to a newer compatible stock manual writer on the same host and service
+identity. Its root-protected release approval, original selected backup,
+live database comparison, physical locks and current enforcing maintenance
+qualification are independent prerequisites. The database authority marker,
+SQLite files, execution state, release identities and previous tree remain
+under their original custody. Release selection and service activation are
+separate operations. See [the selected upgrade procedure](#stopped-selected-stock-upgrade).
+
+#### Stopped selected stock upgrade
+
+Capture the previous stock writer's protected release ID and index, selected
+marker identity and SHA-256, original API, archive and database owner lock
+device/inode pairs, controller, archive UUID and generation. Retain the
+actual database-admin root and service proposals and the verified selected
+backup. The selected backup must still equal a fresh stopped replica,
+including committed WAL. A later database with intervening work requires
+the supported fresh selected backup procedure. Preserve all previous copies.
+
+Independently build and approve the successor, its maintenance wheel, its
+root-protected release manifest and its complete rendered artifact index.
+Before stopping the service account manager, confirm the local engine's exact
+application and Caddy image IDs against the release manifest. The selected
+upgrade uses the trusted installer and its independently installed successor
+maintenance Python, with isolated imports and bytecode writes disabled. The
+installer matches the exact protected wheel digest to the release manifest
+and verifies its installed package members before loading the database verifier.
+
+Drain API ingress, API, verifier, helper and all stock registration actors.
+Resolve any prior broker grant and retire both original FLOCKs before
+rearming. The sole canonical policy must be the original, approved pending
+policy for this archive and previous deployment. Keep the provider disabled.
+Keep the native calendars and native writer services masked. Stop the service
+account manager and preserve the qualified empty cgroup and original locks.
+Mask or apply the same unprefixed, non-negated `AssertPathExists` on a
+root-protected absent sentinel to the service account manager, system bridge,
+host helper and stock manager. The installer reads PID 1's effective assertions
+using the distribution system Python's D-Bus binding. Restore the scoped
+read-only NFS window on the original mount, including both the client and
+superblock flags. Retain the current public authority marker throughout.
+
+The protected schema-1 JSON approval contains the following exact fields.
+
+| Field | Independent original or target observation |
+| --- | --- |
+| `schema_version`, `previous_release` | Integer 1 and the exact previously selected manual-writer release ID |
+| `previous_index_sha256`, `target_manifest_sha256`, `target_index_sha256` | SHA-256 of the respective complete raw files |
+| `app_image`, `caddy_image` | Verified locally imported target IDs, each prefixed with `sha256:` |
+| `marker_identity`, `marker_sha256` | Selected marker's numeric device/inode pair and raw SHA-256 |
+| `archive_lock`, `startup_lock`, `sql_lock` | Original numeric device/inode pairs |
+| `archive_id`, `controller_id`, `generation` | Exact published selection |
+| `root_proposal_sha256`, `service_proposal_sha256`, `backup_manifest_sha256` | Original publication proposal hashes and the selected backup's `manifest.json` digest |
+| `deployment_sha256`, `pending_policy_sha256` | Previous independently installed helper deployment and current canonical pending policy |
+| `archive_mount` | Object with strings `id`, `device` (major:minor) and `source` from the original mountinfo row |
+| `closed_assertion` | Absolute name of the absent protected launcher sentinel |
+
+The current independently qualified deployment descriptor binds its
+`identity_digest` to the SHA-256 of the approval file's exact bytes. Prepare
+this fresh descriptor with the selected writer's original full root
+maintenance interlock set and current empty physical cgroup. Provide the
+same protected host maintenance server configuration and publish inputs. Use a
+fresh, local, root-owned replica workspace destination for each invocation.
+
+```sh
+<approved-maintenance-venv>/bin/python -I -B <approved-installer>/scripts/install-container-release.py \
+  upgrade-selected --approval <protected-approval.json> --manifest <protected-container-release.json> \
+  --source <approved-release-inputs> --default-seccomp <approved-default-seccomp.json> \
+  --maintenance-wheel <exact-protected-successor.whl> \
+  --server-config <protected-maintenance-server.toml> --root-proposal <original-root-proposal> \
+  --service-proposal <original-service-proposal> --workspace <new-local-replica>
+```
+
+The original maintenance interlocks and the physical SQL owner FLOCK span
+verification, protected staging, selector replacement and directory fsync.
+The installer records `.selected-upgrade-<target>.json` and
+`.selected-upgrade-<target>.complete.json` under the installation prefix.
+After interruption, preserve the evidence and use the same approval with a
+new replica workspace. A matching completed target stage is reverified. An
+incomplete private copy stays available for diagnosis. An unknown target,
+receipt, selector or grant holds the upgrade. After durable selection,
+independently refresh the protected helper/stock installation, qualify its
+new enforcing profile and follow the normal enrollment and public-read
+procedure before reopening. The upgrade itself starts no archive service.
+
 Staging under /opt/hfcache/releases/<release_id> (schema 2) or `<version>`
 (schema 1) copies authenticated sources and
 rendered units/config/runtime/default+derived seccomp/provenance, fsyncs files and
