@@ -3,7 +3,7 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
-## Unreleased
+## 0.3.5 — 2026-11-21
 
 - Add opt-in local SQLite observations for Library, repository details and metadata
   reads, with bounded background collection and explicit freshness and coverage.
@@ -18,17 +18,24 @@ Installation targets 0.1.0 and 0.1.1 were not releases.
   retry. Desired calendars retain disabled imports and a separate protected gate.
 
 Indexed setup requires matching read profiles and supported local SQLite storage.
-Configuration files, JSON operation stores and archive publication/recovery retain
-their authority. Follow the [read-index guide](docs/database-operations.md) for
+The legacy profile retains file-backed configuration and JSON operation stores.
+Archive publication and recovery retain their existing filesystem contracts. Follow the [read-index guide](docs/database-operations.md) for
 enablement, preservation and return to legacy reads. Binary rollback uses its
 preserved compatible configuration and paired client/UI artifacts.
 
-Database job authority remains source-only pending its tested cutover/restore
-barriers and selectable runtime profile. SQLite migrations9/10 and extended job
-observation shapes require a compatible owner; preserve original history and a
-capable observer rather than opening newer authoritative state with an older
-binary. No deployment, live schedule activation or second admission authority is
-implied. See [jobs](docs/jobs.md) and [recovery](docs/recovery.md).
+The optional database profile imports Library configuration and job history into
+local SQLite under a protected maintenance freeze. The stock rootless profile
+can enroll the original API startup and database owner locks with a confined
+host broker. Registration pauses job execution and leaves the legacy verifier
+stopped. A separately installed native provider can prepare enrolled storage
+targets. Existing publication paths, archive identifiers and manifests persist.
+
+Preserve both legacy operation stores and verify the complete SQLite backup
+and import before selecting database authority. A selected schema 17 owner
+requires a matching release. Returning to legacy authority requires a complete
+export and reconciliation of jobs and archive effects under the protected
+downgrade barrier. See [database authority](docs/database-authority.md) and
+[stock rootless registration](docs/stock-rootless-registration.md).
 
 ## 0.3.4 — 2026-11-05
 
