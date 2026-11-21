@@ -47,11 +47,16 @@ Before the selected API opens SQLite, the armed stock helper reads the
 canonical Root publication in its host user namespace. Startup binding schema 3
 includes a SHA-256 measurement of the original protected parent, marker inode,
 mode, timestamps and bytes. The API authenticates the live confined helper and
-its read-only runtime projection, checks the dedicated marker label and joins
-the measured original through its read-only configuration bind. The mapped
+its read-only runtime projection. SELinux copies the connecting writer's MCS
+range onto the helper's connected Unix stream. The API derives that range from
+its own kernel writer label and requires the exact helper user, role, type and
+categories on the socket, alongside the original peer pidfd. The API checks
+the dedicated marker label and joins the measured original through its
+read-only configuration bind. The mapped
 service GID and the host proof are required together. Subsequent authority
 checks and owner loans retain the same inode and measurement. Earlier binding
-schemas carry no projected authority proof.
+schemas carry no projected authority proof. See the [SELinux Unix stream
+connection hook](https://gitlab.com/redhat/centos-stream/src/kernel/centos-stream-10/-/blob/kernel-6.12.0-254.el10/security/selinux/hooks.c#L5137-5167).
 
 PID 1 supplies both fixed host namespace descriptors to the broker, which
 compares them to its process and calling thread. The broker's unit instance
@@ -67,6 +72,9 @@ the helper PID, process birth and cgroup. Its acknowledgement binds the
 challenge, helper identity and original recipient broker. The broker opens
 the fixed local bootstrap and authority marker in registration-only mode.
 That bootstrap grants no archive mutation lease.
+Before arming custody, the helper verifies the broker's security context
+through its proc attribute. This requires the directed SELinux process
+`getattr` permission from the helper domain to the broker domain.
 
 The publisher delivers the granted policy, selected API pidfd and two original
 path-only lock names to that broker after API startup. Private Unix SEQPACKET

@@ -3,6 +3,15 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## 0.3.7 — 2026-11-21
+
+- Fix stock rootless startup when SELinux assigns the API container an MCS
+  category pair. The API authenticates the helper's socket peer against the
+  security level of its own confined connection.
+- Fix the stock observer's mount-table and file-descriptor checks on hosts
+  with no-follow process metadata traversal. The helper can now verify the
+  enrolled broker's process label under enforcing SELinux.
+
 ## 0.3.6 — 2026-11-21
 
 - Fix stock rootless registration on systemd versions that treat `%i` in

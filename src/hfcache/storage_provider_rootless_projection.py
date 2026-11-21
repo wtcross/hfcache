@@ -9,6 +9,7 @@ process, SELinux, selected-authority and provider peer qualification.
 from __future__ import annotations
 
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -19,9 +20,19 @@ ROOTLESS_PROVIDER_PARENT = PurePosixPath("/run/hfcache-storage-provider/api")
 ROOTLESS_PROVIDER_SOCKET = "owner-registration.sock"
 ROOTLESS_SERVICE_ID = 981
 ROOTLESS_UNMAPPED_ID = 65534
+PROJECTED_LABEL_BYTES = 1024
+_WRITER = re.compile(rb"system_u:system_r:hfcache_archive_writer_t:(s0:c[0-9]+(?:,c[0-9]+)*)")
 _LOCAL_FILESYSTEMS = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
 _PARENT_MODES = {0o710, 0o750}
 _SOCKET_MODE = 0o660
+
+
+def stock_writer_level(kernel_context: bytes) -> bytes | None:
+    """Extract the kernel writer label's MCS level for a projected Unix peer."""
+    if len(kernel_context) > PROJECTED_LABEL_BYTES:
+        return None
+    match = _WRITER.fullmatch(kernel_context.removesuffix(b"\0").removesuffix(b"\n"))
+    return None if match is None else match[1]
 
 
 class RootlessProviderProjectionError(ValueError):

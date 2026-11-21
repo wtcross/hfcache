@@ -231,10 +231,10 @@ means it has pinned the pending policy and bound its host-private sockets.
 The publisher sends `READY=1` to PID 1's notification socket. SELinux
 must allow the publisher's `unix_dgram_socket` `sendto` permission for
 the socket's type, which can be `init_t` or `kernel_t`.
-After READY, start the original `hfcache-host-helper.service`. Start
-the selected API through its existing user manager and helper readiness
-requirements. The selected stock API and its user target leave the legacy
-verification service stopped. Its normal rootless launcher refuses an
+After READY, start the original `hfcache-host-helper.service`. Verify its
+schema-3 binding for this grant before starting the selected API through
+its existing user manager. The selected stock API and its user target leave
+the legacy verification service stopped. Its normal rootless launcher refuses an
 explicit stock worker start before opening or reconciling the historical
 verification store. The protected release switch already requires the
 original executors and containers to have drained. The stock manager starts
@@ -243,12 +243,19 @@ host PID and mount namespace descriptors. The manager supplies the original
 helper's two read-only `stat` and `cgroup` descriptions over the authenticated
 private channel. The broker acknowledges them after checking the helper's
 PID, birth and cgroup against the enrolled instance.
+Before arming its custody socket, the helper reads the broker's security
+context from `/proc/<broker-pid>/attr/current`. SELinux must allow
+`hfcache_host_helper_t` the `process getattr` permission on
+`hfcache_storage_provider_broker_t`.
 PID 1 separately opens the canonical `/etc/hfcache/host-helper-deployment.json`
 read-only for the publisher and broker as `stock-deployment`. Each checks
 the receipt, selected release, indexed runtime and API principal. The policy
 grant binds the same original deployment digest.
 The fixed confined `observe-stock-peer` companion independently qualifies the
 actual API and opens its eight canonical proc metadata leaves read-only.
+It verifies the registration mount using its own numeric proc directory
+for `mountinfo` and the pinned directory's `fdinfo`. The numeric PID must
+match the kernel's `/proc/self` link in that procfs view.
 The manager starts one observer for the selected API PID and relays those
 descriptions in two authenticated groups bound to the same selection and
 original API pidfd. PID 1 supplies the observer's fixed `/proc/locks`

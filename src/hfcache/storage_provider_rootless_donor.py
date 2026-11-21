@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import array
 import os
-import re
 import socket
 import time
 from pathlib import Path
@@ -15,11 +14,13 @@ from typing import TYPE_CHECKING
 from hfcache.host_protocol import SCM_PIDFD
 from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES
 from hfcache.storage_provider_rootless_projection import (
+    PROJECTED_LABEL_BYTES,
     ROOTLESS_PROVIDER_PARENT,
     ROOTLESS_PROVIDER_SOCKET,
     ROOTLESS_SERVICE_ID,
     ROOTLESS_UNMAPPED_ID,
     _visible,
+    stock_writer_level,
 )
 from hfcache.storage_provider_rootless_rendezvous import (
     REGISTRATION_FRAME_BYTES,
@@ -47,10 +48,8 @@ if TYPE_CHECKING:
     )
 
 _PROJECTED_CREDENTIALS = (0, ROOTLESS_UNMAPPED_ID, ROOTLESS_UNMAPPED_ID)
-_WRITER = re.compile(rb"system_u:system_r:hfcache_archive_writer_t:(s0:c[0-9]+(?:,c[0-9]+)*)")
 _BROKER = b"system_u:system_r:hfcache_storage_provider_broker_t:"
 _SO_PASSPIDFD = 76
-_PEER_LABEL_BYTES = 1024
 _FD_INFO_BYTES = 16384
 _FRAME_CONTROL = socket.CMSG_SPACE(_UCRED.size) + socket.CMSG_SPACE(
     (_MAX_RIGHTS + 1) * array.array("i").itemsize
@@ -132,12 +131,12 @@ class _ProjectedEndpoint(_Endpoint):
 def _local_projected_label(custody: _ClientPin) -> bytes:
     # SELinux copies the client's MLS range to the server's accepted socket.
     # Obtain that range independently in the caller's own kernel process view.
-    current = custody._read_proc(Path("/proc/self/attr/current"), _PEER_LABEL_BYTES)
-    writer = _WRITER.fullmatch(current.rstrip(b"\n\0"))
-    if writer is None:
+    current = custody._read_proc(Path("/proc/self/attr/current"), PROJECTED_LABEL_BYTES)
+    level = stock_writer_level(current)
+    if level is None:
         reason = "storage-provider-rootless-donor-unverified"
         raise ProviderTransportError(reason)
-    return _BROKER + writer[1]
+    return _BROKER + level
 
 
 def connect_projected_registration(

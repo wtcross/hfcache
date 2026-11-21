@@ -985,8 +985,16 @@ def _provider_mount(table, *, projected):
     return best, root / point.relative_to(where), device, kind, source
 
 
+def _provider_self_proc():
+    # The confined observer opens every directory with O_NOFOLLOW. Join the
+    # numeric directory to this process in the procfs mount's PID namespace.
+    pid = str(os.getpid())
+    _helper_need(Path("/proc/self").readlink() == Path(pid))
+    return Path("/proc", pid)
+
+
 def _provider_mount_id(fd, read):
-    raw = read(Path(f"/proc/self/fdinfo/{fd}"))
+    raw = read(_provider_self_proc() / "fdinfo" / str(fd))
     values = re.findall(r"^mnt_id:[ \t]+([0-9]+)$", raw, re.MULTILINE)
     _helper_need(len(values) == 1)
     return int(values[0])
@@ -1033,7 +1041,7 @@ def provider_api_projection(profile, *, read=_inspection_accounting, container_p
     _helper_need(
         archive_mode(profile) == "manual-writer" and profile.get(PROVIDER_API_OPTION) is True
     )
-    host_table = Path("/proc/self/mountinfo")
+    host_table = _provider_self_proc() / "mountinfo"
     host_raw = read(host_table)
     host_mount = _provider_mount(host_raw, projected=False)
     info = _provider_directory(

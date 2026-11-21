@@ -1,16 +1,20 @@
 """Decision 182 joins two UID views of real original marker inodes before SQL startup."""
 
+import io
 import json
 import os
+import socket
 import stat
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
 from hfcache import authority_guard as guard
 from hfcache import authority_selection
 from hfcache.errors import SafetyError
-from hfcache.host_helper_client import EndpointBinding
+from hfcache.host_helper_client import EndpointBinding, OwnerRegistrationEnrollment
 from hfcache.host_protocol import HostProtocolError
 from hfcache.server_config import validate_server_config_mapping
 
@@ -124,7 +128,7 @@ def test_host_measures_raw_root_and_service_group_before_stock_projection(public
 
 
 @pytest.mark.parametrize(
-    "change", ["original", "marker", "parent", "interrupted", "refused", "wrong-archive"]
+    "change", ["original", "marker", "parent", "interrupted", "refused", "wrong-archive", "binding"]
 )
 def test_stock_startup_requires_current_binding_parent_and_marker(publication, monkeypatch, change):
     marker, view, archive = publication
@@ -145,7 +149,14 @@ def test_stock_startup_requires_current_binding_parent_and_marker(publication, m
         ),
         close=lambda: calls.append("closed"),
     )
-    monkeypatch.setattr(EndpointBinding, "from_startup", lambda **_: binding)
+
+    def from_startup(**_):
+        if change == "binding":
+            reason = "private startup detail"
+            raise OSError(reason)
+        return binding
+
+    monkeypatch.setattr(EndpointBinding, "from_startup", from_startup)
     monkeypatch.setattr(guard, "DEFAULT_SELECTION_FILE", marker)
     server = validate_server_config_mapping(
         {
@@ -193,5 +204,90 @@ def test_stock_startup_requires_current_binding_parent_and_marker(publication, m
         return
     with pytest.raises(SafetyError) as caught:
         authority_selection.startup_selection(server)
-    assert caught.value.problems[0].code == "HFAPI023"
-    assert calls == ["closed"]
+    problem = caught.value.problems[0]
+    assert problem.code == "HFAPI023"
+    phase = {
+        "binding": "helper startup binding",
+        "refused": "helper projection and peer authentication",
+        "wrong-archive": "selected archive enrollment",
+    }.get(change, "projected marker validation")
+    assert (
+        problem.message
+        == f"Stock database authority startup failed during {phase}. Preserve transition evidence."
+    )
+    assert calls == ([] if change == "binding" else ["closed"])
+
+
+_WRITER = b"system_u:system_r:hfcache_archive_writer_t:"
+_HELPER = b"system_u:system_r:hfcache_host_helper_t:"
+_LEVEL = b"s0:c168,c422"
+
+
+@pytest.mark.parametrize(
+    ("local", "remote", "accepted"),
+    [
+        (_WRITER + _LEVEL + b"\0", _HELPER + _LEVEL + b"\0", True),
+        (_WRITER + b"s0:c2,c3", _HELPER + b"s0:c2,c3", True),
+        (_WRITER + _LEVEL, _HELPER + b"s0", False),
+        (_WRITER + _LEVEL, _HELPER + b"s0:c167,c422", False),
+        (_WRITER + _LEVEL, _WRITER + _LEVEL, False),
+        (_WRITER + b"s0", _HELPER + b"s0", False),
+        (_WRITER + b"s0:c2- s0:c42", _HELPER + b"s0:c2- s0:c42", False),
+        (_WRITER.replace(b"system_r", b"object_r") + _LEVEL, _HELPER + _LEVEL, False),
+        (_WRITER.replace(b"system_u", b"user_u") + _LEVEL, _HELPER + _LEVEL, False),
+        (_HELPER + _LEVEL, _HELPER + _LEVEL, False),
+        (_WRITER + _LEVEL, _HELPER.replace(b"system_r", b"object_r") + _LEVEL, False),
+        (_WRITER + _LEVEL, _HELPER.replace(b"system_u", b"user_u") + _LEVEL, False),
+        (_WRITER + b"s0:c" + b"1" * 1024, _HELPER + b"s0:c" + b"1" * 1024, False),
+    ],
+)
+def test_stock_marker_authenticates_original_helper_with_kernel_writer_level(
+    monkeypatch, local, remote, accepted
+):
+    """Model the kernel views on one connection through the actual marker approval method."""
+    mountinfo = (
+        b"1 9 0:4 / / ro - overlay overlay ro\n"
+        b"2 1 8:1 /etc/hfcache /etc/hfcache ro - xfs /dev/local rw\n"
+        b"3 1 0:5 /hfcache-host-helper/api /run/hfcache-host-helper/api ro - tmpfs tmpfs rw\n"
+    )
+
+    def open_kernel(path, mode):
+        assert mode == "rb"
+        return io.BytesIO(
+            {"/proc/self/mountinfo": mountinfo, "/proc/self/attr/current": local}[str(path)]
+        )
+
+    def peer_security(level, option, maximum):
+        assert (level, option, maximum) == (socket.SOL_SOCKET, socket.SO_PEERSEC, 1024)
+        return remote
+
+    calls = []
+    peer = SimpleNamespace(
+        check=lambda: calls.append("pidfd"), close=lambda: calls.append("closed")
+    )
+    enrollment = OwnerRegistrationEnrollment(
+        archive_id="1b1efdab-593d-45cc-a969-d2948c3c7d89", binding_digest="b" * 64
+    )
+    binding = object.__new__(EndpointBinding)
+    binding.profile = "rootless"
+    binding._parent = 19
+    binding.owner_registration_enrollment = enrollment
+
+    def connect(*, enrollment: object, **_):
+        assert enrollment is binding.owner_registration_enrollment
+        return MagicMock(getsockopt=peer_security), peer, None
+
+    monkeypatch.setattr(binding, "require_owner_registration", calls.append)
+    monkeypatch.setattr(binding, "connect", connect)
+    monkeypatch.setattr(binding, "_runtime_binding", lambda: {"stock_marker_sha256": "a" * 64})
+    monkeypatch.setattr(Path, "open", open_kernel)
+    monkeypatch.setattr(
+        os, "getxattr", lambda *_args, **_: b"system_u:object_r:hfcache_host_helper_runtime_t:s0"
+    )
+    if accepted:
+        assert binding.stock_marker_approval() == "a" * 64
+        assert calls == [enrollment, enrollment, "pidfd", "closed"]
+    else:
+        with pytest.raises(HostProtocolError, match="deployment-unverified"):
+            binding.stock_marker_approval()
+        assert calls == [enrollment, "closed"]

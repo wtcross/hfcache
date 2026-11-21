@@ -1178,8 +1178,15 @@ The enrolled stock rootless release sets `authority.rootless_stock_marker = true
 for its paused database API. A Podman keep-id container cannot identify host
 root from the UID it sees on the marker. The API therefore checks its view
 against the enrolled host helper's observation of the root-owned directory
-and the published marker at the fixed selection path. A missing or changed
-observation stops selection. The option requires the indexed rootless
+and the published marker at the fixed selection path. The API checks its own
+kernel process label for the stock writer domain and MCS categories. Its
+connected Unix stream must report the helper domain with that exact category
+set. The original peer pidfd and the labels of the projected directory, socket
+and binding are checked independently. A missing or changed observation stops
+selection. A stock selection refusal reports `HFAPI023` and the failed step
+(configuration, helper binding, helper projection and peer authentication,
+projected marker validation, or selected archive enrollment). Values from
+the failing check stay private. The option requires the indexed rootless
 manual-writer profile and separate provisioning of the two original owner
 locks. See [stock rootless registration](stock-rootless-registration.md).
 

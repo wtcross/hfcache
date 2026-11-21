@@ -1895,6 +1895,9 @@ An ambiguous descriptor send keeps both original loans. Registration alone
 cannot start checkpoint or effect processing.
 [Decision182](adr/decision-182.md) joins fresh stock observer evidence to
 the broker's actual host endpoint, projected kernel objects and donated OFDs.
+The API authenticates the marker helper's connected stream against the fixed
+helper domain and the stock writer's own kernel MCS range before accepting the
+helper's measurement of the root-published marker.
 The protected stock manager supplies the broker with the selected helper's
 two read-only proc descriptions over the authenticated channel before the
 grant. The confined `observe-stock-peer` companion independently authenticates the

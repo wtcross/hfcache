@@ -115,6 +115,20 @@ def _directory(info: os.stat_result, *, uid: int, gid: int | None = None) -> Non
         _need(info.st_gid == gid and stat.S_IMODE(info.st_mode) == _DIRECTORY_MODE)
 
 
+def _verify_stock_helper_label(connection: socket.socket) -> None:
+    from hfcache.storage_provider_rootless_projection import (  # noqa: PLC0415 - stock only
+        PROJECTED_LABEL_BYTES,
+        stock_writer_level,
+    )
+
+    with Path("/proc/self/attr/current").open("rb") as stream:
+        level = stock_writer_level(stream.read(PROJECTED_LABEL_BYTES + 1))
+    if level is None:
+        raise HostProtocolError(_DEPLOYMENT)
+    peer = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERSEC, PROJECTED_LABEL_BYTES)
+    _need(peer.removesuffix(b"\0") == b"system_u:system_r:hfcache_host_helper_t:" + level)
+
+
 def _open_parent(profile: str, api_host_gid: int) -> int:
     descriptor = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
@@ -376,12 +390,7 @@ class EndpointBinding:
         with connection:
             try:
                 _need(peer is not None)
-                _need(
-                    connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERSEC, 1024).removesuffix(
-                        b"\0"
-                    )
-                    == b"system_u:system_r:hfcache_host_helper_t:s0"
-                )
+                _verify_stock_helper_label(connection)
                 approved = _digest(self._runtime_binding().get("stock_marker_sha256"))
                 self.require_owner_registration(enrollment)
                 if peer is not None:

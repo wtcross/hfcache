@@ -164,7 +164,7 @@ def owned_projection(tmp_path, monkeypatch):
         f"{mount_id} {overlay} {device} {point} {point} ro - ext4 /dev/owned rw\n"
     )
     tables = {
-        Path("/proc/self/mountinfo"): same_host_row,
+        Path("/proc", str(os.getpid()), "mountinfo"): same_host_row,
         container_root.parent / "mountinfo": projected,
     }
     ordinary_lstat = Path.lstat
@@ -230,6 +230,71 @@ def test_same_owned_directory_and_actual_fd_mount_id_in_both_views(owned_project
             ).encode()
         ).hexdigest()
     )
+
+
+def test_indexed_observer_checks_projection_with_its_nofollow_proc_reader(
+    owned_projection, monkeypatch
+):
+    fixture = owned_projection
+    # The selected fixture reuses the production renderer with the owned
+    # directory and projected mount table supplied by this test.
+    source = (
+        b"from tests.unit.test_container_host_helper import runtime\n"
+        b"provider_api_projection = runtime.provider_api_projection\n"
+        b"command = runtime.command\n"
+    )
+    profile = fixture.profile | {
+        "provider_owner_registration": True,
+        "provider_custody_profile": "stock-registration-v1",
+    }
+    runtime_body = json.dumps(profile).encode()
+    deployment = {
+        "bindings": {"container_launcher": hashlib.sha256(source).hexdigest()},
+        "api_principal": {"host_uid": profile["service_uid"], "host_gid": profile["service_gid"]},
+        "profile_evidence": {
+            "archive_mode": "manual-writer",
+            "app_image_sha256": profile["app_image"].removeprefix("sha256:"),
+            "runtime_profile_sha256": hashlib.sha256(runtime_body).hexdigest(),
+        },
+    }
+    indexed = {"scripts/container-service.py": source, "rendered/runtime.json": runtime_body}
+    monkeypatch.setattr(host_peer, "_selected", lambda *_: fixture.owned)
+    monkeypatch.setattr(host_peer, "_indexed", lambda _root, name, *_: indexed[name])
+    helper = runtime.helper_parent_projection(
+        "b" * 64, "8ee81fa2-685b-435b-a312-c8f4195036d0", 5, 7
+    )
+    monkeypatch.setattr(host_peer, "_helper_projection", lambda *_, **_kw: helper)
+    original_read = host_peer._read
+    reads: list[Path] = []
+
+    def read(path, budget, *, maximum):
+        reads.append(path)
+        if path == fixture.projected:
+            return fixture.tables[path].encode()
+        # Read the real caller's mount table and fdinfo through the confined
+        # reader before substituting mount rows for the owned fixture.
+        body = original_read(path, budget, maximum=maximum)
+        return fixture.tables[path].encode() if path in fixture.tables else body
+
+    monkeypatch.setattr(host_peer, "_read", read)
+    budget = host_peer._Budget(monotonic() + 5, 32, 8 << 20)
+    argv, provider = host_peer._expected_container({"InvocationID": "1" * 32}, deployment, budget)
+    assert provider is not None
+    stamp = provider[2]
+    config = {"Labels": {runtime.PROVIDER_API_LABEL: stamp}}
+    monkeypatch.setattr(host_peer, "_PROVIDER_API_PARENT", str(fixture.owned))
+    proof = host_peer._container_provider_mount(provider, config, argv, _PID, budget)
+    assert proof["provider_api_mount"]["pin_sha256"] == stamp
+    own = Path("/proc", str(os.getpid()))
+    assert reads.count(own / "mountinfo") == 4
+    assert reads.count(fixture.projected) == 2
+    assert any(path.parent == own / "fdinfo" and path.name.isdecimal() for path in reads)
+
+
+def test_provider_projection_refuses_mismatched_procfs_pid_namespace(monkeypatch):
+    monkeypatch.setattr(runtime.os, "getpid", os.getppid)
+    with pytest.raises(ValueError, match="protected host helper projection refused"):
+        runtime.provider_api_projection(writer() | {"provider_api_projection": True})
 
 
 @pytest.mark.parametrize("drift", ["rw", "source", "root", "descendant", "fd", "symlink"])

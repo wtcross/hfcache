@@ -145,19 +145,25 @@ def _stock_selection(server: ServerConfig) -> tuple[AuthorityBarrier, AuthorityM
     from hfcache.host_helper_client import EndpointBinding  # noqa: PLC0415 - stock only
     from hfcache.host_protocol import HostProtocolError  # noqa: PLC0415
 
-    gid = server.host_helper.api_host_gid
-    if gid is None or server.authority.selection_file != PRODUCTION_SELECTION_FILE:
-        raise unavailable()
+    phase = "stock configuration"
     try:
+        gid = server.host_helper.api_host_gid
+        if gid is None or server.authority.selection_file != PRODUCTION_SELECTION_FILE:
+            raise unavailable()
+        phase = "helper startup binding"
         binding = EndpointBinding.from_startup(
             profile="rootless",
             api_host_gid=gid,
             deployment_sha256=server.host_helper.deployment_sha256,
         )
         try:
-            barrier = read_projected_stock_marker(binding.stock_marker_approval())
-            enrollment = binding.owner_registration_enrollment
+            phase = "helper projection and peer authentication"
+            approval = binding.stock_marker_approval()
+            phase = "projected marker validation"
+            barrier = read_projected_stock_marker(approval)
             marker = decode_marker(barrier)
+            phase = "selected archive enrollment"
+            enrollment = binding.owner_registration_enrollment
             if (
                 enrollment is None
                 or marker.phase != "selected"
@@ -168,8 +174,13 @@ def _stock_selection(server: ServerConfig) -> tuple[AuthorityBarrier, AuthorityM
             return barrier, marker
         finally:
             binding.close()
-    except OSError, ValueError, HostProtocolError:
-        raise unavailable() from None
+    except OSError, ValueError, HostProtocolError, SafetyError:
+        # Only the fixed startup phase reaches the operator. Underlying failures
+        # can include projected paths, marker data, or helper observations.
+        message = (
+            f"Stock database authority startup failed during {phase}. Preserve transition evidence."
+        )
+        raise SafetyError.single(message, code="HFAPI023") from None
 
 
 def startup_selection(server: ServerConfig) -> tuple[AuthorityBarrier, AuthorityMarker] | None:

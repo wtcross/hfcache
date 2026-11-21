@@ -113,6 +113,8 @@
 (allow hfcache_storage_provider_manager_t hfcache_host_helper_t (dir (getattr search)))
 (allow hfcache_storage_provider_manager_t hfcache_host_helper_t (file (getattr open read)))
 (allow hfcache_storage_provider_manager_t hfcache_host_helper_t (process (getattr)))
+; ADR182: the helper verifies the granted broker's /proc/<pid>/attr/current.
+(allow hfcache_host_helper_t hfcache_storage_provider_broker_t (process (getattr)))
 (allow hfcache_storage_provider_manager_t hfcache_stock_rootless_actors (dir (getattr search)))
 (allow hfcache_storage_provider_manager_t hfcache_stock_rootless_actors (file (getattr open read)))
 (allow hfcache_storage_provider_manager_t hfcache_stock_rootless_actors (process (getattr)))
