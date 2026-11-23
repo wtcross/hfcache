@@ -19,13 +19,13 @@ import select
 import stat
 import sys
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from hfcache import host_peer
-from hfcache.host_protocol import require_procfs_descriptor
+from hfcache.host_protocol import HostProtocolError, require_procfs_descriptor
 from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES
 from hfcache.storage_provider_rootless_phase import live_pidfd, require
 from hfcache.storage_provider_rootless_projection import (
@@ -40,7 +40,8 @@ from hfcache.storage_provider_stock_wire import SQL, STARTUP, connect_manager, e
 from hfcache.storage_provider_transport import ProtectedProviderPeer, _stamp
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
+    from typing import LiteralString
 
     from hfcache.storage_provider_stock_wire import StockChannel
 
@@ -86,10 +87,43 @@ def _fields(data: bytes) -> dict[bytes, bytes]:
     return fields
 
 
+@contextmanager
+def _diagnostic() -> Iterator[Callable[[LiteralString], None]]:
+    """Report one fixed journal stage; keep the original refusal and descriptor cleanup."""
+    stage = "manager channel"
+
+    def checking(name: LiteralString) -> None:
+        nonlocal stage
+        stage = name
+
+    try:
+        yield checking
+    except (HostProtocolError, OSError, ValueError) as error:
+        # The innermost line in this immutable module locates the original check.
+        # No frame locals, exception text or protocol fields enter this diagnostic.
+        trace = error.__traceback__
+        line = 0
+        while trace is not None:
+            if trace.tb_frame.f_globals is globals():
+                line = trace.tb_lineno
+            trace = trace.tb_next
+        reason = "operating-system error" if isinstance(error, OSError) else "verification refused"
+        with suppress(OSError, ValueError):
+            sys.stderr.write(f"stock observer {stage}, {reason}, source line {line}\n")
+        raise
+
+
 class _Inputs:
     """Pin PID 1's host lock table and the enrolled observer's original API proc files."""
 
-    def __init__(self, pid: int, owned: ExitStack, channel: StockChannel, selection: dict) -> None:
+    def __init__(
+        self,
+        pid: int,
+        owned: ExitStack,
+        channel: StockChannel,
+        selection: dict,
+        checking: Callable[[LiteralString], None],
+    ) -> None:
         self.pid = pid
         require(
             os.environ.get("LISTEN_PID") == str(os.getpid())
@@ -99,51 +133,64 @@ class _Inputs:
         locks = _SYSTEMD_FD_FIRST
         owned.callback(os.close, locks)
         os.set_inheritable(locks, False)  # noqa: FBT003 - original PID 1 file
+        self.identities: dict[str, list[int]] = {}
         self._original(locks, Path("/proc/locks"))
         self.leaves = {"/proc/locks": locks}
         deadline = time.monotonic() + _PHASE_SECONDS
+        checking("API proc descriptors")
         leaves_in_order = host_peer.STOCK_API_PROC_LEAVES
         for batch, leaves in enumerate((leaves_in_order[:4], leaves_in_order[4:])):
             body, fds = channel.receive(rights=len(leaves), deadline=deadline)
             for fd in fds:
                 owned.callback(os.close, fd)
+            identities = body.pop("identities", None)
+            require(type(identities) is list and len(identities) == len(leaves))
             require(body == selection | {"kind": "api-proc-files", "batch": batch})
             require(type(body["batch"]) is int)
-            for leaf, fd in zip(leaves, fds, strict=True):
-                self._original(fd, Path("/proc", str(pid), leaf))
+            for leaf, fd, identity in zip(leaves, fds, identities, strict=True):
+                self._original(fd, Path("/proc", str(pid), leaf), identity)
                 self.leaves[leaf] = fd
+                self.identities[leaf] = identity
 
     @staticmethod
-    def _original(fd: int, expected: Path) -> None:
+    def _original(fd: int, expected: Path, identity: object = None) -> None:
         flags = fcntl.fcntl(fd, fcntl.F_GETFL)
         require(flags & os.O_ACCMODE == os.O_RDONLY and not flags & os.O_PATH)
         require(not os.get_inheritable(fd))
         require_procfs_descriptor(fd)
+        info = os.fstat(fd)
         require(
-            Path("/proc/self/fd", str(fd)).readlink() == expected
-            and stat.S_ISREG(os.fstat(fd).st_mode)
-            and os.path.samestat(os.fstat(fd), expected.stat(follow_symlinks=False))
+            Path("/proc/self/fd", str(fd)).readlink() == expected and stat.S_ISREG(info.st_mode)
         )
+        if expected == Path("/proc/locks"):
+            require(os.path.samestat(info, expected.stat(follow_symlinks=False)))
+        else:
+            # ADR182: the companion measured the canonical leaf in its own procfs.
+            require(host_peer._stock_proc_matches(info, identity))
 
     def read(self, name: str, budget: host_peer._Budget, maximum: int) -> bytes:
         fd = self.leaves[name]
         expected = Path("/proc", str(self.pid), name)
-        self._original(fd, expected)
+        identity = self.identities.get(name)
+        self._original(fd, expected, identity)
         budget.consume()
         raw = bytearray()
         while True:
             budget.remaining()
             chunk = os.pread(fd, min(65536, maximum + 1 - len(raw)), len(raw))
             if not chunk:
-                self._original(fd, expected)
+                self._original(fd, expected, identity)
                 return bytes(raw)
             raw.extend(chunk)
             budget.consume(size=len(chunk))
             require(len(raw) <= maximum)
 
 
-def _process(inputs: _Inputs, budget: host_peer._Budget) -> dict:
+def _process(
+    inputs: _Inputs, budget: host_peer._Budget, checking: Callable[[LiteralString], None]
+) -> dict:
     """Read the selected init, including its fixed stock argv and keep-id maps."""
+    checking("API identity")
     pid = inputs.pid
     proc = Path("/proc", str(pid))
 
@@ -180,6 +227,7 @@ def _process(inputs: _Inputs, budget: host_peer._Budget) -> dict:
             host_peer._mapped(maps[key], 981) == account
             and host_peer._mapped(maps[key], 0) != account
         )
+    checking("API namespaces")
     namespaces = []
     for name in _NS:
         observed = (proc / "ns" / name).stat()
@@ -500,9 +548,10 @@ def _witness(pid: int) -> dict:
     }
 
 
-def run() -> None:
+def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and its stages together
     """Observe one manager-selected API through retirement."""
-    with connect_manager("observer") as channel, ExitStack() as held:
+    with _diagnostic() as checking, connect_manager("observer") as channel, ExitStack() as held:
+        checking("selected peer")
         selection, descriptors = channel.receive(rights=1)
         (fd,) = descriptors
         held.callback(os.close, fd)
@@ -521,10 +570,14 @@ def run() -> None:
             and str(UUID(selection["controller"])) == selection["controller"]
         )
         identity = live_pidfd(fd, pid)
+        checking("observer identity")
         witness = _witness(pid)
-        inputs = _Inputs(pid, held, channel, selection)
-        facts = _process(inputs, _budget(time.monotonic() + _PHASE_SECONDS))
+        checking("PID 1 lock-table descriptor")
+        inputs = _Inputs(pid, held, channel, selection, checking)
+        facts = _process(inputs, _budget(time.monotonic() + _PHASE_SECONDS), checking)
+        checking("host lock names")
         original_locks = held.enter_context(_host_locks(_budget(time.monotonic() + _PHASE_SECONDS)))
+        checking("selected peer reply")
         peer = ProtectedProviderPeer(
             "rootless",
             selection["qualification"],
@@ -548,12 +601,14 @@ def run() -> None:
         closed = False
         deadline_ns = None
         while True:
+            checking("observation request")
             if closed:
                 # A registered API can remain healthy until a later normal drain.
                 # Only idle time is unbounded; every complete packet is authenticated.
                 require(select.select([channel.connection], [], [], None)[0])
             request, _ = channel.receive(rights=0)
             if request.get("kind") == "retire":
+                checking("retirement")
                 require(
                     set(request) == {"kind", "attempt", "epoch", "nonce"}
                     and request["attempt"] == attempt
@@ -611,15 +666,17 @@ def run() -> None:
                 and 0 < end - time.monotonic_ns() <= _PHASE_SECONDS * 10**9
             )
             budget = _budget(end / 10**9)
-            require(_process(inputs, budget) == facts)
+            require(_process(inputs, budget, checking) == facts)
+            checking("projected observations")
             with _runtime(inputs, budget) as (runtime, projection_pins):
                 require(
                     runtime["socket"]["host"] == request["endpoint"]
                     and [list(_stamp(os.fstat(lock))) for lock in original_locks]
                     == [row["host"] for row in runtime["locks"]]
-                    and _process(inputs, budget) == facts
-                    and live_pidfd(fd, pid) == identity
                 )
+                require(_process(inputs, budget, checking) == facts)
+                checking("observation reply")
+                require(live_pidfd(fd, pid) == identity)
                 budget.remaining()
                 nonces.add(nonce)
                 closed |= phase == "after-intake"

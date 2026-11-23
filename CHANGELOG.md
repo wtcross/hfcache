@@ -3,6 +3,18 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## 0.3.9 — 2026-11-23
+
+- Fix stock rootless owner registration when systemd gives the protected
+  publisher a private procfs mount. The observer can identify the API's
+  original process descriptors across the two mount views and verify its
+  ownership of the original locks against the host lock table.
+- Support a compatible release upgrade after the selected SQLite database
+  has accumulated new records. The operator can approve the current
+  database digest and a fresh backup destination. The installer verifies
+  the full stopped database and retains both the new backup and the original
+  migration backup.
+
 ## 0.3.8 — 2026-11-23
 
 - Fix startup of a database-authoritative writer when its credentials directory

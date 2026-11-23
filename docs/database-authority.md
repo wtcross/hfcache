@@ -287,6 +287,15 @@ reactivation of old schedules. See [archive recovery](recovery.md),
 
 ## Selected schema upgrade contract
 
+A stock release change can preserve the selected schema and marker while
+the indexed database has accumulated committed observations. Follow the
+[stopped selected stock upgrade](containers.md#stopped-selected-stock-upgrade).
+The root maintenance reader captures the original main file and committed
+WAL under the original SQL owner lock and opens SQLite only on private
+copies. The approval binds the current complete logical digest as well as the
+original cutover manifest. The release receipt records both backup manifests
+and the physical identity of the newly sealed image and manifest.
+
 A newer binary cannot open an older selected authority as an ordinary controller.
 The [qualified upgrade design](adr/decision-174.md) uses a private root/service
 transition: freeze the original selection with fresh fencing, retain the verified

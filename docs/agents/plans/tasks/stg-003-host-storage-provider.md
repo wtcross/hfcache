@@ -3868,6 +3868,40 @@ exited, both locks were vacant, and the helper stopped normally. The expired
 grant, stopped API container and original archive were preserved. Stock
 registration still requires a successful installed transfer and retirement.
 
+### November 23 installed stock API and procfs observation
+
+All 28 steps of `scripts/check.sh --require-web --with-build` passed on
+`bbdd8d4f` (tree `ab259a37`). The run covered 18,961 default Python tests,
+16 installed-wheel tests, 4,676 web unit cases and 5,062 combined web cases.
+The 2,101 source inputs stayed fixed. The installed compatible upgrade
+selected `0.3.8-manual-writer` on the existing SQLite generation. The writer
+restored the original NFS mount (ID 352) to read-write after its read-only
+window. The installed API started and the kernel recorded it holding both
+original FLOCKs. Public HTTPS remained closed during enrollment.
+
+The original observer refused before the publisher's first descriptor offer
+to the broker. PID 1 recorded ordinary exits for the publisher and receiver.
+No broker acknowledgement was observed. The original publisher and witness
+saw different inode numbers for `/proc/1` in their audit records. On the
+same writer and original API, a retained hardened service's procfs and the
+host procfs resolved all eight canonical process names to different inode
+identities. For `stat` those were `73:21977602` and `23:21976527`. The
+observer had required the descriptor opened in one view to match the
+inode numbered in the other. The installed process, original locks,
+scope of this comparison and failed attempt are recorded in the external
+handoff. The original API and helper then stopped normally. All original
+locks were vacant, the expired grant was preserved and the pending policy
+restored. Retirement of a broker that received the locks still requires a
+successful transfer. The public reader remains closed.
+
+A separate read-only comparison of the stopped SQLite database included
+its WAL. The selected identity, execution ID, claim epoch and schema matched
+the original backup. The current database contains 265 catalog publications,
+11,964 manifest-file rows and 9,008 report entries. Across all 114 tables,
+25 logical digests differed from the original migration image. Both states
+were retained. Compatible release selection now needs a verified backup of
+the current whole database as well as the original migration lineage.
+
 ### Earlier checkpoints
 
 On November 18 the constrained native provider mounted each previously owned

@@ -473,10 +473,12 @@ separate operations. See [the selected upgrade procedure](#stopped-selected-stoc
 Capture the previous stock writer's protected release ID and index, selected
 marker identity and SHA-256, original API, archive and database owner lock
 device/inode pairs, controller, archive UUID and generation. Retain the
-actual database-admin root and service proposals and the verified selected
-backup. The selected backup must still equal a fresh stopped replica,
-including committed WAL. A later database with intervening work requires
-the supported fresh selected backup procedure. Preserve all previous copies.
+actual database-admin root and service proposals and the verified original
+selected backup. Schema 1 requires the original backup to equal a fresh
+stopped replica, including committed WAL. For a writer that has acquired
+new data through ordinary operation, schema 2 also seals a complete current
+backup during the same qualified release window. Both approvals bind the
+original cutover, selected marker and archive, startup and SQL owner locks.
 
 Independently build and approve the successor, its maintenance wheel, its
 root-protected release manifest and its complete rendered artifact index.
@@ -500,11 +502,11 @@ using the distribution system Python's D-Bus binding. Restore the scoped
 read-only NFS window on the original mount, including both the client and
 superblock flags. Retain the current public authority marker throughout.
 
-The protected schema-1 JSON approval contains the following exact fields.
+The protected JSON approval contains the following shared fields.
 
 | Field | Independent original or target observation |
 | --- | --- |
-| `schema_version`, `previous_release` | Integer 1 and the exact previously selected manual-writer release ID |
+| `schema_version`, `previous_release` | Integer 1 or 2 and the exact previously selected manual-writer release ID |
 | `previous_index_sha256`, `target_manifest_sha256`, `target_index_sha256` | SHA-256 of the respective complete raw files |
 | `app_image`, `caddy_image` | Verified locally imported target IDs, each prefixed with `sha256:` |
 | `marker_identity`, `marker_sha256` | Selected marker's numeric device/inode pair and raw SHA-256 |
@@ -514,6 +516,22 @@ The protected schema-1 JSON approval contains the following exact fields.
 | `deployment_sha256`, `pending_policy_sha256` | Previous independently installed helper deployment and current canonical pending policy |
 | `archive_mount` | Object with strings `id`, `device` (major:minor) and `source` from the original mountinfo row |
 | `closed_assertion` | Absolute name of the absent protected launcher sentinel |
+
+Schema 2 requires two additional fields.
+
+| Field | Independent observation or destination |
+| --- | --- |
+| `current_logical_sha256` | Full logical SHA-256 across every native table of the stopped current database, including committed WAL |
+| `current_backup` | Absolute canonical local bundle path under an existing private, root-owned directory, separate from release inputs, target stage and replica workspace |
+
+Measure the current whole-table digest independently on a coherent local
+copy of the stopped database and its WAL. Keep the executing service cold.
+During upgrade the maintenance installation verifies the original cutover
+chain, the same selected identity and the independently approved current
+state. It seals a new complete backup containing the current schema and
+all tables, then checks the stopped source against that backup. The
+original publication manifest and the current backup manifest serve
+distinct purposes and both digests enter the release evidence.
 
 The current independently qualified deployment descriptor binds its
 `identity_digest` to the SHA-256 of the approval file's exact bytes. Prepare
@@ -536,8 +554,15 @@ verification, protected staging, selector replacement and directory fsync.
 The installer records `.selected-upgrade-<target>.json` and
 `.selected-upgrade-<target>.complete.json` under the installation prefix.
 After interruption, preserve the evidence and use the same approval with a
-new replica workspace. A matching completed target stage is reverified. An
-incomplete private copy stays available for diagnosis. An unknown target,
+new replica workspace. For schema 2, run the same command with the same
+`current_backup` destination and approval bytes. A completed current backup
+is reopened and reverified. The first durable release intent pins its manifest
+SHA-256 and the physical device/inode of both its manifest and its image.
+A missing or replaced pinned member holds the retry. A complete backup
+published before the release intent can be verified under the same approval.
+The selected marker retains its original inode throughout. The installer
+reverifies a matching completed target stage and preserves any incomplete
+private copy for diagnosis. An unknown target,
 receipt, selector or grant holds the upgrade. After durable selection, check
 `NeedDaemonReload` on the four closed units. If PID 1 still has a previous
 unit definition loaded, keep all four assertions in place, run

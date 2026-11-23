@@ -1005,9 +1005,14 @@ def run() -> None:  # noqa: PLR0915 - ordered one-shot startup through terminal 
             "qualification": qualification,
         }
         witness.send(selected, (api,), deadline=rendezvous)
-        for batch, fds in enumerate((proc_files[:4], proc_files[4:])):
+        identities = proc["proc_identities"]
+        for batch, (fds, stamps) in enumerate(
+            ((proc_files[:4], identities[:4]), (proc_files[4:], identities[4:]))
+        ):
             witness.send(
-                selected | {"kind": "api-proc-files", "batch": batch}, fds, deadline=rendezvous
+                selected | {"kind": "api-proc-files", "batch": batch, "identities": stamps},
+                fds,
+                deadline=rendezvous,
             )
         answer, _ = witness.receive(deadline=rendezvous)
         observer.check()

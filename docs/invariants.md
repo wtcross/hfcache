@@ -1769,6 +1769,11 @@ The deployment selection/recovery portions of INV-025 remain required for an
 installed transition. The derived-index preservation recipe must never
 replace saved authoritative configuration or its version/audit history.
 
+A same-schema release selection for an evolved stopped writer binds both its
+original cutover evidence and a separately approved complete logical digest.
+The root-owned current backup must verify against the stopped database,
+including committed WAL, while the original interlocks span publication.
+
 Known credentials and recognized secret shapes are rejected before product SQL
 commit, including folded normalized values. The controller holds registration
 stable through COMMIT; refused units add no version/audit and do not poison later
@@ -1905,8 +1910,10 @@ two read-only proc descriptions over the authenticated channel before the
 grant. The confined `observe-stock-peer` companion independently authenticates the
 actual API and opens its eight canonical proc leaves read-only. Both relayed
 groups bind to the same API pidfd and selection and go to the original stock
-observer. PID 1 supplies the fixed namespace, deployment and host lock-table
-descriptions through the reviewed units.
+observer. Each original descriptor must match the canonical name and inode
+measured in the companion's procfs. The observer rechecks its opening-view
+identity on each read. PID 1 supplies the fixed namespace, deployment and
+host lock-table descriptions through the reviewed units.
 The broker requires the original API exit and both current lock names for
 retirement.
 Installed native issuer loader paths follow only the exact manifest pinned by

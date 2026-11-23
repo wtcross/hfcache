@@ -843,6 +843,7 @@ def verify_live_replica(  # noqa: PLR0913 - explicit protected readonly replica 
     guard: TransitionGuard,
     workspace: Path,
     owner_uid: int | None = None,
+    backup_owner_uid: int | None = None,
     owner_lock_fd: int | None = None,
     checkpoint: Callable[[str], None] | None = None,
 ) -> ReplicaVerification:
@@ -852,7 +853,7 @@ def verify_live_replica(  # noqa: PLR0913 - explicit protected readonly replica 
         proposal.bundle,
         expected=proposal.manifest.selection,
         bootstrap=bootstrap,
-        owner_uid=owner_uid,
+        owner_uid=owner_uid if backup_owner_uid is None else backup_owner_uid,
     )
     if current.manifest_digest != proposal.manifest_digest or current.manifest.selection is None:
         raise unavailable()

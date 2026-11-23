@@ -3080,6 +3080,14 @@ _UCRED = struct.Struct("=3i")
 _FD_BYTES = array.array("i").itemsize
 
 
+def _stock_proc_matches(observed: os.stat_result, identity: object) -> bool:
+    return (
+        type(identity) is list
+        and all(type(value) is int for value in identity)
+        and identity == [observed.st_dev, observed.st_ino]
+    )
+
+
 def _stock_proc_fd(directory: int, leaf: str, flags: int, owned: ExitStack) -> int:
     fd = os.open(leaf, flags | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
     owned.callback(os.close, fd)
@@ -3103,6 +3111,7 @@ def _stock_proc_reply(
         check_procfs(base)
         attr = _stock_proc_fd(base, "attr", directory, owned)
         fds = []
+        identities = []
         for leaf in STOCK_API_PROC_LEAVES:
             budget.consume()
             parent, name = (attr, "current") if leaf == "attr/current" else (base, leaf)
@@ -3111,6 +3120,7 @@ def _stock_proc_reply(
             _need(stat.S_ISREG(os.fstat(fd).st_mode))
             named = os.stat(name, dir_fd=parent, follow_symlinks=False)
             _need(os.path.samestat(os.fstat(fd), named))
+            identities.append([named.st_dev, named.st_ino])
             fds.append(fd)
             if leaf == "stat":
                 _stock_birth(fd, pid, birth, budget)
@@ -3118,7 +3128,10 @@ def _stock_proc_reply(
         _need(
             os.path.samestat(os.fstat(base), os.stat(str(pid), dir_fd=root, follow_symlinks=False))
         )
-        result["work"] = {"files": budget.files, "bytes": budget.bytes}
+        result = result | {
+            "process": proc | {"proc_identities": identities},
+            "work": {"files": budget.files, "bytes": budget.bytes},
+        }
         body = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
         _need(0 < len(body) <= _STOCK_PACKET_BYTES)
         budget.remaining()
@@ -3190,10 +3203,13 @@ def _receive_stock_proc(
     process = _json(body)["process"]
     pid = process["pid"]
     _need(type(pid) is int and pid > 1)
-    for leaf, fd in zip(STOCK_API_PROC_LEAVES, descriptors, strict=True):
+    identities = process.get("proc_identities")
+    _need(type(identities) is list and len(identities) == len(STOCK_API_PROC_LEAVES))
+    for leaf, fd, identity in zip(STOCK_API_PROC_LEAVES, descriptors, identities, strict=True):
         flags = fcntl.fcntl(fd, fcntl.F_GETFL)
         _need(flags & (os.O_ACCMODE | os.O_PATH) == os.O_RDONLY and not os.get_inheritable(fd))
-        _need(stat.S_ISREG(os.fstat(fd).st_mode))
+        info = os.fstat(fd)
+        _need(stat.S_ISREG(info.st_mode) and _stock_proc_matches(info, identity))
         _need(Path(f"/proc/self/fd/{fd}").readlink() == Path("/proc", str(pid), leaf))
     return body, tuple(descriptors)
 

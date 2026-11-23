@@ -67,7 +67,17 @@ def test_private_protocol_keeps_only_the_authenticated_path_descriptor(tmp_path)
 
 @pytest.mark.parametrize(
     "fault",
-    [None, "short", "extra", "wrong-leaf", "stale-selection", "wrong-batch", "wrong-host-lock"],
+    [
+        None,
+        "short",
+        "extra",
+        "wrong-leaf",
+        "stale-selection",
+        "wrong-batch",
+        "wrong-host-lock",
+        "missing-identities",
+        "wrong-identity",
+    ],
 )
 def test_selected_observer_receives_exact_proc_files_and_closes_every_offer(monkeypatch, fault):
     pid = os.getpid()
@@ -93,7 +103,8 @@ def test_selected_observer_receives_exact_proc_files_and_closes_every_offer(monk
             sources.append(fd)
         for batch, originals_in_batch in enumerate((sources[:4], sources[4:])):
             fds = originals_in_batch
-            body = selection | {"kind": "api-proc-files", "batch": batch}
+            stamps = [[os.fstat(fd).st_dev, os.fstat(fd).st_ino] for fd in fds]
+            body = selection | {"kind": "api-proc-files", "batch": batch, "identities": stamps}
             if batch == 1:
                 if fault == "short":
                     fds = fds[:-1]
@@ -111,6 +122,10 @@ def test_selected_observer_receives_exact_proc_files_and_closes_every_offer(monk
                     body["attempt"] = "2" * 32
                 elif fault == "wrong-batch":
                     body["batch"] = True  # JSON true compares equal to integer batch 1
+                elif fault == "wrong-identity":
+                    stamps[0][1] += 1
+                elif fault == "missing-identities":
+                    del body["identities"]
             sender.send(body, tuple(fds))
         fd_directory = Path("/proc/self/fd")
         before = set(fd_directory.iterdir())
@@ -118,14 +133,16 @@ def test_selected_observer_receives_exact_proc_files_and_closes_every_offer(monk
         monkeypatch.setattr(observer, "_SYSTEMD_FD_FIRST", locks)
         with contextlib.ExitStack() as received:
             if fault is None:
-                inputs = observer._Inputs(pid, received, receiver, selection)
+                stages = []
+                inputs = observer._Inputs(pid, received, receiver, selection, stages.append)
+                assert stages == ["API proc descriptors"]
                 assert tuple(inputs.leaves) == ("/proc/locks", *leaves)
                 assert [os.fstat(inputs.leaves[leaf]).st_ino for leaf in leaves] == [
                     os.fstat(fd).st_ino for fd in sources
                 ]
             else:
                 with pytest.raises((RootlessPhaseError, StockRegistrationError)):
-                    observer._Inputs(pid, received, receiver, selection)
+                    observer._Inputs(pid, received, receiver, selection, lambda _stage: None)
         assert set(fd_directory.iterdir()) == before
 
 

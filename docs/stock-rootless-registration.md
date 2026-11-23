@@ -258,7 +258,11 @@ for `mountinfo` and the pinned directory's `fdinfo`. The numeric PID must
 match the kernel's `/proc/self` link in that procfs view.
 The manager starts one observer for the selected API PID and relays those
 descriptions in two authenticated groups bound to the same selection and
-original API pidfd. PID 1 supplies the observer's fixed `/proc/locks`
+original API pidfd. The companion measures the named device and inode in
+its own procfs. The manager and observer verify these measurements against
+the relayed descriptors. A sandboxed manager and host observer can see
+different procfs identities for the same API PID and leaf. PID 1 supplies
+the observer's fixed, host-name-verified `/proc/locks`
 description. Its rows must identify the selected API PID, device and inode
 for both original FLOCKs. The receiver checks each donated read/write file
 description and its own kernel fdinfo. The observer runs as `hfcache` with
@@ -275,6 +279,16 @@ profiles, starting another attempt or replacing artifacts. Preserve enrolled
 processes, locks and policy on ambiguous custody. An uncertain enrollment
 is a reconciliation condition. Avoid service restart or policy replacement
 as a recovery shortcut.
+
+Inspect the original observer invocation's system journal for a
+`stock observer` diagnostic. It identifies a fixed verification stage, the
+line in the selected observer source and whether a check refused or an
+operating-system call failed. Stages distinguish manager selection, observer
+identity, PID 1's lock-table descriptor, the manager's API proc descriptors,
+API identity and namespaces, host lock names, projected observations and
+retirement. The diagnostic contains no packet fields or credential values.
+Use the original publisher and receiver outcomes to establish whether a
+transfer occurred.
 
 Installed qualification requires this sequence under enforcing policy with
 the actual stock helper and API. The reviewed loader, unit files and

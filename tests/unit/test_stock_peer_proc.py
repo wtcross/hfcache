@@ -54,11 +54,14 @@ def test_authentic_proc_handoff_checks_birth_and_closes_all_eight_originals():
             body, fds = peer._receive_stock_proc(
                 parent, (os.getpid(), os.getuid(), os.getgid()), pins
             )
-            assert json.loads(body)["process"] == result["process"]
+            process = json.loads(body)["process"]
+            identities = process.pop("proc_identities")
+            assert process == result["process"]
             assert len(fds) == 8
-            for fd, leaf in zip(fds, peer.STOCK_API_PROC_LEAVES, strict=True):
+            for fd, leaf, identity in zip(fds, peer.STOCK_API_PROC_LEAVES, identities, strict=True):
                 require_procfs_descriptor(fd)
                 assert os.path.samestat(os.fstat(fd), Path("/proc/self", leaf).stat())
+                assert identity == [os.fstat(fd).st_dev, os.fstat(fd).st_ino]
                 assert fcntl.fcntl(fd, fcntl.F_GETFL) & (os.O_ACCMODE | os.O_PATH) == os.O_RDONLY
                 assert not os.get_inheritable(fd)
         for fd in fds:
@@ -104,7 +107,9 @@ def test_stock_observer_accepts_only_the_original_budgets(extra, monkeypatch):
         )
 
 
-@pytest.mark.parametrize("case", ["wrong-count", "truncated", "sender", "wrong-leaf", "write-mode"])
+@pytest.mark.parametrize(
+    "case", ["wrong-count", "truncated", "sender", "wrong-leaf", "write-mode", "wrong-identity"]
+)
 def test_malformed_or_wrong_sender_closes_delivered_descriptors(case, tmp_path):
     result = _proc_result()
     with ExitStack() as owned:
@@ -114,6 +119,10 @@ def test_malformed_or_wrong_sender_closes_delivered_descriptors(case, tmp_path):
             fd = os.open(Path("/proc/self", leaf), os.O_RDONLY)
             owned.callback(os.close, fd)
             originals.append(fd)
+        identities = [[os.fstat(fd).st_dev, os.fstat(fd).st_ino] for fd in originals]
+        if case == "wrong-identity":
+            identities[-1][1] += 1
+        body = {"process": {**result["process"], "proc_identities": identities}}
         sender = (os.getpid() + (case == "sender"), os.getuid(), os.getgid())
         if case == "wrong-count":
             originals.pop()
@@ -125,7 +134,7 @@ def test_malformed_or_wrong_sender_closes_delivered_descriptors(case, tmp_path):
             originals[-1] = owned.enter_context((tmp_path / "wrong").open("w+b")).fileno()
         before = sorted(Path("/proc/self/fd").iterdir())
         child.sendmsg(
-            [json.dumps(result).encode()],
+            [json.dumps(body).encode()],
             [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", originals))],
         )
         with pytest.raises(peer.PeerError), ExitStack() as pins:
@@ -175,7 +184,11 @@ def test_owned_child_exit_required_before_descriptor_transfer(tmp_path, monkeypa
             raw, fds = peer._observe_stock_as_account(
                 _request(), os.getuid(), os.getgid(), peer._DEFAULT_ACCOUNT_HOME, pins
             )
-            assert json.loads(raw)["process"] == _proc_result()["process"]
+            process = json.loads(raw)["process"]
+            assert process.pop("proc_identities") == [
+                [os.fstat(fd).st_dev, os.fstat(fd).st_ino] for fd in fds
+            ]
+            assert process == _proc_result()["process"]
             assert len(fds) == 8
         else:
             with pytest.raises(peer.PeerError):

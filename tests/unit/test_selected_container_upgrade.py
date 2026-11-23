@@ -138,9 +138,53 @@ def upgrade(deployment, tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture
+def evolved(deployment, upgrade, tmp_path, monkeypatch):
+    """The database verifier owns the original flock and seals the two files once."""
+    bundle = tmp_path / "new-backup"
+    current_digest = "6" * 64
+    approval = upgrade.approval | {
+        "schema_version": 2,
+        "current_logical_sha256": current_digest,
+        "current_backup": str(bundle),
+    }
+    upgrade.options.approval.write_bytes(installer.encoded(approval))
+    calls = []
+    original_hold = installer._selected_db_hold(None, None)
+
+    @contextlib.contextmanager
+    def hold(*args, current_backup, current_logical_sha256, require_current_backup, **kwargs):
+        assert current_backup == bundle
+        assert current_logical_sha256 == current_digest
+        with original_hold(*args, **kwargs) as original:
+            calls.append(require_current_backup)
+            if not bundle.exists():
+                assert not require_current_backup
+                bundle.mkdir(mode=0o700)
+                for name in ("database.sqlite", "manifest.json"):
+                    installer.write_file(bundle / name, name.encode(), mode=0o600)
+            proof = original() | {
+                "current_logical_sha256": current_digest,
+                "current_backup": str(bundle),
+                "current_backup_manifest_sha256": digest((bundle / "manifest.json").read_bytes()),
+            }
+            for name, key in (
+                ("database.sqlite", "current_backup_image_identity"),
+                ("manifest.json", "current_backup_manifest_identity"),
+            ):
+                item = (bundle / name).stat()
+                proof[key] = [item.st_dev, item.st_ino]
+            yield lambda: proof
+
+    monkeypatch.setattr(installer, "_selected_db_hold", lambda _r, _w: hold)
+    return SimpleNamespace(bundle=bundle, approval=approval, calls=calls)
+
+
+@pytest.mark.parametrize("version", [1, 2])
 def test_actual_stage_then_interrupted_selector_resumes_same_approval(
-    deployment, upgrade, monkeypatch
+    deployment, upgrade, monkeypatch, request, version
 ):
+    evolved = request.getfixturevalue("evolved") if version == 2 else None
     prior = (upgrade.mark.read_bytes(), upgrade.mark.stat().st_ino, upgrade.policy.stat().st_ino)
     actual = os.replace
 
@@ -171,7 +215,92 @@ def test_actual_stage_then_interrupted_selector_resumes_same_approval(
         upgrade.mark.stat().st_ino,
         upgrade.policy.stat().st_ino,
     )
+    if evolved is not None:
+        assert evolved.calls == [False, True, True]
+        proof = installer.decode(intents[0].read_bytes())["database"]
+        assert proof["backup_manifest_sha256"] == upgrade.proof["backup_manifest_sha256"]
+        assert proof["current_logical_sha256"] == evolved.approval["current_logical_sha256"]
+        assert proof["current_backup"] == str(evolved.bundle)
+        complete = deployment.prefix / (intents[0].stem + ".complete.json")
+        assert complete.read_bytes() == intents[0].read_bytes()
     assert installer._verify_stage(upgrade.old)["version"] == "0.2.0"
+
+
+def test_selected_successor_resumes_after_crash_before_current_backup_completion(
+    deployment, upgrade, evolved, monkeypatch
+):
+    original_receipt = installer._receipt
+
+    def lose_completion(path, record):
+        if path.name.endswith(".complete.json"):
+            message = "power loss after selector publication"
+            raise OSError(message)
+        original_receipt(path, record)
+
+    selector = deployment.prefix / "current"
+    with monkeypatch.context() as m:
+        m.setattr(installer, "_receipt", lose_completion)
+        with pytest.raises(OSError, match="power loss after selector"):
+            installer.upgrade_selected(upgrade.options)
+    assert selector.readlink().name == upgrade.target["release_id"]
+    selector_inode = selector.lstat().st_ino
+    intent = next(deployment.prefix.glob(".selected-upgrade-*.json"))
+    original_database = installer.decode(intent.read_bytes())["database"]
+    complete = intent.with_name(intent.stem + ".complete.json")
+    assert not complete.exists()
+    for attempt in range(2):
+        upgrade.options.workspace = upgrade.options.workspace.with_name(f"retry-{attempt}")
+        installer.upgrade_selected(upgrade.options)
+        assert selector.lstat().st_ino == selector_inode
+        assert complete.read_bytes() == intent.read_bytes()
+        assert installer.decode(complete.read_bytes())["database"] == original_database
+    assert evolved.calls == [False, True, True]
+
+
+@pytest.mark.parametrize("member", ["manifest.json", "database.sqlite", "missing"])
+def test_completed_current_backup_cannot_be_recreated_or_rebound(upgrade, evolved, member):
+    selected = installer.upgrade_selected(upgrade.options)
+    if member == "missing":
+        evolved.bundle.rename(evolved.bundle.with_name("retained-original"))
+    else:
+        original = evolved.bundle / member
+        original.rename(original.with_suffix(".previous"))
+        installer.write_file(original, member.encode(), mode=0o600)
+    with pytest.raises((FileNotFoundError, ValueError), match=r"backup"):
+        installer.upgrade_selected(upgrade.options)
+    assert evolved.calls == [False]
+    assert installer._verify_stage(selected) == upgrade.target
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"schema_version": 1},
+        {"schema_version": True},
+        {"current_logical_sha256": "changed"},
+        {"current_backup": "relative"},
+        {"current_backup": "/protected/../bundle"},
+        {"current_backup": "/"},
+        {"unexpected": True},
+    ],
+)
+def test_current_state_approval_has_strict_version_and_canonical_destination(evolved, changes):
+    with pytest.raises(ValueError, match=r"backup|approval"):
+        installer._upgrade_approval(installer.encoded(evolved.approval | changes))
+
+
+def test_current_backup_cannot_occupy_successor_or_replica_workspace(deployment, upgrade, evolved):
+    for path in (
+        deployment.prefix / "releases" / upgrade.target["release_id"],
+        upgrade.options.workspace / "bundle",
+    ):
+        upgrade.options.approval.write_bytes(
+            installer.encoded(evolved.approval | {"current_backup": str(path)})
+        )
+        with pytest.raises(ValueError, match="overlaps"):
+            installer.upgrade_selected(upgrade.options)
+        assert not path.exists()
+    assert not evolved.calls
 
 
 @pytest.mark.parametrize(

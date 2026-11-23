@@ -1,6 +1,7 @@
 """Keep the published stock SQLite authority cold across a release selector change."""
 
 import argparse
+import ctypes
 import fcntl
 import hashlib
 import os
@@ -10,6 +11,8 @@ from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from hfcache.authority_guard import AuthorityBarrier, attest_stock_marker, read_barrier
 from hfcache.authority_models import ImportDelegation, value_digest
@@ -31,11 +34,16 @@ from hfcache.database_admin import (
     _verify_raw,
 )
 from hfcache.database_backup import (
+    NativeReplica,
     VerifiedBackup,
     _require_owner_flock,
+    inspect_native_replica,
+    seal_replica_backup,
     verify_backup,
     verify_live_replica,
 )
+from hfcache.database_restore import assert_no_restore_holds
+from hfcache.job_attempt_schema import _ACTIVE
 from hfcache.read_database import MIGRATIONS
 from hfcache.storage_provider_bootstrap import (
     _STOCK_BOOTSTRAP,
@@ -43,7 +51,12 @@ from hfcache.storage_provider_bootstrap import (
     _local,
 )
 
+if TYPE_CHECKING:
+    from hfcache.authority_fencing import TransitionGuard
+    from hfcache.database_backup_models import BackupTable
+
 type ReleaseCheck = Callable[[], dict[str, object]]
+_RENAME_NOREPLACE = 1
 
 
 def _require(condition: bool) -> None:  # noqa: FBT001 - a required predicate
@@ -213,8 +226,144 @@ def _original_files(paths: tuple[Path, ...]) -> tuple[tuple[int, ...], ...]:
     return tuple(_facts(path.stat(follow_symlinks=False)) for path in paths)
 
 
+def _private_output(settings: _Settings, path: Path, excluded: tuple[Path, ...]) -> Path:
+    output = settings.output(path)
+    _require(all(not output.is_relative_to(p) and not p.is_relative_to(output) for p in excluded))
+    parent = output.parent.lstat()
+    _require(parent.st_uid == settings.root_uid and stat.S_IMODE(parent.st_mode) == _DIRECTORY_MODE)
+    if not settings.fixture:
+        _local(output)
+    return output
+
+
+def _current_lineage(
+    settings: _Settings, original: VerifiedBackup, replica: NativeReplica, service: ServiceProposal
+) -> None:
+    before, actual = original.manifest, replica.metadata
+    _require(
+        actual.identity == before.identity
+        and actual.schema_digest == before.schema_digest
+        and actual.generation == before.generation
+        and actual.execution_id == before.execution_id
+        and actual.claim_epoch >= before.claim_epoch
+        and settings.server.authority.execution_mode == "paused"
+    )
+
+    # The original closed import evidence and its selected transition are immutable.
+    def import_tables(tables: tuple[BackupTable, ...]) -> list[BackupTable]:
+        return [table for table in tables if table.name.startswith("authority_")]
+
+    _require(import_tables(actual.tables) == import_tables(before.tables))
+    authority, index = _image_authority(replica.image, settings)
+    authority.validate_selection(service.selection, require_paused=False)
+    state = authority.status()
+    _require(state.phase == "selected" and state.transition_id == service.native_transition_id)
+    assert_no_restore_holds(index, generation_id=service.selection.generation)
+    with index.snapshot() as snapshot:
+        controls = snapshot.query(
+            "SELECT c.mode,c.current_incarnation_id,i.role,i.controller_id,e.controller_id "
+            "FROM execution_control c JOIN execution_epochs e ON e.execution_id=c.execution_id "
+            "LEFT JOIN execution_incarnations i ON i.incarnation_id=c.current_incarnation_id "
+            "WHERE c.singleton=1 AND c.execution_id=?",
+            (actual.execution_id,),
+        )
+        _require(not snapshot.query(f"SELECT 1 FROM job_attempts WHERE state IN {_ACTIVE} LIMIT 1"))  # noqa: S608 - closed native attempt state set
+    _require(len(controls) == 1)
+    mode, incarnation, role, controller, epoch_controller = controls[0]
+    _require(
+        epoch_controller == service.selection.controller_id
+        and mode in {"paused", "draining"}
+        and (
+            (incarnation is None and mode == "paused")
+            or (role == "controller" and controller == epoch_controller)
+        )
+    )
+
+
+def _publish_backup(source: Path, target: Path, owner: int) -> None:
+    parent = _protected_parent(target, owner)
+    try:
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+        rename.argtypes = (
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        )
+        rename.restype = ctypes.c_int
+        if (
+            rename(
+                parent,
+                os.fsencode(source.name),
+                parent,
+                os.fsencode(target.name),
+                _RENAME_NOREPLACE,
+            )
+            != 0
+        ):
+            raise _held()
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def _current_image(  # noqa: PLR0913, PLR0917 - one closed reader and publication scope
+    settings: _Settings,
+    service: ServiceProposal,
+    original: VerifiedBackup,
+    directory: Path,
+    workspace: Path,
+    bundle: Path,
+    logical: str,
+    guard: TransitionGuard,
+    owner: int,
+    *,
+    require_existing: bool,
+) -> VerifiedBackup:
+    workspace.mkdir(mode=_DIRECTORY_MODE)
+    replica = inspect_native_replica(
+        directory,
+        bootstrap=settings.bootstrap,
+        guard=guard,
+        workspace=workspace / "capture",
+        owner_uid=service.database_owner_uid,
+        owner_lock_fd=owner,
+    )
+    _require(replica.metadata.logical_digest == logical)
+    _current_lineage(settings, original, replica, service)
+    if not os.path.lexists(bundle):
+        _require(not require_existing)
+        pending = bundle.with_name(".selected-backup-" + uuid4().hex)
+        sealed = seal_replica_backup(
+            replica, pending, selection=service.selection, bootstrap=settings.bootstrap, guard=guard
+        )
+        with guard.commit_guard(guard.validate()):
+            _publish_backup(pending, bundle, settings.root_uid)
+    else:
+        sealed = None
+    current = verify_backup(
+        bundle,
+        expected=service.selection,
+        bootstrap=settings.bootstrap,
+        owner_uid=settings.root_uid,
+    )
+    _require(
+        current.manifest.logical_digest == logical
+        and (sealed is None or sealed.manifest_digest == current.manifest_digest)
+    )
+    if sealed is None:
+        # Also complete a previous publication interrupted between rename and parent fsync.
+        parent = _protected_parent(bundle, settings.root_uid)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+    return current
+
+
 @contextmanager
-def _hold(  # noqa: PLR0913, PLR0917 - one retained deployment/SQL lock lifetime
+def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock lifetime
     settings: _Settings,
     server_config: Path,
     root_path: Path,
@@ -223,7 +372,19 @@ def _hold(  # noqa: PLR0913, PLR0917 - one retained deployment/SQL lock lifetime
     approval_sha256: str,
     marker_sha256: str,
     marker_identity: tuple[int, int],
+    *,
+    current_backup: Path | None = None,
+    current_logical_sha256: str | None = None,
+    require_current_backup: bool = False,
 ) -> Generator[ReleaseCheck]:
+    _require(
+        (current_backup is None) == (current_logical_sha256 is None)
+        and (not require_current_backup or current_backup is not None)
+        and (
+            current_logical_sha256 is None
+            or re.fullmatch("[0-9a-f]{64}", current_logical_sha256) is not None
+        )
+    )
     root, root_digest, service = _bound_proposals(settings, root_path, service_path)
     if root.pre_backup is None or root.raw_sources_bundle is None:
         raise _held()
@@ -233,7 +394,6 @@ def _hold(  # noqa: PLR0913, PLR0917 - one retained deployment/SQL lock lifetime
         Path(service.backup_bundle),
         Path(root.raw_sources_bundle),
     )
-    workspace = settings.output(workspace)
     outputs = (
         pre,
         selected,
@@ -243,12 +403,13 @@ def _hold(  # noqa: PLR0913, PLR0917 - one retained deployment/SQL lock lifetime
         server_config,
         settings.server.archive_config,
     )
-    for path in outputs:
-        _require(not workspace.is_relative_to(path) and not path.is_relative_to(workspace))
-    parent = workspace.parent.lstat()
-    _require(parent.st_uid == settings.root_uid and stat.S_IMODE(parent.st_mode) == _DIRECTORY_MODE)
+    workspace = _private_output(settings, workspace, outputs)
+    if current_backup is not None:
+        current_backup = _private_output(
+            settings, current_backup, (*outputs, workspace, settings.context.selection_file)
+        )
     if not settings.fixture:
-        for path in (*outputs, directory, workspace):
+        for path in (*outputs, directory):
             _local(path)
     for path in (pre, selected, raw):
         os.close(
@@ -314,13 +475,45 @@ def _hold(  # noqa: PLR0913, PLR0917 - one retained deployment/SQL lock lifetime
             image.manifest.identity.owner_device == str(sql[0])
             and service.selection.lock_inode == str(sql[1])
         )
+        comparison, replica_workspace = image, workspace
+        backup_files: tuple[Path, ...] = ()
+        backup_facts: tuple[tuple[int, ...], ...] = ()
+        current_proof: dict[str, object] = {}
+        if current_backup is not None and current_logical_sha256 is not None:
+            comparison = _current_image(
+                settings,
+                service,
+                image,
+                directory,
+                workspace,
+                current_backup,
+                current_logical_sha256,
+                live,
+                owner,
+                require_existing=require_current_backup,
+            )
+            replica_workspace = workspace / "compare"
+            backup_files = (
+                current_backup,
+                current_backup / "manifest.json",
+                current_backup / "database.sqlite",
+            )
+            backup_facts = _original_files(backup_files)
+            current_proof = {
+                "current_backup": str(current_backup),
+                "current_logical_sha256": comparison.manifest.logical_digest,
+                "current_backup_manifest_sha256": comparison.manifest_digest,
+                "current_backup_manifest_identity": list(backup_facts[1][:2]),
+                "current_backup_image_identity": list(backup_facts[2][:2]),
+            }
         verify_live_replica(
             directory,
-            image,
+            comparison,
             bootstrap=settings.bootstrap,
             guard=live,
-            workspace=workspace,
+            workspace=replica_workspace,
             owner_uid=root.database_owner_uid,
+            backup_owner_uid=comparison.owner_uid,
             owner_lock_fd=owner,
         )
 
@@ -330,6 +523,7 @@ def _hold(  # noqa: PLR0913, PLR0917 - one retained deployment/SQL lock lifetime
             if stock is not None:
                 stock()
             _require(_original_files(files) == initial)
+            _require(_original_files(backup_files) == backup_facts)
             _require(os.path.samestat(info, (directory / ".owner.lock").lstat()))
             _require_owner_flock(owner, info)
             return {
@@ -340,6 +534,7 @@ def _hold(  # noqa: PLR0913, PLR0917 - one retained deployment/SQL lock lifetime
                 "startup_lock": list(locks["startup"]),
                 "sql_lock": list(sql),
                 "backup_manifest_sha256": image.manifest_digest,
+                **current_proof,
             }
 
         check()
@@ -356,6 +551,9 @@ def hold_selected_release(  # noqa: PLR0913 - independently bound installer appr
     approval_sha256: str,
     marker_sha256: str,
     marker_identity: tuple[int, int],
+    current_backup: Path | None = None,
+    current_logical_sha256: str | None = None,
+    require_current_backup: bool = False,
 ) -> Generator[ReleaseCheck]:
     """Called by the independently installed maintenance runtime, after external drain.
 
@@ -380,5 +578,8 @@ def hold_selected_release(  # noqa: PLR0913 - independently bound installer appr
         approval_sha256,
         marker_sha256,
         marker_identity,
+        current_backup=current_backup,
+        current_logical_sha256=current_logical_sha256,
+        require_current_backup=require_current_backup,
     ) as verify:
         yield verify

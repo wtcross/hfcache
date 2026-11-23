@@ -91,3 +91,15 @@ legacy installation and downgrade guards remain in force. Profile, schema or
 authority changes use their own transition. An interruption preserves both
 releases, the original database and the durable upgrade intent. The operator
 can resume the same approval once the proved stopped conditions hold again.
+
+A selected writer may have committed metadata and a controller incarnation
+since cutover. The evolved-writer approval binds the logical digest of all
+current tables and a separate root-private backup destination, in addition to
+the original cutover backup and release inputs. Under the original interlocks,
+read a private replica including committed WAL, verify the original import and
+execution lineage, seal a complete backup and compare an independent replica
+to it. A gracefully stopped controller may retain its draining incarnation
+with admission configured paused and no outstanding attempts. Record the
+current backup manifest digest and physical backup members in the release
+intent. An interrupted private copy remains separate from the final bundle.
+The original cutover-image equality procedure remains available.

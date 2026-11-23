@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -16,13 +17,84 @@ from hfcache import storage_provider_stock_observer as observer
 from hfcache.storage_provider_rootless_phase import RootlessPhaseError
 
 
-def test_proc_receipt_requires_original_regular_read_description_of_exact_leaf():
+def _check_private_procfs():
+    """Runs only inside this test's private user, PID and mount namespaces."""
+    pid = os.getpid()
+    proc = Path("/proc", str(pid))
+    with ExitStack() as owned:
+        originals = {
+            leaf: owned.enter_context((proc / leaf).open("rb")).fileno()
+            for leaf in host_peer.STOCK_API_PROC_LEAVES
+        }
+        old_locks = owned.enter_context(Path("/proc/locks").open("rb")).fileno()
+        identities = {}
+        for leaf, fd in originals.items():
+            named = (proc / leaf).stat(follow_symlinks=False)
+            assert os.path.samestat(os.fstat(fd), named)
+            identities[leaf] = [named.st_dev, named.st_ino]
+
+        subprocess.run(["mount", "-t", "proc", "proc", "/proc"], check=True)
+        for leaf, fd in originals.items():
+            assert not os.path.samestat(os.fstat(fd), (proc / leaf).stat())
+            observer._Inputs._original(fd, proc / leaf, identities[leaf])
+        with pytest.raises(RootlessPhaseError):
+            observer._Inputs._original(old_locks, Path("/proc/locks"))
+        with Path("/proc/locks").open("rb") as current:
+            observer._Inputs._original(current.fileno(), Path("/proc/locks"))
+
+
+def test_distinct_procfs_instances_for_same_process():
+    if not shutil.which("unshare") or not shutil.which("mount"):
+        pytest.skip("private procfs requires util-linux")
+    command = [
+        "unshare",
+        "--user",
+        "--map-root-user",
+        "--mount",
+        "--propagation",
+        "private",
+        "--pid",
+        "--fork",
+        "--mount-proc",
+        "--",
+    ]
+    probe = subprocess.run(
+        [*command, "mount", "-t", "proc", "proc", "/proc"], capture_output=True, check=False
+    )
+    if probe.returncode:
+        pytest.skip("private user namespace procfs mounts unavailable")
+    subprocess.run(
+        [
+            *command,
+            sys.executable,
+            "-c",
+            "import runpy, sys; runpy.run_path(sys.argv[1])['_check_private_procfs']()",
+            __file__,
+        ],
+        check=True,
+    )
+
+
+def test_proc_receipt_rechecks_exact_leaf_in_opening_procfs(monkeypatch):
     intended = Path("/proc", str(os.getpid()), "stat")
     with intended.open("rb") as opened:
-        observer._Inputs._original(opened.fileno(), intended)
+        info = os.fstat(opened.fileno())
+        identity = [info.st_dev, info.st_ino]
+        # The witness can have a different procfs superblock for this exact numeric name.
+        host_stat = Path.stat
+
+        def host_view(path, **kwargs):
+            return Path("/proc/locks").stat() if path == intended else host_stat(path, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", host_view)
+        assert not os.path.samestat(info, intended.stat())
+        observer._Inputs._original(opened.fileno(), intended, identity)
+        with pytest.raises(RootlessPhaseError):
+            observer._Inputs._original(opened.fileno(), intended, [float(info.st_dev), info.st_ino])
         inputs = object.__new__(observer._Inputs)
         inputs.pid = os.getpid()
         inputs.leaves = {"stat": opened.fileno()}
+        inputs.identities = {"stat": identity}
         budget = observer._budget(time.monotonic() + 2)
         before = inputs.read("stat", budget, host_peer.MAX_PROC)
         after = inputs.read("stat", budget, host_peer.MAX_PROC)
@@ -30,11 +102,14 @@ def test_proc_receipt_requires_original_regular_read_description_of_exact_leaf()
             after, os.getpid()
         )
         with pytest.raises(RootlessPhaseError):
-            observer._Inputs._original(opened.fileno(), intended.with_name("status"))
+            observer._Inputs._original(opened.fileno(), intended.with_name("status"), identity)
+        inputs.identities["stat"] = [info.st_dev, info.st_ino + 1]
+        with pytest.raises(RootlessPhaseError):
+            inputs.read("stat", budget, host_peer.MAX_PROC)
     path_only = os.open(intended, os.O_PATH | os.O_CLOEXEC)
     try:
         with pytest.raises(RootlessPhaseError):
-            observer._Inputs._original(path_only, intended)
+            observer._Inputs._original(path_only, intended, identity)
     finally:
         os.close(path_only)
 
@@ -114,9 +189,11 @@ def test_projected_runtime_opens_never_follow_an_intermediate_or_final_link(tmp_
         os.close(root)
 
 
-@pytest.mark.parametrize("fault", [None, "still-live", "replaced-name", "wrong-pid"])
+@pytest.mark.parametrize(
+    "fault", [None, "still-live", "replaced-name", "wrong-pid", "witness-refusal"]
+)
 def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_retirement(
-    monkeypatch, tmp_path, fault
+    monkeypatch, tmp_path, fault, capsys
 ):
     """Supply the installed manager/proc identity at the seam. The child/pins/exit are real."""
     unit_locks = [tmp_path / "api.lock", tmp_path / ".owner.lock"]
@@ -136,14 +213,20 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
     attempt = "a" * 32
     monkeypatch.setattr(observer, "_host_locks", locks)
     monkeypatch.setattr(observer, "_Inputs", lambda pid, *_args: pid)
-    monkeypatch.setattr(observer, "_witness", lambda _pid: {"source_sha256": "1" * 64})
+
+    def witness(_pid):
+        observer.require(fault != "witness-refusal")
+        return {"source_sha256": "1" * 64}
+
+    monkeypatch.setattr(observer, "_witness", witness)
     with subprocess.Popen(
         [sys.executable, "-I", "-S", "-c", "import sys; sys.stdin.buffer.read(1)"],
         stdin=subprocess.PIPE,
     ) as child:
         proof = Path("/proc", str(child.pid))
 
-        def selected_process(pid, _budget):
+        def selected_process(pid, _budget, checking):
+            checking("API identity")
             assert pid == child.pid
             return {
                 "birth": host_peer._stat_identity((proof / "stat").read_bytes(), pid),
@@ -215,10 +298,41 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
             if fault is None:
                 observer.run()
                 assert sent == ["selected", "retiring", "retirement-observed"]
+                assert capsys.readouterr().err == ""
             else:
                 with pytest.raises(RootlessPhaseError):
                     observer.run()
-                assert sent == ([] if fault == "wrong-pid" else ["selected"])
+                assert sent == ([] if fault in {"wrong-pid", "witness-refusal"} else ["selected"])
+                stage = {"wrong-pid": "selected peer", "witness-refusal": "observer identity"}.get(
+                    fault, "retirement"
+                )
+                message = capsys.readouterr().err
+                assert message.startswith(
+                    f"stock observer {stage}, verification refused, source line "
+                )
+                assert message.strip().split()[-1].isdigit()
+                assert attempt not in message
         finally:
             if child.poll() is None:
                 child.communicate(timeout=5)
+
+
+def test_observer_journal_distinguishes_os_failure_without_echoing_error(monkeypatch, capsys):
+    failure = PermissionError(13, "private errno text", "/private/peer-path")
+
+    def refused(_role):
+        raise failure
+
+    monkeypatch.setattr(observer, "connect_manager", refused)
+    with pytest.raises(PermissionError) as caught:
+        observer.run()
+    assert caught.value is failure
+    message = capsys.readouterr().err
+    assert message.startswith(
+        "stock observer manager channel, operating-system error, source line "
+    )
+    assert (
+        message.removeprefix("stock observer manager channel, operating-system error, source line ")
+        .strip()
+        .isdecimal()
+    )

@@ -1216,6 +1216,7 @@ def prepare_intents(archive_id):
 
 _IDENTITY_FIELDS = ("marker_identity", "archive_lock", "startup_lock", "sql_lock")
 _DEVICE_INODE_FIELDS = 2
+_BACKUP_FILE_MODE = 0o600
 _PROC_ID_FIELDS = 4
 _UPGRADE_DIGESTS = {
     "previous_index_sha256",
@@ -1265,15 +1266,23 @@ def _upgrade_approval(raw):
         "caddy_image",
         "closed_assertion",
     }
+    if not isinstance(value, dict) or type(value.get("schema_version")) is not int:
+        refuse("invalid independent selected release approval")
+    digests = _UPGRADE_DIGESTS
+    if value["schema_version"] == 2:  # noqa: PLR2004 - selected writer with an evolved database
+        fields |= {"current_backup", "current_logical_sha256"}
+        digests = digests | {"current_logical_sha256"}
+        name = value.get("current_backup")
+        if not isinstance(name, str) or not name.isprintable():
+            refuse("invalid current backup destination")
+        path = Path(name)
+        if path.anchor != "/" or not path.name or ".." in path.parts or str(path) != name:
+            refuse("invalid current backup destination")
+    elif value["schema_version"] != 1:
+        refuse("invalid independent selected release approval")
     if (
-        not isinstance(value, dict)
-        or set(value) != fields
-        or type(value["schema_version"]) is not int
-        or value["schema_version"] != 1
-        or any(
-            not isinstance(value[k], str) or HEX.fullmatch(value[k]) is None
-            for k in _UPGRADE_DIGESTS
-        )
+        set(value) != fields
+        or any(not isinstance(value[k], str) or HEX.fullmatch(value[k]) is None for k in digests)
         or any(
             not isinstance(value[k], str) or IMAGE.fullmatch(value[k]) is None
             for k in ("app_image", "caddy_image")
@@ -1582,6 +1591,74 @@ def _receipt(path, value):
     sync_directory(path.parent)
 
 
+def _check_current_backup(approval, proof):
+    """Bind the two actual original files to the approved current-state proof."""
+    if not isinstance(proof, dict) or any(
+        proof.get(k) != approval[k] for k in ("current_backup", "current_logical_sha256")
+    ):
+        refuse("current backup differs from approval")
+    bundle = local(Path(approval["current_backup"]))
+    for name, key in (
+        ("manifest.json", "current_backup_manifest_identity"),
+        ("database.sqlite", "current_backup_image_identity"),
+    ):
+        path = bundle / name
+        item = path.lstat()
+        if (
+            not stat.S_ISREG(item.st_mode)
+            or item.st_nlink != 1
+            or item.st_uid != OWNER_UID
+            or stat.S_IMODE(item.st_mode) != _BACKUP_FILE_MODE
+            or proof.get(key) != [item.st_dev, item.st_ino]
+        ):
+            refuse("original current backup file identity differs")
+    manifest_sha = _sha(read_file(bundle / "manifest.json", protected=True, maximum=_MAX_MANIFEST))
+    if manifest_sha != proof.get("current_backup_manifest_sha256"):
+        refuse("current backup manifest differs")
+
+
+def _current_backup_options(approval, approval_sha, target, options, records):
+    if "current_backup" not in approval:
+        return {}
+    intent, complete = records
+    bundle = local(Path(approval["current_backup"]))
+    old = approval["previous_release"]
+    for artifact in (
+        options.workspace,
+        options.source,
+        PREFIX / "releases" / old,
+        PREFIX / "releases" / target,
+    ):
+        path = local(artifact)
+        if bundle.is_relative_to(path) or path.is_relative_to(bundle):
+            refuse("current backup overlaps a release stage, source or replica workspace")
+    persisted = os.path.lexists(intent)
+    before = (PREFIX / "current").readlink().as_posix()
+    earlier, later = "releases/" + old, "releases/" + target
+    completed = os.path.lexists(complete)
+    if (before != earlier and not (persisted and before == later)) or (
+        completed and (not persisted or before != later)
+    ):
+        refuse("unexplained selected release evidence preserved")
+    if persisted:
+        raw = read_file(intent, protected=True)
+        record = decode(raw)
+        if (
+            not isinstance(record, dict)
+            or record.get("approval_sha256") != approval_sha
+            or record.get("previous") != earlier
+            or record.get("target") != later
+            or (completed and read_file(complete, protected=True) != raw)
+        ):
+            refuse("existing selected release intent or receipt differs")
+        _check_current_backup(approval, record.get("database"))
+    return {
+        "current_backup": bundle,
+        "current_logical_sha256": approval["current_logical_sha256"],
+        "require_current_backup": persisted,
+    }
+
+
 def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capability through durable selection
     raw = read_file(options.approval, protected=True, maximum=8192)
     approval = _upgrade_approval(raw)
@@ -1618,6 +1695,9 @@ def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capabilit
     intent = PREFIX / (".selected-upgrade-" + next_id + ".json")
     complete = PREFIX / (".selected-upgrade-" + next_id + ".complete.json")
     _selected_window(previous, approval)
+    current_backup = _current_backup_options(
+        approval, _sha(raw), next_id, options, (intent, complete)
+    )
     with hold(
         options.server_config,
         options.root_proposal,
@@ -1626,8 +1706,11 @@ def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capabilit
         approval_sha256=_sha(raw),
         marker_sha256=approval["marker_sha256"],
         marker_identity=tuple(approval["marker_identity"]),
+        **current_backup,
     ) as verify:
         proof = verify()
+        if current_backup:
+            _check_current_backup(approval, proof)
         if any(
             proof[key] != approval[key]
             for key in (
@@ -1720,8 +1803,9 @@ def main():  # noqa: PLR0912 - four separately guarded installation modes and lo
         "mode",
         choices=("render", "stage", "switch", "prepare-intent-state", "upgrade-selected"),
         help="render: new local artifact tree; stage: protected immutable release; "
-        "switch: inspect system/user managers and local Podman, retain original lock, "
-        "then atomically select; no activation or credential delivery",
+        "switch: inspect system/user managers and local Podman, retain original lock, then select; "
+        "upgrade-selected: verify the stopped selected database using the protected schema-1 "
+        "or schema-2 approval and a fresh replica workspace; no service activation",
     )
     parser.add_argument("--archive-id", help="exact configured UUID for offline first activation")
     parser.add_argument("--manifest", type=Path, help="explicit immutable image/source manifest")

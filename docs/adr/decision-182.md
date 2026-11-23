@@ -91,7 +91,16 @@ API. It opens exactly eight canonical read-only proc leaves for that process
 (`stat`, `status`, `cgroup`, `cmdline`, `uid_map`, `gid_map`, `mountinfo` and
 `attr/current`). The manager relays the original descriptions to the stock
 observer in two authenticated groups of four tied to the same selection and
-original API pidfd. PID 1 supplies the fixed `/proc/locks` description. The
+original API pidfd. The companion compares each descriptor to its canonical
+name in the procfs instance where it opened the file. The private reply
+binds those eight device and inode pairs to the original process qualification.
+The manager checks and relays each pair with its original descriptor. The
+observer rechecks the exact numeric name, read-only procfs descriptor and
+opening-view identity on receipt and on every read. Systemd can mount a
+separate procfs for the publisher's sandbox, giving the same process leaf
+different device and inode numbers in the observer's host view.
+PID 1 supplies the fixed `/proc/locks` description, which the observer
+compares directly to its host name on receipt and on every read. The
 observer resolves the projected registration directory in the API's current
 mount view and returns the actual directory and socket as path-only kernel
 descriptions. It joins each original named inode to its exclusive whole-file
