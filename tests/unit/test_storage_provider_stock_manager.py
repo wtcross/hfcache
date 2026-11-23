@@ -254,7 +254,7 @@ def test_live_peer_rejects_premature_retirement(monkeypatch):
         broker.connection = original
         monkeypatch.setattr(manager.select, "select", lambda readers, *_args: (readers, [], []))
         with pytest.raises(manager.StockRegistrationError):
-            manager._relay(broker, witness, "a", "e", 4, 123, 100, {}, ())
+            manager._relay(broker, witness, "a", "e", 4, 123, {"expires_boottime_ns": 100}, {}, ())
     assert not witness.received
 
 
@@ -312,11 +312,31 @@ def test_phase_sequence_captures_one_deadline_and_fences_replay(monkeypatch, rep
         expires = time.clock_gettime_ns(time.CLOCK_BOOTTIME) + 10**9
         if repeat:
             with pytest.raises(manager.StockRegistrationError):
-                manager._relay(broker, witness, attempt, epoch, 8, pid, expires, {}, (10, 11))
+                manager._relay(
+                    broker,
+                    witness,
+                    attempt,
+                    epoch,
+                    8,
+                    pid,
+                    {"expires_boottime_ns": expires},
+                    {},
+                    (10, 11),
+                )
             assert phases == [(original, ())]
             assert not witness.received
         else:
-            manager._relay(broker, witness, attempt, epoch, 8, pid, expires, {}, (10, 11))
+            manager._relay(
+                broker,
+                witness,
+                attempt,
+                epoch,
+                8,
+                pid,
+                {"expires_boottime_ns": expires},
+                {},
+                (10, 11),
+            )
             assert phases == [(original, ()), (second, ()), (quit_request, (10, 11))]
             assert witness.received == [(terminal, ())]
             assert broker.received == [(witness.response, ())]

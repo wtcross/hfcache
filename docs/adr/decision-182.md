@@ -84,6 +84,20 @@ on each record. The confined helper independently authenticates the stock API
 and lends its pidfd. The receiver compares both originals to the API connection
 and measures the observer's selected code, installed unit and interpreter.
 
+The API starts the status request only after the receiver queues its private
+helper connection. Two full helper peer inspections can take longer than
+the original two-second intake deadline. The status exchange and the
+broker's wait for its original challenge response use bounded qualification
+time. Both helper inspections share the existing fifteen-second budget within
+the twenty-second request and the current grant lifetime. Authenticated
+helper export starts one transfer interval of at most two seconds, clamped
+to every earlier expiry. The receiver binds that expiry to its manager
+proofs and its qualified record to the donor. The donor checks it again
+immediately before its one send. An expired donor, helper, grant or
+receiver clock refuses registration. A delayed final proof preserves
+received descriptors. The separate listener publication wait and existing
+limits on native registration stay in force.
+
 Each new observation binds a challenge to the attempt, selection epoch,
 deadline, peer and socket. The fixed confined `observe-stock-peer` companion runs
 as the enrolled service identity and independently authenticates the actual
@@ -117,6 +131,20 @@ SELinux checks the `ioctl` permission when the publisher or broker receives
 an `O_PATH` description through `SCM_RIGHTS`. The stock policy grants it on
 the dedicated lock file, registration directory and registration socket
 types and restricts the extended ioctl permission to `FIONREAD` (0x541b).
+
+A receiver can report a refusal after it closes intake and proves it never
+attempted a qualified send. The manager originally transferred four
+enrollment descriptors. The API still holds the two original lock OFDs.
+The manager and independent observer authenticate the refusal on their
+original channels, check the live selected API and both original named
+FLOCKs, and complete the terminal acknowledgements before retiring
+enrollment custody. Expiry only permits this bounded terminal exchange.
+If intake received and retained the authenticated pair but registration
+later failed, the broker waits for the selected API's original pidfd to
+signal exit before retiring those two known descriptions. A possible
+donation without a known pair or an incomplete refusal acknowledgement
+retains the affected actors for reconciliation. The helper owns its separate
+private endpoint and preserves an uncertain exchange independently.
 
 After the original API pidfd signals exit, the observer resolves the two fixed
 host lock names again. The receiver verifies both against its original path

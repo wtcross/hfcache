@@ -550,19 +550,16 @@ class RootlessCustodyListener:
                     deadline = min(
                         exchange.budget.deadline,
                         snapshot.budget.deadline_ns / 10**9,
-                        time.monotonic() + self.protocol.WRITE_SECONDS,
                     )
                     self.validate()
-                    offer = daemon.retain_rootless_provider_peer(
-                        exchange, snapshot, first_peer, deadline=deadline
-                    )
                     require_current = None
                     if self.enrolled is not None:
                         digest, identity, expires = self.enrolled
                         snapshot.require_custody_policy(digest, identity)
+                        now = time.monotonic()
                         available = (expires - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) / 1e9
                         refuse(available > 0)
-                        deadline = min(deadline, time.monotonic() + available)
+                        deadline = min(deadline, now + available)
 
                         def require_current():
                             snapshot.require_custody_policy(digest, identity)
@@ -571,13 +568,19 @@ class RootlessCustodyListener:
                                 and time.clock_gettime_ns(time.CLOCK_BOOTTIME) < expires
                             )
 
-                    offer.export(
+                    offer = daemon.retain_rootless_provider_peer(
+                        exchange, snapshot, first_peer, deadline=deadline
+                    )
+                    refuse(not daemon.stop.is_set())
+                    transfer_deadline = offer.export(
                         connection,
                         self.expected,
                         deadline=deadline,
                         require_current=require_current,
                     )
-                    self.protocol.wait_rootless_custody_disconnect(connection, deadline=deadline)
+                    self.protocol.wait_rootless_custody_disconnect(
+                        connection, deadline=transfer_deadline
+                    )
                     exchange.peer.check()
                     self.validate()
             except BaseException:

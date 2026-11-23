@@ -34,7 +34,7 @@ _SELECTION = "a" * 64
 _F_DUPFD_QUERY = 1027
 _HELPER = r"""import os, socket, sys, time
 from hfcache import host_protocol as protocol
-area, parent, boundary, cgroup, label = sys.argv[1:]
+area, parent, boundary, cgroup, label, mode = sys.argv[1:]
 provider = protocol.RootlessCustodyPeer(int(parent), int(boundary), cgroup, bytes.fromhex(label))
 protocol._CUSTODY_ADDRESS = area + '/custody.sock'
 
@@ -54,6 +54,8 @@ with (socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener,
     print('ready', flush=True)
     with helper.accept()[0] as original:
         with protocol.receive_exchange(original, lambda _peer, _seconds: None) as exchange:
+            if mode == "slow-auth":
+                time.sleep(2.1)
             offer = exchange.retain_rootless_custody(
                 None, observation_deadline_ns=time.monotonic_ns() + 4_000_000_000)
             with listener.accept()[0] as bridge:
@@ -79,12 +81,12 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as helper:
     for fd in fds:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connected:
-        connected.settimeout(3)
+        connected.settimeout(6)
         connected.connect(area + '/registration-api/owner-registration.sock')
         scope = ProviderInventoryScope(controller, selection, epoch)
         registration = ProviderOwnerRegistration(scope, boot)
         attempt = check_registration_frame(connected.recv(REGISTRATION_FRAME_BYTES), registration,
-                                           RegistrationPhase.QUEUED)
+                                           RegistrationPhase.QUEUED).attempt
         if mode == 'different-api':
             assert connected.recv(REGISTRATION_FRAME_BYTES) == b''
         else:
@@ -169,15 +171,19 @@ def test_ordered_private_records_bind_the_same_attempt_and_selected_registration
     )
     attempt = bytes(range(16))
     first = registration_frame(packet, RegistrationPhase.QUEUED, attempt)
-    final = registration_frame(packet, RegistrationPhase.QUALIFIED, attempt)
-    assert check_registration_frame(first, packet, RegistrationPhase.QUEUED) == attempt
+    expires = time.monotonic_ns() + 2_000_000_000
+    final = registration_frame(packet, RegistrationPhase.QUALIFIED, attempt, expires_ns=expires)
+    assert check_registration_frame(first, packet, RegistrationPhase.QUEUED).attempt == attempt
     assert (
         check_registration_frame(
             final, packet, RegistrationPhase.QUALIFIED, expected_attempt=attempt
-        )
-        == attempt
+        ).expires_ns
+        == expires
     )
     changes = (
+        (final[:-8], RegistrationPhase.QUALIFIED, attempt),
+        (b"HPA2" + final[4:-8], RegistrationPhase.QUALIFIED, attempt),
+        (final[:-8] + bytes(8), RegistrationPhase.QUALIFIED, attempt),
         (first, RegistrationPhase.QUALIFIED, attempt),
         (final, RegistrationPhase.QUALIFIED, attempt[::-1]),
         (first[:-1], RegistrationPhase.QUEUED, attempt),
@@ -300,6 +306,7 @@ def _manager_helper_files(pid, monkeypatch):
     "mode",
     [
         "same-api",
+        "slow-auth",
         "different-api",
         "projection-drift",
         "manager-openfile",
@@ -325,7 +332,13 @@ def test_rootless_registration_retains_actual_helper_ofd_and_original_locks(
     boot = _bootstrap(monkeypatch, tmp_path, epoch)
     parent = os.getpid()
     with _launch(
-        _HELPER, tmp_path, parent, transport._start(parent), _group(parent), _label(parent).hex()
+        _HELPER,
+        tmp_path,
+        parent,
+        transport._start(parent),
+        _group(parent),
+        _label(parent).hex(),
+        mode,
     ) as helper:
         _substitute_role(monkeypatch, tmp_path, helper.pid)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as different:
@@ -446,6 +459,7 @@ def _reject_received_body(monkeypatch, offered, mode):
 
 def _retire_listener(listener, returned, mode):
     listener.close()
+    assert listener.rootless_offer_possible == (mode != "different-api")
     if returned is not None:
         with pytest.raises(registration.ProviderOwnerRegistrationError):
             listener.retire_refused_rootless_offer()

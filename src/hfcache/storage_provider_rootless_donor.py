@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import array
 import os
+import select
 import socket
 import time
 from pathlib import Path
@@ -40,7 +41,13 @@ from hfcache.storage_provider_transport import (
 )
 
 if TYPE_CHECKING:
-    from hfcache.storage_provider_owner_registration import ProviderOwnerRegistration
+    from concurrent.futures import Future
+
+    from hfcache.storage_provider_owner_registration import (
+        ProviderOwnerRegistration,
+        ProviderOwnerRegistrationSession,
+    )
+    from hfcache.storage_provider_rootless_rendezvous import RegistrationNotice
     from hfcache.storage_provider_transport import (
         _ClientPin,
         _ProviderPeerSession,
@@ -189,22 +196,40 @@ def _retain(custody: _ClientPin, descriptors: list[int]) -> None:
             custody._qualify(fd)
 
 
-def receive_projected_phase(
-    session: _ProviderPeerSession,
+def _wait_for_notice(
+    session: ProviderOwnerRegistrationSession,
+    deadline: float,
+    status: Future[dict[str, object]] | None,
+) -> None:
+    # No recvmsg (and thus no allocated rights) until the original peer has a
+    # packet. Cancellation or a finished status worker withdraws the offer.
+    while True:
+        _need(session._stopping is None or not session._stopping.is_set())
+        _need(status is None or not status.done())
+        remaining = deadline - time.monotonic()
+        _need(remaining > 0)
+        if select.select([session._socket], [], [], min(remaining, 0.05))[0]:
+            remaining = deadline - time.monotonic()
+            _need(remaining > 0)
+            session._socket.settimeout(remaining)
+            return
+
+
+def receive_projected_phase(  # noqa: PLR0913 - bind the record, original attempt and active status
+    session: ProviderOwnerRegistrationSession,
     registration: ProviderOwnerRegistration,
     phase: RegistrationPhase,
     *,
     deadline: float,
     expected_attempt: bytes | None = None,
-) -> bytes:
+    status: Future[dict[str, object]] | None = None,
+) -> RegistrationNotice:
     custody, channel = session._custody, session._socket
     with session.borrow_server() as (credentials, original):
         _need(credentials == _PROJECTED_CREDENTIALS)
         label = _local_projected_label(custody)
         _need(_security(channel) == label)
-        remaining = deadline - time.monotonic()
-        _need(remaining > 0)
-        channel.settimeout(remaining)
+        _wait_for_notice(session, deadline, status)
         try:
             body, controls, flags, _ = channel.recvmsg(
                 REGISTRATION_FRAME_BYTES, _FRAME_CONTROL, socket.MSG_CMSG_CLOEXEC

@@ -338,9 +338,10 @@ stat and cgroup. The checked kernel names, procfs type, common device, distinct
 inodes and fresh bounded reads authenticate that generation while retaining the
 connected kernel pidfd and sender checks. This grants the broker read and
 metadata access to inherited helper files and preserves the prohibition on
-opening those files by name. The rootless listener applies the same absolute
-two-second deadline through the final peer and epoch checks, retaining received
-lock descriptions on late completion. API namespace, projection, host and
+opening those files by name. The original rootless listener applied a single
+two-second deadline from accept through the final peer and epoch checks.
+[Decision 182](decision-182.md) amends its starting point to the authenticated
+helper export. The receiver retains lock descriptions on late completion. API namespace, projection, host and
 original-lock qualification still need independent evidence.
 The protected rootless release input can opt into one fixed read-only API
 projection of the owner-registration directory. The captured renderer and

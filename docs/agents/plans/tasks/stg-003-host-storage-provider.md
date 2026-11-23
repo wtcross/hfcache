@@ -3902,6 +3902,51 @@ the original backup. The current database contains 265 catalog publications,
 were retained. Compatible release selection now needs a verified backup of
 the current whole database as well as the original migration lineage.
 
+### November 23 selected database backup and installed custody timeout
+
+All 28 steps of `scripts/check.sh --require-web --with-build` passed on
+`ac967395` (tree `7fcd0172`). The run covered 18,988 default Python tests,
+16 installed-wheel tests and the built browser workflows. The installed
+0.3.9 upgrade sealed and verified a fresh complete backup of the selected
+database. Its logical digest matched the independent stopped measurement
+across all 114 tables. The original migration image, selected marker and
+database stayed in place. After the read-only maintenance window the writer
+restored the original NFS attachment to read-write.
+
+In the first 0.3.9 cohort the observer verified the API's process files
+across both procfs mounts. The publisher sent the grant, API pidfd and
+two path descriptors to the receiver. After the API connected, the receiver
+timed out waiting for the helper to return the authenticated API pidfd. The
+helper reached its export 2.11 seconds after the receiver reported timeout.
+The receiver could therefore never send the qualified response required
+for the API to donate its locked file descriptions. The original API held
+both kernel FLOCKs. The publisher entered its reconciliation hold. This
+attempt supplied neither successful stock registration nor a retirement
+acknowledgement. Public HTTPS remained closed.
+
+The existing read-only credential on that same API's Unix socket returned
+the original current reference, full-SHA reference and complete manifest
+for `Qwen/Qwen3-0.6B`. The revision `c1899de2` retained publication
+`e68bc81809464a0f97cdbf6fe91b5097`. Each response matched its saved
+pre-upgrade metadata. Full public inventory continuity remains a separate
+installed check.
+
+The 0.3.10 repair separates helper authentication from the short lock
+transfer. It also adds an authenticated refusal when the receiver has
+closed intake before authorizing the transfer and the observer can still
+identify both FLOCKs on the original API. The broker retains the existing
+exit check for a known refused pair it already received. Local process
+checks exercised these branches with Unix sockets, pidfds and actual
+FLOCKs. The first normal installed registration and retirement, second
+registration, and public reader acceptance remain open.
+
+The first 0.3.10 gate on `a58ec805` exposed an import failure in the
+native release. The platform Python launcher refused `hfcache.host_protocol`
+when loading the approved native registration module. Running the release
+test directly reproduced the failure. The corrected source imports the
+helper's timing constants only in the rootless paths, preserving the native
+module allowlist. The failing candidate was never selected.
+
 ### Earlier checkpoints
 
 On November 18 the constrained native provider mounted each previously owned

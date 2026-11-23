@@ -36,7 +36,16 @@ from hfcache.storage_provider_rootless_projection import (
     preflight_rootless_provider_mounts,
     prove_rootless_provider_host_projection,
 )
-from hfcache.storage_provider_stock_wire import SQL, STARTUP, connect_manager, encode_peer
+from hfcache.storage_provider_stock_wire import (
+    SQL,
+    STARTUP,
+    connect_manager,
+    encode,
+    encode_peer,
+    refusal_deadline,
+    refusal_limit,
+    require_refusal_window,
+)
 from hfcache.storage_provider_transport import ProtectedProviderPeer, _stamp
 
 if TYPE_CHECKING:
@@ -60,6 +69,7 @@ _DIR = os.O_DIRECTORY | _FLAGS
 _MAX_REQUESTS = 128
 _MAX_CODE = 32 << 20
 _PHASE_SECONDS = 2
+_MAX_GRANT_NS = 60_000_000_000
 _FDINFO = 16384
 _MODE = 0o600
 _SOCKET_MODE = 0o660
@@ -548,6 +558,51 @@ def _witness(pid: int) -> dict:
     }
 
 
+def _observe_refusal(  # noqa: PLR0913 - authenticated selection and originally retained descriptors
+    channel: StockChannel,
+    request: dict,
+    *,
+    selection: dict,
+    original_locks: tuple[int, int],
+    inputs: _Inputs,
+    pidfd: int,
+    identity: list[int],
+) -> None:
+    enrollment = selection["enrollment"]
+    deadline = refusal_deadline(enrollment["expires_boottime_ns"])
+    require(
+        set(request) == {"kind", "attempt", "epoch", "enrollment", "nonce", "peer_pidfd", "locks"}
+        and request["attempt"] == selection["attempt"]
+        and request["epoch"] == selection["epoch"]
+        and encode(request["enrollment"]) == encode(enrollment)
+        and encode(request["peer_pidfd"]) == encode(identity)
+    )
+    budget = _budget(deadline)
+    with _host_locks(budget) as current:
+        stamps = [_stamp(os.fstat(fd)) for fd in original_locks]
+        require(stamps == [_stamp(os.fstat(fd)) for fd in current])
+        require(encode(request["locks"]) == encode(stamps))
+
+        def still_owned() -> None:
+            require(live_pidfd(pidfd, inputs.pid) == identity)
+            table = inputs.read("/proc/locks", budget, 1 << 20)
+            for fd in current:
+                _creator(table, inputs.pid, os.fstat(fd))
+            require(live_pidfd(pidfd, inputs.pid) == identity)
+            budget.remaining()
+
+        still_owned()
+        channel.send({"kind": "refusal-observed", "request": request}, deadline=deadline)
+        channel.expect({"kind": "refusal-confirmed", "request": request}, deadline=deadline)
+        still_owned()
+        channel.send({"kind": "refusal-acknowledged", "request": request}, deadline=deadline)
+        channel.expect({"kind": "refusal-complete", "request": request}, deadline=deadline)
+        channel.send({"kind": "refusal-completion-observed", "request": request}, deadline=deadline)
+        channel.wait_for_write_shutdown(deadline=deadline)
+        require_refusal_window(enrollment["expires_boottime_ns"])
+    sys.stderr.write("observed original API retaining both locks after registration refusal\n")
+
+
 def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and its stages together
     """Observe one manager-selected API through retirement."""
     with _diagnostic() as checking, connect_manager("observer") as channel, ExitStack() as held:
@@ -557,7 +612,16 @@ def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and 
         held.callback(os.close, fd)
         require(
             set(selection)
-            == {"kind", "attempt", "api_pid", "controller", "selection", "qualification"}
+            == {
+                "kind",
+                "attempt",
+                "api_pid",
+                "controller",
+                "selection",
+                "qualification",
+                "epoch",
+                "enrollment",
+            }
             and selection["kind"] == "select"
         )
         pid, attempt = selection["api_pid"], selection["attempt"]
@@ -569,6 +633,19 @@ def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and 
             and _hex(selection["qualification"], 64)
             and str(UUID(selection["controller"])) == selection["controller"]
         )
+        epoch, enrollment = selection["epoch"], selection["enrollment"]
+        require(
+            _hex(epoch, 64)
+            and type(enrollment) is dict
+            and set(enrollment) == {"broker_invocation", "grant_sha256", "expires_boottime_ns"}
+            and _hex(enrollment["broker_invocation"], 32)
+            and _hex(enrollment["grant_sha256"], 64)
+            and type(enrollment["expires_boottime_ns"]) is int
+            and 0
+            < enrollment["expires_boottime_ns"] - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            <= _MAX_GRANT_NS
+        )
+        terminal_limit = refusal_limit(enrollment["expires_boottime_ns"])
         identity = live_pidfd(fd, pid)
         checking("observer identity")
         witness = _witness(pid)
@@ -597,7 +674,6 @@ def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and 
             {"kind": "selected", "attempt": attempt, "peer": encode_peer(peer), "witness": witness}
         )
         nonces: set[str] = set()
-        epoch = None
         closed = False
         deadline_ns = None
         while True:
@@ -606,14 +682,32 @@ def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and 
                 # A registered API can remain healthy until a later normal drain.
                 # Only idle time is unbounded; every complete packet is authenticated.
                 require(select.select([channel.connection], [], [], None)[0])
-            request, _ = channel.receive(rights=0)
+            request, _ = channel.receive(rights=0, deadline=None if closed else terminal_limit)
+            if request.get("kind") == "refused-before-qualification":
+                checking("pre-qualification refusal")
+                require(
+                    not closed
+                    and len(nonces) <= 1
+                    and _hex(request.get("nonce"), 32)
+                    and request["nonce"] not in nonces
+                )
+                _observe_refusal(
+                    channel,
+                    request,
+                    selection=selection,
+                    original_locks=original_locks,
+                    inputs=inputs,
+                    pidfd=fd,
+                    identity=identity,
+                )
+                return
             if request.get("kind") == "retire":
                 checking("retirement")
                 require(
                     set(request) == {"kind", "attempt", "epoch", "nonce"}
                     and request["attempt"] == attempt
                     and _hex(request["epoch"], 64)
-                    and (epoch is None or request["epoch"] == epoch)
+                    and request["epoch"] == epoch
                     and _hex(request["nonce"], 32)
                     and request["nonce"] not in nonces
                 )
@@ -647,7 +741,7 @@ def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and 
                 and request["kind"] == "observe"
                 and request["attempt"] == attempt
                 and _hex(request["epoch"], 64)
-                and (epoch is None or request["epoch"] == epoch)
+                and request["epoch"] == epoch
             )
             nonce, phase, end = request["nonce"], request["phase"], request["deadline_monotonic_ns"]
             require(
@@ -664,6 +758,7 @@ def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and 
             require(
                 live_pidfd(fd, pid) == identity == request["peer_pidfd"]
                 and 0 < end - time.monotonic_ns() <= _PHASE_SECONDS * 10**9
+                and time.clock_gettime_ns(time.CLOCK_BOOTTIME) < enrollment["expires_boottime_ns"]
             )
             budget = _budget(end / 10**9)
             require(_process(inputs, budget, checking) == facts)
@@ -680,7 +775,7 @@ def run() -> None:  # noqa: PLR0915 - keep the original descriptor lifetime and 
                 budget.remaining()
                 nonces.add(nonce)
                 closed |= phase == "after-intake"
-                epoch, deadline_ns = request["epoch"], end
+                deadline_ns = end
                 channel.send(
                     {
                         "kind": "observed",

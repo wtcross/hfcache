@@ -3,6 +3,16 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## 0.3.10 — 2026-11-23
+
+- Give the stock rootless helper time to authenticate the running API before
+  starting the two-second transfer of the startup and SQLite owner locks.
+  Enrollment still expires with its original grant.
+- Report a refused registration when the receiver closes intake before
+  authorizing a transfer and the observer confirms that the API still holds
+  both locks. A successful registration still requires the receiver to verify
+  both original file descriptions.
+
 ## 0.3.9 — 2026-11-23
 
 - Fix stock rootless owner registration when systemd gives the protected

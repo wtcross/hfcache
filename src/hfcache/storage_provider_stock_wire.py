@@ -28,6 +28,7 @@ _ITEM = array.array("i").itemsize
 _MAX_RIGHTS = 4
 _MAX_BYTES = 32768
 _WAIT = 60.0
+_REFUSAL_SECONDS = 5
 _DOMAINS = {
     "broker": "hfcache_storage_provider_broker_t",
     "manager": "hfcache_storage_provider_manager_t",
@@ -45,7 +46,7 @@ def require(condition: object) -> None:
         raise StockRegistrationError
 
 
-def encode(body: dict) -> bytes:
+def encode(body: object) -> bytes:
     return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii")
 
 
@@ -137,6 +138,23 @@ def _manager_invocation(pid: int) -> str:
         }
     )
     return invocation
+
+
+def refusal_limit(expires_boottime_ns: int) -> float:
+    """Absolute end of the terminal-only grace, measured from the original grant."""
+    left = (expires_boottime_ns - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) / 1e9
+    return time.monotonic() + left + _REFUSAL_SECONDS
+
+
+def require_refusal_window(expires_boottime_ns: int) -> None:
+    # CLOCK_MONOTONIC stops while suspended. No final release may outlive the grant's grace.
+    require(
+        time.clock_gettime_ns(time.CLOCK_BOOTTIME) < expires_boottime_ns + _REFUSAL_SECONDS * 10**9
+    )
+
+
+def refusal_deadline(expires_boottime_ns: int) -> float:
+    return min(refusal_limit(expires_boottime_ns), time.monotonic() + _REFUSAL_SECONDS)
 
 
 def _timeout(deadline: float | None) -> float:
@@ -242,14 +260,19 @@ class StockChannel:
             for fd in (*senders, *received):
                 os.close(fd)
 
+    def expect(self, body: dict, *, deadline: float) -> None:
+        """Authenticate a zero-rights reply with exact JSON field types."""
+        response, _ = self.receive(rights=0, deadline=deadline)
+        require(encode(response) == encode(body))
+
     def finish_writing(self) -> None:
         self.connection.shutdown(socket.SHUT_WR)
 
-    def wait_for_write_shutdown(self) -> None:
+    def wait_for_write_shutdown(self, *, deadline: float | None = None) -> None:
         """Keep the last authenticated sender live while its peer verifies that packet."""
         poller = select.poll()
         poller.register(self.connection, select.POLLIN | select.POLLRDHUP)
-        events = poller.poll(5000)
+        events = poller.poll(5000 if deadline is None else int(_timeout(deadline) * 1000))
         require(len(events) == 1 and events[0][0] == self.connection.fileno())
         flags = events[0][1]
         require(flags & select.POLLRDHUP and not flags & (select.POLLERR | select.POLLNVAL))

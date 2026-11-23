@@ -67,7 +67,6 @@ _NATIVE_ENDPOINT = Path("/run/hfcache-storage-provider") / _SOCKET_NAME
 _NATIVE_PUBLICATION_SECONDS = 300
 _FDINFO_BYTES = 16384
 _OWNER_RIGHTS = 2
-_ROOTLESS_EXCHANGE_SECONDS = 2
 _LOCK_MODE = 0o600
 _INSPECTION_KEY = object()
 _KIND = "storage-provider-owner-registration"
@@ -217,6 +216,7 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
     ) -> None:
         """Open the separately approved, fixed read-only container projection once."""
         from hfcache.host_helper_client import HostHelperClient  # noqa: PLC0415
+        from hfcache.host_protocol import WRITE_SECONDS  # noqa: PLC0415
         from hfcache.storage_provider_rootless_donor import (  # noqa: PLC0415
             connect_projected_registration,
         )
@@ -230,7 +230,7 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
         self._projected_send_attempted = False
         self._projected_pre_send: Callable[[], None] | None = None
         self._projected_helper = helper
-        self._prepare_connection(_ROOTLESS_EXCHANGE_SECONDS)
+        self._prepare_connection(WRITE_SECONDS)
         try:
             if enrollment is None:
                 _need(stopping is None)
@@ -259,11 +259,13 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
     def _offer_projected(
         self, helper: HostHelperClient, packet: ProviderOwnerRegistration, startup: int, sql: int
     ) -> None:
+        from hfcache.host_protocol import SERVER_SECONDS, WRITE_SECONDS  # noqa: PLC0415
         from hfcache.storage_provider_rootless_donor import receive_projected_phase  # noqa: PLC0415
         from hfcache.storage_provider_rootless_rendezvous import RegistrationPhase  # noqa: PLC0415
 
-        deadline = time.monotonic() + _ROOTLESS_EXCHANGE_SECONDS
-        attempt = receive_projected_phase(self, packet, RegistrationPhase.QUEUED, deadline=deadline)
+        deadline = time.monotonic() + SERVER_SECONDS
+        queued = receive_projected_phase(self, packet, RegistrationPhase.QUEUED, deadline=deadline)
+        attempt = queued.attempt
         if self._projected_enrollment is None:
             status = helper._begin_registration_status(attempt, deadline=deadline)
         else:
@@ -271,9 +273,16 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
             status = helper._begin_registration_status(
                 attempt, deadline=deadline, enrollment=self._projected_enrollment
             )
-        receive_projected_phase(
-            self, packet, RegistrationPhase.QUALIFIED, deadline=deadline, expected_attempt=attempt
+        qualified = receive_projected_phase(
+            self,
+            packet,
+            RegistrationPhase.QUALIFIED,
+            deadline=deadline,
+            expected_attempt=attempt,
+            status=status,
         )
+        transfer = qualified.expires_ns / 10**9
+        _need(0 < transfer - time.monotonic() <= WRITE_SECONDS)
         with self.borrow_server():
             if self._projected_enrollment is not None:
                 if self._projected_pre_send is None:
@@ -281,12 +290,16 @@ class ProviderOwnerRegistrationSession(_ProviderPeerSession):
                 self._projected_pre_send()
                 helper.binding.require_owner_registration(self._projected_enrollment)
                 _need(self._stopping is not None and not self._stopping.is_set())
-            remaining = deadline - time.monotonic()
-            _need(remaining > 0 and not status.done())
-            self._socket.settimeout(remaining)
-            if self._projected_enrollment is not None:
-                self._projected_send_attempted = True
-            _send_registration(self._socket, packet, startup, sql)
+
+            def before_send() -> None:
+                remaining = min(deadline, transfer) - time.monotonic()
+                _need(remaining > 0 and not status.done())
+                _need(self._stopping is None or not self._stopping.is_set())
+                self._socket.settimeout(remaining)
+                if self._projected_enrollment is not None:
+                    self._projected_send_attempted = True
+
+            _send_registration(self._socket, packet, startup, sql, before_send=before_send)
         # The helper keeps the original exchange until the broker releases its
         # bridge. Its ordinary response supplies no registration receipt. The
         # existing bounded client owns this worker through its completion.
@@ -367,12 +380,14 @@ def _packet_socket(connection: socket.socket) -> None:
     _need(timeout is not None and 0 <= timeout <= MAX_IO_SECONDS)
 
 
-def _send_registration(
+def _send_registration(  # noqa: PLR0913 - native and projected donor checks precede the same sendmsg
     connection: socket.socket,
     packet: ProviderOwnerRegistration,
     startup: int,
     sql: int,
     native: ProviderOwnerRegistrationSession | None = None,
+    *,
+    before_send: Callable[[], None] | None = None,
 ) -> None:
     """Send the exact loaned descriptors once on the separate registration socket."""
     _packet_socket(connection)
@@ -382,6 +397,8 @@ def _send_registration(
         _need(native._stopping is None or not native._stopping.is_set())
         _need(native._socket is connection and not native._native_send_attempted)
         native._native_send_attempted = True
+    if before_send is not None:
+        before_send()
     _need(connection.sendmsg([raw], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)]) == len(raw))
 
 
@@ -403,12 +420,17 @@ def _receive_registration(
     peer: _PeerPin,
     *,
     adopt: Callable[[tuple[int, int]], None] | None = None,
+    deadline: float | None = None,
 ) -> tuple[ProviderOwnerRegistration, tuple[int, int]]:
     """Bind ancillary rights to one complete packet and the actual kernel peer."""
     _packet_socket(connection)
     _need(connection.getsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED) == 1)
     peer.validate()
     integers = array.array("i").itemsize
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        _need(remaining > 0)
+        connection.settimeout(remaining)
     try:
         raw, ancillary, flags, _ = connection.recvmsg(
             _MAX_PACKET_BYTES + 1,
@@ -666,10 +688,13 @@ class ProtectedProviderOwnerListener:
                 return None
             pending: _RegisteredOwnerLocks | None = None
             with connection:
-                rootless_deadline = (
-                    time.monotonic() + 2 if self._bootstrap.settings.profile == "rootless" else None
-                )
-                connection.settimeout(2)
+                rootless_deadline = None
+                if self._bootstrap.settings.profile == "rootless":
+                    # ADR 182 keeps the helper protocol outside the native broker closure.
+                    from hfcache.host_protocol import SERVER_SECONDS  # noqa: PLC0415
+
+                    rootless_deadline = time.monotonic() + SERVER_SECONDS
+                connection.settimeout(_NATIVE_IO_SECONDS)
                 connection.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
                 if rootless_deadline is not None:
                     from hfcache.storage_provider_rootless_issuer import (  # noqa: PLC0415 - separate protected TCB
@@ -682,6 +707,7 @@ class ProtectedProviderOwnerListener:
                     with issuer.registration_pin(
                         self._endpoint, connection, self._packet, deadline=rootless_deadline
                     ) as pin:
+                        rootless_deadline = pin.deadline
 
                         def retain(_descriptors: tuple[int, int]) -> None:
                             # The pin already owns both qualified kernel slots. Keep it through a
@@ -689,7 +715,9 @@ class ProtectedProviderOwnerListener:
                             self._unverified_pin = pin
                             pin.registered = True
 
-                        packet, descriptors = _receive_registration(connection, pin, adopt=retain)
+                        packet, descriptors = _receive_registration(
+                            connection, pin, adopt=retain, deadline=pin.deadline
+                        )
                         _need(packet == self._packet)
                         pending = _RegisteredOwnerLocks(
                             pin,
@@ -730,6 +758,21 @@ class ProtectedProviderOwnerListener:
             if not self._closed:
                 self._closed = True
                 self._endpoint.close()
+
+    @property
+    def rootless_offer_possible(self) -> bool:
+        """Whether the closed listener could have authorized the original donor's send."""
+        from hfcache.storage_provider_rootless_issuer import (  # noqa: PLC0415
+            ProtectedRootlessIssuerService,
+        )
+
+        with self._mutex:
+            _need(os.getpid() == self._pid and self._closed)
+            _pins_known()
+            issuer = self._issuer
+            if type(issuer) is not ProtectedRootlessIssuerService:
+                raise ProviderOwnerRegistrationError
+            return issuer._qualified_attempted
 
     def retire_refused_rootless_offer(self) -> None:
         """Explicitly retire known refused custody after intake closes."""

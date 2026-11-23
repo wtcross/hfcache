@@ -9,6 +9,7 @@ import os
 import socket
 import struct
 import tempfile
+import time
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -195,6 +196,8 @@ def _observe_exchange(patch, socket_path, verified, mode):
     @contextmanager
     def authenticated(*args, **kwargs):
         with receive(*args, **kwargs) as exchange:
+            if mode == "slow-auth":
+                time.sleep(2.1)
             assert exchange.request == host_protocol.HostRequest(_ATTEMPT.hex(), "status")
             verified.set()
             yield exchange
@@ -266,9 +269,11 @@ def _run_donor(selected, mode, broker_pid, channel):
                 await asyncio.to_thread(worker.join, 4)
                 release.set()
                 assert not worker.is_alive()
-                assert runtime._storage_provider_registration_delivered is (mode == "delivered")
+                assert runtime._storage_provider_registration_delivered is (
+                    mode in {"delivered", "slow-auth"}
+                )
                 assert runtime.storage_provider_lane is None
-                if mode == "delivered":
+                if mode in {"delivered", "slow-auth"}:
                     _deny_native_driver(runtime, app.state.storage_state, patch)
                 with runtime.index.snapshot() as snapshot:
                     assert snapshot.query("SELECT count(*) FROM storage_provider_operations") == (
@@ -286,7 +291,7 @@ def _run_donor(selected, mode, broker_pid, channel):
         with pytest.raises(OwnerLoanError) if mode == "ambiguous-send" else nullcontext():
             asyncio.run(exercise())
         assert checked.is_set()
-        assert sends == ([True] if mode in {"delivered", "ambiguous-send"} else [])
+        assert sends == ([True] if mode in {"delivered", "slow-auth", "ambiguous-send"} else [])
         channel.send("retired" if mode != "ambiguous-send" else "held")
         assert channel.poll(10)
         assert channel.recv() == "exit"
@@ -333,14 +338,24 @@ def _check_offer(connection, pid, expected, locks, cleanup):
 
 
 @pytest.mark.parametrize(
-    "mode", ["delivered", "helper-restarted", "stopping", "wrong-epoch", "ambiguous-send"]
+    "mode",
+    [
+        "delivered",
+        "slow-auth",
+        "expired-transfer",
+        "overlong-transfer",
+        "helper-restarted",
+        "stopping",
+        "wrong-epoch",
+        "ambiguous-send",
+    ],
 )
 def test_enrolled_startup_offers_exact_sql_and_startup_locks_once(selected, mode):
     root, _server, _policy, packet = selected
     locks = root / "runtime/api.lock", root / "index/.owner.lock"
     name = root / "registration" / "owner-registration.sock"
     context = multiprocessing.get_context("spawn")
-    offered = mode in {"delivered", "ambiguous-send"}
+    offered = mode in {"delivered", "slow-auth", "ambiguous-send"}
     with ExitStack() as cleanup:
         parent, child = context.Pipe()
         cleanup.callback(parent.close)
@@ -363,9 +378,20 @@ def test_enrolled_startup_offers_exact_sql_and_startup_locks_once(selected, mode
                         if mode == "wrong-epoch"
                         else packet
                     )
-                    connection.sendall(
-                        registration_frame(final, RegistrationPhase.QUALIFIED, _ATTEMPT)
-                    )
+                    # A cancelled donor exits even if the broker never replies.
+                    if mode != "stopping":
+                        lifetime_ns = {
+                            "expired-transfer": -1,
+                            "overlong-transfer": 5_000_000_000,
+                        }.get(mode, 2_000_000_000)
+                        connection.sendall(
+                            registration_frame(
+                                final,
+                                RegistrationPhase.QUALIFIED,
+                                _ATTEMPT,
+                                expires_ns=time.monotonic_ns() + lifetime_ns,
+                            )
+                        )
                     _check_offer(
                         connection, process.pid, packet if offered else None, locks, cleanup
                     )

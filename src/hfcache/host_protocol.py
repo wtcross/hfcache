@@ -1096,8 +1096,8 @@ class RootlessCustodyOffer:
         *,
         deadline: float,
         require_current: Callable[[], None] | None = None,
-    ) -> None:
-        """Transfer only the original live API peer fd to the fixed protected actor."""
+    ) -> float:
+        """Transfer the original live API peer fd and return its absolute expiry."""
         _need(os.getpid() == self._pid, _PEER_REFUSED)
         link = _CustodyChannel(channel, expected, server=True)
         try:
@@ -1138,6 +1138,7 @@ class RootlessCustodyOffer:
                     _need(sent == len(payload))
                     link.check()
                     remaining(expires)
+                    return expires
         finally:
             link.close()
 
@@ -1153,6 +1154,10 @@ class HeldRootlessCustody:
         self._expires_ns = expires_ns
         self._lock = threading.RLock()
         self._borrowed = False
+
+    @property
+    def expires_ns(self) -> int:
+        return self._expires_ns
 
     def _validate(self) -> None:
         _need(os.getpid() == self._pid and time.monotonic_ns() < self._expires_ns, _PEER_REFUSED)
@@ -1202,14 +1207,14 @@ def request_rootless_custody(
     """Offer no inputs beyond one fresh challenge; require the genuine pidfd loan."""
     _need(type(api_peer) is LivePeer)
     api_peer.check()
-    deadline = min(deadline, time.monotonic() + WRITE_SECONDS)
+    deadline = min(deadline, time.monotonic() + SERVER_SECONDS)
     link = _CustodyChannel(channel, expected, server=False)
     retiring_link = False
     try:
         challenge = os.urandom(_CUSTODY_CHALLENGE_BYTES)
         request = _CUSTODY_REQUEST.pack(_CUSTODY_REQUEST_TAG, challenge)
         link.check()
-        channel.settimeout(remaining(deadline))
+        channel.settimeout(min(remaining(deadline), WRITE_SECONDS))
         _need(channel.send(request) == len(request))
         with _custody_packet(link, _CUSTODY_REPLY.size, rights=1, deadline=deadline) as (
             reply,
@@ -1217,7 +1222,9 @@ def request_rootless_custody(
         ):
             tag, response, expires_ns = _CUSTODY_REPLY.unpack(reply)
             _need(tag == _CUSTODY_REPLY_TAG and response == challenge)
-            expires = min(expires_ns, int(deadline * 10**9))
+            # The reply wait includes ordinary helper authentication. Only an
+            # authenticated reply can start the receiver's bounded loan (ADR 182).
+            expires = min(expires_ns, int(min(deadline, time.monotonic() + WRITE_SECONDS) * 10**9))
             result = HeldRootlessCustody(fds[0], api_peer, expires, _key=_CUSTODY_KEY)
             result._validate()  # noqa: SLF001 - validate before removing actual received slot
             retiring_link = True  # Any link close error keeps the right in packet cleanup.

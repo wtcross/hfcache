@@ -43,12 +43,16 @@ from hfcache.storage_provider_stock_wire import (
     configure,
     decode_peer,
     encode,
+    refusal_deadline,
+    refusal_limit,
     require,
+    require_refusal_window,
 )
-from hfcache.storage_provider_transport import _read_proc
+from hfcache.storage_provider_transport import _read_proc, _stamp
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from typing import NoReturn
 
 _HELPER = "hfcache-host-helper.service"
 _PREFIX = "hfcache-stock-rootless-"
@@ -718,6 +722,56 @@ def _reply_fds(  # noqa: PLR0913 - both original channels and reply authority
         broker.send(response, fds, deadline=deadline)
 
 
+def _relay_refusal(  # noqa: PLR0913 - original peers and retained kernel objects
+    broker: StockChannel,
+    witness: StockChannel,
+    request: dict,
+    *,
+    peerfd: int,
+    pid: int,
+    names: tuple[int, ...],
+    enrollment: dict,
+) -> None:
+    deadline = refusal_deadline(enrollment["expires_boottime_ns"])
+    require(
+        set(request) == {"kind", "attempt", "epoch", "enrollment", "nonce", "peer_pidfd", "locks"}
+        and encode(request["enrollment"]) == encode(enrollment)
+        and len(names) == _NAME_PINS
+    )
+
+    def originals() -> None:
+        for fd in names:
+            require(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_PATH)
+            _lock_label(fd)
+        require(encode(request["peer_pidfd"]) == encode(live_pidfd(peerfd, pid)))
+        require(encode(request["locks"]) == encode([list(_stamp(os.fstat(fd))) for fd in names]))
+
+    originals()
+    witness.send(request, deadline=deadline)
+    observation = {"kind": "refusal-observed", "request": request}
+    witness.expect(observation, deadline=deadline)
+    broker.send(observation, deadline=deadline)
+    confirmed = {"kind": "refusal-confirmed", "request": request}
+    broker.expect(confirmed, deadline=deadline)
+    originals()
+    witness.send(confirmed, deadline=deadline)
+    receipt = {"kind": "refusal-acknowledged", "request": request}
+    witness.expect(receipt, deadline=deadline)
+    broker.send(receipt, deadline=deadline)
+    complete = {"kind": "refusal-complete", "request": request}
+    broker.expect(complete, deadline=deadline)
+    witness.send(complete, deadline=deadline)
+    observed = {"kind": "refusal-completion-observed", "request": request}
+    witness.expect(observed, deadline=deadline)
+    witness.finish_writing()
+    broker.send(observed, deadline=deadline)
+    broker.wait_for_write_shutdown(deadline=deadline)
+    require_refusal_window(enrollment["expires_boottime_ns"])
+    sys.stderr.write(
+        "registration refused before qualification; original API retained both locks\n"
+    )
+
+
 def _relay(  # noqa: PLR0913, PLR0917 - retain the original one-shot identities
     broker: StockChannel,
     witness: StockChannel,
@@ -725,19 +779,19 @@ def _relay(  # noqa: PLR0913, PLR0917 - retain the original one-shot identities
     epoch: str,
     peerfd: int,
     pid: int,
-    expires: int,
+    enrollment: dict,
     witness_id: dict,
     names: tuple[int, ...],
-) -> None:
+) -> bool:
     nonces: set[str] = set()
     endpoint = None
     original_deadline = None
     after = False
+    expires = enrollment["expires_boottime_ns"]
+    terminal_limit = refusal_limit(expires)
     while True:
         # Idle registered custody lasts until the original API exits normally.
-        left = (
-            None if after else max(0, (expires - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) / 1e9)
-        )
+        left = None if after else max(0, terminal_limit - time.monotonic())
         require(select.select([broker.connection], [], [], left)[0])
         request, _ = broker.receive()
         kind = request.get("kind")
@@ -746,6 +800,12 @@ def _relay(  # noqa: PLR0913, PLR0917 - retain the original one-shot identities
         if type(nonce) is not str:
             raise StockRegistrationError
         require(_TOKEN.fullmatch(nonce) and nonce not in nonces)
+        if kind == "refused-before-qualification":
+            require(not after and len(nonces) <= 1)
+            _relay_refusal(
+                broker, witness, request, peerfd=peerfd, pid=pid, names=names, enrollment=enrollment
+            )
+            return False
         if kind == "retire":
             require(
                 after
@@ -769,7 +829,7 @@ def _relay(  # noqa: PLR0913, PLR0917 - retain the original one-shot identities
             broker.send(observation)
             broker.wait_for_write_shutdown()
             sys.stderr.write("registration retired after original API exit and lock verification\n")
-            return
+            return True
         require(
             kind == "observe"
             and len(nonces) < _MAX_PHASES
@@ -812,7 +872,7 @@ def _relay(  # noqa: PLR0913, PLR0917 - retain the original one-shot identities
         )
 
 
-def _hold() -> None:
+def _hold() -> NoReturn:
     sys.stderr.write(
         "stock manager retained the original registration descriptors for reconciliation\n"
     )
@@ -996,8 +1056,15 @@ def run() -> None:  # noqa: PLR0915 - ordered one-shot startup through terminal 
         rendezvous = time.monotonic() + min(8, left)
         observer = _select(observer_unit, rendezvous, held)
         witness = _accept(wl, observer, uid, gid, held, deadline=rendezvous)
+        enrollment = {
+            "broker_invocation": worker.invocation,
+            "grant_sha256": _sha(os.pread(grantfd, _POLICY_BYTES + 1, 0)),
+            "expires_boottime_ns": expires,
+        }
         selected = {
             "kind": "select",
+            "epoch": epoch,
+            "enrollment": enrollment,
             "attempt": attempt,
             "api_pid": proc["pid"],
             "controller": cfg.scope.controller_id,
@@ -1045,8 +1112,18 @@ def run() -> None:  # noqa: PLR0915 - ordered one-shot startup through terminal 
                 },
                 (grantfd, api, *names),
             )
-            _relay(
-                broker, witness, attempt, epoch, api, proc["pid"], expires, answer["witness"], names
+            registered = _relay(
+                broker,
+                witness,
+                attempt,
+                epoch,
+                api,
+                proc["pid"],
+                enrollment,
+                answer["witness"],
+                names,
             )
         except BaseException:  # noqa: BLE001 - retain all originals after possible transfer
             _hold()
+        if not registered:
+            raise StockRegistrationError

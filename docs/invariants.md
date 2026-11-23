@@ -1892,9 +1892,12 @@ original lock inodes through completed registration. A disposable release can
 select its separate fixed custody directory only through the original grant's
 deployment digest and indexed runtime. Its actual helper-view grant parent,
 mount and named grant remain pinned through the transfer. Each live peer and
-original-name validation uses a fresh independent observation under the initial
-absolute deadline. Once the listener receives both authentic kernel descriptions, it retains
-them through a packet or final-validation refusal until explicit retirement
+original-name validation uses a fresh independent observation under the
+absolute transfer deadline. Aggregate helper authentication precedes the
+two-second transfer interval and remains bounded by its original inspection,
+request and grant clocks. The qualified notice binds the original attempt and
+transfer expiry. The donor checks those and its own deadline before sending.
+Once the listener receives both authentic kernel descriptions, it retains them through a packet or final-validation refusal until explicit retirement
 after intake closes. Returning a registration transfers retirement to its caller. The separate
 registration bootstrap compares original manager-supplied host namespace
 descriptions to the actual process and thread and grants no mutation lease.

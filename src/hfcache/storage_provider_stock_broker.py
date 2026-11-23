@@ -24,7 +24,7 @@ from hfcache.storage_provider_rootless_enrollment import (
     _original_grant,
     open_manager_rootless_registration,
 )
-from hfcache.storage_provider_rootless_phase import PhaseBinding
+from hfcache.storage_provider_rootless_phase import PhaseBinding, live_pidfd
 from hfcache.storage_provider_stock_phase import StockPhaseChannel
 from hfcache.storage_provider_stock_selection import selected_release, witness_sources
 from hfcache.storage_provider_stock_wire import (
@@ -34,7 +34,9 @@ from hfcache.storage_provider_stock_wire import (
     StockRegistrationError,
     connect_manager,
     decode_peer,
+    refusal_deadline,
     require,
+    require_refusal_window,
 )
 from hfcache.storage_provider_transport import _pins_known, _read_proc
 
@@ -231,6 +233,67 @@ def _retire(
     owner.close()
 
 
+def _finish_refused_intake(
+    listener: ProtectedProviderOwnerListener,
+    channel: StockChannel,
+    inputs: RootlessEnrollmentInputs,
+    binding: PhaseBinding,
+) -> None:
+    # No subsequent sender can qualify or install an OFD after this close.
+    listener.close()
+    _pins_known()
+    possible = listener.rootless_offer_possible
+    require(listener._registration is None)  # noqa: SLF001 - the caller never obtained an owner
+    if listener._unverified_pin is not None:  # noqa: SLF001 - authenticated pair adopted by intake
+        require(possible)
+        _wait_exit(inputs.api_pidfd)
+        listener.retire_refused_rootless_offer()
+        return
+    require(not possible)
+    phases = inputs.stock_phase
+    if phases is None or (phases.stage, phases.count) not in {("fresh", 0), ("open", 1)}:
+        raise StockRegistrationError
+    expected = phases.expected
+    deadline = refusal_deadline(binding.expires_boottime_ns)
+
+    def lock_stamps() -> list[list[int]]:
+        return [
+            list(_lock(fd, Path(path), expected.uid, stock_gid=expected.gid))
+            for fd, (path, _) in zip(
+                (inputs.startup_path_fd, inputs.sql_path_fd), binding.original_locks, strict=True
+            )
+        ]
+
+    pidfd = live_pidfd(inputs.api_pidfd, expected.pid)
+    locks = [list(identity) for _, identity in binding.original_locks]
+    require(locks == lock_stamps())
+    request = {
+        "kind": "refused-before-qualification",
+        "attempt": binding.attempt,
+        "epoch": binding.epoch,
+        "enrollment": {
+            "broker_invocation": binding.broker_invocation,
+            "grant_sha256": binding.grant_sha256,
+            "expires_boottime_ns": binding.expires_boottime_ns,
+        },
+        "nonce": os.urandom(16).hex(),
+        "peer_pidfd": pidfd,
+        "locks": locks,
+    }
+    channel.send(request, deadline=deadline)
+    channel.expect({"kind": "refusal-observed", "request": request}, deadline=deadline)
+    require(live_pidfd(inputs.api_pidfd, expected.pid) == pidfd and locks == lock_stamps())
+    channel.send({"kind": "refusal-confirmed", "request": request}, deadline=deadline)
+    channel.expect({"kind": "refusal-acknowledged", "request": request}, deadline=deadline)
+    # All three live roles must authenticate the broker's final decision. EOF alone
+    # could equally mean its sudden death before checking the witness acknowledgement.
+    channel.send({"kind": "refusal-complete", "request": request}, deadline=deadline)
+    channel.expect({"kind": "refusal-completion-observed", "request": request}, deadline=deadline)
+    require_refusal_window(binding.expires_boottime_ns)
+    channel.finish_writing()
+    print("stock rootless registration refused before qualification; no lock offer", flush=True)  # noqa: T201
+
+
 def _hold() -> NoReturn:
     # Silence cannot dispose of a partially transferred OFD. The unit forbids timed killing.
     print("stock rootless registration custody held for operator reconciliation", flush=True)  # noqa: T201
@@ -265,20 +328,17 @@ def run() -> None:
                 if owner is not None:
                     break
                 stop.wait(0.01)
-            listener.close()
             if owner is None:
-                raise StockRegistrationError  # noqa: TRY301 - failed/expired intake retains custody
+                raise StockRegistrationError  # noqa: TRY301 - terminal refusal needs original peers
+            listener.close()
             print("stock rootless registration retained both original locks", flush=True)  # noqa: T201
             _retire(owner, channel, inputs, binding)
         except BaseException:
             try:
-                listener.close()
                 if owner is not None:
+                    listener.close()
                     _hold()
-                _pins_known()
-                if listener._unverified_pin is not None:  # noqa: SLF001 - acknowledged intake may precede a later refusal
-                    _wait_exit(inputs.api_pidfd)
-                    listener.retire_refused_rootless_offer()
+                _finish_refused_intake(listener, channel, inputs, binding)
             except BaseException:  # noqa: BLE001 - uncertain custody must remain held
                 _hold()
             raise

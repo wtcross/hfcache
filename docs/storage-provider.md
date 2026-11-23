@@ -366,11 +366,34 @@ unmapped peer credentials, and the broker socket's exact SELinux identity
 with the API's own MCS range. Each record must carry the same live kernel
 sender pidfd identity as the original connection. The API then starts the
 ordinary status request with this attempt ID. Only after joining the helper
-loan, actual API init and projected directory may the broker send `HPA2`
-with the same scope. The original API offers its two locks once during the
-in-flight status exchange. The original two-second deadline covers the
-accepted connection through the last post-intake peer and epoch checks. A
-late completion refuses registration and retains both received lock OFDs.
+loan, actual API init and projected directory may the broker send `HPA3`
+with the same scope and the absolute monotonic expiry of that transfer.
+The API and broker each bound qualification on their original connection
+to the ordinary helper request limit (20 seconds). The broker also clamps
+its wait to the remaining grant lifetime. The helper charges both peer
+inspections to its existing 15-second aggregate inspection budget. The
+challenge is sent once and its socket write is bounded to two seconds.
+The helper starts the two-second transfer interval at authenticated export,
+clamped to the original inspection, request and grant deadlines. The broker
+also caps the received loan locally. The before-intake proof, qualified
+notice, one API lock offer and final peer and epoch checks share that
+expiry. The API checks the authenticated deadline, local qualification
+clock, cancellation and live status exchange before donation. A late
+completion refuses registration and retains both received lock OFDs.
+Old and new qualified records are incompatible and fail closed.
+
+A stock receiver that closes intake before any qualified send attempt can
+report a refusal over its original manager connection. The manager and
+observer bind the refusal to the original attempt, epoch, live API pidfd and a
+fresh nonce. The observer checks the fixed path-only names and their original
+API FLOCKs, and all three actors acknowledge the refusal before retiring
+their enrollment descriptors. If intake retained the authenticated pair
+before a later check failed, the broker keeps it until the original API
+exits and then retires it. Unknown custody or an incomplete acknowledgement
+retains the affected actors for reconciliation. The helper independently
+preserves an uncertain private exchange. A refusal cannot retire its
+endpoint or establish registration.
+
 The Root broker's manager enrollment entry accepts the original fixed-path
 Root-owned helper policy descriptor after the pending-to-granted replacement.
 It checks the canonical grant against the manager's original pending digest,

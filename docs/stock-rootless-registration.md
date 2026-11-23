@@ -280,6 +280,16 @@ processes, locks and policy on ambiguous custody. An uncertain enrollment
 is a reconciliation condition. Avoid service restart or policy replacement
 as a recovery shortcut.
 
+The helper authenticates the API within the request and grant deadlines.
+Once the helper lends the API pidfd, the receiver and API have at most two
+seconds to transfer and verify the locks. If the receiver closes intake
+before authorizing a transfer, the observer can still verify that the
+selected API holds both original FLOCKs. Record the receiver, observer and
+publisher acknowledgements of that refusal together. The API still owns
+its locks, and the helper's private endpoint has its own shutdown state.
+Keep the original processes and grant for reconciliation if any of those
+acknowledgements is missing.
+
 Inspect the original observer invocation's system journal for a
 `stock observer` diagnostic. It identifies a fixed verification stage, the
 line in the selected observer source and whether a check refused or an

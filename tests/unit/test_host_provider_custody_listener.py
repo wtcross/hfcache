@@ -91,7 +91,7 @@ def role(tmp_path, monkeypatch):
     return address
 
 
-def _owner(monkeypatch):
+def _owner(monkeypatch, *, slow=False):
     snapshot = host_policy.AuthoritySnapshot(
         "rootless",
         Path("/owned-fixture"),
@@ -111,6 +111,9 @@ def _owner(monkeypatch):
         assert proof is original
         assert authority is snapshot
         assert remaining_seconds > 0
+        if slow and not observed:
+            assert remaining_seconds > 2.1
+            time.sleep(2.1)  # Two-second loan starts after the expensive second proof.
         observed.append(peer)
 
     def busy(_request, _authority):
@@ -137,11 +140,11 @@ def _owner(monkeypatch):
     return owner, snapshot, observed
 
 
-@pytest.mark.parametrize("mode", ["close", "timeout", "extra"])
+@pytest.mark.parametrize("mode", ["close", "slow-auth", "timeout", "extra"])
 def test_private_listener_joins_actual_auth_exchange_and_preserves_uncertain_slot(
     role, monkeypatch, mode
 ):
-    owner, snapshot, observed = _owner(monkeypatch)
+    owner, snapshot, observed = _owner(monkeypatch, slow=mode == "slow-auth")
     if mode == "timeout":
         monkeypatch.setattr(protocol, "WRITE_SECONDS", 0.75)
     helper = _peer(os.getpid())
@@ -207,7 +210,7 @@ def _offer(owner, snapshot, observed, provider, path, mode, monkeypatch):  # noq
             provider.stdin.write(b"close\n")
             provider.stdin.flush()
             done.result(timeout=3)
-            assert endpoint.held == (mode != "close")
+            assert endpoint.held == (mode in {"timeout", "extra"})
             raw = protocol.receive_frame(
                 api,
                 deadline=time.monotonic() + 2,
@@ -220,7 +223,7 @@ def _offer(owner, snapshot, observed, provider, path, mode, monkeypatch):  # noq
             assert provider.wait(timeout=3) == 0
     finally:
         endpoint.close()
-    assert path.exists() == (mode != "close")
+    assert path.exists() == (mode in {"timeout", "extra"})
 
 
 @pytest.mark.parametrize("kind", ["symlink", "regular", "socket"])

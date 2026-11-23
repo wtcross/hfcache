@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import stat
+import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -203,6 +204,7 @@ class ProtectedRootlessIssuerService:
         self._epoch = bootstrap.admission_epoch()
         self._launch = launch
         self._started = False
+        self._qualified_attempted = False
         self._manager_pins: _ManagerPins | None = None
 
     @classmethod
@@ -400,7 +402,11 @@ class ProtectedRootlessIssuerService:
         api = LivePeer(connection)
         try:
             if self._manager_pins is not None:
-                self._manager_pins.require_api(api.pidfd)
+                pins = self._manager_pins
+                now = time.monotonic()
+                left = (pins.expires - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) / 10**9
+                deadline = min(deadline, now + left)
+                pins.require_api(api.pidfd)
             with (
                 self._helper_address() as address,
                 socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as bridge,
@@ -419,7 +425,7 @@ class ProtectedRootlessIssuerService:
                 try:
                     with loan.borrow() as original:
                         yield from self._join_registration(
-                            original, endpoint, connection, registration, deadline=deadline
+                            original, endpoint, connection, registration, expires_ns=loan.expires_ns
                         )
                 finally:
                     loan.close()
@@ -433,8 +439,9 @@ class ProtectedRootlessIssuerService:
         connection: socket.socket,
         registration: ProviderOwnerRegistration,
         *,
-        deadline: float,
+        expires_ns: int,
     ) -> Iterator[_RootlessRegistrationPin]:
+        deadline = expires_ns / 10**9
         if self._manager_pins is not None:
             self._manager_pins.require_api(original)
         pin = _RootlessRegistrationPin._allocate(self._expected, os.dup, original)  # noqa: SLF001
@@ -448,9 +455,13 @@ class ProtectedRootlessIssuerService:
             before = self._phase_state(pin, endpoint, "before-intake")
             self.require_registration_peer(self._bootstrap, self._expected)
             qualified = registration_frame(
-                registration, RegistrationPhase.QUALIFIED, self._launch.attempt_id
+                registration,
+                RegistrationPhase.QUALIFIED,
+                self._launch.attempt_id,
+                expires_ns=expires_ns,
             )
             connection.settimeout(remaining(deadline))
+            self._qualified_attempted = True  # A native send can have an ambiguous result.
             _need(connection.send(qualified) == len(qualified))
             connection.settimeout(remaining(deadline))
             yield pin

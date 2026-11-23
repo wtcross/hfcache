@@ -243,6 +243,13 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
                 (
                     {
                         "kind": "select",
+                        "epoch": retire["epoch"],
+                        "enrollment": {
+                            "broker_invocation": "4" * 32,
+                            "grant_sha256": "5" * 64,
+                            "expires_boottime_ns": time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+                            + 10**9,
+                        },
                         "api_pid": child.pid + (fault == "wrong-pid"),
                         "attempt": attempt,
                         "controller": "12345678-1234-4234-a234-123456789abc",
@@ -261,7 +268,7 @@ def test_manager_selected_session_requires_pidfd_exit_and_original_names_at_reti
             def wait_for_write_shutdown(self):
                 assert sent[-1] == "retirement-observed"
 
-            def receive(self, rights):
+            def receive(self, rights, **_kwargs):
                 body, fds = next(requests)
                 assert len(fds) == rights
                 return body, fds

@@ -7,22 +7,30 @@ import hashlib
 import json
 import multiprocessing
 import os
+import select
 import socket
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
+from unittest.mock import PropertyMock, create_autospec
 
 import pytest
 
 from hfcache import host_peer, host_protocol
+from hfcache import storage_provider_rootless_enrollment as enrollment
 from hfcache import storage_provider_stock_broker as broker
+from hfcache import storage_provider_stock_manager as manager
 from hfcache import storage_provider_stock_observer as observer
 from hfcache import storage_provider_stock_phase as phase
 from hfcache import storage_provider_stock_selection as selection
 from hfcache import storage_provider_stock_wire as wire
 from hfcache.host_protocol import LivePeer
-from hfcache.storage_provider_rootless_phase import RootlessPhaseError
+from hfcache.storage_provider_owner_registration import ProtectedProviderOwnerListener
+from hfcache.storage_provider_rootless_phase import PhaseBinding, RootlessPhaseError
 from hfcache.storage_provider_stock_broker import _wait_exit
 from hfcache.storage_provider_stock_phase import StockPhaseChannel
 from hfcache.storage_provider_stock_wire import StockRegistrationError
@@ -354,3 +362,297 @@ def test_stock_receiver_requires_the_explicit_indexed_custody_profile(
         evidence["runtime_profile_sha256"] = "1" * 64
     with pytest.raises(StockRegistrationError):
         selection._stock_runtime(tmp_path, deployment)
+
+
+@contextlib.contextmanager
+def _refusal_originals(paths, names, selected, stage, *, shared):
+    grant = selected["enrollment"]
+    with contextlib.ExitStack() as held:
+        # This separate live process is the sole owner of the two read/write OFDs.
+        second = "LOCK_SH" if shared else "LOCK_EX"
+        child = held.enter_context(
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-IS",
+                    "-c",
+                    (
+                        "import fcntl,sys; a,b=[open(p,'r+b') for p in sys.argv[1:]]; "
+                        f"fcntl.flock(a,fcntl.LOCK_EX); fcntl.flock(b,fcntl.{second}); "
+                        "print('ready',flush=True); sys.stdin.buffer.read(1)"
+                    ),
+                    *map(str, paths),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
+        )
+        held.callback(child.communicate, b"x")
+        assert child.stdout is not None
+        assert child.stdout.readline() == b"ready\n"
+        peer = SimpleNamespace(pid=child.pid, uid=os.getuid(), gid=os.getgid())
+        pidfd = os.pidfd_open(child.pid)
+        held.callback(os.close, pidfd)
+        identity = observer.live_pidfd(pidfd, child.pid)
+        proc = object.__new__(observer._Inputs)
+        proc.pid = child.pid
+        locks_fd = os.open("/proc/locks", os.O_RDONLY | os.O_CLOEXEC)
+        held.callback(os.close, locks_fd)
+        proc.leaves = {"/proc/locks": locks_fd}
+        proc.identities = {}
+        opener = create_autospec(ProtectedProviderOwnerListener, instance=True)
+        opener.rootless_offer_possible = False
+        opener._unverified_pin = opener._registration = None
+        inputs = create_autospec(enrollment.RootlessEnrollmentInputs, instance=True)
+        inputs.stock_phase = SimpleNamespace(expected=peer, stage=stage, count=int(stage == "open"))
+        inputs.api_pidfd = pidfd
+        inputs.startup_path_fd, inputs.sql_path_fd = names
+        binding = create_autospec(PhaseBinding, instance=True)
+        binding.attempt, binding.epoch = selected["attempt"], selected["epoch"]
+        binding.broker_invocation = grant["broker_invocation"]
+        binding.grant_sha256 = grant["grant_sha256"]
+        binding.expires_boottime_ns = grant["expires_boottime_ns"]
+        binding.original_locks = [
+            (str(path), observer._stamp(os.fstat(fd)))
+            for path, fd in zip(paths, names, strict=True)
+        ]
+
+        yield child, pidfd, identity, proc, opener, inputs, binding
+
+
+@pytest.fixture
+def refusal_lock_names(tmp_path, monkeypatch):
+    paths = (tmp_path / "api.lock", tmp_path / ".owner.lock")
+    for path in paths:
+        path.touch(mode=0o600)
+    # Substitute only the deployment-specific names, mount policy and SELinux labels.
+    monkeypatch.setattr(enrollment, "_stock_lock_label", lambda _address: None)
+    monkeypatch.setattr(manager, "_lock_label", lambda _fd: None)
+
+    @contextlib.contextmanager
+    def lock_names(_budget):
+        with contextlib.ExitStack() as names:
+            fds = tuple(os.open(path, os.O_PATH | os.O_CLOEXEC) for path in paths)
+            for fd in fds:
+                names.callback(os.close, fd)
+            yield fds[0], fds[1]
+
+    monkeypatch.setattr(observer, "_host_locks", lock_names)
+    return paths, lock_names
+
+
+def _faulty_witness(monkeypatch, witness, names, fault):
+    send = witness.send
+    if fault in {"extra-right", "wrong-nonce", "early-shutdown"}:
+
+        def faulty_receipt(body, fds=(), **kwargs):
+            if fault == "early-shutdown" and body["kind"] == "refusal-completion-observed":
+                witness.finish_writing()
+                return
+            if fault != "early-shutdown" and body["kind"] == "refusal-acknowledged":
+                if fault == "extra-right":
+                    fds = (names[0],)
+                else:
+                    body = body | {"request": body["request"] | {"nonce": "bad"}}
+            send(body, fds, **kwargs)
+
+        monkeypatch.setattr(witness, "send", faulty_receipt)
+
+
+@pytest.mark.parametrize(
+    ("stage", "expired", "fault"),
+    [
+        ("fresh", False, None),
+        ("open", True, None),
+        ("fresh", False, "missing-flock"),
+        ("fresh", False, "wrong-grant"),
+        ("fresh", False, "extra-right"),
+        ("fresh", False, "wrong-nonce"),
+        ("fresh", False, "early-shutdown"),
+    ],
+)
+def test_original_live_api_and_three_party_refusal(
+    refusal_lock_names, monkeypatch, stage, expired, fault
+):
+    paths, lock_names = refusal_lock_names
+    attempt, epoch = "a" * 32, "e" * 64
+    expires = time.clock_gettime_ns(time.CLOCK_BOOTTIME) + (-1 if expired else 10) * 10**9
+    grant = {
+        "broker_invocation": "b" * 32,
+        "grant_sha256": "f" * 64,
+        "expires_boottime_ns": expires,
+    }
+    selected = {"attempt": attempt, "epoch": epoch, "enrollment": grant}
+    with (
+        lock_names(None) as names,
+        _refusal_originals(
+            paths, names, selected, stage, shared=fault == "missing-flock"
+        ) as originals,
+        local_channels() as (receiver, manager_broker),
+        local_channels() as (manager_witness, witness),
+    ):
+        child, pidfd, identity, proc, opener, inputs, binding = originals
+        _faulty_witness(monkeypatch, witness, names, fault)
+        if fault == "wrong-grant":
+            selected["enrollment"] = grant | {"grant_sha256": "1" * 64}
+
+        def observe():
+            try:
+                request, fds = witness.receive(rights=0)
+                assert not fds
+                observer._observe_refusal(
+                    witness,
+                    request,
+                    selection=selected,
+                    original_locks=names,
+                    inputs=proc,
+                    pidfd=pidfd,
+                    identity=identity,
+                )
+            finally:
+                witness.connection.shutdown(socket.SHUT_RDWR)
+
+        def relay():
+            try:
+                return manager._relay(
+                    manager_broker,
+                    manager_witness,
+                    attempt,
+                    epoch,
+                    pidfd,
+                    child.pid,
+                    grant,
+                    {},
+                    names,
+                )
+            finally:
+                manager_witness.connection.shutdown(socket.SHUT_RDWR)
+                manager_broker.connection.shutdown(socket.SHUT_RDWR)
+
+        with ThreadPoolExecutor(max_workers=2) as others:
+            observed, relayed = others.submit(observe), others.submit(relay)
+            if fault is None:
+                broker._finish_refused_intake(opener, receiver, inputs, binding)
+                assert relayed.result(timeout=5) is False
+                observed.result(timeout=5)
+            else:
+                with pytest.raises((OSError, StockRegistrationError)):
+                    broker._finish_refused_intake(opener, receiver, inputs, binding)
+                with pytest.raises(StockRegistrationError):
+                    relayed.result(timeout=5)
+                if fault in {"wrong-grant", "missing-flock"}:
+                    with pytest.raises(RootlessPhaseError):
+                        observed.result(timeout=5)
+        assert child.poll() is None
+        for path in paths:
+            with path.open("r+b") as competitor, pytest.raises(BlockingIOError):
+                fcntl.flock(competitor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "close",
+        "opaque",
+        "qualified",
+        "unverified",
+        "owner",
+        "started-phase",
+        "rechecked",
+        "after-intake",
+    ],
+)
+def test_broker_cannot_send_no_offer_if_custody_or_phase_is_uncertain(monkeypatch, fault):
+    calls = []
+
+    def closed():
+        calls.append("close")
+        if fault == "close":
+            raise OSError
+
+    def known():
+        calls.append("known")
+        if fault == "opaque":
+            raise StockRegistrationError
+
+    def qualified():
+        assert calls == ["close", "known"]
+        return fault == "qualified"
+
+    intake = create_autospec(ProtectedProviderOwnerListener, instance=True)
+    intake.close.side_effect = closed
+    type(intake).rootless_offer_possible = PropertyMock(side_effect=qualified)
+    intake._registration = object() if fault == "owner" else None
+    intake._unverified_pin = object() if fault == "unverified" else None
+    monkeypatch.setattr(broker, "_pins_known", known)
+    inputs = create_autospec(enrollment.RootlessEnrollmentInputs, instance=True)
+    stage = {"rechecked": "open", "after-intake": "closed"}.get(fault, "failed")
+    inputs.stock_phase = SimpleNamespace(stage=stage, count=2 if stage != "failed" else 1)
+    channel = create_autospec(wire.StockChannel, instance=True)
+    with pytest.raises((OSError, StockRegistrationError)):
+        broker._finish_refused_intake(
+            intake, channel, inputs, create_autospec(PhaseBinding, instance=True)
+        )
+    channel.send.assert_not_called()
+    assert calls == (["close"] if fault == "close" else ["close", "known"])
+
+
+def test_authenticated_refused_pair_waits_for_exact_api_exit_without_negative_ack(monkeypatch):
+    checked = []
+    monkeypatch.setattr(broker, "_pins_known", lambda: checked.append("known"))
+    intake = create_autospec(ProtectedProviderOwnerListener, instance=True)
+    intake.close.side_effect = lambda: checked.append("closed")
+    intake._registration = None
+    intake._unverified_pin = object()
+    intake.rootless_offer_possible = True
+    inputs = create_autospec(enrollment.RootlessEnrollmentInputs, instance=True)
+    channel = create_autospec(wire.StockChannel, instance=True)
+    with subprocess.Popen(
+        [sys.executable, "-IS", "-c", "import sys; sys.stdin.buffer.read(1)"], stdin=subprocess.PIPE
+    ) as child:
+        api = os.pidfd_open(child.pid)
+        inputs.api_pidfd = api
+
+        waiting = Event()
+
+        def wait_exit(fd):
+            assert fd == api
+            waiting.set()
+            _wait_exit(fd)
+
+        monkeypatch.setattr(broker, "_wait_exit", wait_exit)
+
+        def retire():
+            assert checked == ["closed", "known"]
+            assert select.select([api], [], [], 0)[0] == [api]
+            checked.append("retired")
+
+        intake.retire_refused_rootless_offer.side_effect = retire
+        try:
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                result = worker.submit(
+                    broker._finish_refused_intake,
+                    intake,
+                    channel,
+                    inputs,
+                    create_autospec(PhaseBinding, instance=True),
+                )
+                try:
+                    assert waiting.wait(5)
+                    assert not result.done()
+                finally:
+                    child.communicate(b"x", timeout=5)
+                result.result(timeout=5)
+            assert checked == ["closed", "known", "retired"]
+            channel.send.assert_not_called()
+        finally:
+            os.close(api)
+
+
+def test_final_refusal_checks_grant_boottime_after_suspend(monkeypatch):
+    expires = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    deadline = wire.refusal_deadline(expires)
+    monkeypatch.setattr(time, "clock_gettime_ns", lambda _clock: expires + 6 * 10**9)
+    assert time.monotonic() < deadline
+    with pytest.raises(StockRegistrationError):
+        wire.require_refusal_window(expires)
