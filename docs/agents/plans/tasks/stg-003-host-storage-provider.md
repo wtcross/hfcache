@@ -70,7 +70,7 @@ do not prove those properties. Full details are in the
 | --- | --- | --- | --- |
 | Unit | Test source/option/path validation, policy allowlists, operation idempotency and host-mode refusal. | passed | The `9100cf6b97d8` checkpoint passed all 17,987 selected Python tests and the static checks. Focused provider, preflight and protected imports retain their separate sources below. Installed and live checks retain their own requirements. |
 | Integration | Use isolated helper/provider fixtures for native/rootless bindings and restart/error behavior; real NFS semantics require a separate disposable fixture. | partial_pass | Current local SQLite/process checks include 100 storage and restore cases, 97 native capability/owner cases and 79 managed-unmount and terminal-receipt cases. Protected native operator NFS evidence is separate. Installed native/rootless roles and the integrated two-resident failure check remain required. |
-| Functional | Register and validate two authorized disposable NFS exports through the API/provider; prove wrong sentinel, read-only export and missing mount refusals. | partial_pass | The protected native fixture passed both live permission and filesystem probes, wrong-UUID refusals, drain and ordinary unmount. Independent verification confirmed closure and lock release. Product preflight refused both missing mounts without writing under the local underlays. Installed API/provider qualification and a server-read-only export are still required. |
+| Functional | Register and validate two authorized disposable NFS exports through the API/provider. Verify wrong-sentinel, read-only export and missing-mount refusals. | passed | Installed native `811d776e` completed initialization, validation, and ordinary unmount. The two-resident failure drill preserved a healthy target HTTP 200 and Library edit/readback during `HFMNT007`. Both missing bindings returned `HFMNT002`. On the separately provisioned bare read-only export the confined first write returned `EROFS`. See the November 22 evidence below. |
 | Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | partial_pass | Alignment passed for 238 human documents and 35 helpers. The human Storage targets guide links the register, test, select and disable journey to the protected provider qualification and drain rules. The installed operator walkthrough remains open. Dispositions and earlier evidence are below. |
 | Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | passed | The complete cache-corrected `scripts/check.sh --require-web --with-build` checkpoint `9100cf6b97d8` exited zero without source drift. It includes 17,987 Python tests, three wheel profiles, the built browser and five real API fixture families, and 16 packaged CLI checks. The parent-stage gate remains a later requirement. |
 
@@ -3832,6 +3832,43 @@ The prospective model assignments apply to the resumed work. STG-003 stays
 selected, and the later packages stay queued.
 
 ## Completion evidence
+
+### November 22 native qualification and stock release
+
+Installed native release `811d776e` (tree `4059d904`) exercised both
+writable exports in one capacity domain. N10 validated the original archive,
+initialized one confirmed new child, validated it and ordinarily unmounted it.
+Its four operations have four applied stopped acknowledgements in SQLite.
+With both mounts resident in case `0e52d6e8284a`, the other target's sentinel
+mismatch was recorded as `HFMNT007` while the healthy target returned HTTP
+200 Ready and the Library edit and readback advanced from version 1 to 2.
+Both ordinary withdrawals, healthy revalidation, all three applied stopped
+acknowledgements and recovery of the four original locks were observed.
+Missing mounts returned `HFMNT002` and left both local underlays empty.
+
+On the separately provisioned read-only export, a client-`rw` NFSv4.2 mount
+returned `EROFS` to the confined provider's one exclusive `mkdirat`. The
+name was absent before and after. The executor drained and the mount withdrew
+ordinarily. This probe ran directly on the export root before Library admission.
+The separate optional portable-child procedure requires an installed child.
+
+The strict release gate on `bd3159da` (tree `794d9e96`) passed all 28 steps,
+including 18,959 default tests and 16 installed-wheel tests. It used
+`scripts/check.sh --require-web --with-build` on 2,101 unchanged inputs.
+The selected 0.3.7 writer retained the database generation, marker and original
+lock inodes. Its read-only window verified one production model's eight files
+against its manifest (1,030,096 bytes). The inventory contained no datasets.
+
+The first 0.3.7 stock API attempt established the protected registration
+binding, then exited before transferring its owner locks. The original API
+could not open the administrator credential directory for reading. The
+companion also received `EACCES` while inspecting an overlay ancestor of
+the projected registration directory. The original manager and receiver
+exited, both locks were vacant, and the helper stopped normally. The expired
+grant, stopped API container and original archive were preserved. Stock
+registration still requires a successful installed transfer and retirement.
+
+### Earlier checkpoints
 
 On November 18 the constrained native provider mounted each previously owned
 child of the two approved exports in sequence. The held root descriptors and

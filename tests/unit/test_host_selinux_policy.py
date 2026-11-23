@@ -508,6 +508,9 @@ def test_stock_registration_path_pins_limit_ioctl_and_proc_openers(monkeypatch):
         (s, t, cls) for s, t, cls, perms in rules if cls != "fifo_file" and "ioctl" in perms
     } == pins
     assert {
+        (cls, perms) for s, t, cls, perms in rules if s == SUBJECT and t == "container_file_t"
+    } == {("dir", frozenset({"search"}))}
+    assert {
         perms for s, t, cls, perms in rules if (s, t, cls) == (SUBJECT, PROVIDER_BROKER, "process")
     } == {frozenset({"getattr"})}
     assert {

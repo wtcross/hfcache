@@ -3,6 +3,15 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## 0.3.8 — 2026-11-23
+
+- Fix startup of a database-authoritative writer when its credentials directory
+  grants search access. The API can verify the named administrator and worker
+  credentials while directory listing remains disabled.
+- Fix rootless registration mount inspection under enforcing SELinux. The
+  optional stock policy lets the helper traverse container directories. It
+  checks the projected registration directory against the original host bind.
+
 ## 0.3.7 — 2026-11-21
 
 - Fix stock rootless startup when SELinux assigns the API container an MCS

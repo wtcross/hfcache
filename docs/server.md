@@ -243,7 +243,9 @@ relative to pinned directory descriptors and refuses symlinks. The credential
 directories are held with Linux `O_PATH` descriptors: the service needs search
 access to each parent, not permission to read or list the directory. Only the
 credential leaf is opened for reading. This preserves an independently confined
-credential directory without adding a directory-read permission.
+credential directory without adding a directory-read permission. The selected
+database controller uses the same traversal when it rechecks worker and Basic
+credential metadata and compares the worker and Hub inode identities.
 The credential
 must be a regular inode owned by root or the effective server user, with exactly
 one hardlink and mode `0400`, `0440`, `0600` or `0640`. Reads stay on the checked

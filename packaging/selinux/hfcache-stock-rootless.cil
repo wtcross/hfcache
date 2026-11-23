@@ -195,6 +195,9 @@
 (allow hfcache_storage_provider_broker_t hfcache_storage_provider_registration_sock_t (sock_file (ioctl)))
 (allowx hfcache_storage_provider_broker_t hfcache_storage_provider_registration_sock_t (ioctl sock_file (0x541b)))
 (allow hfcache_host_helper_t hfcache_storage_provider_registration_dir_t (dir (getattr search)))
+; The indexed companion walks the selected API's overlay to its dedicated
+; registration directory using fixed, no-follow O_PATH components.
+(allow hfcache_host_helper_t container_file_t (dir (search)))
 (allow hfcache_stock_rootless_actors hfcache_storage_provider_registration_dir_t (dir (getattr search)))
 (allow hfcache_stock_rootless_actors hfcache_storage_provider_registration_sock_t (sock_file (getattr)))
 (allow hfcache_stock_rootless_actors hfcache_host_helper_archive_lock_t (file (getattr)))

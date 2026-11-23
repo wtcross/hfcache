@@ -1009,12 +1009,18 @@ def _provider_directory(root, mount, read, *, service_gid, host):
         for part in (*PROVIDER_API_PARENT.parts[1:], None):
             if part is None:
                 _helper_need(_provider_mount_id(fd, read) == mount[0])
-            info = os.fstat(fd)
-            if host:
-                _helper_need(info.st_uid == 0 and not info.st_mode & 0o022)
-                capture.append(
-                    (current, (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid))
-                )
+            # The API overlay ancestors grant search only. Measure the pinned
+            # bind endpoint in both views and every protected host ancestor.
+            if host or part is None:
+                info = os.fstat(fd)
+                if host:
+                    _helper_need(info.st_uid == 0 and not info.st_mode & 0o022)
+                    capture.append(
+                        (
+                            current,
+                            (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid),
+                        )
+                    )
             if part is not None:
                 child = os.open(part, _PROVIDER_PATH_FLAGS, dir_fd=fd)
                 os.close(fd)

@@ -386,6 +386,8 @@ History: `synchronization` (`54e4671`), decision 94.
   metadata rechecks, and no added source discovery or permission grant;
   parent traversal uses no-follow `O_PATH` directory handles without directory
   reads or listings; the credential leaf retains its readable checked descriptor.
+  Selected-authority credential stamps and cross-role inode comparisons use the
+  same parent traversal.
   Provision parent search, leaf read and selected-role SELinux access
   independently; authentication changes no ACL, ownership or sandbox.
   Hub authority stays

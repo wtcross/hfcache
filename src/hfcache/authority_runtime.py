@@ -20,7 +20,12 @@ from hfcache.api.auth import (
     read_protected_token,
 )
 from hfcache.api.basic import MAXIMUM_RECORD_BYTES, ProtectedAdministratorRecord
-from hfcache.api.credential_sources import read_protected_bytes, source_path
+from hfcache.api.credential_sources import (
+    invalid_credential,
+    open_credential_parent,
+    read_protected_bytes,
+    source_path,
+)
 from hfcache.api.lifecycle import open_directory
 from hfcache.authority_guard import AuthorityBarrier, AuthorityGuardError
 from hfcache.authority_selection import (
@@ -31,7 +36,7 @@ from hfcache.authority_selection import (
 )
 from hfcache.credentials import resolve_token
 from hfcache.database_policy import DatabasePolicy
-from hfcache.errors import HfcacheError
+from hfcache.errors import ConfigurationError, HfcacheError
 from hfcache.job_controller import JobController
 from hfcache.job_ipc import JobServer
 from hfcache.job_state import JobState
@@ -119,24 +124,28 @@ def validate_hub_separation(worker: bytes, hub: bytes) -> None:
 
 
 def _source_stamp(path: Path) -> tuple[int, ...]:
-    parent = open_directory(path.parent)
+    parent = -1
     try:
+        parent = open_credential_parent(path)
         info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode):
             raise unavailable()
-        return (
-            info.st_dev,
-            info.st_ino,
-            info.st_mode,
-            info.st_uid,
-            info.st_gid,
-            info.st_nlink,
-            info.st_size,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-        )
+    except OSError:
+        raise invalid_credential() from None
     finally:
-        os.close(parent)
+        if parent >= 0:
+            os.close(parent)
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+        info.st_nlink,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
 
 
 def runtime_interlocks(
@@ -925,7 +934,7 @@ class AuthorityRuntime:
         try:
             for path in (key_path, reference):
                 # Keep each successful descriptor recorded if the next open fails.
-                parents.append(open_directory(path.parent))  # noqa: PERF401
+                parents.append(open_credential_parent(path))  # noqa: PERF401
             key = os.stat(key_path.name, dir_fd=parents[0], follow_symlinks=False)
             other = os.stat(reference.name, dir_fd=parents[1], follow_symlinks=False)
             if (key.st_dev, key.st_ino) == (other.st_dev, other.st_ino):
@@ -939,7 +948,7 @@ class AuthorityRuntime:
             return (
                 self.hub_token_file is None and self.library.bootstrap.hub.token_mode != "required"  # noqa: S105 - mode
             )
-        except OSError:
+        except OSError, ConfigurationError:
             return False
         finally:
             for parent in parents:

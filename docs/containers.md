@@ -538,10 +538,32 @@ The installer records `.selected-upgrade-<target>.json` and
 After interruption, preserve the evidence and use the same approval with a
 new replica workspace. A matching completed target stage is reverified. An
 incomplete private copy stays available for diagnosis. An unknown target,
-receipt, selector or grant holds the upgrade. After durable selection,
-independently refresh the protected helper/stock installation, qualify its
-new enforcing profile and follow the normal enrollment and public-read
-procedure before reopening. The upgrade itself starts no archive service.
+receipt, selector or grant holds the upgrade. After durable selection, check
+`NeedDaemonReload` on the four closed units. If PID 1 still has a previous
+unit definition loaded, keep all four assertions in place, run
+`systemctl daemon-reload`, and verify the effective assertions and stopped
+cohort again. Refresh the protected helper and stock installation, qualify
+its enforcing profile and follow the enrollment and public-read procedure
+before reopening. The upgrade itself starts no archive service.
+
+After restoring the original service account's user manager, keep API activation
+and admissions closed while preparing fresh stock enrollment. Use that same
+account's local Podman store to inspect the fixed `hfcache-api` name. The
+successor launcher preserves a container at that name if its image differs from
+the successor's approved image, even when it has exited.
+
+If the name holds the recorded previous API container, match its full container
+ID, previous approved image ID and labels `io.hfcache.role=api` and
+`io.hfcache.stack=rootless`. Confirm its state is exited, `Running=false`,
+`Pid=0`, and its libpod cgroup has no live executor. Choose an unused retention
+name and run `podman --remote=false rename "$old_cid" "$retained_name"` under
+the service account, using the full recorded container ID. This frees the fixed
+name and preserves the old container under the retention name. Inspect the
+retained name and verify the same ID, image, labels and stopped state. Confirm
+`podman --remote=false container exists hfcache-api` returns 1 for absence
+before starting fresh enrollment. If identity or state is unknown, an executor
+is live, or either verification is inconclusive, hold enrollment and reconcile
+the original container and its cgroup before continuing.
 
 Staging under /opt/hfcache/releases/<release_id> (schema 2) or `<version>`
 (schema 1) copies authenticated sources and
@@ -714,7 +736,14 @@ and records their digest in an exact container label. The existing confined
 observer reconstructs the same expected command from authenticated indexed
 sources. Its check includes the actual Podman bind, current API init and
 namespace, actual read-only mount row, same physical directory, mount-relative
-root, device, inode, ownership and mode. The digest identifies the compared
+root, device, inode, ownership and mode. It checks every protected host
+ancestor. From the selected API's proc root it searches each fixed component
+with a no-follow directory descriptor and measures the final projected
+directory. The optional stock SELinux module permits the helper to search
+directories of type `container_file_t`. This permission applies to the type
+across container directories. The indexed renderer fixes the path, and
+directory listing and generic container metadata stay denied.
+The digest identifies the compared
 launch facts and cannot create registration ownership.
 
 A release that also sets `provider_owner_registration = true` in the same

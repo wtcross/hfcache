@@ -180,21 +180,30 @@ def owned_projection(tmp_path, monkeypatch):
         facts = ordinary_lstat(path)
         return simulated_owner(facts) if path == owned or path in owned.parents else facts
 
+    projected_fds = set()
+
     def open_directory(path, flags, *args, **kwargs):
         # Only the actual proc-root magic-link lookup is substituted.
         actual = Path("/") if path == container_root else path
-        return os.open(actual, flags, *args, **kwargs)
+        fd = os.open(actual, flags, *args, **kwargs)
+        if path == container_root or kwargs.get("dir_fd") in projected_fds:
+            projected_fds.add(fd)
+        else:
+            projected_fds.discard(fd)
+        return fd
+
+    def confined_fstat(fd):
+        facts = os.fstat(fd)
+        if fd in projected_fds and not os.path.samestat(facts, device_stat):
+            msg = "the confined companion can only search container overlay ancestors"
+            raise PermissionError(msg)
+        return simulated_owner(facts)
 
     monkeypatch.setattr(Path, "lstat", substituted_lstat)
     monkeypatch.setattr(
         runtime,
         "os",
-        SimpleNamespace(
-            **(
-                vars(os)
-                | {"open": open_directory, "fstat": lambda fd: simulated_owner(os.fstat(fd))}
-            )
-        ),
+        SimpleNamespace(**(vars(os) | {"open": open_directory, "fstat": confined_fstat})),
     )
 
     def read(path):

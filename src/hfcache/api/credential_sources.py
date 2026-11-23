@@ -58,6 +58,29 @@ def _systemd_user_acl(descriptor: int, status: os.stat_result) -> bytes:
     return actual
 
 
+def open_credential_parent(path: Path) -> int:
+    """Pin an explicit credential's parent with search-only, no-follow traversal."""
+    if (
+        not path.is_absolute()
+        or not path.name
+        or ".." in path.parts
+        or "\\" in str(path)
+        or any(not character.isprintable() for character in str(path))
+    ):
+        raise invalid_credential()
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory = os.open("/", flags)
+    try:
+        for component in path.parts[1:-1]:
+            child = os.open(component, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+    except BaseException:
+        os.close(directory)
+        raise
+    return directory
+
+
 def read_protected_bytes(path: Path, maximum: int) -> bytes:
     """Read only the checked regular inode, without following any symlink.
 
@@ -66,27 +89,11 @@ def read_protected_bytes(path: Path, maximum: int) -> bytes:
     Directory handles require search access only; no directory data is read.
     No credential bytes are registered, decoded or included in a diagnostic.
     """
-    if (
-        type(maximum) is not int
-        or not 0 < maximum <= MAXIMUM_CREDENTIAL_BYTES
-        or not path.is_absolute()
-        or ".." in path.parts
-        or "\\" in str(path)
-        or any(not character.isprintable() for character in str(path))
-    ):
+    if type(maximum) is not int or not 0 < maximum <= MAXIMUM_CREDENTIAL_BYTES:
         raise invalid_credential()
-    directory = -1
-    descriptor = -1
+    directory = descriptor = -1
     try:
-        directory = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        for component in path.parts[1:-1]:
-            child = os.open(
-                component,
-                os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                dir_fd=directory,
-            )
-            os.close(directory)
-            directory = child
+        directory = open_credential_parent(path)
         descriptor = os.open(
             path.name,
             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,

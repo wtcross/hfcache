@@ -139,7 +139,8 @@ def selected(tmp_path_factory, request):
     )
     password = secrets.token_urlsafe(32).encode()
     record = create_administrator_record("selected-administrator", "administrator", password)
-    administrator = root / "administrator.json"
+    administrator = root / "credentials/ui-administrator.json"
+    administrator.parent.mkdir(mode=0o700)
     administrator.write_text(record.model_dump_json())
     administrator.chmod(0o600)
     principal = Principal(
@@ -487,6 +488,58 @@ def test_dispatch_reuses_only_pinned_basic_separation_and_refuses_changed_record
             )
             path.write_text(replacement.model_dump_json())
             assert not owner.authorize(principal, JobCommand.SYNC)
+
+    asyncio.run(exercise())
+
+
+def test_selected_credential_checks_only_search_parents_at_startup_and_dispatch(selected):
+    root, server, _installed, _original, _headers, _token = selected
+    credentials = root / "credentials"
+    hub = credentials / "hub-token"
+    hub.write_text(secrets.token_hex(32))
+    hub.chmod(0o400)
+    credentials.chmod(0o100)
+
+    async def exercise():
+        # The kernel permits opening known files and refuses reading the directory itself.
+        with pytest.raises(PermissionError):
+            list(credentials.iterdir())
+        app = create_app(server, instance_lock_path=root / "api.lock", hub_token_file=hub)
+        principal = JobPrincipal(
+            credential_class="rest-writer",
+            authentication_method="bearer",
+            subject="credential-class:rest-writer",
+        )
+        async with app.router.lifespan_context(app):
+            owner = app.state.authority_runtime
+            assert owner.authorize(principal, JobCommand.SYNC)
+            original = credentials.rename(root / "original-credentials")
+            try:
+                credentials.symlink_to(original, target_is_directory=True)
+                assert not owner.authorize(principal, JobCommand.SYNC)
+            finally:
+                credentials.unlink(missing_ok=True)
+                original.rename(credentials)
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        credentials.chmod(0o700)
+
+
+def test_missing_selected_worker_key_fails_startup_with_a_redacted_credential_error(selected):
+    root, server, _installed, _original, _headers, _token = selected
+    worker = server.authority.jobs.worker_secret.file
+    worker.unlink()
+
+    async def exercise():
+        app = create_app(server, instance_lock_path=root / "api.lock")
+        with pytest.raises(HfcacheError) as caught:
+            async with app.router.lifespan_context(app):
+                pytest.fail("a missing selected worker key allowed startup")
+        assert caught.value.problems[0].code == "HFAPI003"
+        assert str(worker) not in str(caught.value)
+        assert not (root / "private/w.sock").exists()
 
     asyncio.run(exercise())
 

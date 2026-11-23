@@ -73,6 +73,10 @@ search-only and readable-leaf regression coverage. Independently provision
 parent search, leaf read and selected-role SELinux access; the reader grants
 none of these permissions.
 
+The selected database controller applies this traversal to credential metadata
+checks at startup and dispatch. Pinning the parents of the worker key and Hub
+source supports their inode comparison with search access alone.
+
 REST writer/reader, MCP reader and Basic share this protected reader. Source
 grammar, classes, stable subject, authentication, CSRF, redaction and restart
 lifetime remain. Hub/archive authority, operation identity and recovery remain.
