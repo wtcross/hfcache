@@ -7,6 +7,29 @@ Registration itself grants no archive operation, public endpoint or schedule.
 For an existing legacy writer, start with the
 [cutover sequence](#switch-an-existing-legacy-writer) below.
 
+## Commission a new original archive
+
+Use this procedure only for a newly provisioned, empty original NFS export.
+Configure its root and archive UUID. Additional destinations use the
+[managed target registration procedure](storage-targets.md#register-and-test-a-destination).
+
+1. Select the guarded-readonly release. With the host mount read-only and the
+   original API and verifier stores drained, run the matching installer's
+   `prepare-intent-state --archive-id <UUID>`. Verify the coordinated backup
+   and original lock companion before the first keyed mutation.
+   See [offline original-intent activation](containers.md#offline-original-intent-activation).
+2. In the site's authorized commissioning window, expose the new export to a
+   maintenance-enabled API on the expected writable NFS mount. Run
+   `hfcache archive init --inspect` using the site's authenticated client.
+   Check the source, uninitialized state, and absence of unknown entries.
+   Submit the [confirmed initialization](cli.md#archive-init) with the writer
+   credential and configured UUID. Keep the operation ID and idempotency key.
+3. Read back the terminal operation and run the inspection again to verify the
+   stored UUID. Drain the commissioning API, preserve the original stores and
+   locks, and use the [manual writer transition](deployment-centos-stream-10.md#manual-writer-transition)
+   and [database cutover](database-authority.md#prepare-the-transition) for
+   the initialized archive.
+
 ## Provision the selected release
 
 1. Start from the [rootless installation and selection procedure](containers.md#staging-and-selection).
@@ -51,6 +74,24 @@ For an existing legacy writer, start with the
    release before publication of the database barrier. Use a separately
    protected host configuration with the host service identity, host
    credential paths and `authority.jobs.qualification_file` for maintenance.
+
+   Check the original archive's `[hub]` configuration before freezing it.
+   The stock API mounts the separate `hf-token` secret and passes
+   `--hub-token-file /run/secrets/hf-token`. This requires a compatible
+   `optional` or `required` token mode. A site using `disabled` must
+   resolve that deployment mismatch before cutover. The selected SQLite
+   authority binds the original Hub settings, including the token mode.
+   To check it offline, use the matching maintenance installation's
+   `hfcache` executable as the service account. Set `HUB_SOURCE` to the
+   protected file used to provision the stock `hf-token` secret.
+
+   ```sh
+   hfcache --config /etc/hfcache/config.toml --token-file "$HUB_SOURCE" config validate --local
+   ```
+
+   Check for a successful result with `token_source=token-file`.
+   See [local validation](cli.md#config-validate) and
+   [Hub credential resolution](configuration.md#7-credentials).
 
    Preserve any existing read index and its owner lock. If the entire
    database directory is absent, leave it absent through Root's
@@ -291,6 +332,10 @@ before authorizing a transfer, the observer can still verify that the
 selected API holds both original FLOCKs. Record the receiver, observer and
 publisher acknowledgements of that refusal together. The API still owns
 its locks, and the helper's private endpoint has its own shutdown state.
+An `EACCES` reading the mount flags on the first authenticated observation
+can reach this refusal only after the broker matches both descriptors to
+their names and mount IDs, closes them and releases the helper loan and API
+pin cleanly.
 Keep the original processes and grant for reconciliation if any of those
 acknowledgements is missing.
 

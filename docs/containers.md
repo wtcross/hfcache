@@ -193,6 +193,23 @@ bridge/API is the supported startup scope; unattended boot remains unproved.
 The [transition](deployment-centos-stream-10.md#manual-writer-transition) and
 [recovery](job-recovery.md) contracts govern preserving rollback.
 
+### Guarded legacy API startup
+
+The helper-enabled guarded-readonly sibling checks the original configuration
+mount before starting a legacy API. Start its matching host helper first. The
+helper pins the Root-owned `/etc/hfcache` directory and publishes its measurement
+in the current startup binding when the original `authority.json` is absent.
+The API checks the original directory, the absence of that leaf and the live
+confined helper while it holds the original `/run/hfcache/api.lock` flock.
+The read-only configuration bind must retain `/etc/hfcache` as its backing
+filesystem path. The helper endpoint and startup
+lock must come from their original paths on the same host `/run` tmpfs.
+
+A present marker, a stale binding, an unexpected mount or an unavailable
+helper closes startup with `HFAPI023`. Preserve those inputs and inspect the
+selected profile and original mounts before restarting. A selected database
+uses its [separate stock registration procedure](stock-rootless-registration.md).
+
 ### Offline original-intent activation
 
 The protected installer exposes `prepare-intent-state --archive-id <UUID>` for

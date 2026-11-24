@@ -1032,6 +1032,40 @@ class AuthoritySnapshot:
             "runtime_profile_sha256": self.deployment["profile_evidence"]["runtime_profile_sha256"],
         }
 
+    def guarded_legacy_runtime(self, device: int) -> bool:
+        """Both original fixed runtime names must resolve on the same PID 1 /run tmpfs."""
+        if (
+            self.profile != "rootless"
+            or self.deployment["profile_evidence"].get("archive_mode") != "guarded-readonly"
+        ):
+            return False
+        # PID 1's original runtime namespace is independent of the helper's systemd binds.
+        paths = (Path("/run/hfcache/api.lock"), Path("/run/hfcache-host-helper/api"))
+        matches = []
+        configuration = Path("/etc/hfcache")
+        ancestors = {}
+        for line in self._inspection.capture.accounting(MOUNTINFO).splitlines():
+            left, separator, right = line.partition(" - ")
+            before, after = left.split(), right.split()
+            _need(separator and len(before) >= MOUNT_FIELDS and len(after) == MOUNT_TRAILING_FIELDS)
+            point = Path(before[4])
+            if configuration.is_relative_to(point):
+                if point in ancestors:
+                    return False
+                ancestors[point] = Path(before[3]) / configuration.relative_to(point)
+            if point == configuration / "authority.json":
+                return False
+            if point.is_relative_to("/run") and any(name.is_relative_to(point) for name in paths):
+                matches.append((point, before[3], before[2], after[0], after[1]))
+        if (
+            not ancestors
+            or ancestors[max(ancestors, key=lambda path: len(path.parts))] != configuration
+        ):
+            return False
+        return matches == [
+            (Path("/run"), "/", f"{os.major(device)}:{os.minor(device)}", "tmpfs", "tmpfs")
+        ]
+
     def stock_provider_custody(self) -> bool:
         if self._inspection.stock_custody:
             self._inspection.capture.local(Path("/etc/hfcache/authority.json"))

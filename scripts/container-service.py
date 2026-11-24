@@ -742,6 +742,31 @@ def _coordination_lock(profile, path, label=HOST_HELPER_ARCHIVE_LOCK_TYPE):
         os.close(parent)
 
 
+def _guarded_original(capture, service_gid, proof):
+    """Compare the service launcher's host view to the live helper's pinned Root directory."""
+    path = HOST_HELPER_DEPLOYMENT.with_name("authority.json")
+    parent = capture.parent(path)
+    try:
+        info = os.fstat(parent)
+        _helper_need(
+            info.st_uid == 0 and info.st_gid in {0, service_gid} and not info.st_mode & 0o022
+        )
+        group = CONTAINER_UID if info.st_gid == service_gid else HOST_HELPER_OVERFLOW
+        fields = [info.st_dev, info.st_ino, info.st_mode, group]
+        _helper_need(
+            hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode("ascii")).hexdigest()
+            == proof
+        )
+        try:
+            os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        message = "guarded legacy authority marker is present"
+        raise ValueError(message)
+    finally:
+        os.close(parent)
+
+
 def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected startup authority join
     """Only main's API branch calls this explicit fixed helper opt-in loader."""
     capture = _HelperProjectionRead()
@@ -863,15 +888,22 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
         os.close(parent_fd)
     enrolled = profile.get("provider_owner_registration") is True
     stock = profile.get("provider_custody_profile") == STOCK_CUSTODY_PROFILE
-    binding = _helper_object(
-        _inspection_json(
-            capture.read(
-                HOST_HELPER_PARENT / "binding.json",
-                HOST_HELPER_MAX_BINDING,
-                mode=HOST_HELPER_BINDING_MODE,
-                gid=profile["service_gid"],
-            )
-        ),
+    binding = _inspection_json(
+        capture.read(
+            HOST_HELPER_PARENT / "binding.json",
+            HOST_HELPER_MAX_BINDING,
+            mode=HOST_HELPER_BINDING_MODE,
+            gid=profile["service_gid"],
+        )
+    )
+    guarded = "guarded_legacy_parent_sha256" in binding
+    if guarded:
+        _helper_need(
+            profile.get("archive_mode") == "guarded-readonly" and not enrolled and not stock
+        )
+        _helper_digest(binding["guarded_legacy_parent_sha256"])
+    _helper_object(
+        binding,
         {
             "schema_version",
             "boot_id",
@@ -882,13 +914,14 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
             "helper",
         }
         | ({"provider_owner_registration"} if enrolled else set())
-        | ({"stock_marker_sha256"} if stock else set()),
+        | ({"stock_marker_sha256"} if stock else set())
+        | ({"guarded_legacy_parent_sha256"} if guarded else set()),
     )
     if stock:
         _helper_digest(binding["stock_marker_sha256"])
     _helper_need(
         type(binding["schema_version"]) is int
-        and binding["schema_version"] == (3 if stock else 2 if enrolled else 1)
+        and binding["schema_version"] == (4 if guarded else 3 if stock else 2 if enrolled else 1)
     )
     if enrolled:
         registration = _helper_object(
@@ -926,6 +959,8 @@ def host_helper_projection(profile):  # noqa: PLR0915 - one fixed protected star
         and process["start_ticks"] > 0
         and process["uid"] == process["gid"] == 0
     )
+    if guarded:
+        _guarded_original(capture, profile["service_gid"], binding["guarded_legacy_parent_sha256"])
     capture.revalidate()
     _helper_need(
         tuple(getattr(selector.lstat(), name) for name in _INSPECTION_METADATA) == selector_identity

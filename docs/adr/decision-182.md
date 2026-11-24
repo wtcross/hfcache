@@ -136,7 +136,12 @@ flag on each projected descriptor, the broker calls `fstatvfs`. SELinux
 checks `getattr` on the `tmpfs_t` filesystem for that call.
 
 A receiver can report a refusal after it closes intake and proves it never
-attempted a qualified send. The manager originally transferred four
+attempted a qualified send. This includes a denied `fstatvfs` permission
+on the first authenticated observation. The broker must have matched both
+projected path descriptors, checked the original live API and expiry,
+and closed both descriptors without error. The denial must survive cleanup
+of the helper loan and API pin. Only the terminal refusal exchange can
+follow that denial. The manager originally transferred four
 enrollment descriptors. The API still holds the two original lock OFDs.
 The manager and independent observer authenticate the refusal on their
 original channels, check the live selected API and both original named
@@ -159,6 +164,25 @@ after verifying the acknowledgement. This ordering keeps each sender's
 original pidfd live through the receiver's final packet check. Ambiguous custody
 remains held for reconciliation. The receiver has no public endpoint, archive
 data access, mount operation or scheduling authority.
+
+### Guarded legacy absence
+
+The helper-enabled guarded sibling precedes database selection. Host Root
+appears as the overflow UID on the container's read-only `/etc/hfcache` bind.
+The confined Root helper qualifies the protected original directory and pins
+its descriptor for the lifetime of its binding. Binding schema 4 records its
+measurement after a no-follow lookup finds no original `authority.json`. Both
+the selected launcher and the API compare the directory's device, inode,
+permissions and mapped group. The API repeats the absence check while holding
+its lifetime startup flock and authenticates the live helper through its
+existing socket, generation, SELinux domain and matching MCS range.
+
+PID 1 must resolve the helper endpoint and original startup lock on the same
+`/run` tmpfs. The API checks the exact mount roots, access modes, devices and
+mount identities of its pinned descriptors. A child mount at the authority
+name, any existing barrier, a missing parent or an earlier binding cannot
+provide this proof. This grants no selected database authority under INV-025.
+The selected marker and its registration remain on binding schema 3.
 
 ## Consequences
 

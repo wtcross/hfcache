@@ -214,6 +214,46 @@ def read_barrier(path: Path | None = None) -> AuthorityBarrier | None:
     return _read_barrier(path)
 
 
+_GUARDED_DIRECTORY_CONTEXT = b"system_u:object_r:hfcache_host_helper_configuration_dir_t:s0"
+
+
+def guarded_legacy_directory(*, projected: bool) -> int:
+    """Pin the original fixed directory until this helper binding or startup check retires."""
+    return _parent(PRODUCTION_SELECTION_FILE, stock=projected, host_stock=not projected)
+
+
+def guarded_legacy_parent(parent: int, service_gid: int, *, projected: bool) -> str | None:
+    """Measure the same protected directory and require actual fixed-leaf ENOENT (INV-025)."""
+    path = PRODUCTION_SELECTION_FILE
+    _require(service_gid > 0)
+    if projected:
+        _require(os.geteuid() == os.getegid() == STOCK_CONTAINER_ID)
+    else:
+        _require(os.geteuid() == 0)
+    before = os.fstat(parent)
+    group = before.st_gid
+    if not projected:
+        _require(group in {0, service_gid})
+        group = STOCK_CONTAINER_ID if group == service_gid else STOCK_UNMAPPED_UID
+    _require(group in {STOCK_CONTAINER_ID, STOCK_UNMAPPED_UID})
+    label = os.getxattr(f"/proc/self/fd/{parent}/.", "security.selinux").removesuffix(b"\0")
+    _require(label == _GUARDED_DIRECTORY_CONTEXT)
+    try:
+        os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        return None
+    current = _parent(path, stock=projected, host_stock=not projected)
+    try:
+        _require(_metadata(before) == _metadata(os.fstat(parent)) == _metadata(os.fstat(current)))
+    finally:
+        os.close(current)
+    # The live helper retains its directory FD, preventing inode reuse.
+    fields = [before.st_dev, before.st_ino, before.st_mode, group]
+    return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
 def attest_stock_marker(service_gid: int) -> str:
     """The armed stock helper attests the fixed Root publication in its host user namespace."""
     _require(os.geteuid() == 0 and service_gid > 0)

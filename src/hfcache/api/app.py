@@ -879,7 +879,13 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             else _native_issuer_fixture_startup.borrow_original()
         )
         with startup_context as startup_lock:
-            selection = startup_selection(server)
+            selection = (
+                startup_selection(server, guarded_startup=startup_lock)
+                if server.authority.profile == "legacy"
+                and server.host_helper.enabled
+                and server.host_helper.profile == "rootless"
+                else startup_selection(server)
+            )
             if _native_issuer_fixture_startup is not None and (
                 selection is None or selection[0] != _native_issuer_fixture_startup.selection
             ):

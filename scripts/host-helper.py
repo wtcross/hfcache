@@ -1014,7 +1014,7 @@ class HostDaemon:
             # listener startup preserves its exact private socket for inspection.
             log_failure(error, "serve")
 
-    def serve(self, *, provider_launch=None, started_at=None, bootstrap_work=None):  # noqa: PLR0915 - ordered startup and owned drain
+    def serve(self, *, provider_launch=None, started_at=None, bootstrap_work=None):  # noqa: PLR0912, PLR0915 - ordered startup and owned drain
         refuse(os.getuid() == os.geteuid() == 0 and os.getgid() == os.getegid() == 0)
         started = time.monotonic() if started_at is None else started_at
         budget = self.policy.InspectionBudget(
@@ -1030,6 +1030,7 @@ class HostDaemon:
         self.parent = parent_descriptor(gid)
         parent = os.fstat(self.parent)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        guarded_directory = -1
         try:
             if provider_launch is None:
                 startup = self._enrolled_provider_startup(startup, generation)
@@ -1077,6 +1078,13 @@ class HostDaemon:
                     refuse(self.provider_custody.enrolled is not None)
                     marker = self.authority_guard.attest_stock_marker(gid)
                     binding.update(schema_version=3, stock_marker_sha256=marker)
+            elif startup.profile == "rootless" and startup.guarded_legacy_runtime(parent.st_dev):
+                guarded_directory = self.authority_guard.guarded_legacy_directory(projected=False)
+                proof = self.authority_guard.guarded_legacy_parent(
+                    guarded_directory, gid, projected=False
+                )
+                if proof is not None:
+                    binding.update(schema_version=4, guarded_legacy_parent_sha256=proof)
             self.binding_identity = write_binding(self.parent, binding, gid)
             listener.listen(MAX_EXCHANGES)
             listener.settimeout(0.2)
@@ -1096,7 +1104,11 @@ class HostDaemon:
                     connection.close()
                     raise
         finally:
-            self._close_listeners(listener)
+            try:
+                self._close_listeners(listener)
+            finally:
+                if guarded_directory >= 0:
+                    os.close(guarded_directory)
 
     def _close_listeners(self, listener):
         try:

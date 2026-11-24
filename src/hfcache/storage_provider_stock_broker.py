@@ -25,7 +25,7 @@ from hfcache.storage_provider_rootless_enrollment import (
     open_manager_rootless_registration,
 )
 from hfcache.storage_provider_rootless_phase import PhaseBinding, live_pidfd
-from hfcache.storage_provider_stock_phase import StockPhaseChannel
+from hfcache.storage_provider_stock_phase import ProjectionFlagsDeniedError, StockPhaseChannel
 from hfcache.storage_provider_stock_selection import selected_release, witness_sources
 from hfcache.storage_provider_stock_wire import (
     SQL,
@@ -238,6 +238,8 @@ def _finish_refused_intake(
     channel: StockChannel,
     inputs: RootlessEnrollmentInputs,
     binding: PhaseBinding,
+    *,
+    failure: BaseException | None = None,
 ) -> None:
     # No subsequent sender can qualify or install an OFD after this close.
     listener.close()
@@ -251,8 +253,13 @@ def _finish_refused_intake(
         return
     require(not possible)
     phases = inputs.stock_phase
-    if phases is None or (phases.stage, phases.count) not in {("fresh", 0), ("open", 1)}:
+    if phases is None:
         raise StockRegistrationError
+    state = phases.stage, phases.count
+    require(
+        state in {("fresh", 0), ("open", 1)}
+        or (state == ("failed", 1) and type(failure) is ProjectionFlagsDeniedError)
+    )
     expected = phases.expected
     deadline = refusal_deadline(binding.expires_boottime_ns)
 
@@ -333,12 +340,12 @@ def run() -> None:
             listener.close()
             print("stock rootless registration retained both original locks", flush=True)  # noqa: T201
             _retire(owner, channel, inputs, binding)
-        except BaseException:
+        except BaseException as failure:
             try:
                 if owner is not None:
                     listener.close()
                     _hold()
-                _finish_refused_intake(listener, channel, inputs, binding)
+                _finish_refused_intake(listener, channel, inputs, binding, failure=failure)
             except BaseException:  # noqa: BLE001 - uncertain custody must remain held
                 _hold()
             raise

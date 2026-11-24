@@ -2,6 +2,7 @@
 
 import array
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -34,6 +35,7 @@ from hfcache.storage_provider_rootless_phase import PhaseBinding, RootlessPhaseE
 from hfcache.storage_provider_stock_broker import _wait_exit
 from hfcache.storage_provider_stock_phase import StockPhaseChannel
 from hfcache.storage_provider_stock_wire import StockRegistrationError
+from hfcache.storage_provider_transport import ProtectedProviderPeer
 
 
 @contextlib.contextmanager
@@ -268,7 +270,8 @@ def test_private_protocol_refuses_wrong_frame_without_retaining_rights(tmp_path,
         assert set(Path("/proc/self/fd").iterdir()) == before
 
 
-def test_projected_originals_reject_a_writable_view_and_unexpected_roles(tmp_path, monkeypatch):
+@pytest.fixture
+def projection_pins(tmp_path, monkeypatch):
     parent = tmp_path / "api"
     parent.mkdir()
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as endpoint:
@@ -276,24 +279,102 @@ def test_projected_originals_reject_a_writable_view_and_unexpected_roles(tmp_pat
         parent_fd = os.open(parent, os.O_DIRECTORY | os.O_PATH)
         child = os.open(parent / "owner-registration.sock", os.O_PATH)
         try:
-            pin = object.__new__(StockPhaseChannel)
             monkeypatch.setattr(phase, "_PARENT", parent)
-            mount: dict = {"container_id": phase._mount_id(parent_fd)}
-            with pytest.raises(StockRegistrationError):
-                pin._projection((parent_fd, child), mount, ())
-            monkeypatch.setattr(os, "fstatvfs", lambda _fd: SimpleNamespace(f_flag=os.ST_RDONLY))
-            mount.update(
-                directory=[parent.stat().st_dev, parent.stat().st_ino],
-                directory_mode=parent.stat().st_mode & 0o7777,
-            )
+            mount = {
+                "container_id": phase._mount_id(parent_fd),
+                "directory": [parent.stat().st_dev, parent.stat().st_ino],
+                "directory_mode": parent.stat().st_mode & 0o7777,
+            }
+            # Installed host qualification has separate coverage. Exercise the actual
+            # socket, pidfd, O_PATH roles, mount identities, names and descriptor cleanup.
+            monkeypatch.setattr(phase, "validate_kernel", lambda *_args, **_kwargs: None)
             info = os.fstat(child)
-            actual = (*phase._stamp(info), info.st_ctime_ns)
-            pin._projection((parent_fd, child), mount, actual)
-            with pytest.raises(StockRegistrationError):
-                pin._projection((child, parent_fd), mount, actual)
+            yield (parent_fd, child), mount, (*phase._stamp(info), info.st_ctime_ns)
         finally:
             os.close(child)
             os.close(parent_fd)
+
+
+def _answer_projection(channel, fds, mount, *, fault=None):
+    request, _ = channel.receive()
+    assert request["phase"] == "before-intake"
+    if fault == "bad-echo":
+        request["nonce"] = "wrong"
+    channel.send(
+        {"kind": "observed", "request": request, "kernel": {"witness": {}, "projection": mount}},
+        fds[::-1] if fault == "reversed" else fds,
+    )
+
+
+def _deny_mount_flags(_fd):
+    raise PermissionError(errno.EACCES, "mount flags unavailable")
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "writable", "reversed", "other-errno", "bad-echo", "close"]
+)
+def test_first_projection_requires_verified_mount_flags_and_clean_descriptor_retirement(
+    projection_pins, monkeypatch, fault
+):
+    fds, mount, endpoint = projection_pins
+    grant = create_autospec(PhaseBinding, instance=True)
+    grant.attempt = "a" * 32
+    grant.epoch = "e" * 64
+    grant.expires_boottime_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME) + 10**10
+    grant.scope.return_value = {}
+    with local_channels() as (channel, manager_end), contextlib.ExitStack() as held:
+        channel.role = "manager"
+        peer = create_autospec(ProtectedProviderPeer, instance=True)
+        peer.pid = os.getpid()
+        pin = StockPhaseChannel(channel, grant, peer, {})
+        pidfd = os.pidfd_open(peer.pid)
+        held.callback(os.close, pidfd)
+        if fault is None:
+            monkeypatch.setattr(os, "fstatvfs", lambda _fd: SimpleNamespace(f_flag=os.ST_RDONLY))
+        if fault == "other-errno":
+
+            def refuse(_fd):
+                raise PermissionError(errno.EPERM, "unavailable")
+
+            monkeypatch.setattr(os, "fstatvfs", refuse)
+
+        if fault == "close":
+            received = set()
+            original_close = os.close
+
+            def denied(fd):
+                received.add(fd)
+                _deny_mount_flags(fd)
+
+            def failed_close(fd):
+                original_close(fd)
+                if fd in received:
+                    received.remove(fd)
+                    raise OSError(errno.EIO, "close outcome uncertain")
+
+            monkeypatch.setattr(os, "fstatvfs", denied)
+            monkeypatch.setattr(os, "close", failed_close)
+
+        before = set(Path("/proc/self/fd").iterdir())
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            sent = worker.submit(_answer_projection, manager_end, fds, mount, fault=fault)
+            expected = (
+                pytest.raises((StockRegistrationError, OSError))
+                if fault
+                else contextlib.nullcontext()
+            )
+            with expected as failure:
+                pin.observe(
+                    phase="before-intake",
+                    api_pidfd=pidfd,
+                    endpoint=endpoint,
+                    deadline=time.monotonic() + 2,
+                )
+            sent.result(timeout=5)
+        if failure is not None:
+            assert type(failure.value) is not phase.ProjectionFlagsDeniedError
+        assert (pin.stage, pin.count) == ("failed" if fault else "open", 1)
+        assert set(Path("/proc/self/fd").iterdir()) == before
 
 
 def test_exit_check_requires_original_pidfd():
@@ -460,23 +541,28 @@ def _faulty_witness(monkeypatch, witness, names, fault):
 
 
 @pytest.mark.parametrize(
-    ("stage", "expired", "fault"),
+    ("stage", "fault"),
     [
-        ("fresh", False, None),
-        ("open", True, None),
-        ("fresh", False, "missing-flock"),
-        ("fresh", False, "wrong-grant"),
-        ("fresh", False, "extra-right"),
-        ("fresh", False, "wrong-nonce"),
-        ("fresh", False, "early-shutdown"),
+        ("fresh", None),
+        ("open-after-expiry", None),
+        ("projection-denied", None),
+        ("projection-denied", "missing-flock"),
+        ("fresh", "missing-flock"),
+        ("fresh", "wrong-grant"),
+        ("fresh", "extra-right"),
+        ("fresh", "wrong-nonce"),
+        ("fresh", "early-shutdown"),
     ],
 )
-def test_original_live_api_and_three_party_refusal(
-    refusal_lock_names, monkeypatch, stage, expired, fault
+def test_original_live_api_and_three_party_refusal(  # noqa: PLR0915 - retain the original participants through the final acknowledgement
+    refusal_lock_names, projection_pins, monkeypatch, stage, fault
 ):
     paths, lock_names = refusal_lock_names
     attempt, epoch = "a" * 32, "e" * 64
-    expires = time.clock_gettime_ns(time.CLOCK_BOOTTIME) + (-1 if expired else 10) * 10**9
+    expires = time.clock_gettime_ns(time.CLOCK_BOOTTIME) + 10 * 10**9
+    if stage == "open-after-expiry":
+        stage = "open"
+        expires = time.clock_gettime_ns(time.CLOCK_BOOTTIME) - 10**9
     grant = {
         "broker_invocation": "b" * 32,
         "grant_sha256": "f" * 64,
@@ -492,12 +578,21 @@ def test_original_live_api_and_three_party_refusal(
         local_channels() as (manager_witness, witness),
     ):
         child, pidfd, identity, proc, opener, inputs, binding = originals
+        pins, mount, endpoint = projection_pins
+        if stage == "projection-denied":
+            receiver.role = "manager"
+            inputs.stock_phase = StockPhaseChannel(
+                receiver, binding, inputs.stock_phase.expected, {}
+            )
+            monkeypatch.setattr(os, "fstatvfs", _deny_mount_flags)
         _faulty_witness(monkeypatch, witness, names, fault)
         if fault == "wrong-grant":
             selected["enrollment"] = grant | {"grant_sha256": "1" * 64}
 
         def observe():
             try:
+                if stage == "projection-denied":
+                    _answer_projection(witness, pins, mount)
                 request, fds = witness.receive(rights=0)
                 assert not fds
                 observer._observe_refusal(
@@ -531,13 +626,26 @@ def test_original_live_api_and_three_party_refusal(
 
         with ThreadPoolExecutor(max_workers=2) as others:
             observed, relayed = others.submit(observe), others.submit(relay)
+            failure = None
+            if stage == "projection-denied":
+                with pytest.raises(phase.ProjectionFlagsDeniedError) as denied:
+                    inputs.stock_phase.observe(
+                        phase="before-intake",
+                        api_pidfd=pidfd,
+                        endpoint=endpoint,
+                        deadline=time.monotonic() + 2,
+                    )
+                failure = denied.value
+                assert (inputs.stock_phase.stage, inputs.stock_phase.count) == ("failed", 1)
             if fault is None:
-                broker._finish_refused_intake(opener, receiver, inputs, binding)
+                broker._finish_refused_intake(opener, receiver, inputs, binding, failure=failure)
                 assert relayed.result(timeout=5) is False
                 observed.result(timeout=5)
             else:
                 with pytest.raises((OSError, StockRegistrationError)):
-                    broker._finish_refused_intake(opener, receiver, inputs, binding)
+                    broker._finish_refused_intake(
+                        opener, receiver, inputs, binding, failure=failure
+                    )
                 with pytest.raises(StockRegistrationError):
                     relayed.result(timeout=5)
                 if fault in {"wrong-grant", "missing-flock"}:
@@ -589,9 +697,10 @@ def test_broker_cannot_send_no_offer_if_custody_or_phase_is_uncertain(monkeypatc
     stage = {"rechecked": "open", "after-intake": "closed"}.get(fault, "failed")
     inputs.stock_phase = SimpleNamespace(stage=stage, count=2 if stage != "failed" else 1)
     channel = create_autospec(wire.StockChannel, instance=True)
+    failure = phase.ProjectionFlagsDeniedError() if fault == "qualified" else None
     with pytest.raises((OSError, StockRegistrationError)):
         broker._finish_refused_intake(
-            intake, channel, inputs, create_autospec(PhaseBinding, instance=True)
+            intake, channel, inputs, create_autospec(PhaseBinding, instance=True), failure=failure
         )
     channel.send.assert_not_called()
     assert calls == (["close"] if fault == "close" else ["close", "known"])

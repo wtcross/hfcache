@@ -3,6 +3,23 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## 0.3.12 — 2026-11-23
+
+- Allow a helper-enabled guarded rootless API to verify a genuinely absent
+  database authority marker through the original protected directory and
+  startup lock. Install the matching host helper, launcher and application
+  together for this startup check. An existing marker continues to close the
+  legacy API. Archive and database formats are compatible with 0.3.11.
+
+## 0.3.11 — 2026-11-23
+
+- Fix stock rootless registration when SELinux denies the first read of mount
+  flags on the projected tmpfs descriptors. With the updated host policy the
+  receiver can check those flags. If the check is denied, a refusal still
+  requires the original receiver, publisher and observer to confirm that the
+  API holds both original locks.
+- Archive and database formats remain compatible with 0.3.10.
+
 ## 0.3.10 — 2026-11-23
 
 - Give the stock rootless helper time to authenticate the running API before

@@ -39,6 +39,8 @@ from hfcache.host_protocol import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from hfcache.api.lifecycle import HeldInstanceLock
+
 _PARENT = Path("/run/hfcache-host-helper/api")
 _SOCKET = "helper.sock"
 _BINDING = "binding.json"
@@ -115,14 +117,40 @@ def _directory(info: os.stat_result, *, uid: int, gid: int | None = None) -> Non
         _need(info.st_gid == gid and stat.S_IMODE(info.st_mode) == _DIRECTORY_MODE)
 
 
-def _verify_stock_helper_label(connection: socket.socket) -> None:
-    from hfcache.storage_provider_rootless_projection import (  # noqa: PLC0415 - stock only
+def _guarded_client_level(context: bytes) -> bytes | None:
+    from hfcache.storage_provider_rootless_projection import PROJECTED_LABEL_BYTES  # noqa: PLC0415
+
+    match = re.fullmatch(
+        rb"system_u:system_r:container_t:(s0:c[0-9]+(?:,c[0-9]+)*)",
+        context.removesuffix(b"\0").removesuffix(b"\n"),
+    )
+    return match[1] if match and len(context) <= PROJECTED_LABEL_BYTES else None
+
+
+def legacy_api_is_guarded() -> bool:
+    """The kernel domain can require additional proof. It grants no legacy authority."""
+    from hfcache.storage_provider_rootless_projection import (  # noqa: PLC0415
         PROJECTED_LABEL_BYTES,
         stock_writer_level,
     )
 
     with Path("/proc/self/attr/current").open("rb") as stream:
-        level = stock_writer_level(stream.read(PROJECTED_LABEL_BYTES + 1))
+        context = stream.read(PROJECTED_LABEL_BYTES + 1)
+    if _guarded_client_level(context) is not None:
+        return True
+    _need(stock_writer_level(context) is not None)
+    return False
+
+
+def _verify_stock_helper_label(connection: socket.socket, *, guarded: bool = False) -> None:
+    from hfcache.storage_provider_rootless_projection import (  # noqa: PLC0415
+        PROJECTED_LABEL_BYTES,
+        stock_writer_level,
+    )
+
+    with Path("/proc/self/attr/current").open("rb") as stream:
+        context = stream.read(PROJECTED_LABEL_BYTES + 1)
+    level = _guarded_client_level(context) if guarded else stock_writer_level(context)
     if level is None:
         raise HostProtocolError(_DEPLOYMENT)
     peer = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERSEC, PROJECTED_LABEL_BYTES)
@@ -295,6 +323,7 @@ class EndpointBinding:
         value = self._read_binding()
         enrolled = "provider_owner_registration" in value
         stock = "stock_marker_sha256" in value
+        guarded = "guarded_legacy_parent_sha256" in value
         _need(
             set(value)
             == {
@@ -308,11 +337,15 @@ class EndpointBinding:
             }
             | ({"provider_owner_registration"} if enrolled else set())
             | ({"stock_marker_sha256"} if stock else set())
+            | ({"guarded_legacy_parent_sha256"} if guarded else set())
         )
         _need(
             type(value["schema_version"]) is int
-            and value["schema_version"] == (3 if stock else 2 if enrolled else 1)
+            and value["schema_version"] == (4 if guarded else 3 if stock else 2 if enrolled else 1)
         )
+        if guarded:
+            _need(self.profile == "rootless" and not stock and not enrolled)
+            _digest(value["guarded_legacy_parent_sha256"])
         if stock:
             _need(enrolled)
             _digest(value["stock_marker_sha256"])
@@ -343,6 +376,41 @@ class EndpointBinding:
         _need(type(helper["uid"]) is int and helper["uid"] == 0)
         _need(type(helper["gid"]) is int and helper["gid"] == 0)
         return value
+
+    def require_guarded_legacy(self, startup: HeldInstanceLock) -> None:
+        """Prove first-install legacy absence through the live matching guarded helper."""
+        from hfcache.authority_guard import (  # noqa: PLC0415
+            guarded_legacy_directory,
+            guarded_legacy_parent,
+        )
+        from hfcache.guarded_legacy_projection import guarded_mounts  # noqa: PLC0415
+
+        original = self._runtime_binding()
+        approval = _digest(original.get("guarded_legacy_parent_sha256"))
+        directory = guarded_legacy_directory(projected=True)
+        try:
+            mounts = guarded_mounts(directory, self._parent, startup)
+            _need(guarded_legacy_parent(directory, self.api_host_gid, projected=True) == approval)
+            connection, peer, _ = self.connect(
+                deadline=time.monotonic() + CLIENT_SECONDS, own_socket=lambda _socket: None
+            )
+            with connection:
+                try:
+                    _need(peer is not None)
+                    _verify_stock_helper_label(connection, guarded=True)
+                    _need(
+                        guarded_legacy_parent(directory, self.api_host_gid, projected=True)
+                        == approval
+                    )
+                    _need(guarded_mounts(directory, self._parent, startup) == mounts)
+                    _need(self._runtime_binding() == original)
+                    if peer is not None:
+                        peer.check()
+                finally:
+                    if peer is not None:
+                        peer.close()
+        finally:
+            os.close(directory)
 
     def stock_marker_approval(self) -> str:
         """Authenticate the live stock helper and its fixed marker measurement."""

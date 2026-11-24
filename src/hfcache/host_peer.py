@@ -1777,6 +1777,15 @@ def _helper_projection(
     runtime = _json(_read(binding_path, budget, maximum=4096, protected=True))
     info = binding_path.lstat()
     _need(info.st_gid == gid and stat.S_IMODE(info.st_mode) == _BINDING_MODE)
+    guarded = "guarded_legacy_parent_sha256" in runtime
+    if guarded:
+        _need(
+            deployment["profile_evidence"].get("archive_mode") == "guarded-readonly"
+            and not enrolled
+            and not stock
+            and type(runtime["guarded_legacy_parent_sha256"]) is str
+            and _HEX64.fullmatch(runtime["guarded_legacy_parent_sha256"])
+        )
     _need(
         set(runtime)
         == {
@@ -1790,6 +1799,7 @@ def _helper_projection(
         }
         | ({"provider_owner_registration"} if enrolled else set())
         | ({"stock_marker_sha256"} if stock else set())
+        | ({"guarded_legacy_parent_sha256"} if guarded else set())
     )
     if stock:
         _need(
@@ -1799,7 +1809,7 @@ def _helper_projection(
         )
     _need(
         type(runtime["schema_version"]) is int
-        and runtime["schema_version"] == (3 if stock else 2 if enrolled else 1)
+        and runtime["schema_version"] == (4 if guarded else 3 if stock else 2 if enrolled else 1)
     )
     if enrolled:
         registration = runtime["provider_owner_registration"]

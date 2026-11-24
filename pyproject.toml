@@ -1,6 +1,6 @@
 [project]
 name = "hfcache"
-version = "0.3.10"
+version = "0.3.12"
 description = "Archive complete revisions of Hugging Face repositories on long-term storage"
 readme = "README.md"
 requires-python = ">=3.14"

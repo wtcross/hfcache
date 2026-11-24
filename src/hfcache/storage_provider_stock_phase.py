@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import os
@@ -17,6 +18,7 @@ from hfcache.storage_provider_stock_wire import (
     STARTUP,
     StockChannel,
     StockRegistrationError,
+    encode,
     require,
 )
 from hfcache.storage_provider_transport import ProtectedProviderPeer, _read_proc, _stamp
@@ -29,6 +31,10 @@ if TYPE_CHECKING:
 _PARENT = Path("/run/hfcache-storage-provider/api")
 _LIMIT = 128
 _MOUNT_ID_FIELDS = 2
+
+
+class ProjectionFlagsDeniedError(StockRegistrationError):
+    """Only the first authenticated observation's local mount-flag read was denied."""
 
 
 def _mount_id(fd: int) -> int:
@@ -129,27 +135,38 @@ class StockPhaseChannel:
             require(
                 set(response) == {"kind", "request", "kernel"} and response["kind"] == "observed"
             )
-            require(
-                response["request"] == request and response["kernel"]["witness"] == self.witness
-            )
+            require(encode(response["request"]) == encode(request))
+            require(encode(response["kernel"]["witness"]) == encode(self.witness))
             facts = response["kernel"]
             validate_kernel(facts, self.expected, self.binding, endpoint, stock=True)
-            self._projection(originals, facts["projection"], endpoint)
+            self._projection_names(originals, facts["projection"], endpoint)
+            denied = None
+            for fd in originals:
+                try:
+                    flags = os.fstatvfs(fd).f_flag
+                except PermissionError as error:
+                    if phase != "before-intake" or error.errno != errno.EACCES:
+                        raise
+                    denied = error
+                else:
+                    require(flags & os.ST_RDONLY)
             require(live_pidfd(api_pidfd, self.expected.pid) == request["peer_pidfd"])
             require(
                 time.monotonic() < deadline
                 and time.clock_gettime_ns(time.CLOCK_BOOTTIME) < self.binding.expires_boottime_ns
             )
+        if denied is not None:
+            # Both pins closed cleanly. Intake still fails; only a witnessed refusal can follow.
+            raise ProjectionFlagsDeniedError from denied
         self.stage = {"before-intake": "open", "after-intake": "closed"}.get(phase, previous)
         return facts
 
-    def _projection(
+    def _projection_names(
         self, originals: tuple[int, ...], projection: dict, endpoint: tuple[int, ...]
     ) -> None:
         directory_fd, socket_fd = originals
         for fd in originals:
             require(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_PATH)
-            require(os.fstatvfs(fd).f_flag & os.ST_RDONLY)
             require(_mount_id(fd) == projection["container_id"])
         actual_dir, actual_socket = os.fstat(directory_fd), os.fstat(socket_fd)
         host = _PARENT.lstat()

@@ -1176,6 +1176,11 @@ verifies its quiesced read-only replica before publishing selection. Interrupted
 first publication leaves an empty/partial closed barrier, preserved for explicit
 verified repair. Later changes replace the complete marker atomically.
 
+When a helper-enabled guarded-readonly API sees host Root as an unmapped UID,
+its legacy startup verifies the original directory and absent marker with the
+matching protected helper while holding its original startup lock. See
+[guarded legacy startup](containers.md#guarded-legacy-api-startup).
+
 The enrolled stock rootless release sets `authority.rootless_stock_marker = true`
 for its paused database API. A Podman keep-id container cannot identify host
 root from the UID it sees on the marker. The API therefore checks its view

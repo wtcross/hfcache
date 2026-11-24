@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
+    from hfcache.api.lifecycle import HeldInstanceLock
     from hfcache.authority_fencing import TransitionGuard
     from hfcache.config import ApplicationConfig
     from hfcache.server_config import ServerConfig
@@ -183,10 +184,45 @@ def _stock_selection(server: ServerConfig) -> tuple[AuthorityBarrier, AuthorityM
         raise SafetyError.single(message, code="HFAPI023") from None
 
 
-def startup_selection(server: ServerConfig) -> tuple[AuthorityBarrier, AuthorityMarker] | None:
+def _guarded_legacy_selection(
+    server: ServerConfig, guarded_startup: HeldInstanceLock | None
+) -> bool:
+    from hfcache.host_helper_client import EndpointBinding, legacy_api_is_guarded  # noqa: PLC0415
+    from hfcache.host_protocol import HostProtocolError  # noqa: PLC0415
+
+    try:
+        if not legacy_api_is_guarded():
+            return False
+        if guarded_startup is None or server.host_helper.api_host_gid is None:
+            raise unavailable()
+        binding = EndpointBinding.from_startup(
+            profile="rootless",
+            api_host_gid=server.host_helper.api_host_gid,
+            deployment_sha256=server.host_helper.deployment_sha256,
+        )
+        try:
+            binding.require_guarded_legacy(guarded_startup)
+        finally:
+            binding.close()
+    except OSError, ValueError, HostProtocolError, SafetyError:
+        raise unavailable() from None
+    return True
+
+
+def startup_selection(
+    server: ServerConfig, *, guarded_startup: HeldInstanceLock | None = None
+) -> tuple[AuthorityBarrier, AuthorityMarker] | None:
     """Run inside the lifetime instance lock, before credentials, SQL or runtime."""
     if server.authority.rootless_stock_marker:
         return _stock_selection(server)
+    if (
+        server.authority.profile == "legacy"
+        and server.authority.selection_file == PRODUCTION_SELECTION_FILE
+        and server.host_helper.enabled
+        and server.host_helper.profile == "rootless"
+        and _guarded_legacy_selection(server, guarded_startup)
+    ):
+        return None
     try:
         barrier = read_barrier(server.authority.selection_file)
         if server.authority.profile == "legacy":
