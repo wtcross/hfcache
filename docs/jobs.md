@@ -79,7 +79,23 @@ the controller-owned Library/job services; deployment selection and execution ar
 separate requirements. Other commands in the closed vocabulary above must refuse
 until their typed adapters are implemented. No job is executed merely by admission.
 
-Base requests explicitly identify schema1 and `namespace="jobs-v1"`. Guarded Sync
+On the target-aware job routes under `/api/v3/jobs`, Sync and Plan resolve the
+saved destination of each selected Library version. Select entries with one
+destination per job. An empty selection includes all enabled entries and obeys
+the same rule. Verify names a target, immutable revision selector and exact
+publication ID. These requests use `schema_version=2` and
+`namespace="jobs-v2"`. Each admission freezes the target ID, archive UUID,
+storage specification version and digest alongside the existing Library and
+policy versions. Retry retains the parent's storage specification and resolved
+SHAs. A disabled target can still be inspected through its accepted job key.
+New target-aware work requires an available worker of the corresponding role.
+At execution, Verify checks that the target's retained revision reference for
+the requested SHA still names the admitted publication. If a repair has since
+replaced that publication, Verify refuses the request. Existing consumers can
+continue using their previously issued locator during its retention period.
+
+On the original routes under `/api/v2/jobs`, base requests explicitly identify
+schema1 and `namespace="jobs-v1"`. Guarded Sync
 also accepts the exact schema2 version-precondition shape in the
 [API contract](api.md). Its complete input participates in key hashing;
 after checking saved versions, execution retains the existing normalized schema1
@@ -373,6 +389,164 @@ Before receiving a lease or sending a report, the original worker may retry
 hello/claim within a bounded deadline against the same protected binding. A lost
 committed grant observes that worker's claimed/zero-sequence attempt; a changed
 binding or already-started attempt cannot become a fresh dispatch.
+
+### Native target job workers
+
+Select the database job profile with running execution and the
+[native storage execution setting](configuration.md#storage-resource-profile).
+Each role uses the ordinary dedicated worker entry point,
+`python -m hfcache.job_worker_bootstrap`. Keep its existing `--config`,
+`--role`, `--controller-socket`, `--companion-lock`, `--instance-lock`,
+`--lock-directory` and expected controller UID. Add `--storage-policy` with
+the same protected file selected by the API.
+
+Realize the approved targets through the enrolled provider. The original
+archive and managed mountpoints must be visible on the host and in each
+worker's separate private mount namespace. Mark the worker's mount tree
+recursively private before domain work. Keep the enrolled unprivileged
+service UID/GID, initial host PID namespace, original archive-lock inode,
+`NoNewPrivileges=yes` and empty effective, permitted, inheritable and ambient
+capability sets. The worker needs read access to the host mount table at
+`/proc/1/mountinfo` and the NFS volume table at `/proc/1/net/nfsfs/volumes`.
+A confined native worker or recovery observer that cannot open the volume table
+for reading may use a system-manager read-only bind of that kernel file at
+`/etc/hfcache/storage-provider/kernel/nfs-volumes`. The process verifies the
+exact procfs root, device, read-only mount options and descriptor mount ID
+before and after reading. The source inode must agree whenever visible.
+Retain role-specific sockets and filesystem permissions. The verifier
+remains offline and receives no Hub credential.
+
+Start the worker and recovery observer after the provider has mounted the
+approved targets. In the native systemd profile, keep `ProtectSystem=strict`
+and omit the original archive's parent and the managed mount base from
+`ReadWritePaths=`. A recursive bind of either parent can duplicate an NFS
+leaf in the role's mount table. During installed qualification, open each
+target directory without following symlinks. Its descriptor's `mnt_id` in
+`/proc/self/fdinfo` must identify the single NFS leaf at that exact path in
+`/proc/self/mountinfo`. Compare both the host and role views against the
+enrolled source, export root and NFS options. On the qualified native host,
+both leaves retained `rw,nosuid,nodev,noexec` without a parent write
+exception. Keep filesystem permissions specific to the role, including
+read-only archive access for the recovery observer.
+
+Run the publishing writer and the offline Verify executor with the enrolled
+service user and group, `DynamicUser=no`, `UMask=0027` and an effective
+`RestrictSUIDSGID=no`. Sync creates its staging tree at mode `02750` and
+applies that mode before renaming it into the publication. Verify writes a
+run report and the consumer-visible verification catalog, whose parent uses
+the same directory mode. The umask preserves group read access on new cache
+blobs that become hardlinked payloads. Dynamic user allocation forces
+`RestrictSUIDSGID=yes` even with an explicit override. Preserve
+`RemoveIPC=yes`, private temporary directories, the role-specific credential
+masks and the verifier's offline controls. The read-only recovery observer
+can retain its tighter mode restrictions. See [decision 61](adr/decision-061.md)
+and [decision 66](adr/decision-066.md).
+
+The root-owned confinement receipt pins the unit fragments by digest.
+To change a fragment, drain the original cohort, preserve its receipt and
+repeat cold qualification of the replacement units before starting the
+controller with the new enrollment. Include the actual mount checks in
+the post-realization qualification.
+
+#### Render the optional CentOS service fragments
+
+Use the release's [native job unit renderer](../scripts/render-native-job-unit.py)
+with the Python environment of the reviewed versioned native release. It reads
+two local copies of configuration and writes one unit to standard output.
+Stage this immutable native release before the initial database selection,
+or use an independently approved version already present. The stock native
+installer enforces legacy authority even for `--no-switch`. Use
+the capsule SHA-256 from the independently approved installed issuer artifact,
+the exact server TOML for `/etc/hfcache/server.toml`, and the JSON policy from
+its `storage_targets.policy_file`. The TOML contains references to credentials.
+The renderer reads only the TOML and policy. Supply the actual nondelegated
+worker slice from the protected confinement qualification.
+
+```bash
+renderer="$RELEASE/scripts/render-native-job-unit.py"
+python="$RELEASE/.venv/bin/python"
+site=("$CAPSULE_SHA256" --server-copy "$SERVER_COPY" --policy-copy "$POLICY_COPY")
+"$python" -IB "$renderer" writer "${site[@]}" --cohort-slice "$WORKER_SLICE" > hfcache-job-writer.service
+"$python" -IB "$renderer" verifier "${site[@]}" --cohort-slice "$WORKER_SLICE" > hfcache-job-verifier.service
+"$python" -IB "$renderer" observer "${site[@]}" --observer-guard "$RELEASE/scripts/restrict-native-observer-ioctl.py" > hfcache-job-recovery@.service
+systemd-analyze verify hfcache-job-writer.service hfcache-job-verifier.service 'hfcache-job-recovery@.service'
+```
+
+Use the canonical `hfcache:hfcache` account with the enrolled service UID/GID,
+and both `authority.jobs` UIDs equal to the API UID. The writer and verifier use
+their own configured socket and existing 0600 instance lock, the common
+companion lock and the original `/run/hfcache/hfcache.lock`. Their Landlock
+rules allow ordinary-file operations in the private temporary directory and
+the two approved archive locations. The protected managed base must be
+dedicated to the provider. On this CentOS profile, original storage is
+`/srv/hfcache`, the validated read index is `/var/lib/hfcache/read-index`
+and the loader uses `/usr/lib64`. Review the effective systemd unit and
+filesystem layout against the actual protected enrollment.
+
+For credentialed Sync, pass `--hub-credential /etc/credstore.encrypted/hf-token`
+to the writer invocation with its independently provisioned encrypted source.
+The unit name in the example determines the delivered credential path. Keep
+the controller's existing distinct-secret comparison and the site's Hub
+endpoint, DNS, CA and egress policy. The verifier and observer run in private
+networks with AF_UNIX only. The observer combines read-only Landlock rules
+with syscall restrictions on ownership, permissions, timestamps, extended
+attributes and asynchronous I/O. The versioned observer launcher uses
+CentOS x86-64 host Python at `/usr/bin/python3.12` and the distribution
+`/usr/lib64/libseccomp.so.2` to admit FIONBIO for CPython socket
+deadlines and FIOCLEX for close-on-exec during file and module startup.
+Other ioctl requests are denied. Pin the launcher
+alongside the fragment and independently verify its root-controlled local
+ancestry, interpreter, library, and Landlock-enabled `/usr/bin/setpriv`. Verify these effective restrictions
+on the selected kernel and manager while the NFS leaf retains its approved
+mount options. The observer reads the per-attempt grant that
+the enroller creates beside `/etc/hfcache/authority.json` after startup.
+Review the entire `/etc/hfcache` subtree. Put each site-specific protected
+credential or state directory and unrelated private socket in a repeated
+`--mask /absolute/path` for every role that must be denied access. Use
+existing directory masks for locations where new protected files may appear.
+The renderer derives masks for the configured SQL, operation state,
+credential files, qualification, API lock and other role's endpoint.
+Confirm effective same-UID denial under the site's SELinux labels, including
+peer descriptors and credential stores. The only credential delivered to
+the writer is its explicitly configured Hub token.
+
+For cold qualification, retain the exact final fragment paths and hashes in
+the existing root-owned confinement receipt with the real cohort, boot,
+worker UIDs and original interlocks. The qualified worker slice excludes
+the API and the independent observer. Review the controller's selected
+[provider activation and boot projection](deployment-centos-stream-10.md#optional-native-storage-provider).
+Before allowing claims, verify each role under its effective confinement,
+including absent SQL and credentials, the real locks, the NFS descriptor
+checks above, writable publication/report modes and offline network denial.
+Start the reviewed role units explicitly after realization. Exercise target
+Sync and Verify and an independent read-only consumer. For stopped recovery,
+start the per-attempt observer and use the [stopped-attempt enrollment
+procedure](recovery.md#recover-a-job-with-a-frozen-storage-target). Join the workers before normal
+provider withdrawal. The distinct existing verification service and socket
+continue to serve the legacy verification protocol.
+
+The named disposable native profile exercises a separately enrolled API,
+broker and test archives. Rendering and `systemd-analyze verify` check the fragment and syntax offline.
+Canonical deployment requires its own release, service account, socket labels,
+storage and cold qualification, including observed live isolation and grants.
+
+An authenticated claim from a matching live role makes that role available
+for admission. The storage profile's `target_aware_execution_available`
+summarizes support for all three commands. Each admission checks the role
+it needs. Before an effect the worker takes the original global lock and
+rechecks its actual mount, sentinel, the enrolled policy and the physical
+identities of other targets. Provider drain and disable continue to account
+for accepted work. A missing target cannot redirect a job to the original.
+When the deployment selects a newer storage policy, existing jobs and retries
+still use the version and mount base frozen at admission. Keep that version
+approved in the native enrollment while its targets are in use. A worker
+cannot claim a job whose frozen policy has lost approval.
+
+A queued job waits while the native broker closes the previous storage
+operation. The provider's result can already be visible in SQLite while the
+broker still holds the original archive lock. The controller dispatches the
+next job after the registered broker confirms closure. Contention from another
+archive command still uses the job's frozen lock-wait setting.
 
 ### Understand a job that is not advancing
 

@@ -81,7 +81,14 @@ from hfcache.job_models import (
     JobSubmission,
     JobTerminalSummary,
     JobVerificationSubmission,
+    NegotiatedJobDetail,
     SyncJobSubmission,
+    TargetJobAcceptance,
+    TargetJobDetail,
+    TargetJobSubmission,
+    TargetLibraryIntent,
+    TargetVerificationIntent,
+    TargetVerificationSubmission,
 )
 from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
 from hfcache.job_schedule_models import SaveSchedule
@@ -117,7 +124,7 @@ from hfcache.recovery import (
     RecoveryPlan,
 )
 from hfcache.repair import RepairOutcome
-from hfcache.reporting import PrunedRevision, RecoveryReport, Remediation
+from hfcache.reporting import PrunedRevision, RecoveryReport, Remediation, VerificationScope
 from hfcache.server_config import InstalledPolicy, ReadIndexConfig
 from hfcache.services.bootstrap import validate_config
 from hfcache.services.candidates import validate_candidate
@@ -243,6 +250,19 @@ def request_samples() -> dict[str, dict[str, Any]]:
             "mode": "revision",
             "revision": selector + "@" + examples.SHA,
         },
+        "TargetJobSubmission": {
+            "schema_version": 2,
+            "namespace": "jobs-v2",
+            "selectors": [selector],
+        },
+        "TargetVerificationSubmission": {
+            "schema_version": 2,
+            "namespace": "jobs-v2",
+            "mode": "revision",
+            "target_id": "second",
+            "revision": selector + "@" + examples.SHA,
+            "publication_id": examples.PUBLICATION,
+        },
         "RegisterStorageTarget": {
             "name": "Owned second target",
             "expected_archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
@@ -298,6 +318,8 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 GuardedJobSubmission,
                 SyncJobSubmission,
                 JobVerificationSubmission,
+                TargetJobSubmission,
+                TargetVerificationSubmission,
                 JobCancellationSubmission,
                 JobRetrySubmission,
                 SaveSchedule,
@@ -515,6 +537,91 @@ def _storage_samples() -> list[BaseModel]:
         StorageBindingView.model_validate(binding_b.model_dump() | {"binding_id": "0"}),
         StorageBindingView.model_validate(binding_b.model_dump() | {"binding_id": "a" * 64}),
     ]
+
+
+_SECOND_ARCHIVE = "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d"
+
+
+def _target_job_samples(legacy: list[BaseModel]) -> list[BaseModel]:
+    samples: list[BaseModel] = []
+    for sequence, detail in enumerate(
+        (entry for entry in legacy if isinstance(entry, JobDetail)), 1
+    ):
+        frozen = detail.intent
+        job = detail.job.model_copy(update={"job_id": str(sequence) * 32})
+        scope = JobStorageScopeView(
+            job_id=job.job_id,
+            target_id="second",
+            archive_id=_SECOND_ARCHIVE,
+            spec_version=1,
+            snapshot_digest="8" * 64,
+            bound=True,
+            binding_id="archive-b",
+            provider_policy_version=1,
+            capacity_domain="shared-nas",
+            capacity_policy_version=1,
+            provenance="admitted",
+            recorded_at=job.created_at,
+        )
+        common = {
+            "schema_version": 2,
+            "namespace": "jobs-v2",
+            "command": frozen.command,
+            "target_id": scope.target_id,
+            "archive_id": scope.archive_id,
+            "storage_spec_version": scope.spec_version,
+            "storage_snapshot_digest": scope.snapshot_digest,
+            "authority_digest": frozen.authority_digest,
+            "policy_version": frozen.policy_version,
+            "policy": frozen.policy,
+        }
+        if isinstance(frozen, FrozenVerificationIntent):
+            request = TargetVerificationSubmission(
+                schema_version=2,
+                namespace="jobs-v2",
+                mode="revision",
+                target_id=scope.target_id,
+                revision=frozen.request.revision,
+                publication_id=examples.PUBLICATION,
+            )
+            intent = TargetVerificationIntent.model_validate(common | {"request": request})
+        else:
+            request = TargetJobSubmission(
+                schema_version=2, namespace="jobs-v2", selectors=frozen.request.selectors
+            )
+            intent = TargetLibraryIntent.model_validate(
+                common
+                | {
+                    "request": request,
+                    "entries": frozen.entries,
+                    "managed_repositories": frozen.managed_repositories,
+                }
+            )
+        samples.extend(
+            (
+                NegotiatedJobDetail(
+                    root=TargetJobDetail(job=job, intent=intent, items=detail.items)
+                ),
+                NegotiatedJobDetail(root=detail),
+            )
+        )
+        location = "/management/api/v3/jobs/" + job.job_id
+        for created, coalesced in ((True, False), (False, True), (False, False)):
+            samples.append(
+                TargetJobAcceptance(
+                    schema_version=2,
+                    namespace="jobs-v2",
+                    request_id=examples.PLAN,
+                    archive_id=scope.archive_id,
+                    original_archive_id=examples.ARCHIVE_ID,
+                    storage=scope,
+                    job=job,
+                    created=created,
+                    coalesced=coalesced,
+                    links=JobLinks(status=location, history=location + "/history"),
+                )
+            )
+    return samples
 
 
 def _durable_job_samples() -> list[BaseModel]:
@@ -1188,6 +1295,51 @@ def _indexed_samples(root: Path) -> list[tuple[str, BaseModel | dict[str, Any]]]
     return samples
 
 
+def _target_job_result(mode: str, plan: dict[str, Any]) -> ClientRead:
+    """The v3 result's transport archive identifies the saved invocation's target."""
+    context = ExecutionContext(RunId(examples.RUN), examples.at("2026-10-20T12:00:00Z"))
+    completed = examples.at("2026-10-20T12:01:00Z")
+    if mode == "plan":
+        result = ServiceResult("plan", plan)
+    else:
+        if mode == "sync":
+            report = examples.run_report().model_copy(update={"archive_id": _SECOND_ARCHIVE})
+            name = "RunResultPayload"
+        elif mode == "verify":
+            report = examples.verification_report().model_copy(
+                update={
+                    "archive_id": _SECOND_ARCHIVE,
+                    "command": "verify --revision",
+                    "mode": "revision",
+                    "errors": (),
+                    "exit_code": 0,
+                    "findings": (),
+                    "scope": VerificationScope(repositories=1, revisions=1),
+                    "outcome": "success",
+                    "verification_outcome": "clean",
+                }
+            )
+            name = "VerificationResultPayload"
+        else:
+            message = f"Unreviewed target job result mode {mode}"
+            raise ValueError(message)
+        context = ExecutionContext(RunId(report.run_id), report.started_at)
+        completed = report.completed_at
+        payload = report.model_dump(mode="json") | {"report": "runs/original.json"}
+        validate_payload(name, payload)
+        result = ServiceResult(report.command, payload)
+    return ClientRead.model_validate(
+        {
+            "schema_version": 1,
+            "request_id": examples.PLAN,
+            "archive_id": _SECOND_ARCHIVE,
+            "config_fingerprint": examples.FINGERPRINT,
+            "envelope": result.envelope(context, completed_at=completed).model_dump(mode="json"),
+            "next_cursor": None,
+        }
+    )
+
+
 def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - explicit source factories
     """Return strictly validated original serialized values for named decoders."""
     entries: list[dict[str, Any]] = []
@@ -1257,7 +1409,8 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     for value in _storage_samples():
         model(value)
     durable_samples = _durable_job_samples()
-    for value in durable_samples:
+    target_samples = _target_job_samples(durable_samples)
+    for value in (*durable_samples, *target_samples):
         model(value)
     header = next(value for value in durable_samples if isinstance(value, JobHeader))
     for value in job_recovery_examples(header):
@@ -1447,12 +1600,14 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
             assert route.success is not None
             add(route.success, first[route.success])
         elif route.response_kind == "job_acceptance":
+            samples = target_samples if route.success == "TargetJobAcceptance" else durable_samples
             accepted = next(
                 value
-                for value in durable_samples
-                if isinstance(value, JobAcceptance) and value.job.command.value == route.commands[0]
+                for value in samples
+                if isinstance(value, (JobAcceptance, TargetJobAcceptance))
+                and value.job.command.value == route.commands[0]
             )
-            add("JobAcceptance", accepted.model_dump(mode="json"))
+            add(type(accepted).__name__, accepted.model_dump(mode="json"))
         elif route.response_kind == "job_stream":
             for streamed in examples.job_event_page().events:
                 model(streamed)
@@ -1468,6 +1623,11 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
                 links=links,
             )
             add("Acceptance", accepted.model_dump(mode="json"))
+        elif route.id in {"target_jobs_result", "target_jobs_attempt_result"}:
+            plan = first["PlanPayload"]
+            assert isinstance(plan, dict)
+            response = _target_job_result(route.mode, plan)
+            add("ClientRead", response.model_dump(mode="json"))
         else:
             payload = (
                 first[route.success] if route.success is not None else first["RunResultPayload"]
@@ -1599,6 +1759,21 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "jobs_retry",
         "jobs_retry_lookup",
         "jobs_outcome",
+        "target_jobs_sync",
+        "target_jobs_plan",
+        "target_jobs_verify",
+        "target_jobs_list",
+        "target_jobs_lookup",
+        "target_jobs_detail",
+        "target_jobs_history",
+        "target_jobs_progress",
+        "target_jobs_events",
+        "target_jobs_stream",
+        "target_jobs_cancel",
+        "target_jobs_cancel_lookup",
+        "target_jobs_retry",
+        "target_jobs_retry_lookup",
+        "target_jobs_outcome",
         "schedules_list",
         "schedules_detail",
         "schedules_save",
@@ -1639,6 +1814,12 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         ("jobs_attempt_result", "sync"),
         ("jobs_attempt_result", "plan"),
         ("jobs_attempt_result", "verify"),
+        ("target_jobs_result", "sync"),
+        ("target_jobs_result", "plan"),
+        ("target_jobs_result", "verify"),
+        ("target_jobs_attempt_result", "sync"),
+        ("target_jobs_attempt_result", "plan"),
+        ("target_jobs_attempt_result", "verify"),
     }
     if {(route.id, route.mode) for route in ROUTES} != expected:
         message = "Source-known route mode oracle needs explicit review"
@@ -1883,6 +2064,7 @@ def _job_malformed_candidates(name, value):
         yield value | {"schema_version": 1.0}
     if name in {"JobSubmission", "RequestJobSubmission"}:
         yield value | {"selectors": ["model:org/name@" + "a" * 40]}
+    yield from _target_job_malformed_candidates(name, value)
     yield from _job_execution_malformed_candidates(name, value)
     yield from _job_observation_malformed_candidates(name, value)
     if name == "FrozenLibraryIntent":
@@ -1939,6 +2121,46 @@ def _job_malformed_candidates(name, value):
         yield value | {"created": True, "coalesced": True}
     if name == "JobItem":
         yield value | {"ordinal": 100}
+
+
+def _target_job_malformed_candidates(name, value):
+    model = name.removeprefix("Request")
+    if model in {
+        "TargetJobSubmission",
+        "TargetVerificationSubmission",
+        "TargetLibraryIntent",
+        "TargetVerificationIntent",
+        "TargetJobAcceptance",
+    }:
+        yield value | {"namespace": "jobs-v1"}
+        yield value | {"schema_version": 1}
+        yield value | {"schema_version": 2.0}
+    if model == "TargetJobSubmission":
+        yield value | {"selectors": ["model:org/name@" + "a" * 40]}
+        yield value | {"target_id": "second"}
+    if model == "TargetVerificationSubmission":
+        yield value | {"revision": "model:org/name@main"}
+        yield value | {"publication_id": "A" * 32}
+        yield value | {"target_id": "../escape"}
+    if model in {"TargetLibraryIntent", "TargetVerificationIntent"}:
+        yield value | {"storage_spec_version": 0}
+        yield value | {"storage_snapshot_digest": "F" * 64}
+    if model == "TargetLibraryIntent":
+        entry = value["entries"][0]
+        yield value | {"entries": [entry, entry]}
+        yield value | {"managed_repositories": []}
+        yield value | {"request": value["request"] | {"selectors": ["model:other/entry"]}}
+    if model == "TargetVerificationIntent":
+        yield value | {"request": value["request"] | {"target_id": "default"}}
+    if model in {"TargetJobDetail", "NegotiatedJobDetail"}:
+        yield value | {"intent": value["intent"] | {"schema_version": 1}}
+        yield value | {"job": value["job"] | {"policy_version": 4}}
+        yield value | {"job": value["job"] | {"command": "verify"}}
+        yield value | {"items": []}
+    if model == "TargetJobAcceptance":
+        yield value | {"archive_id": examples.ARCHIVE_ID}
+        yield value | {"storage": value["storage"] | {"job_id": "f" * 32}}
+        yield value | {"created": True, "coalesced": True}
 
 
 def _job_execution_malformed_candidates(name, value):

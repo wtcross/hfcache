@@ -8,6 +8,8 @@ import {
     decodeRequestJobVerificationSubmission,
     decodeJobAcceptance,
     decodeJobDetail,
+    decodeNegotiatedJobDetail,
+    decodeTargetJobAcceptance,
     decodeJobHeader,
     decodeJobHistory,
     decodeJobPrincipal,
@@ -369,6 +371,65 @@ test("durable acceptance is a distinct closed transport mode and never a legacy 
             wire({ ...acceptance, created: false, coalesced: true }),
         ).coalesced,
     ).toBe(true);
+});
+
+test("negotiated jobs bind acceptance and keep each detail's admitted wire format", () => {
+    const scoped = {
+        ...acceptance,
+        namespace: "jobs-v2",
+        schema_version: 2,
+        original_archive_id: "59c04361-2479-43fc-bdc6-610050974a6e",
+        storage: {
+            job_id: jobId,
+            target_id: "other",
+            archive_id: ARCHIVE_ID,
+            spec_version: 2,
+            snapshot_digest: "e".repeat(64),
+            bound: true,
+            binding_id: "owned",
+            provider_policy_version: 1,
+            capacity_domain: "shared",
+            capacity_policy_version: 1,
+            provenance: "admitted",
+            recorded_at: at,
+        },
+        links: {
+            status: "/api/v3/jobs/" + jobId,
+            history: "/api/v3/jobs/" + jobId + "/history",
+        },
+    };
+    expect(decodeTargetJobAcceptance(wire(scoped)).storage.target_id).toBe(
+        "other",
+    );
+    expect(() =>
+        decodeTargetJobAcceptance(
+            wire({ ...scoped, archive_id: scoped.original_archive_id }),
+        ),
+    ).toThrow(WireError);
+    expect(() => decodeJobAcceptance(wire(scoped))).toThrow(WireError);
+    const legacy = { job: header, intent, items: [item] };
+    const target = {
+        ...legacy,
+        intent: {
+            ...intent,
+            schema_version: 2,
+            namespace: "jobs-v2",
+            target_id: "other",
+            storage_spec_version: 2,
+            storage_snapshot_digest: scoped.storage.snapshot_digest,
+            request: { ...request, schema_version: 2, namespace: "jobs-v2" },
+        },
+    };
+    expect(decodeNegotiatedJobDetail(wire(legacy)).intent.target_id).toBe(
+        "default",
+    );
+    expect(decodeNegotiatedJobDetail(wire(target)).intent.target_id).toBe(
+        "other",
+    );
+    expect(() => decodeJobDetail(wire(target))).toThrow(WireError);
+    expect(() =>
+        decodeNegotiatedJobDetail(wire({ ...target, items: [] })),
+    ).toThrow(WireError);
 });
 
 test("legacy submission preserves uncertainty when a server returns durable acceptance", async () => {

@@ -21,7 +21,7 @@ from hfcache.job_execution import (
     materialize,
 )
 from hfcache.job_measurements import MAX_BYTE_COUNTER, MAX_MEASUREMENTS, JobMeasurement
-from hfcache.job_models import FrozenVerificationIntent
+from hfcache.job_models import FrozenVerificationIntent, TargetVerificationIntent
 from hfcache.job_process import observed_identity
 from hfcache.job_protocol import (
     CheckpointPayload,
@@ -35,6 +35,8 @@ from hfcache.job_protocol import (
     StartedPayload,
     TransactionPayload,
 )
+from hfcache.job_target import NativeTargetRegistration
+from hfcache.job_target_execution import JobTargetGuard
 from hfcache.services.commands import CommandServices
 from hfcache.services.context import ExecutionContext
 from hfcache.services.requests import SelectionRequest, VerificationRequest
@@ -55,6 +57,7 @@ if TYPE_CHECKING:
         ReportPayload,
         WorkerIdentity,
     )
+    from hfcache.job_target_execution import NativeJobTargets
     from hfcache.services.context import ServiceResult
 
 _MAX_REPORT_ATTEMPTS = 10
@@ -82,6 +85,7 @@ class JobWorker:
         *,
         companion_path: Path,
         hub_token_file: Path | None = None,
+        native_targets: NativeJobTargets | None = None,
         heartbeat_seconds: float = 1.0,
         report_attempts: int = 3,
         retry_seconds: float = 0.1,
@@ -112,6 +116,7 @@ class JobWorker:
         ):
             raise JobProtocolError
         self.bootstrap, self.client, self.identity = bootstrap, client, identity
+        self.native_targets = native_targets
         self.hub_token_file = hub_token_file
         self.interlock = IntentInterlock(companion_path)
         self.heartbeat_seconds = heartbeat_seconds
@@ -122,6 +127,7 @@ class JobWorker:
         self._heartbeat_stop = threading.Event()
         self._heartbeat: threading.Thread | None = None
         self._hooks: ExecutionHooks | None = None
+        self._target_guard: JobTargetGuard | None = None
         self._progress_mutex = threading.Lock()
         self._measurements: dict[tuple[int | None, MetricKind], _Measured] = {}
 
@@ -251,7 +257,18 @@ class JobWorker:
             or (lease.intent.command == "verify") != (self.client.role == "verifier")
         ):
             raise JobProtocolError
-        config = materialize(lease.intent, self.bootstrap)
+        if lease.storage is not None:
+            if self.native_targets is None:
+                raise JobProtocolError
+            self.native_targets.require_policy(lease.storage.policy)
+            config = materialize(
+                lease.intent,
+                self.bootstrap,
+                spec=lease.storage.spec,
+                policy=lease.storage.policy,
+            )
+        else:
+            config = materialize(lease.intent, self.bootstrap)
         if config.fingerprint() != lease.config_fingerprint:
             raise JobProtocolError
         return config
@@ -264,6 +281,8 @@ class JobWorker:
             self._measurements.clear()
 
         def resolved(identity: RepositoryIdentity, sha: CommitSha) -> None:
+            if self._target_guard is not None:
+                self._target_guard.revalidate()
             if lease.intent.command != "sync" or identity.sort_key not in ordinals:
                 raise JobProtocolError
             ordinal = ordinals[identity.sort_key]
@@ -281,12 +300,18 @@ class JobWorker:
                 self._read_control()
 
         def checkpoint(event: ExecutionCheckpoint) -> None:
+            if self._target_guard is not None:
+                self._target_guard.revalidate()
             key = (event.repository_type, event.repository_id)
             ordinal = ordinals.get(key) if lease.intent.command == "sync" else None
             if lease.intent.command == "sync" and ordinal is None:
                 raise JobProtocolError
-            if isinstance(lease.intent, FrozenVerificationIntent) and (
+            if isinstance(lease.intent, FrozenVerificationIntent | TargetVerificationIntent) and (
                 event.phase != "verifying"
+                or (
+                    isinstance(lease.intent, TargetVerificationIntent)
+                    and event.publication_id != lease.intent.request.publication_id
+                )
                 or f"{event.repository_type}:{event.repository_id}@{event.commit_sha}"
                 != lease.intent.request.revision
             ):
@@ -299,6 +324,8 @@ class JobWorker:
                 self._read_control()
 
         def transaction(identifier: TransactionId) -> None:
+            if self._target_guard is not None:
+                self._target_guard.revalidate()
             self._report(TransactionPayload(kind="transaction", transaction_id=identifier))
 
         def progress(event: ExecutionProgress) -> None:
@@ -308,7 +335,7 @@ class JobWorker:
                     raise JobProtocolError
                 ordinal = ordinals[key]
             elif (
-                isinstance(lease.intent, FrozenVerificationIntent)
+                isinstance(lease.intent, FrozenVerificationIntent | TargetVerificationIntent)
                 and event.metric == "verification_read_bytes"
                 and f"{event.repository_type}:{event.repository_id}"
                 == lease.intent.request.revision.split("@", 1)[0]
@@ -334,11 +361,22 @@ class JobWorker:
     def _execute(
         self, lease: JobLease, config: ApplicationConfig, context: ExecutionContext
     ) -> ServiceResult:
+        target = None
+        if lease.storage is not None:
+            if self.native_targets is None:
+                raise JobProtocolError
+            target = JobTargetGuard(self.native_targets, lease.storage)
+        self._target_guard = target
         service = CommandServices(
-            config, context, token_file=self.hub_token_file, execution=self._hooks
+            config, context, token_file=self.hub_token_file, execution=self._hooks, target=target
         )
-        if isinstance(lease.intent, FrozenVerificationIntent):
-            return service.verify(VerificationRequest(revision=lease.intent.request.revision))
+        if isinstance(lease.intent, FrozenVerificationIntent | TargetVerificationIntent):
+            return service.verify(
+                VerificationRequest(revision=lease.intent.request.revision),
+                publication_id=lease.intent.request.publication_id
+                if isinstance(lease.intent, TargetVerificationIntent)
+                else None,
+            )
         if lease.intent.command == "sync":
             selected = lease.work.selected_ordinals
             if not selected:
@@ -403,6 +441,13 @@ class JobWorker:
             if self._draining.is_set() or self.client.draining:
                 return None
             try:
+                if self.native_targets is not None:
+                    profile = NativeTargetRegistration(
+                        policy_digest=self.native_targets.policy.digest,
+                        selection_digest=self.native_targets.settings.selection_digest,
+                        mount_namespace=self.native_targets.private_view(os.getpid()),
+                    )
+                    return self.client.claim(self.identity, binding, target_profile=profile)
                 return self.client.claim(self.identity, binding)
             except JobProtocolError:
                 self._dispatch_retry(attempt)
@@ -463,6 +508,7 @@ class JobWorker:
         finally:
             self._join_heartbeat()
             self._hooks = None
+            self._target_guard = None
         return True
 
     def run(self, stop: threading.Event, *, idle_seconds: float = 0.2) -> None:

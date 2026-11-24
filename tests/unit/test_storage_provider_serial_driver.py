@@ -20,7 +20,7 @@ from hfcache.authority_runtime import AuthorityRuntime
 from hfcache.authority_selection import decode_marker
 from hfcache.errors import RequestError, SafetyError
 from hfcache.job_controller import JobController
-from hfcache.job_protocol import Claimed
+from hfcache.job_protocol import Claimed, ClaimIdle
 from hfcache.job_state import JobState
 from hfcache.library_state import LibraryState
 from hfcache.read_database import Statement
@@ -1008,7 +1008,7 @@ def test_ordinary_unmount_egress_requires_explicit_selected_composition(selected
         assert state.next_queued_request(ordinary_unmount=True) is None
 
 
-def _complete_original(selected, monkeypatch):
+def _complete_original(selected, monkeypatch, *, until=Phase.IDLE):
     def checkpoint(session, frame, *, read_only):
         assert not read_only
         return _original_proof(selected, session, frame)
@@ -1029,6 +1029,8 @@ def _complete_original(selected, monkeypatch):
         Phase.IDLE,
     ):
         assert selected.driver.step() is expected
+        if expected is until:
+            return
 
 
 @pytest.mark.parametrize("selected", ["initialize"], indirect=True)
@@ -1172,6 +1174,68 @@ def test_execute_claim_refusal_reselects_only_after_exact_known_unclaimed_sql(
     assert message.operation_id == operation
     assert message.request_digest == request.digest
     assert state.get(operation).state == "running"
+
+
+@pytest.mark.parametrize("provider_when_claim_seals", [Phase.OBSERVE_EXECUTION, Phase.OFFER_ACK])
+def test_new_job_claim_waits_for_authenticated_provider_lock_release(
+    selected, tmp_path, monkeypatch, provider_when_claim_seals
+):
+    h = selected
+    state = h.state
+    companion = tmp_path / "retiring-provider.lock"
+    companion.touch(mode=0o600)
+    jobs = JobState(LibraryState(state.index, state.targets.bootstrap))
+    controller = JobController(
+        jobs,
+        worker_secret=KEY,
+        intent_lock_path=companion,
+        authorize=lambda *_: True,
+        native_targets=cast("Any", SimpleNamespace(policy=state.targets.policy)),
+    )
+    h.runtime.controller = controller
+    policy = state.targets.policy.version, state.targets.policy.digest
+    controller.bind_target_provider(lane_module.SelectedNativeProviderLane(h.driver, policy))
+    try:
+        with _worker(companion) as (_child, peer):
+            admitted = _admit(jobs)
+            controller.resume()
+            original_write = controller._write
+
+            def concurrent_provider(units, **kwargs):
+                if units[0].sql.startswith("INSERT INTO job_attempts("):
+                    # The worker already saw an idle provider and selected its job.
+                    _complete_original(h, monkeypatch, until=provider_when_claim_seals)
+                return original_write(units, **kwargs)
+
+            with monkeypatch.context() as scoped:
+                scoped.setattr(controller, "_write", concurrent_provider)
+                response = _claim(controller, peer)
+            assert isinstance(response, ClaimIdle)
+            assert response.reason == "busy"
+            assert state._query("SELECT attempt_id FROM job_attempts") == ()
+            assert jobs.get(admitted.job.job_id).job.state == "queued"
+            assert [event.kind for event in jobs.history(admitted.job.job_id).events] == [
+                "admitted"
+            ]
+            if h.driver.phase is Phase.OBSERVE_EXECUTION:
+                assert h.driver.step() is Phase.OFFER_ACK
+            assert state.get(h.original.operation_id).state == "failed"
+            assert h.driver.step() is Phase.VERIFY_COMPLETION
+            with monkeypatch.context() as scoped:
+                scoped.setattr(
+                    ProviderBrokerSession, "observe_stopped_completion", lambda *_: False
+                )
+                assert h.driver.step() is Phase.VERIFY_COMPLETION
+                response = _claim(controller, peer)
+                assert isinstance(response, ClaimIdle)
+                assert response.reason == "busy"
+                assert state._query("SELECT attempt_id FROM job_attempts") == ()
+            assert h.driver.step() is Phase.IDLE
+            assert isinstance(_claim(controller, peer), Claimed)
+            assert jobs.get(admitted.job.job_id).job.state == "running"
+            assert state.next_queued_request() is None
+    finally:
+        controller.close()
 
 
 def test_active_archive_job_defers_provider_and_closes_the_clean_race(

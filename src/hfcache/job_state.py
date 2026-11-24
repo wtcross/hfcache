@@ -28,7 +28,6 @@ from hfcache.job_models import (
     MAX_JOB_EVENTS_PAGE,
     MAX_JOB_ITEMS,
     AdmissionEventData,
-    FrozenJobIntent,
     FrozenLibraryIntent,
     FrozenVerificationIntent,
     GuardedJobSubmission,
@@ -39,9 +38,17 @@ from hfcache.job_models import (
     JobItem,
     JobPage,
     JobPrincipal,
+    JobRequest,
     JobSubmission,
     JobTerminalSummary,
     JobVerificationSubmission,
+    StoredJobDetail,
+    StoredJobIntent,
+    TargetJobDetail,
+    TargetJobSubmission,
+    TargetLibraryIntent,
+    TargetVerificationIntent,
+    TargetVerificationSubmission,
 )
 from hfcache.job_recovery_schema import RECOVERY_USAGE
 from hfcache.job_schedule_models import ScheduledAdmission
@@ -51,6 +58,8 @@ from hfcache.read_database import Statement
 from hfcache.storage_sql import has_job_storage, has_realization_absences, has_storage_provider
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hfcache.api.auth import Principal
     from hfcache.job_action_models import (
         JobCancellationAcceptance,
@@ -72,7 +81,7 @@ _WORKER_ROW_BYTES = 1024
 _SAFE_INTEGER = 9007199254740991
 _HEADER_WIDTH = 13
 _SUPPORTED = frozenset({JobCommand.SYNC, JobCommand.PLAN, JobCommand.VERIFY})
-_INTENT = TypeAdapter(FrozenJobIntent)
+_INTENT = TypeAdapter(StoredJobIntent)
 _TERMINAL = "('succeeded','failed','cancelled')"
 _HEADER = """j.job_id,j.command,j.state,j.principal_method,j.principal_class,
     j.principal_subject,j.created_at,j.intent_digest,j.policy_version,j.item_count,
@@ -152,7 +161,7 @@ _COALESCE = """SELECT j.job_id FROM jobs j JOIN job_specifications s USING(job_i
         AND j.cancellation_requested=0 AND j.admission_sealed=1
         AND NOT EXISTS(SELECT 1 FROM job_items pinned
             WHERE pinned.job_id=j.job_id AND pinned.commit_sha IS NOT NULL)
-        AND s.schema_version=1 AND s.command=j.command AND s.intent_digest=j.intent_digest
+        AND s.schema_version=? AND s.command=j.command AND s.intent_digest=j.intent_digest
         AND s.specification=? ORDER BY j.job_number LIMIT 1"""
 
 
@@ -338,9 +347,11 @@ class JobState:
     def admit(
         self,
         command: JobCommand,
-        request: JobSubmission | GuardedJobSubmission | JobVerificationSubmission,
+        request: JobRequest,
         principal: Principal,
         key: str,
+        *,
+        target_execution_available: Callable[[JobCommand], bool] | None = None,
     ) -> Admission:
         if not isinstance(command, JobCommand) or command not in _SUPPORTED:
             raise RequestError(code="HFAPI006", status_code=422, message="Unsupported job command")
@@ -349,8 +360,13 @@ class JobState:
         )
         try:
             request = (
-                JobVerificationSubmission.model_validate_json(request.model_dump_json())
+                TargetVerificationSubmission.model_validate_json(request.model_dump_json())
                 if command is JobCommand.VERIFY
+                and isinstance(request, TargetVerificationSubmission)
+                else JobVerificationSubmission.model_validate_json(request.model_dump_json())
+                if command is JobCommand.VERIFY
+                else TargetJobSubmission.model_validate_json(request.model_dump_json())
+                if isinstance(request, TargetJobSubmission)
                 else GuardedJobSubmission.model_validate_json(request.model_dump_json())
                 if command is JobCommand.SYNC and isinstance(request, GuardedJobSubmission)
                 else JobSubmission.model_validate_json(request.model_dump_json())
@@ -367,6 +383,8 @@ class JobState:
         try:
             with nonsecret_guard((key, body)):
                 pass
+            if isinstance(request, (TargetJobSubmission, TargetVerificationSubmission)):
+                self.require_target_executor(command, target_execution_available)
             intent = self._capture_intent(command, request)
             specification = _json(intent.model_dump(mode="json"))
             if len(specification.encode()) > self.limits.max_specification_bytes:
@@ -493,12 +511,68 @@ class JobState:
                 return observed
             raise
 
+    @staticmethod
+    def require_target_executor(
+        command: JobCommand, availability: Callable[[JobCommand], bool] | None
+    ) -> None:
+        if availability is None or not availability(command):
+            raise OperationError(
+                code="HFAPI023", status_code=503, message="Target-aware job executor unavailable"
+            )
+
+    def _capture_target_intent(
+        self, command: JobCommand, request: TargetJobSubmission | TargetVerificationSubmission
+    ) -> TargetLibraryIntent | TargetVerificationIntent:
+        from hfcache.storage_job_scope import (  # noqa: PLC0415
+            capture_job_storage_scope,
+            library_job_target,
+        )
+
+        if isinstance(request, TargetVerificationSubmission):
+            policy = self.library.policy()
+            scope = capture_job_storage_scope(
+                self.index, target_id=request.target_id, require_bound=True
+            )
+            return TargetVerificationIntent(
+                schema_version=2,
+                namespace="jobs-v2",
+                command="verify",
+                request=request,
+                target_id=scope.target_id,
+                archive_id=scope.archive_id,
+                storage_spec_version=scope.spec_version,
+                storage_snapshot_digest=scope.snapshot_digest,
+                authority_digest=self.library.bootstrap_digest,
+                policy_version=policy.version,
+                policy=policy.policy,
+            )
+        capture = self.library.capture(request.selectors, maximum=MAX_JOB_ITEMS, target_aware=True)
+        target = library_job_target(self.index, capture.entries)
+        scope = capture_job_storage_scope(self.index, target_id=target, require_bound=True)
+        return TargetLibraryIntent(
+            schema_version=2,
+            namespace="jobs-v2",
+            command="sync" if command is JobCommand.SYNC else "plan",
+            request=request,
+            target_id=scope.target_id,
+            archive_id=scope.archive_id,
+            storage_spec_version=scope.spec_version,
+            storage_snapshot_digest=scope.snapshot_digest,
+            authority_digest=self.library.bootstrap_digest,
+            policy_version=capture.policy.version,
+            policy=capture.policy.policy,
+            entries=capture.entries,
+            managed_repositories=capture.managed_repositories,
+        )
+
     def _capture_intent(
         self,
         command: JobCommand,
-        request: JobSubmission | GuardedJobSubmission | JobVerificationSubmission,
-    ) -> FrozenJobIntent:
+        request: JobRequest,
+    ) -> StoredJobIntent:
         try:
+            if isinstance(request, (TargetJobSubmission, TargetVerificationSubmission)):
+                return self._capture_target_intent(command, request)
             if isinstance(request, JobVerificationSubmission):
                 policy = self.library.policy()
                 return FrozenVerificationIntent(
@@ -547,8 +621,8 @@ class JobState:
         self,
         *,
         command: JobCommand,
-        request: JobSubmission | GuardedJobSubmission | JobVerificationSubmission,
-        intent: FrozenJobIntent,
+        request: JobRequest,
+        intent: StoredJobIntent,
         specification: str,
         principal: Principal,
         key: str,
@@ -584,10 +658,10 @@ class JobState:
         captured: tuple[SQLValue, ...] = (
             intent.authority_digest,
             intent.policy_version,
-            intent.archive_id,
+            self.library.bootstrap.storage.archive_id,
         )
         capture_sql = _POLICY_CAPTURE
-        if isinstance(intent, FrozenLibraryIntent):
+        if isinstance(intent, (FrozenLibraryIntent, TargetLibraryIntent)):
             capture_sql = _CAPTURE
             captured += (
                 _json([entry.model_dump(mode="json") for entry in intent.entries]),
@@ -605,7 +679,11 @@ class JobState:
             from hfcache.job_admission_sql import retry_capture  # noqa: PLC0415
 
             capture_sql, captured = retry_capture(
-                retry, principal, intent.authority_digest, intent.archive_id
+                retry,
+                principal,
+                intent.authority_digest,
+                intent.archive_id,
+                negotiated=intent.namespace == "jobs-v2",
             )
         # Schema1 request/intent bytes stay original-target pinned. The native
         # schema14 insertion trigger seals an exact immutable storage sidecar
@@ -625,13 +703,21 @@ class JobState:
             )
 
             storage_capture = capture_job_storage_scope(
-                self.index, retry_source_job_id=None if retry is None else retry.source_job_id
+                self.index,
+                retry_source_job_id=None if retry is None else retry.source_job_id,
+                target_id=intent.target_id,
+                require_bound=intent.namespace == "jobs-v2",
             )
             if (
                 storage_capture.target_id != intent.target_id
                 or storage_capture.archive_id != intent.archive_id
             ):
                 raise _unsafe()
+            if isinstance(intent, (TargetLibraryIntent, TargetVerificationIntent)) and (
+                storage_capture.spec_version != intent.storage_spec_version
+                or storage_capture.snapshot_digest != intent.storage_snapshot_digest
+            ):
+                raise _snapshot_conflict()
             capture_sql += " AND (" + storage_capture.guard_sql + ")"
             captured += storage_capture.guard_parameters
             extra_bytes += storage_capture.byte_count
@@ -642,7 +728,14 @@ class JobState:
                 "WHERE scope.job_id=j.job_id AND scope.snapshot_digest=?) "
                 "ORDER BY j.job_number LIMIT 1",
             )
-        coalesce = (int(retry is None), *owner, command.value, intent_digest, specification)
+        coalesce = (
+            int(retry is None),
+            *owner,
+            command.value,
+            intent_digest,
+            intent.schema_version,
+            specification,
+        )
         if storage_capture is not None:
             coalesce += (storage_capture.snapshot_digest,)
         binding = (*owner, digest)
@@ -682,7 +775,7 @@ class JobState:
                 "principal_subject,authority_digest,target_id,policy_version,intent_digest,"
                 "created_at,item_count,specification_bytes,reserved_bytes"
                 + retry_column
-                + ") SELECT ?,?,'queued',?,?,?,?,'default',?,?,?,?,?,?"
+                + ") SELECT ?,?,'queued',?,?,?,?,?,?,?,?,?,?,?"
                 + retry_value
                 + " WHERE "
                 + missing_binding
@@ -702,6 +795,7 @@ class JobState:
                     command.value,
                     *owner,
                     intent.authority_digest,
+                    intent.target_id,
                     intent.policy_version,
                     intent_digest,
                     timestamp,
@@ -727,8 +821,15 @@ class JobState:
             Statement(
                 "INSERT INTO job_specifications(job_id,command,intent_digest,"
                 "schema_version,specification) "
-                "SELECT ?,?,?,1,? WHERE " + new_job,
-                (job_id, command.value, intent_digest, specification, job_id),
+                "SELECT ?,?,?,?,? WHERE " + new_job,
+                (
+                    job_id,
+                    command.value,
+                    intent_digest,
+                    intent.schema_version,
+                    specification,
+                    job_id,
+                ),
             ),
             Statement(
                 "INSERT INTO job_items(job_id,ordinal,repository_key,configuration_version,"
@@ -889,7 +990,7 @@ class JobState:
 
     def _decode_detail(
         self, header_row: SQLRow, specifications: tuple[SQLRow, ...], rows: tuple[SQLRow, ...]
-    ) -> JobDetail:
+    ) -> StoredJobDetail:
         header = _header(header_row)
         try:
             if len(specifications) != 1:
@@ -897,12 +998,31 @@ class JobState:
             spec = specifications[0]
             intent = _INTENT.validate_json(spec[3])
             if (
-                spec[:3] != (1, header.command.value, header.intent_digest)
+                spec[:3] != (intent.schema_version, header.command.value, header.intent_digest)
                 or specification_digest(intent.model_dump(mode="json")) != header.intent_digest
-                or intent.archive_id != self.library.bootstrap.storage.archive_id
+                or (
+                    intent.namespace == "jobs-v1"
+                    and intent.archive_id != self.library.bootstrap.storage.archive_id
+                )
                 or intent.authority_digest != self.library.bootstrap_digest
             ):
                 raise _unsafe()
+            if isinstance(intent, (TargetLibraryIntent, TargetVerificationIntent)):
+                from hfcache.storage_job_scope import job_storage_scope_view  # noqa: PLC0415
+
+                scope = job_storage_scope_view(self.index, header.job_id)
+                if not scope.bound or (
+                    scope.target_id,
+                    scope.archive_id,
+                    scope.spec_version,
+                    scope.snapshot_digest,
+                ) != (
+                    intent.target_id,
+                    intent.archive_id,
+                    intent.storage_spec_version,
+                    intent.storage_snapshot_digest,
+                ):
+                    raise _unsafe()
             items = []
             for row in rows:
                 entry = intent.entries[row[0]]
@@ -916,16 +1036,35 @@ class JobState:
                         commit_sha=row[6],
                     )
                 )
+            if isinstance(intent, (TargetLibraryIntent, TargetVerificationIntent)):
+                return TargetJobDetail(job=header, intent=intent, items=tuple(items))
             return JobDetail(job=header, intent=intent, items=tuple(items))
         except ValidationError, ValueError, TypeError, IndexError:
             raise _unsafe() from None
 
-    def get(self, job_id: str) -> JobDetail:
+    def get(self, job_id: str) -> StoredJobDetail:
         with self.index.snapshot() as snapshot:
             detail_rows = self._read_detail(snapshot, job_id)
         return self._decode_detail(*detail_rows)
 
-    def list(self, *, limit: int = 100, after: str | None = None) -> JobPage:
+    def require_legacy_job(self, job_id: str) -> None:
+        """A legacy representation is available only for an original-format job."""
+        with self.index.snapshot() as view:
+            rows = view.query(
+                "SELECT s.schema_version FROM jobs j JOIN job_specifications s USING(job_id) "
+                "WHERE j.job_id=? AND j.admission_sealed=1",
+                (_identifier(job_id),),
+            )
+            if not rows:
+                raise _missing(view=view)
+        if rows != ((1,),):
+            raise RequestError(
+                code="HFAPI007", status_code=409, message="Use the target-aware job resource"
+            )
+
+    def list(
+        self, *, limit: int = 100, after: str | None = None, legacy_only: bool = False
+    ) -> JobPage:
         from hfcache.database_restore import (  # noqa: PLC0415 - existing snapshot, no nested lease
             assert_complete_restored_authority_view,
         )
@@ -935,17 +1074,27 @@ class JobState:
         with self.index.snapshot() as snapshot:
             assert_complete_restored_authority_view(snapshot)
             number = None
+            scope = (
+                " AND EXISTS(SELECT 1 FROM job_specifications s WHERE s.job_id=j.job_id "
+                "AND s.schema_version=1)"
+                if legacy_only
+                else ""
+            )
             if after is not None:
                 anchors = snapshot.query(
-                    "SELECT job_number FROM jobs WHERE job_id=? AND admission_sealed=1",
+                    "SELECT j.job_number FROM jobs j WHERE j.job_id=? AND j.admission_sealed=1"
+                    + scope,
                     (_identifier(after),),
                 )
                 if not anchors:
                     raise _snapshot_conflict()
                 number = anchors[0][0]
             rows = snapshot.query(
-                "SELECT " + _HEADER + " FROM jobs j WHERE j.admission_sealed=1 "
-                "AND (? IS NULL OR j.job_number<?) ORDER BY j.job_number DESC LIMIT ?",
+                "SELECT "
+                + _HEADER
+                + " FROM jobs j WHERE j.admission_sealed=1 "
+                + scope
+                + " AND (? IS NULL OR j.job_number<?) ORDER BY j.job_number DESC LIMIT ?",
                 (number, number, limit + 1),
             )
         jobs = tuple(_header(row) for row in rows[:limit])
@@ -999,18 +1148,35 @@ class JobState:
         return self.observations.attempt_result(job_id, attempt_id)
 
     def cancel(
-        self, request: JobCancellationSubmission, principal: Principal, key: str
+        self,
+        request: JobCancellationSubmission,
+        principal: Principal,
+        key: str,
+        *,
+        legacy_only: bool = False,
     ) -> JobCancellationAcceptance:
         from hfcache.job_actions import JobActions  # noqa: PLC0415 - DAO forwarding cycle
 
-        return JobActions(self).cancel(request, principal, key)
+        return JobActions(self).cancel(request, principal, key, legacy_only=legacy_only)
 
     def retry_failed(
-        self, request: JobRetrySubmission, principal: Principal, key: str
+        self,
+        request: JobRetrySubmission,
+        principal: Principal,
+        key: str,
+        *,
+        legacy_only: bool = False,
+        target_execution_available: Callable[[JobCommand], bool] | None = None,
     ) -> Admission:
         from hfcache.job_actions import JobActions  # noqa: PLC0415 - DAO forwarding cycle
 
-        return JobActions(self).retry_failed(request, principal, key)
+        return JobActions(self).retry_failed(
+            request,
+            principal,
+            key,
+            target_execution_available=target_execution_available,
+            legacy_only=legacy_only,
+        )
 
     @overload
     def action_lookup(

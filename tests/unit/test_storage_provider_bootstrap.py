@@ -137,14 +137,14 @@ def _selection_marker(*, schema=17):
     }
 
 
-@pytest.mark.parametrize("schema", [15, 16, 19, True, "18", 18.0, None])
+@pytest.mark.parametrize("schema", [15, 16, 20, True, "18", 18.0, None])
 def test_only_current_integer_schema_can_authorize_new_work(schema):
     settings, marker = _selection_marker(schema=schema)
     with pytest.raises(ProviderBootstrapError):
         _selected_marker(json.dumps(marker).encode(), settings)
 
 
-@pytest.mark.parametrize("schema", [17, 18])
+@pytest.mark.parametrize("schema", [17, 18, 19])
 def test_selected_marker_requires_exact_protected_controller_epoch(schema):
     settings, marker = _selection_marker(schema=schema)
     _selected_marker(json.dumps(marker).encode(), settings)

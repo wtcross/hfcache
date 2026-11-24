@@ -9,7 +9,7 @@ existing copy. Each target has its own coherent
 The current opt-in database resource profile exposes versioned registration,
 lifecycle/default edits, Library destinations and exact job-storage observations
 under `/api/v3`. Use authenticated REST for these operations. Destination selection
-in the browser and CLI and new-target job execution remain pending. The profile's
+in the browser and CLI remains pending. The profile's
 `provider_operations_available` flag reflects whether the protected provider is
 selected and accepting work.
 Installations exposing only schema-1 commands and schema-2 indexed reads support
@@ -60,6 +60,24 @@ of the selected default; current schema1 admission refuses nonoriginal or mixed
 destinations explicitly. Observe its exact immutable spec at
 `GET /api/v3/jobs/{job_id}/storage`. These resource requests work from local SQL
 while payload storage is unavailable and cause no mount or data movement.
+
+To run work on a saved destination, submit its selectors to
+`POST /api/v3/jobs/syncs` using the target-aware request. A single job's
+entries must share one saved target. For a specific published copy, submit
+its target ID, immutable revision and publication ID to
+`POST /api/v3/jobs/verifications`. Check the acceptance's `storage` field
+before following progress. The native worker verifies the mounted NFS source,
+physical filesystem identity and archive sentinel while it owns the original
+global archive lock. A missing or replaced mount stops the operation. See the
+[job request and response formats](api.md#target-aware-durable-job-requests).
+
+The storage profile reports support for all three job commands in
+`target_aware_execution_available`. The stock rootless registration
+profile keeps execution paused after a schema19 upgrade. Its original
+publications retain their IDs and consumer paths.
+To run jobs on additional targets, an enrolled native installation needs
+both the provider and dedicated execution roles.
+[Install the native target workers](jobs.md#render-the-optional-centos-service-fragments).
 
 ## Register and test a destination
 

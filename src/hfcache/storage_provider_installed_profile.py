@@ -148,7 +148,11 @@ def require_api_unit(
         f"{artifact}/bin/python3.14 -I -S -B {artifact}/{INSTALLED_ENTRY} "
         "serve --server-config /etc/hfcache/server.toml"
     )
-    _need(_regular(DROPIN, 4096) == f"[Service]\nExecStart=\nExecStart={cmd}\n".encode())
+    command = f"[Service]\nExecStart=\nExecStart={cmd}\n".encode()
+    boot_file = (
+        b"BindReadOnlyPaths=/proc/sys/kernel/random/boot_id:/run/hfcache-storage-provider/boot-id\n"
+    )
+    _need(_regular(DROPIN, 4096) in {command, command + boot_file})
     raw = _regular(_SOURCES, _MAXIMUM, modes=(0o400, 0o444, 0o600, 0o644))
     _need(hashlib.sha256(raw).hexdigest() == principal.broker_sources_sha256)
     release = json.loads(raw)["release"]

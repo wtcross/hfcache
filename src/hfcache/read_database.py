@@ -45,7 +45,15 @@ from hfcache.storage_provider_initialization_absence_schema import (
 from hfcache.storage_provider_physical_schema import PHYSICAL_ID_SCHEMA
 from hfcache.storage_provider_schema import STORAGE_PROVIDER_SCHEMA
 from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
-from hfcache.storage_sql import INITIALIZATION_ABSENCE_VERSION, PHYSICAL_ID_VERSION
+from hfcache.storage_sql import (
+    INITIALIZATION_ABSENCE_VERSION,
+    PHYSICAL_ID_VERSION,
+    TARGET_JOB_SCHEMA_VERSION,
+)
+from hfcache.target_job_schema import (
+    TARGET_JOB_SCHEMA,
+    target_job_schema_current,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -216,6 +224,7 @@ MIGRATIONS = (
     Migration(REALIZATION_ABSENCE_SCHEMA),
     Migration(PHYSICAL_ID_SCHEMA),
     Migration(INITIALIZATION_ABSENCE_SCHEMA),
+    Migration(TARGET_JOB_SCHEMA),
 )
 
 
@@ -319,6 +328,7 @@ def _schema_identity(
         application != APPLICATION_ID
         or not 1 <= version <= len(MIGRATIONS)
         or not provider_evidence_schema_current(connection, version)
+        or not target_job_schema_current(connection, version)
     ):
         raise _failure()
     held = connection.execute("SELECT version,checksum FROM read_index_schema ORDER BY version")
@@ -387,8 +397,13 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
                 connection.execute(
                     "INSERT INTO database_owner_lineage VALUES(1,?,?)", (owner_device, lock_inode)
                 )
-            if number in {PHYSICAL_ID_VERSION, INITIALIZATION_ABSENCE_VERSION} and (
+            if number in {
+                PHYSICAL_ID_VERSION,
+                INITIALIZATION_ABSENCE_VERSION,
+                TARGET_JOB_SCHEMA_VERSION,
+            } and (
                 not provider_evidence_schema_current(connection, number)
+                or not target_job_schema_current(connection, number)
                 or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
             ):
                 raise _failure()  # noqa: TRY301 - validate within this transactional migration

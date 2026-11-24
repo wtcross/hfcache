@@ -5,7 +5,7 @@ public receipt route and command; they never select a replay target (INV-013).
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
 from typing import Annotated, Any, Literal
 
@@ -55,6 +55,8 @@ from hfcache.job_models import (
     JobHistory,
     JobLookup,
     JobPage,
+    NegotiatedJobDetail,
+    TargetJobAcceptance,
 )
 from hfcache.job_observation_models import JobEventPage, JobProgressSnapshot, JobStreamEnd
 from hfcache.job_recovery_models import JobAggregateOutcome
@@ -126,6 +128,8 @@ AUTHORITIES: dict[str, Any] = {
     "ItemState": ItemState,
     "JobAcceptance": JobAcceptance,
     "JobDetail": JobDetail,
+    "NegotiatedJobDetail": NegotiatedJobDetail,
+    "TargetJobAcceptance": TargetJobAcceptance,
     "JobEvent": JobEvent,
     "JobHeader": JobHeader,
     "JobHistory": JobHistory,
@@ -463,6 +467,8 @@ REQUEST_MODELS = (
             "GuardedJobSubmission",
             "SyncJobSubmission",
             "JobVerificationSubmission",
+            "TargetJobSubmission",
+            "TargetVerificationSubmission",
         )
     }
     | {
@@ -1100,6 +1106,27 @@ DURABLE_JOB_ROUTES = (
     ),
 )
 
+_TARGET_JOB_BODIES = {
+    "jobs_sync": "TargetJobSubmission",
+    "jobs_plan": "TargetJobSubmission",
+    "jobs_verify": "TargetVerificationSubmission",
+}
+_TARGET_JOB_RESULTS: dict[str | None, str | None] = {
+    "JobAcceptance": "TargetJobAcceptance",
+    "JobDetail": "NegotiatedJobDetail",
+}
+TARGET_JOB_ROUTES = tuple(
+    replace(
+        route,
+        id="target_" + route.id,
+        path=route.path.replace("/api/v2/jobs", "/api/v3/jobs"),
+        request_body=_TARGET_JOB_BODIES.get(route.id, route.request_body),
+        success=_TARGET_JOB_RESULTS.get(route.success, route.success),
+    )
+    for route in DURABLE_JOB_ROUTES
+)
+
+
 SCHEDULE_RESOURCE_ROUTES = (
     Route(
         "schedules_list",
@@ -1314,6 +1341,7 @@ ROUTES = (
     + INDEXED_ROUTES
     + LIBRARY_RESOURCE_ROUTES
     + DURABLE_JOB_ROUTES
+    + TARGET_JOB_ROUTES
     + SCHEDULE_RESOURCE_ROUTES
     + STORAGE_RESOURCE_ROUTES
     + job_routes()

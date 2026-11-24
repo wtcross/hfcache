@@ -33,10 +33,19 @@ def launcher():
     return module
 
 
-def test_approved_api_digest_renders_only_the_stock_service_exec_override():
+@pytest.mark.parametrize("target_jobs", [False, True])
+def test_approved_api_digest_renders_only_selected_stock_overrides(target_jobs):
     digest = "0123456789abcdef" * 4
     result = subprocess.run(
-        [sys.executable, "-I", "-S", "-B", str(RENDERER), digest],
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            str(RENDERER),
+            digest,
+            *(["--target-jobs"] if target_jobs else []),
+        ],
         capture_output=True,
         check=True,
         text=True,
@@ -48,6 +57,10 @@ def test_approved_api_digest_renders_only_the_stock_service_exec_override():
         f"ExecStart={prefix}/bin/python3.14 -I -S -B "
         f"{prefix}/libexec/hfcache-provider-api.py "
         "serve --server-config /etc/hfcache/server.toml\n"
+    ) + (
+        "BindReadOnlyPaths=/proc/sys/kernel/random/boot_id:/run/hfcache-storage-provider/boot-id\n"
+        if target_jobs
+        else ""
     )
 
 

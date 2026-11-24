@@ -11,15 +11,17 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
+from typing import TypedDict
 
 import pytest
 
-from hfcache import database_backup, selected_release
+from hfcache import authority_import, database_backup, read_database, selected_release
 from hfcache.authority_guard import AuthorityGuardError, read_barrier
-from hfcache.database_admin import _load
+from hfcache.database_admin import _load, _Settings
 from hfcache.errors import HfcacheError
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.selected_release import _hold
+from tests.fixtures import database_upgrade_process
 from tests.fixtures.database_admin_process import OwnedFactory, seed, workflow
 
 
@@ -355,3 +357,161 @@ def test_current_seal_refuses_bad_authority_or_bundle(published, tmp_path, fault
         assert (bundle / "partial").read_bytes() == b"preserve"
     elif fault != "later":
         assert not bundle.exists()
+
+
+class _ReleaseApproval(TypedDict):
+    approval_sha256: str
+    marker_sha256: str
+    marker_identity: tuple[int, int]
+
+
+def _check_schema19_rotation(
+    data: dict,
+    settings: _Settings,
+    inputs: tuple[Path, Path, Path],
+    approved: _ReleaseApproval,
+    schema: tuple[Path, dict[str, str]],
+) -> None:
+    tmp_path = data["root"]
+    # A committed observation after publication requires a separately sealed current image.
+    with closing(sqlite3.connect(tmp_path / "database/read-index.sqlite")) as db:
+        db.execute(
+            "INSERT INTO repositories(repository_type,repository_id,folded_id) "
+            "VALUES ('dataset','owned/retained','owned/retained')"
+        )
+        db.commit()
+    with (
+        pytest.raises(HfcacheError),
+        selected_release.hold_selected_release(
+            *inputs,
+            tmp_path / "stale-final",
+            **approved,
+            schema_upgrade=schema,
+        ),
+    ):
+        pytest.fail("stale schema19 image admitted")
+    logical = _logical(data, settings, tmp_path / "measured")
+    current_backup = tmp_path / "rotated-backup"
+    with selected_release.hold_selected_release(
+        *inputs,
+        tmp_path / "schema19-rotation",
+        **approved,
+        current_backup=current_backup,
+        current_logical_sha256=logical,
+        schema_upgrade=schema,
+    ) as verify:
+        assert verify()["current_logical_sha256"] == logical
+    with selected_release.hold_selected_release(
+        *inputs,
+        tmp_path / "resume-rotation",
+        **approved,
+        current_backup=current_backup,
+        current_logical_sha256=logical,
+        schema_upgrade=schema,
+        require_current_backup=True,
+    ) as verify:
+        assert verify()["current_logical_sha256"] == logical
+
+
+def test_release_selector_accepts_only_the_published_schema_upgrade(tmp_path, monkeypatch):
+    # Make an original cutover using all eighteen unchanged accepted migrations.
+    prefix = read_database.MIGRATIONS[:18]
+    with monkeypatch.context() as old:
+        for module in (read_database, authority_import, database_backup):
+            old.setattr(module, "MIGRATIONS", prefix)
+        data = seed(tmp_path)
+        workflow(data)
+    original = read_barrier(data["marker"])
+    assert original is not None
+    _evolve(data)
+    stopped, proposal = database_upgrade_process.freeze(data)
+    assert stopped == 0
+    assert database_upgrade_process.prepare(data, proposal) == 0
+    assert database_upgrade_process.publish(data, proposal) == 0
+    published = read_barrier(data["marker"])
+    assert published is not None
+    assert published.digest != original.digest
+    settings = _load(
+        argparse.Namespace(server_config=data["server"]), OwnedFactory(tmp_path), data["marker"]
+    )
+    # Keep the public installer verifier's normal entry. Only the deployment
+    # fence/selection are constructed for this private process-owned fixture.
+    monkeypatch.setattr(selected_release, "_load", lambda *_: settings)
+    inputs: tuple[Path, Path, Path] = (data["server"], data["root_proposal"], data["prepared"])
+    approved: _ReleaseApproval = {
+        "approval_sha256": "a" * 64,
+        "marker_sha256": published.digest,
+        "marker_identity": (published.metadata[0], published.metadata[1]),
+    }
+    with (
+        pytest.raises(HfcacheError),
+        selected_release.hold_selected_release(*inputs, tmp_path / "no-schema-lineage", **approved),
+    ):
+        pytest.fail("original cutover accepted as the successor selection")
+    hashes = {
+        field: hashlib.sha256(path.read_bytes()).hexdigest()
+        for field, path in (
+            ("upgrade_root_sha256", proposal),
+            ("upgrade_service_sha256", tmp_path / "upgrade-prepared.json"),
+            ("upgrade_preimage_sha256", tmp_path / "upgrade-preimage/manifest.json"),
+            ("upgrade_final_sha256", tmp_path / "upgrade-final/manifest.json"),
+        )
+    }
+    schema = (proposal, hashes)
+    unchanged = _source_state(data)
+    with (
+        pytest.raises(HfcacheError),
+        selected_release.hold_selected_release(
+            *inputs,
+            tmp_path / "wrong-preimage",
+            **approved,
+            schema_upgrade=(proposal, hashes | {"upgrade_preimage_sha256": "e" * 64}),
+        ),
+    ):
+        pytest.fail("unapproved preimage accepted")
+    # Both backups come from this exact schema18 selection. The original cutover
+    # predates the later observation retained by the approved upgrade freeze.
+    preimage = tmp_path / "upgrade-preimage"
+    preserved = tmp_path / "original-upgrade-preimage"
+    preimage.rename(preserved)
+    shutil.copytree(tmp_path / "selected-image", preimage)
+    try:
+        with (
+            pytest.raises(HfcacheError),
+            selected_release.hold_selected_release(
+                *inputs, tmp_path / "old-valid-image", **approved, schema_upgrade=schema
+            ),
+        ):
+            pytest.fail("earlier valid schema18 backup supplied the later preimage")
+    finally:
+        preimage.rename(tmp_path / "rejected-earlier-cutover")
+        preserved.rename(preimage)
+    with selected_release.hold_selected_release(
+        *inputs, tmp_path / "proven-lineage", **approved, schema_upgrade=schema
+    ) as verify:
+        proof = verify()
+        assert all(proof[key] == value for key, value in hashes.items())
+        assert (
+            proof["backup_manifest_sha256"]
+            == hashlib.sha256((tmp_path / "selected-image/manifest.json").read_bytes()).hexdigest()
+        )
+    assert unchanged == _source_state(data)
+    _check_schema19_rotation(data, settings, inputs, approved, schema)
+    # A valid-looking selection with the wrong publication transition cannot qualify.
+    value = json.loads(data["marker"].read_bytes())
+    value["transition_id"] = json.loads(original.body)["transition_id"]
+    data["marker"].write_text(json.dumps(value))
+    rebound = read_barrier(data["marker"])
+    assert rebound is not None
+    with (
+        pytest.raises(HfcacheError),
+        selected_release.hold_selected_release(
+            *inputs,
+            tmp_path / "wrong-publication",
+            approval_sha256="b" * 64,
+            marker_sha256=rebound.digest,
+            marker_identity=(rebound.metadata[0], rebound.metadata[1]),
+            schema_upgrade=schema,
+        ),
+    ):
+        pytest.fail("unrelated publication transition accepted")

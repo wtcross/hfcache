@@ -233,3 +233,168 @@ def test_stopped_offer_is_distinguishable_from_lost_native_send(tmp_path):
         with pytest.raises(BrokenPipeError):
             registration._send_registration(sender, packet, one.fileno(), two.fileno(), original)
         assert original._native_send_attempted
+
+
+def test_running_selected_server_requires_enrolled_provider_for_native_job_roles(  # noqa: PLR0915
+    tmp_path_factory, monkeypatch
+):
+    """Boot the selected service and test capability before provider enrollment."""
+    from hfcache import job_target_execution as execution  # noqa: PLC0415
+    from hfcache import locking  # noqa: PLC0415
+    from hfcache.authority_fencing import AuthorityMaintenanceGuard, ExternalFence  # noqa: PLC0415
+    from hfcache.authority_models import identity_digest  # noqa: PLC0415
+    from hfcache.authority_runtime import runtime_interlocks  # noqa: PLC0415
+    from hfcache.config import load_config  # noqa: PLC0415
+    from hfcache.job_identity import JobCommand  # noqa: PLC0415
+    from hfcache.job_protocol import ClaimIdle, WorkerClaim  # noqa: PLC0415
+    from hfcache.job_target import NativeTargetRegistration  # noqa: PLC0415
+    from hfcache.storage_models import StorageProviderPolicy  # noqa: PLC0415
+    from tests.unit.test_job_controller import _worker  # noqa: PLC0415
+
+    def configure(base, configuration):
+        _configure_administrator(base, configuration)
+        administrator = base / "credentials/administrator.json"
+        administrator.write_text(
+            create_administrator_record(
+                "fixture", "admin", secrets.token_urlsafe(32).encode()
+            ).model_dump_json()
+        )
+        administrator.chmod(0o600)
+
+    async def exercise(scope):
+        mapping = tomllib.loads(scope.configuration_path.read_text())
+        mapping["authority"]["execution_mode"] = "running"
+        mapping["authority"]["jobs"]["qualification_file"] = str(scope.fixture / "qualification")
+        mapping["storage_targets"].update(execution="native", provider="native")
+        settings = validate_server_config_mapping(
+            mapping, authority_selection_file=scope.selection_path
+        )
+        assert settings.storage_targets.provider == "native"
+        for updates in ({"provider": "disabled"}, {"policy_file": None}):
+            with pytest.raises(ConfigurationError):
+                validate_server_config_mapping(
+                    mapping | {"storage_targets": mapping["storage_targets"] | updates},
+                    authority_selection_file=scope.selection_path,
+                )
+        with pytest.raises(ConfigurationError):
+            validate_server_config_mapping(
+                mapping | {"host_helper": {"enabled": True, "profile": "rootless"}},
+                authority_selection_file=scope.selection_path,
+            )
+
+        monkeypatch.setattr(storage_policy, "_read", lambda path: scope._files[path][2])
+        policy = StorageProviderPolicy.model_validate_json(
+            scope._files[settings.storage_targets.policy_file][2]
+        )
+        config = load_config(settings.archive_config)
+        selection = SelectionIdentity.model_validate(
+            json.loads(scope.selection_path.read_bytes())["selection"]
+        )
+        monkeypatch.setattr(locking, "LOCK_DIRECTORY", scope.fixture / "guards")
+        originals = runtime_interlocks(settings, api_instance_lock_path=scope.lock_path)
+        for lock in originals:
+            if not lock.path.exists():
+                lock.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                lock.path.touch(mode=0o600)
+        lock_info = locking.lock_path().stat()
+        enrolled = scope.fixture / "native-job-enrollment"
+        enrolled.write_text(
+            json.dumps(
+                _settings()
+                | {
+                    "authority_marker": str(scope.selection_path),
+                    "controller_id": selection.controller_id,
+                    "original_archive_id": config.storage.archive_id,
+                    "original_root": str(config.storage.archive_root),
+                    "selection_digest": identity_digest(selection),
+                    "service_uid": os.geteuid(),
+                    "service_gid": os.getegid(),
+                    "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                    "host_pid_namespace": Path("/proc/self/ns/pid").stat().st_ino,
+                    "approved_policies": [{"version": policy.version, "digest": policy.digest}],
+                    "archive_lock": str(locking.lock_path()),
+                    "archive_lock_device": lock_info.st_dev,
+                    "archive_lock_inode": lock_info.st_ino,
+                }
+            )
+        )
+        enrolled.chmod(0o440)
+        monkeypatch.setattr(execution, "_NATIVE_BOOTSTRAP", enrolled)
+        monkeypatch.setattr(
+            execution, "_capture", lambda path: _capture(path, owner_uid=os.geteuid())
+        )
+        # Both roles have isolated proc views in deployment. Fixture children are finite
+        # tasks in the test's own namespace, each identified by its original pidfd.
+        monkeypatch.setattr(
+            execution.NativeJobTargets,
+            "private_view",
+            lambda _self, pid: Path(f"/proc/{pid}/ns/mnt").stat().st_ino,
+        )
+
+        def maintenance(startup_lock):
+            return AuthorityMaintenanceGuard(
+                originals,
+                (),
+                qualify=lambda request: ExternalFence(
+                    request.digest, "a" * 64, "b" * 32, "owned-process-fixture", "c" * 64
+                ),
+                borrowed_startup=startup_lock,
+            )
+
+        # Stock ProcSubset=pid hides the boot sysctl before startup fencing,
+        # native enrollment and subsequent peer admission. Only the installed
+        # single-file projection can supply the same kernel UUID here.
+        from hfcache import job_boot  # noqa: PLC0415
+
+        live_boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        monkeypatch.setattr(job_boot, "_KERNEL_BOOT", scope.fixture / "hidden-boot-sysctl")
+        monkeypatch.setattr(job_boot, "_projected", lambda: live_boot)
+        monkeypatch.setattr(startup, "in_native_provider_service", lambda: True)
+        monkeypatch.setattr(startup, "_BOOTSTRAP", scope.fixture / "no-broker-enrollment")
+
+        app = create_app(
+            settings, instance_lock_path=scope.lock_path, authority_maintenance=maintenance
+        )
+        async with app.router.lifespan_context(app):
+            runtime = app.state.authority_runtime
+            assert runtime.storage_provider_lane is None
+            controller = runtime.controller
+            assert controller._control()[2] == "running"
+            assert controller.native_targets is not None
+            assert not controller.target_execution_available(JobCommand.SYNC)
+            assert settings.authority.jobs is not None
+            for role in ("writer", "verifier"):
+                with _worker(settings.authority.jobs.companion_lock) as (_child, peer):
+                    profile = NativeTargetRegistration(
+                        policy_digest=policy.digest,
+                        selection_digest=identity_digest(selection),
+                        mount_namespace=Path(f"/proc/{peer.identity.pid}/ns/mnt").stat().st_ino,
+                    )
+                    reply = controller.claim(
+                        WorkerClaim(
+                            schema_version=2,
+                            progress_version=1,
+                            recovery_version=1,
+                            action="claim",
+                            role=role,
+                            worker=peer.identity,
+                            binding=controller.binding,
+                            target_profile=profile,
+                        ),
+                        peer,
+                    )
+                    assert isinstance(reply, ClaimIdle)
+                    assert not controller.target_execution_available(
+                        JobCommand.VERIFY if role == "verifier" else JobCommand.SYNC
+                    )
+                assert not controller.target_execution_available(
+                    JobCommand.VERIFY if role == "verifier" else JobCommand.SYNC
+                )
+
+    with tempfile.TemporaryDirectory(
+        prefix="jobs-", dir=tmp_path_factory.getbasetemp()
+    ) as directory:
+        for scope in _startup_scope(
+            Path(directory), monkeypatch, selected_database=True, configure=configure
+        ):
+            asyncio.run(exercise(scope))

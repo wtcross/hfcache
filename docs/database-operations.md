@@ -392,3 +392,23 @@ Use the matching schema17 release to examine or rehearse recovery from a
 copy of the preserved schema17 preimage. Restore of a schema18 backup stays
 on hold until the retained native journal, actual executor and mounts have
 been reconciled.
+
+## Upgrade a selected schema18 owner
+
+Freeze the selected owner and verify a complete schema18 preimage using its
+matching maintenance release. Prepare and publish schema19 through the
+protected selected upgrade. Keep the preimage, matching binaries, original
+owner lock, selector and validated backup together. A schema18 reader or
+writer refuses the upgraded database. Use its original preimage for a
+rollback rehearsal. For a selected stock rootless release, keep activation closed
+and follow the [stopped stock upgrade](containers.md#stopped-selected-stock-upgrade)
+to bind the published schema19 successor to its matching release.
+
+Schema19 admits jobs that explicitly name their target-aware format. It
+preserves older specifications, principal-scoped keys, reports, retry
+relationships and the original global execution slot. Per-target physical
+reconciliation uses each job's admitted storage spec. A missing target
+retains the restore hold. Restore compares checkpointed Verify publications
+and their manifest digests on the admitted target, including older revisions
+and repositories outside the current Library. See
+[job recovery](recovery.md#recover-a-job-with-a-frozen-storage-target).

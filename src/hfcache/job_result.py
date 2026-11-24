@@ -16,7 +16,7 @@ from hfcache.reporting import Envelope, RunReport, VerificationReport
 from hfcache.wire_models import PlannedRepositoryPayload, PlanPayload
 
 if TYPE_CHECKING:
-    from hfcache.job_models import JobDetail
+    from hfcache.job_models import StoredJobDetail
     from hfcache.read_database import SQLRow
     from hfcache.reporting import RepositoryRunResult
 
@@ -26,7 +26,7 @@ _SUCCESS = frozenset(
 
 
 def validate_result(  # noqa: PLR0912, PLR0915 - closed persisted command evidence
-    detail: JobDetail,
+    detail: StoredJobDetail,
     stored: SQLRow,
     fingerprint: str,
     checkpoints: tuple[SQLRow, ...],

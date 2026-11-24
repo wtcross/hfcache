@@ -38,6 +38,19 @@ host authority protected. Complete PID/UID/proc visibility and a demonstrated
 descendant-confinement/fencing boundary are required before relying on stop proof.
 Python audit hooks and source process fixtures do not prove that installed boundary.
 
+For target-aware workers, enroll the current storage policy and each older
+policy still referenced by a target to be executed. Realize the targets before
+starting the writer and verifier in their private mount views. Each worker must
+see the host and local NFS mount identities and the original global archive-lock
+inode. Run the enrolled API and its broker through ordinary withdrawal of the
+managed mounts. See [native target job workers](jobs.md#native-target-job-workers).
+
+Check worker startup after the API has created its sockets. On an enforcing
+host, systemd needs `mounton` permission on a socket it masks with
+`InaccessiblePaths=`. An AVC from `init_t` for the `sock_file` class can
+prevent the worker from starting. Use the installation's dedicated socket
+type and keep the other role's socket and the public API socket masked.
+
 Controller startup remains paused until reconciliation; a ready API is not proof
 of executor readiness. Keep migrated schedules disabled pending a separate
 operator transition. These qualifications authorize no host, security, NAS or
@@ -300,7 +313,7 @@ approved inputs. Preserve their approval and provenance.
 
 Registered initialization is a separate opt-in for a native manual-writer
 release. Follow the [program enrollment procedure](native-provider-programs.md#provisioning-and-activation-checks)
-for all three records and verify the selected schema18 owner and fresh
+for all three records and verify the selected schema18 or schema19 owner and fresh
 initialization readiness after start. An independently enrolled named
 disposable pair also needs its exact systemd principal and original
 API/broker unit bindings. The baseline programs suffice for a deployment
@@ -384,6 +397,17 @@ unit text to standard output.
 ```bash
 python3 scripts/render-native-provider-api-drop-in.py '<approved-artifact-sha256>'
 ```
+
+For a running native target-job controller, render the drop-in with
+`--target-jobs`. This also binds the live kernel boot UUID read-only at
+`/run/hfcache-storage-provider/boot-id` inside the API service. Provision
+the protected provider runtime directory before starting the API.
+`ProcSubset=pid` and `ProtectProc=invisible` continue to apply. The API
+checks the procfs mount root, descriptor mount ID, read-only flags and boot
+UUID before using the projection for worker identities and cohort fencing.
+The broker independently checks the live boot against its enrollment. A full
+process scan for a stopped worker still needs the independently enrolled
+recovery observer with a complete proc view.
 
 Install the reviewed output as
 `/etc/systemd/system/hfcache-api.service.d/60-storage-provider.conf`. It sets

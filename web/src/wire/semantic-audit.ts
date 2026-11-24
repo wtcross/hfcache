@@ -28,9 +28,9 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "job.cancellation":
             "f37f3db8fb6c4f999727a2526a10e5525e4070b4ba5c81f4f0904a8375bc6740",
         "job.attempt_result":
-            "b54fddc6af6c8dcce65db6b503e6bc56603f89c7760ef27d2bd61d1cc84424e6",
+            "33eb863b087eaa47b4ca68646cb5f7802b5fbc2d6ebcdb4f5dfa5ec33f2bfb6e",
         "job.outcome":
-            "b54fddc6af6c8dcce65db6b503e6bc56603f89c7760ef27d2bd61d1cc84424e6",
+            "33eb863b087eaa47b4ca68646cb5f7802b5fbc2d6ebcdb4f5dfa5ec33f2bfb6e",
         "hfcache.job_schedule_models.ScheduleDecision.scope":
             "e7aad4eca279ede3780c0627768b859247399a96708f16ced70c069362ec69b4",
         "hfcache.job_schedule_models.JobSchedule.scope":
@@ -48,7 +48,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.job_recovery_models.FrozenAttemptWork.selection":
             "c8b9e645f37821b9e6305c2bf87cd0324c6a924ad29e7c9ebb4de2e8aee45404",
         "job.result":
-            "e1e3e26fd0d8e5e631684ef0d9d97f329b7d1309bd1f3f0b92d80897c9aa58a7",
+            "b320e358bd9773f3999904bb210ef93e0f70d1d1722141501f1601f350a344a7",
         "hfcache.job_observation_models.JobEventPage.sequence_scope":
             "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec",
         "hfcache.job_observation_models.JobProgressSnapshot.scope":
@@ -68,10 +68,20 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.job_models.JobEvent.payload_kind":
             "10730827a15b9dd97a397fd894f4aed8eaaf659041dbbe12fc0a8105b143e859",
 
+        "hfcache.job_models.TargetJobSubmission.canonical":
+            "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
+        "hfcache.job_models.TargetLibraryIntent.scope":
+            "77945acb483fc0be74270bd6664e859814927234809cd0955877b0fda66234c7",
+        "hfcache.job_models.TargetVerificationIntent.scope":
+            "2996f1f44200845b785a5e2841c3a1fdf64338b657ed3447fbcdfbd4629ab429",
+        "hfcache.job_models.TargetJobDetail.scope":
+            "e8725f75e1da7f2fa48a00023354ada9b3b436439b0ecdcda1b909131eec51b9",
+        "hfcache.job_models.TargetJobAcceptance.scope":
+            "bb01e63ba4d7c2cbcd4dbba6b0b3af5369d4d7608abcfb89f861985061e3b4f2",
         "hfcache.job_models.JobSubmission.canonical":
             "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
         "hfcache.job_models.FrozenLibraryIntent.scope":
-            "ae49ae05cf9ef2f4b8b7ed77343ca5fa17794763ae0300427b38f6ffb406f861",
+            "77945acb483fc0be74270bd6664e859814927234809cd0955877b0fda66234c7",
         "hfcache.job_models.JobPrincipal.identity":
             "a3635c5cbff32042e29b163885fc1adc350f6433fc185d89363fb664d2b772ae",
         "hfcache.job_models.JobTerminalSummary.outcome":
@@ -79,7 +89,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.job_models.JobHeader.terminal_identity":
             "79aac43d9ac7425e019865d732493055257ea355a5cafc4c236576fba0063b9c",
         "hfcache.job_models.JobDetail.scope":
-            "4f49749f2ebdd26616f6f5ade3825fb6d17bb35c950e4d868be25b99d0f10795",
+            "e8725f75e1da7f2fa48a00023354ada9b3b436439b0ecdcda1b909131eec51b9",
         "hfcache.job_models.JobHistory.event_order":
             "2cf4ec83ebc8339a48523d0b4a1bc4294201af0974b945bc0c4c8e0fea733a82",
         "hfcache.job_models.JobAcceptance.creation":
@@ -220,7 +230,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         // Native provider selection and the stock authority marker affect daemon
         // startup. UI bootstrap fields and capabilities retain their wire semantics.
         "ui.bootstrap":
-            "9e89f9023fed4d32d36b7f7cba084311fa572427e815a7229dd758533b524918",
+            "193b538cf3e6405a1a11d997bfb418016f25d53e9758e387fe8788f73d1201f9",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":

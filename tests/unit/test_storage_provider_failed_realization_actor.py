@@ -61,10 +61,14 @@ from hfcache.storage_provider_protocol import decode_reply, encode_reply
 from hfcache.storage_provider_stopped_outcome import encode_stopped_outcome
 from tests.unit import test_storage_provider_failed_realization_stopped as history
 from tests.unit.test_storage_provider_archive_lease_custody import contender
+from tests.unit.test_storage_provider_failed_realization_stopped import (
+    _local_provider_policy,  # noqa: F401 - keep the managed mount policy local to this module
+    selected,  # noqa: F401 - requested after the worker observation is installed
+)
 from tests.unit.test_storage_provider_manager_ordinary_drain import _mounted_geometry
 
 pytest_plugins = [
-    "tests.unit.test_storage_provider_failed_realization_stopped",
+    "tests.unit.test_storage_provider_inventory",
     "tests.unit.test_storage_provider_archive_lease_custody",
 ]
 

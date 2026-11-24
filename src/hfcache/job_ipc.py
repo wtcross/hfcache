@@ -42,10 +42,14 @@ from hfcache.job_protocol import (
     decode_message,
     payload_digest,
 )
+from hfcache.job_target import TARGET_JOB_VERSION, NativeTargetRegistration
 from hfcache.verification_protocol import check_peer, connect_private
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    from hfcache.job_target_recovery import RecoveryHello
 
 _HEADER = struct.Struct("!I")
 _MAX_TIMEOUT = 60
@@ -176,6 +180,7 @@ class JobServer:
         timeout_seconds: float = 5.0,
         max_frame_bytes: int = MAX_FRAME_BYTES,
         max_connections: int = 4,
+        recovery: Callable[[socket.socket, PeerProcess, RecoveryHello], None] | None = None,
     ) -> None:
         _budgets(timeout_seconds, max_frame_bytes)
         if (
@@ -191,6 +196,7 @@ class JobServer:
         capability_digest(authority_digest)  # Canonical SHA-256 validation, without I/O.
         self.authority_digest = authority_digest
         self.role: WorkerRole = role
+        self._recovery = recovery
         self.expected_uid, self.handler = expected_uid, handler
         self.timeout_seconds, self.max_frame_bytes = timeout_seconds, max_frame_bytes
         self._listener = listener
@@ -247,15 +253,46 @@ class JobServer:
         try:
             with connection:
                 connection.settimeout(self.timeout_seconds)
-                check_peer(connection, self.expected_uid)
-                request = decode_message(
-                    WorkerRequest,
-                    receive_message(
-                        connection,
-                        maximum=self.max_frame_bytes,
-                        deadline=time.monotonic() + self.timeout_seconds,
-                    ),
+                root_lookup = (
+                    self._recovery is not None
+                    and struct.unpack(
+                        "3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                    )[1]
+                    == 0
                 )
+                if not root_lookup:
+                    check_peer(connection, self.expected_uid)
+                value = receive_message(
+                    connection,
+                    maximum=4096 if root_lookup else self.max_frame_bytes,
+                    deadline=time.monotonic() + self.timeout_seconds,
+                )
+                if root_lookup:
+                    from hfcache.job_controller import JobController  # noqa: PLC0415
+                    from hfcache.job_target_recovery import OriginLookup  # noqa: PLC0415
+
+                    lookup = decode_message(OriginLookup, value)
+                    if not isinstance(self.handler, JobController):
+                        raise JobProtocolError  # noqa: TRY301 - fixed root-only observer lookup
+                    send_message(connection, self.handler.recovery_origin(lookup.attempt_id))
+                    return
+                if (
+                    self._recovery is not None
+                    and isinstance(value, dict)
+                    and value.get("action") == "recover_target"
+                ):
+                    from hfcache.job_target_recovery import RecoveryHello  # noqa: PLC0415
+
+                    hello = decode_message(RecoveryHello, value)
+                    with PeerProcess.from_socket(
+                        connection,
+                        instance_id=hello.observer.instance_id,
+                        expected_uid=self.expected_uid,
+                        advertised=hello.observer,
+                    ) as peer:
+                        self._recovery(connection, peer, hello)
+                    return
+                request = decode_message(WorkerRequest, value)
                 advertised = (
                     request.worker if isinstance(request, WorkerHello | WorkerClaim) else None
                 )
@@ -434,14 +471,21 @@ class JobClient:
             raise JobProtocolError
         return reply.binding
 
-    def claim(self, worker: WorkerIdentity, binding: ControllerBinding) -> ClaimReply:
+    def claim(
+        self,
+        worker: WorkerIdentity,
+        binding: ControllerBinding,
+        *,
+        target_profile: NativeTargetRegistration | None = None,
+    ) -> ClaimReply:
         with self._mutex:
             if self.pending is not None or self.lease is not None:
                 raise JobProtocolError
             if self.draining:
                 return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
             request = WorkerClaim(
-                schema_version=1,
+                schema_version=2 if target_profile is not None else 1,
+                target_profile=target_profile,
                 progress_version=1,
                 recovery_version=1,
                 action="claim",
@@ -452,10 +496,13 @@ class JobClient:
             reply = self._exchange(request, ClaimReply)
             if not isinstance(reply, Claimed | ClaimIdle):
                 raise JobProtocolError
+            if isinstance(reply, ClaimIdle) and reply.schema_version > request.schema_version:
+                raise JobProtocolError
             if isinstance(reply, Claimed):
                 lease = reply.lease
                 if (
-                    lease.scope.binding() != binding
+                    (lease.schema_version == TARGET_JOB_VERSION and target_profile is None)
+                    or lease.scope.binding() != binding
                     or lease.scope.worker_incarnation_id != worker.instance_id
                     or (lease.intent.command == "verify") != (self.role == "verifier")
                 ):
@@ -471,7 +518,7 @@ class JobClient:
                 raise JobProtocolError
             reply = self._exchange(
                 WorkerControlRequest(
-                    schema_version=1,
+                    schema_version=self.lease.schema_version,
                     action="control",
                     scope=self.lease.scope,
                     capability=self.lease.capability,
@@ -492,7 +539,7 @@ class JobClient:
                 self.lease.scope.model_dump(mode="json") | {"item_ordinal": item_ordinal},
             )
             pending = WorkerReport(
-                schema_version=1,
+                schema_version=self.lease.schema_version,
                 action="report",
                 scope=scope,
                 capability=self.lease.capability,

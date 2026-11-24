@@ -1229,6 +1229,12 @@ _UPGRADE_DIGESTS = {
     "pending_policy_sha256",
     "deployment_sha256",
 }
+_SCHEMA_UPGRADE_DIGESTS = {
+    "upgrade_root_sha256",
+    "upgrade_service_sha256",
+    "upgrade_preimage_sha256",
+    "upgrade_final_sha256",
+}
 _HELPER_POLICY = Path("/etc/hfcache/host-helper-policy.json")
 _HELPER_DEPLOYMENT = Path("/etc/hfcache/host-helper-deployment.json")
 _STOCK_SOCKETS = tuple(
@@ -1269,7 +1275,13 @@ def _upgrade_approval(raw):
     if not isinstance(value, dict) or type(value.get("schema_version")) is not int:
         refuse("invalid independent selected release approval")
     digests = _UPGRADE_DIGESTS
-    if value["schema_version"] == 2:  # noqa: PLR2004 - selected writer with an evolved database
+    version = value["schema_version"]
+    if version not in {1, 2, 3}:
+        refuse("invalid independent selected release approval")
+    if version == 3:  # noqa: PLR2004 - separately published selected database upgrade
+        fields |= _SCHEMA_UPGRADE_DIGESTS
+        digests = digests | _SCHEMA_UPGRADE_DIGESTS
+    if version == 2 or (version == 3 and "current_backup" in value):  # noqa: PLR2004
         fields |= {"current_backup", "current_logical_sha256"}
         digests = digests | {"current_logical_sha256"}
         name = value.get("current_backup")
@@ -1278,8 +1290,6 @@ def _upgrade_approval(raw):
         path = Path(name)
         if path.anchor != "/" or not path.name or ".." in path.parts or str(path) != name:
             refuse("invalid current backup destination")
-    elif value["schema_version"] != 1:
-        refuse("invalid independent selected release approval")
     if (
         set(value) != fields
         or any(not isinstance(value[k], str) or HEX.fullmatch(value[k]) is None for k in digests)
@@ -1662,6 +1672,9 @@ def _current_backup_options(approval, approval_sha, target, options, records):
 def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capability through durable selection
     raw = read_file(options.approval, protected=True, maximum=8192)
     approval = _upgrade_approval(raw)
+    schema_upgrade = getattr(options, "schema_upgrade_proposal", None)
+    if (schema_upgrade is not None) != ("upgrade_root_sha256" in approval):
+        refuse("published schema upgrade requires its separate approval and root proposal")
     old = approval["previous_release"]
     previous_dir = local(PREFIX / "releases" / old)
     previous = _verify_stage(previous_dir)
@@ -1707,8 +1720,22 @@ def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capabilit
         marker_sha256=approval["marker_sha256"],
         marker_identity=tuple(approval["marker_identity"]),
         **current_backup,
+        **(
+            {
+                "schema_upgrade": (
+                    local(schema_upgrade),
+                    {key: approval[key] for key in _SCHEMA_UPGRADE_DIGESTS},
+                )
+            }
+            if schema_upgrade is not None
+            else {}
+        ),
     ) as verify:
         proof = verify()
+        if schema_upgrade is not None and any(
+            proof.get(key) != approval[key] for key in _SCHEMA_UPGRADE_DIGESTS
+        ):
+            refuse("published schema lineage differs from independent approval")
         if current_backup:
             _check_current_backup(approval, proof)
         if any(
@@ -1804,8 +1831,8 @@ def main():  # noqa: PLR0912 - four separately guarded installation modes and lo
         choices=("render", "stage", "switch", "prepare-intent-state", "upgrade-selected"),
         help="render: new local artifact tree; stage: protected immutable release; "
         "switch: inspect system/user managers and local Podman, retain original lock, then select; "
-        "upgrade-selected: verify the stopped selected database using the protected schema-1 "
-        "or schema-2 approval and a fresh replica workspace; no service activation",
+        "upgrade-selected: verify the stopped selected database using its protected release "
+        "approval and a fresh replica workspace; no service activation",
     )
     parser.add_argument("--archive-id", help="exact configured UUID for offline first activation")
     parser.add_argument("--manifest", type=Path, help="explicit immutable image/source manifest")
@@ -1822,6 +1849,7 @@ def main():  # noqa: PLR0912 - four separately guarded installation modes and lo
         "server-config",
         "root-proposal",
         "service-proposal",
+        "schema-upgrade-proposal",
         "workspace",
         "maintenance-wheel",
     ):

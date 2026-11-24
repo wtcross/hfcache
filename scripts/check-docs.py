@@ -90,6 +90,8 @@ HELP_MODES = {
     "provision-ui-administrator.py": "python",
     "release-functions.sh": "library",
     "release-profile.py": "python",
+    "render-native-job-unit.py": "python",
+    "restrict-native-observer-ioctl.py": "python",
     "render-native-provider-api-drop-in.py": "python",
     "render-native-provider-broker-manifest.py": "python",
     "render-native-provider-programs.py": "python",

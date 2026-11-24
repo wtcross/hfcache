@@ -1425,6 +1425,55 @@ admission does not report Ready: only observed storage checks plus independently
 stopped/fenced execution can support its later terminal result. A lost HTTP reply
 or timeout never cancels the accepted work.
 
+### Target-aware durable job requests
+
+These routes use the selected database storage profile. Each Sync or Plan
+resolves one destination from its saved Library versions. Verify identifies
+one target and publication. An accepted key can still be read after an
+executor goes offline or a target begins draining. Fresh work requires a
+capable worker for that command. The existing authentication, idempotency,
+request bounds and event retention rules apply.
+
+| Method/path | Authorization | Request/result |
+| --- | --- | --- |
+| POST `/api/v3/jobs/syncs` | write | Schema2/jobs-v2 selectors, durable target-aware acceptance |
+| POST `/api/v3/jobs/plans` | read | Schema2/jobs-v2 selectors, frozen plan scope |
+| POST `/api/v3/jobs/verifications` | write | Schema2/jobs-v2, mode revision, target ID, immutable revision selector and publication ID |
+| GET `/api/v3/jobs` | read | Bounded cumulative job headers, optional limit/after job ID |
+| GET `/api/v3/jobs/lookup` | read | Principal-scoped lookup using the original Idempotency-Key |
+| GET `/api/v3/jobs/{job_id}` | read | Accepted intent in its original format, current state and normalized items |
+| GET `/api/v3/jobs/{job_id}/history` | read | Retained events and terminal summary |
+| POST `/api/v3/jobs/cancellations` | write | Schema1/jobs-v1 and job_id, keyed cancellation |
+| GET `/api/v3/jobs/cancellations/keys` | read | Principal-scoped cancellation lookup |
+| POST `/api/v3/jobs/retries` | write | Schema1/jobs-v1 and source_job_id, failed-item child with original target/spec and SHA pins |
+| GET `/api/v3/jobs/retries/keys` | read | Principal-scoped retry lookup |
+| GET `/api/v3/jobs/{job_id}/progress` | read | Scoped archive UUID, progress and event position |
+| GET `/api/v3/jobs/{job_id}/events` | read | Bounded retained event page |
+| GET `/api/v3/jobs/{job_id}/events/stream` | read | Finite event stream with durable job-scoped cursors |
+| GET `/api/v3/jobs/{job_id}/result` | read | Original committed envelope with its admitted archive UUID |
+| GET `/api/v3/jobs/{job_id}/outcome` | read | Aggregate item and attempt provenance |
+| GET `/api/v3/jobs/{job_id}/attempts/{attempt_id}/result` | read | Exact original envelope for the selected attempt |
+
+A v3 acceptance identifies both the original compatibility archive and the
+archive receiving this job. Its `storage` object contains the immutable
+target, spec version and digest. Single-job responses link to the storage
+resource with `rel="storage-scope"`. From a list entry use
+`/api/v3/jobs/{job_id}/storage`. For a job admitted with `jobs-v2`, use
+v3 for all subsequent reads and actions. V2 lists contain legacy jobs only.
+
+To sync a saved Library entry, send the following JSON to
+`POST /api/v3/jobs/syncs` with an `Idempotency-Key`. Substitute the saved
+repository selector. The server resolves its destination and returns the
+accepted job URL in `Location`.
+
+```json
+{
+  "schema_version": 2,
+  "namespace": "jobs-v2",
+  "selectors": ["model:example-org/example-model"]
+}
+```
+
 ### Desired Library destination
 
 | Method/path | Request/result |
@@ -1450,6 +1499,6 @@ the original target rather than following a changed default. Existing-key job
 observation occurs before fresh placement capture: a matching original accepted
 request still returns its original job after a destination change. Its immutable
 intent JSON/digest and sealed target/spec scope remain unchanged. Fresh
-nonoriginal or mixed-destination job intake refuses422 until target-aware execution
-is explicitly available. The current built browser still uses v2 Library
+legacy requests with a nonoriginal destination refuse with 422. A v3 job
+selection spanning multiple saved targets conflicts with 409. The current built browser still uses v2 Library
 resources and does not expose destination selection.

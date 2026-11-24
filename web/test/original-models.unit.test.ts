@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import browserContracts from "../src/wire/contracts.json";
 import {
+    decodeClientRead,
     decodeNamed,
     routeContracts,
     routeDefinitions,
@@ -74,7 +75,7 @@ function corpusEntry(entry: unknown) {
         value: item.value,
     };
 }
-const corpus = wireArray(sourceCorpus.originals, corpusEntry, 1, 1024);
+const corpus = wireArray(sourceCorpus.originals, corpusEntry, 1, 1152);
 const incorrect = wireArray(sourceCorpus.incorrect, corpusEntry, 1, 2048);
 test.each(corpus)(
     "original source serializer $id validates without inventing API values",
@@ -200,7 +201,9 @@ test("every registered route decodes its independently chosen path/query inputs 
                         route.id === "placement_library_entries") &&
                     parameter.name === "after"
                         ? "model:org/name"
-                        : route.id === "jobs_list" && parameter.name === "after"
+                        : (route.id === "jobs_list" ||
+                                route.id === "target_jobs_list") &&
+                            parameter.name === "after"
                           ? "e".repeat(32)
                           : route.id === "indexed_library" &&
                               parameter.name === "facet"
@@ -242,6 +245,54 @@ test("every registered route decodes its independently chosen path/query inputs 
             if (sample === undefined)
                 throw new Error("Missing original success body.");
             expect(() => contract.decodeSuccess(sample.value)).not.toThrow();
+        }
+    }
+});
+test("whole and attempt v3 job results preserve the target archive in original responses", () => {
+    const archiveId = "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d";
+    const routes = [
+        [
+            "sync",
+            routeContracts.target_jobs_result_sync,
+            routeContracts.target_jobs_attempt_result_sync,
+        ],
+        [
+            "plan",
+            routeContracts.target_jobs_result_plan,
+            routeContracts.target_jobs_attempt_result_plan,
+        ],
+        [
+            "verify --revision",
+            routeContracts.target_jobs_result_verify,
+            routeContracts.target_jobs_attempt_result_verify,
+        ],
+    ] as const;
+    const originals = corpus
+        .filter((entry) => entry.definition === "ClientRead")
+        .map(({ value }) => {
+            if (!isRecord(value) || !isRecord(value.envelope))
+                throw new Error("Missing original job response envelope.");
+            return {
+                response: decodeClientRead(value),
+                payload: value.envelope.data,
+            };
+        })
+        .filter(({ response }) => response.archive_id === archiveId);
+    for (const [command, whole, attempt] of routes) {
+        const matches = originals.filter(
+            ({ response }) => response.envelope.command === command,
+        );
+        expect(matches).toHaveLength(2);
+        for (const { response, payload } of matches) {
+            expect(response.next_cursor).toBeNull();
+            expect(() => whole.decodeSuccess(payload), command).not.toThrow();
+            expect(() => attempt.decodeSuccess(payload), command).not.toThrow();
+            if (command !== "plan") {
+                expect(response.envelope.data.archive_id).toBe(archiveId);
+                expect(response.envelope.data.run_id).toBe(
+                    response.envelope.run_id,
+                );
+            }
         }
     }
 });

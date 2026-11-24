@@ -285,9 +285,9 @@ def test_native_seal_refuses_intent_archive_mismatch_and_rolls_back_scope(scope,
             replacement = unit
             if unit.sql.startswith("INSERT INTO job_specifications"):
                 parameters = list(unit.parameters)
-                original = parameters[3]
-                parameters[3] = original.replace(config.storage.archive_id, OTHER_ARCHIVE)
-                assert len(parameters[3].encode()) == len(original.encode())
+                original = parameters[-2]
+                parameters[-2] = original.replace(config.storage.archive_id, OTHER_ARCHIVE)
+                assert len(parameters[-2].encode()) == len(original.encode())
                 replacement = Statement(unit.sql, tuple(parameters), unit.require_rows)
             changed.append(replacement)
         return original_submit(tuple(changed), guard=guard)

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Self
 
+from hfcache.job_boot import current_boot_id
 from hfcache.job_contract import JobModel
 from hfcache.job_inheritance import require_clean_inheritance
 from hfcache.job_protocol import JobProtocolError, ProcessIdentity, WorkerIdentity
@@ -84,7 +85,7 @@ def observed_process_identity(instance_id: str, pid: int | None = None) -> Proce
         group, session, started = before
         return ProcessIdentity(
             instance_id=instance_id,
-            boot_id=_read(Path("/proc/sys/kernel/random/boot_id"), 128).decode("ascii").strip(),
+            boot_id=current_boot_id(),
             pid=number,
             start_ticks=started,
             session_id=session,
@@ -187,7 +188,7 @@ def stopped_identity(identity: WorkerIdentity) -> StoppedOwnerProof | None:  # n
     observations are required. This still grants no escaped-descendant coverage.
     """
     try:
-        boot = _read(Path("/proc/sys/kernel/random/boot_id"), 128).decode("ascii").strip()
+        boot = current_boot_id()
         if boot != identity.boot_id:
             return None  # A changed host boot needs its separate protected fence.
         if not _complete_proc_view():
@@ -332,6 +333,15 @@ class PeerProcess:
             return type(self)(self.identity, descriptor)
         except OSError:
             raise JobProtocolError from None
+
+    def wait_exit(self) -> None:
+        """An unresolved observer keeps the caller's guard until its original pidfd signals."""
+        if self._pidfd < 0:
+            raise JobProtocolError
+        poller = select.poll()
+        poller.register(self._pidfd, select.POLLIN)
+        if not any(events & select.POLLIN for _, events in poller.poll()):
+            raise JobProtocolError
 
     def stop_proof(self) -> StoppedOwnerProof | None:
         """Original death plus two empty observations; unknown facts never pass."""

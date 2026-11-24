@@ -118,6 +118,11 @@ def test_tcp_control_keys_are_principal_scoped_and_duplicate_cancellation_has_on
             duplicate = await client.post(ROOT + "/cancellations", json=body, headers=headers)
             assert duplicate.status_code == 200
             assert duplicate.json()["envelope"]["data"] == first
+            conflict = await client.post(
+                ROOT + "/cancellations", json=body | {"job_id": "f" * 32}, headers=headers
+            )
+            assert conflict.status_code == 409, conflict.text
+            assert conflict.json()["code"] == "HFAPI012"
             reader = await client.get(
                 ROOT + "/cancellations/keys",
                 headers=_headers(READER_TOKEN) | {"Idempotency-Key": "owned-cancel-key"},

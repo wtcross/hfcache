@@ -145,6 +145,15 @@ JOBS_WRITER_POST_PATHS = (
     "/api/v2/jobs/cancellations",
     "/api/v2/jobs/retries",
 )
+TARGET_JOBS_READ_PATHS = tuple(path.replace("/api/v2/", "/api/v3/") for path in JOBS_READ_PATHS)
+TARGET_JOBS_POST_MODELS = {
+    "/api/v3/jobs/syncs": "TargetJobSubmission",
+    "/api/v3/jobs/plans": "TargetJobSubmission",
+    "/api/v3/jobs/verifications": "TargetVerificationSubmission",
+    "/api/v3/jobs/cancellations": "JobCancellationSubmission",
+    "/api/v3/jobs/retries": "JobRetrySubmission",
+}
+TARGET_JOBS_WRITER_POST_PATHS = TARGET_JOBS_POST_MODELS.keys() - {"/api/v3/jobs/plans"}
 SCHEDULE_READ_PATHS = (
     "/api/v2/schedules",
     "/api/v2/schedules/{schedule_id}",
@@ -162,6 +171,8 @@ ROUTES = (
     + tuple(("POST", path) for path in LIBRARY_POST_PATHS)
     + tuple(("GET", path) for path in JOBS_READ_PATHS)
     + tuple(("POST", path) for path in (*JOBS_READER_POST_PATHS, *JOBS_WRITER_POST_PATHS))
+    + tuple(("GET", path) for path in TARGET_JOBS_READ_PATHS)
+    + tuple(("POST", path) for path in TARGET_JOBS_POST_MODELS)
     + tuple(("GET", path) for path in SCHEDULE_READ_PATHS)
     + SCHEDULE_MUTATIONS
     + tuple(("GET", path) for path in (*STORAGE_ADMIN_READ_PATHS, *STORAGE_READ_PATHS))
@@ -259,6 +270,17 @@ async def raw_request(  # noqa: PLR0913 - independent HTTP authentication/body d
     return start["status"], payload.decode(), received, dict(start["headers"])
 
 
+def _documented_target_job_routes(document):
+    section = document.split("### Target-aware durable job requests\n", 1)[1].split("\n#", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("| ")]
+    assert lines[0] == "| Method/path | Authorization | Request/result |"
+    routes = {
+        tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
+    }
+    assert len(routes) == 17
+    return routes
+
+
 @pytest.mark.parametrize("docs_enabled", [False, True])
 def test_every_registered_rest_method_has_an_independent_security_case(configured, docs_enabled):
     server, archive, lock = configured
@@ -273,7 +295,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (99 if docs_enabled else 98)
+    assert len(actual) == (116 if docs_enabled else 115)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -336,6 +358,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
         | library_documented
         | jobs_documented
         | observations_documented
+        | _documented_target_job_routes(document)
         | schedules_documented
         | targets_documented
         | provider_documented
@@ -556,6 +579,7 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                             token == READER
                             and (
                                 path in JOBS_WRITER_POST_PATHS
+                                or path in TARGET_JOBS_WRITER_POST_PATHS
                                 or path.removeprefix(PREFIX) in WRITER_POSTS
                             )
                         )
@@ -579,6 +603,28 @@ def test_reader_writer_roles_cover_all_routes_without_admission_or_hub_access(co
                     else:
                         assert status not in {401, 403, 405}, (path, payload)
                     assert all(value not in payload for value in (WRITER, READER, MCP))
+            assert app.state.operations.list() == ()
+
+    asyncio.run(exercise())
+    assert not archive.exists()
+
+
+def test_target_job_newline_aliases_apply_roles_before_body_and_refuse_qualified_callers(
+    configured,
+):
+    server, archive, lock = configured
+    app = create_app(server, instance_lock_path=lock)
+
+    async def exercise():
+        async with app.router.lifespan_context(app):
+            for path in TARGET_JOBS_POST_MODELS:
+                for token in (READER, WRITER):
+                    status, payload, received, _ = await raw_request(
+                        app, "POST", path + "\n", (f"Bearer {token}".encode(),), body=b"{"
+                    )
+                    denied = token == READER and path in TARGET_JOBS_WRITER_POST_PATHS
+                    assert status == (403 if denied else 422), (path, payload)
+                    assert received == 0
             assert app.state.operations.list() == ()
 
     asyncio.run(exercise())
@@ -784,6 +830,26 @@ def test_durable_job_posts_have_explicit_closed_namespace_and_no_host_fields(con
     assert set(request["properties"]) == {"schema_version", "namespace", "selectors"}
     assert set(request["required"]) == {"schema_version", "namespace"}
     assert request["properties"]["namespace"]["const"] == "jobs-v1"
+    for path, model in TARGET_JOBS_POST_MODELS.items():
+        request_schema = schema["paths"][path]["post"]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]
+        assert request_schema == {"$ref": "#/components/schemas/" + model}
+    selector = schema["components"]["schemas"]["TargetJobSubmission"]
+    verify = schema["components"]["schemas"]["TargetVerificationSubmission"]
+    for target_request in (selector, verify):
+        assert target_request["additionalProperties"] is False
+        assert target_request["properties"]["schema_version"]["const"] == 2
+        assert target_request["properties"]["namespace"]["const"] == "jobs-v2"
+    assert set(selector["properties"]) == {"schema_version", "namespace", "selectors"}
+    assert set(verify["properties"]) == {
+        "schema_version",
+        "namespace",
+        "mode",
+        "target_id",
+        "revision",
+        "publication_id",
+    }
     guarded = schema["components"]["schemas"]["GuardedJobSubmission"]
     assert guarded["additionalProperties"] is False
     guarded_fields = {

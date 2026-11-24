@@ -4,6 +4,9 @@
 - Status: Accepted design; runtime, recovery and provider qualification required.
 - Date: 2026-11-16.
 
+[Decision 183](decision-183.md) specifies how the same selected SQL owner
+admits negotiated target jobs while retaining the native provider registration.
+
 ## Context
 
 Storage operations are distinct from the closed sync/plan/verify job protocol.

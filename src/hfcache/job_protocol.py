@@ -16,8 +16,14 @@ from hfcache.job_execution import (  # noqa: TC001 - Pydantic runtime fields
     LibraryMetadataSnapshot,
 )
 from hfcache.job_measurements import MeasurementBatch
-from hfcache.job_models import FrozenJobIntent  # noqa: TC001 - Pydantic runtime union
+from hfcache.job_models import StoredJobIntent  # noqa: TC001 - Pydantic runtime union
 from hfcache.job_recovery_models import FrozenAttemptWork  # noqa: TC001 - runtime Pydantic field
+from hfcache.job_target import (
+    TARGET_JOB_VERSION,
+    AttemptTarget,
+    NativeTargetRegistration,
+    TargetExecutionFacts,
+)
 from hfcache.models import (
     ArchiveIdField,
     CommitShaField,
@@ -29,6 +35,7 @@ from hfcache.models import (
     as_tuple,
 )
 from hfcache.reporting import Envelope
+from hfcache.storage_models import storage_spec_digest
 
 MAX_FRAME_BYTES = 16 * 1024 * 1024
 MAX_RESULT_BYTES = 4 * 1024 * 1024
@@ -39,8 +46,24 @@ _MIN_KEY_BYTES = 32
 _MAX_KEY_BYTES = 4096
 type WorkerRole = Literal["writer", "verifier"]
 type IdleReason = Literal[
-    "paused", "busy", "no_work", "metadata_capacity", "draining", "authorization"
+    "paused",
+    "busy",
+    "no_work",
+    "metadata_capacity",
+    "draining",
+    "authorization",
+    "target_unavailable",
 ]
+
+
+def _private_version(value: object) -> int:
+    if type(value) is not int or value not in {1, 2}:
+        message = "unsupported private job protocol version"
+        raise ValueError(message)
+    return value
+
+
+PrivateVersion = Annotated[Literal[1, 2], BeforeValidator(_private_version)]
 
 
 class JobProtocolError(OperationError):
@@ -89,15 +112,25 @@ class AttemptScope(ControllerBinding):
         )
 
 
+class TargetAttemptScope(AttemptScope):
+    target: AttemptTarget
+
+
+AnyAttemptScope = TargetAttemptScope | AttemptScope
+
+
 class JobLease(JobModel):
-    schema_version: SchemaOne
-    scope: AttemptScope
+    schema_version: PrivateVersion
+    scope: AnyAttemptScope
+    storage: TargetExecutionFacts | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     capability: Sha256 = Field(repr=False)
     attempt_state: Literal["claimed", "running", "stopping", "uncertain"]
     last_sequence: int = Field(strict=True, ge=0, le=_MAX_INTEGER)
     domain_run_id: RunIdField
     config_fingerprint: Sha256
-    intent: FrozenJobIntent
+    intent: StoredJobIntent
     work: FrozenAttemptWork
     resolved: Annotated[tuple[ResolvedItem, ...], BeforeValidator(as_tuple), Field(max_length=100)]
     metadata: LibraryMetadataSnapshot | None
@@ -105,12 +138,52 @@ class JobLease(JobModel):
 
     @model_validator(mode="after")
     def exact_intent(self) -> Self:
+        if isinstance(self.scope, TargetAttemptScope):
+            target = self.scope.target
+            if (
+                self.schema_version != TARGET_JOB_VERSION
+                or self.intent.schema_version != TARGET_JOB_VERSION
+                or self.storage is None
+                or (
+                    target.target_id,
+                    target.archive_id,
+                    target.spec_version,
+                    target.snapshot_digest,
+                )
+                != (
+                    self.intent.target_id,
+                    self.intent.archive_id,
+                    self.intent.storage_spec_version,
+                    self.intent.storage_snapshot_digest,
+                )
+                or (
+                    target.target_id,
+                    target.archive_id,
+                    target.spec_version,
+                    target.snapshot_digest,
+                )
+                != (
+                    self.storage.spec.target_id,
+                    self.storage.spec.archive_id,
+                    self.storage.spec.spec_version,
+                    storage_spec_digest(self.storage.spec),
+                )
+            ):
+                message = "negotiated lease differs from admitted storage scope"
+                raise ValueError(message)
+        elif (
+            self.schema_version != 1
+            or self.intent.schema_version != 1
+            or self.storage is not None
+            or self.scope.archive_id != self.intent.archive_id
+        ):
+            message = "lease differs from its exact frozen execution scope"
+            raise ValueError(message)
         ordinals = tuple(item.ordinal for item in self.resolved)
         if (
             self.scope.item_ordinal is not None
             or (self.attempt_state == "claimed" and self.last_sequence != 0)
             or (self.attempt_state == "running" and self.last_sequence == 0)
-            or self.scope.archive_id != self.intent.archive_id
             or self.work.command != self.intent.command
             or (
                 self.work.selected_ordinals is not None
@@ -150,13 +223,24 @@ class HelloReply(JobModel):
 
 
 class WorkerClaim(JobModel):
-    schema_version: SchemaOne
+    schema_version: PrivateVersion
     progress_version: SchemaOne
     recovery_version: SchemaOne
     action: Literal["claim"]
     role: WorkerRole
     worker: WorkerIdentity
     binding: ControllerBinding
+
+    target_profile: NativeTargetRegistration | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def negotiated(self) -> Self:
+        if (self.schema_version == TARGET_JOB_VERSION) != (self.target_profile is not None):
+            message = "target negotiation requires the original native enrollment reference"
+            raise ValueError(message)
+        return self
 
 
 class Claimed(JobModel):
@@ -166,9 +250,16 @@ class Claimed(JobModel):
 
 
 class ClaimIdle(JobModel):
-    schema_version: SchemaOne
+    schema_version: PrivateVersion
     outcome: Literal["idle"]
     reason: IdleReason
+
+    @model_validator(mode="after")
+    def negotiated_reason(self) -> Self:
+        if (self.schema_version == TARGET_JOB_VERSION) != (self.reason == "target_unavailable"):
+            message = "target custody refusals require the negotiated target protocol"
+            raise ValueError(message)
+        return self
 
 
 ClaimReply = Annotated[Claimed | ClaimIdle, Field(discriminator="outcome")]
@@ -234,10 +325,22 @@ ReportPayload = Annotated[
 ]
 
 
-class WorkerReport(JobModel):
-    schema_version: SchemaOne
+class ScopedFrame(JobModel):
+    schema_version: PrivateVersion
+    scope: AnyAttemptScope
+
+    @model_validator(mode="after")
+    def version_matches(self) -> Self:
+        if (self.schema_version == TARGET_JOB_VERSION) != isinstance(
+            self.scope, TargetAttemptScope
+        ):
+            message = "private message version differs from its signed attempt scope"
+            raise ValueError(message)
+        return self
+
+
+class WorkerReport(ScopedFrame):
     action: Literal["report"]
-    scope: AttemptScope
     capability: Sha256 = Field(repr=False)
     sequence: int = Field(strict=True, ge=1, le=_MAX_INTEGER)
     payload: ReportPayload
@@ -247,24 +350,18 @@ class WorkerReport(JobModel):
         return self.payload.model_dump(mode="json")
 
 
-class ReportAck(JobModel):
-    schema_version: SchemaOne
-    scope: AttemptScope
+class ReportAck(ScopedFrame):
     sequence: int = Field(strict=True, ge=1, le=_MAX_INTEGER)
     payload_digest: Sha256
     control: Literal["continue", "drain"]
 
 
-class WorkerControlRequest(JobModel):
-    schema_version: SchemaOne
+class WorkerControlRequest(ScopedFrame):
     action: Literal["control"]
-    scope: AttemptScope
     capability: Sha256 = Field(repr=False)
 
 
-class WorkerControlReply(JobModel):
-    schema_version: SchemaOne
-    scope: AttemptScope
+class WorkerControlReply(ScopedFrame):
     cancel_requested: bool
     control: Literal["continue", "drain"]
 
@@ -329,9 +426,12 @@ def attempt_capability(key: bytes, scope: AttemptScope) -> str:
     if type(key) is not bytes or not _MIN_KEY_BYTES <= len(key) <= _MAX_KEY_BYTES:
         raise JobProtocolError
     body = scope.model_dump(mode="json", exclude={"item_ordinal"})
-    return hmac.new(
-        key, b"hfcache\0jobs\0attempt-capability\0v1\0" + canonical_bytes(body), hashlib.sha256
-    ).hexdigest()
+    domain = (
+        b"hfcache\0jobs\0attempt-capability\0v2\0"
+        if isinstance(scope, TargetAttemptScope)
+        else b"hfcache\0jobs\0attempt-capability\0v1\0"
+    )
+    return hmac.new(key, domain + canonical_bytes(body), hashlib.sha256).hexdigest()
 
 
 def capability_digest(capability: str) -> str:

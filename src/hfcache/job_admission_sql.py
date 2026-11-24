@@ -26,9 +26,23 @@ _RETRY_CAPTURE = """EXISTS(SELECT 1 FROM configuration_owner WHERE singleton=1
 
 
 def retry_capture(
-    capture: RetryAdmission, principal: Principal, authority_digest: str, archive_id: str
+    capture: RetryAdmission,
+    principal: Principal,
+    authority_digest: str,
+    archive_id: str,
+    *,
+    negotiated: bool = False,
 ) -> tuple[str, tuple[str | int, ...]]:
-    return _RETRY_CAPTURE, (
+    # The parent is already frozen. The compatibility projection enables only
+    # the original, so schema19 checks a negotiated parent's authoritative head.
+    sql = _RETRY_CAPTURE
+    if negotiated:
+        sql = sql.replace(
+            "SELECT 1 FROM targets WHERE target_id='default' AND archive_id=? AND enabled=1",
+            "SELECT 1 FROM storage_targets t JOIN storage_target_heads h USING(target_id) "
+            "WHERE t.archive_id=? AND h.desired_state='enabled'",
+        )
+    return sql, (
         authority_digest,
         archive_id,
         capture.source_job_id,

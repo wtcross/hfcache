@@ -17,7 +17,7 @@ import pytest
 from hfcache import locking, storage
 from hfcache.archive import initialize_archive
 from hfcache.config import RepositoryConfig, load_config
-from hfcache.identity import new_run_id
+from hfcache.identity import CommitSha, new_run_id
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.job_contract import LibraryVersion, ProductPolicy, ResolvedItem
 from hfcache.job_execution import LibraryMetadataEntry, LibraryMetadataSnapshot, materialize
@@ -27,6 +27,8 @@ from hfcache.job_models import (
     FrozenVerificationIntent,
     JobSubmission,
     JobVerificationSubmission,
+    TargetLibraryIntent,
+    TargetVerificationIntent,
 )
 from hfcache.job_protocol import (
     AttemptScope,
@@ -36,14 +38,18 @@ from hfcache.job_protocol import (
     JobLease,
     JobProtocolError,
     ReportAck,
+    TargetAttemptScope,
     WorkerControlReply,
     canonical_bytes,
     payload_digest,
 )
 from hfcache.job_recovery_models import FrozenAttemptWork
+from hfcache.job_target import AttemptTarget, PhysicalOwner, TargetExecutionFacts
 from hfcache.logging import reset
 from hfcache.paths import ArchiveLayout
 from hfcache.storage import parse_mount_table
+from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy, storage_spec_digest
+from hfcache.storage_provider_contract import storage_provider_mountpoint
 from tests.unit.test_synchronize import (
     ARCHIVE_ID,
     CONTENT,
@@ -75,7 +81,8 @@ class PinnedHub(FakeHub):
 
 
 class Controller:
-    def __init__(self, config, intent, metadata, *, lose=None, drain=False):
+    def __init__(self, config, intent, metadata, *, lose=None, drain=False, target=None):  # noqa: PLR0913
+        self.target = target
         self.config, self.intent, self.metadata = config, intent, metadata
         self.binding = ControllerBinding(
             controller_id=ARCHIVE_ID,
@@ -119,15 +126,32 @@ class Controller:
                 epoch=1,
                 worker_incarnation_id=request.worker.instance_id,
             )
+            facts = None
+            if self.target is not None:
+                policy, facts = self.target
+                assert request.target_profile.policy_digest == policy.digest
+                scope = TargetAttemptScope(
+                    **scope.model_dump(),
+                    target=AttemptTarget(
+                        target_id=facts.spec.target_id,
+                        archive_id=facts.spec.archive_id,
+                        spec_version=facts.spec.spec_version,
+                        snapshot_digest=storage_spec_digest(facts.spec),
+                    ),
+                )
+                config = materialize(self.intent, self.config, spec=facts.spec, policy=facts.policy)
+            else:
+                config = materialize(self.intent, self.config)
             self.claimed = Claimed(
                 schema_version=1,
                 outcome="claimed",
                 lease=JobLease(
-                    schema_version=1,
+                    schema_version=self.intent.schema_version,
+                    storage=facts,
                     scope=scope,
                     capability=self.capability,
                     domain_run_id=self.domain_run,
-                    config_fingerprint=materialize(self.intent, self.config).fingerprint(),
+                    config_fingerprint=config.fingerprint(),
                     intent=self.intent,
                     work=FrozenAttemptWork(
                         schema_version=1,
@@ -170,7 +194,10 @@ class Controller:
 
         assert request.capability == self.capability
         return WorkerControlReply(
-            schema_version=1, scope=request.scope, cancel_requested=False, control="continue"
+            schema_version=request.schema_version,
+            scope=request.scope,
+            cancel_requested=False,
+            control="continue",
         )
 
     def report(self, report, peer, *, role):
@@ -185,7 +212,7 @@ class Controller:
             else:
                 assert key == len(self.accepted) + 1
                 ack = ReportAck(
-                    schema_version=1,
+                    schema_version=report.schema_version,
                     scope=report.scope,
                     sequence=report.sequence,
                     payload_digest=payload_digest(report.payload),
@@ -315,13 +342,14 @@ def intent_for(owned, command):
     )
 
 
-def run_child(owned, path, role, *, twice=False, uncertain=False):
+def run_child(owned, path, role, *, twice=False, uncertain=False, target=None):  # noqa: PLR0913
     _, _, _, _, layout, config_path, mount, companion = owned
     fixture = companion.parent / "fixture.json"
     fixture.write_text(
         json.dumps(
             {
                 "role": role,
+                "target": target,
                 "config": str(config_path),
                 "mount": str(mount),
                 "companion": str(companion),
@@ -598,6 +626,9 @@ def child(path):
 
         client = HubClient(api=hub, token=ResolvedToken(source=TokenSource.NONE))
         commands.HubClient.of = lambda *_args, **_kwargs: client
+    native = None
+    if fixture["target"] is not None:
+        native = _fixture_native(config, fixture["target"], pytest.MonkeyPatch())
     worker = JobWorker(
         config,
         JobClient(
@@ -608,6 +639,7 @@ def child(path):
         ),
         observed_identity(new_run_id()),
         companion_path=Path(fixture["companion"]),
+        native_targets=native,
         heartbeat_seconds=0.01,
         retry_seconds=0.01,
     )
@@ -637,3 +669,236 @@ def child(path):
             }
         )
     )
+
+
+def _fixture_native(config, fixture, monkeypatch):
+    """Synthetic native enrollment/NFS tables, real mount IDs, FDs, sentinel and flock."""
+    from tests.unit.test_storage_provider_identity import fixture_mount_id  # noqa: PLC0415
+
+    policy = StorageProviderPolicy.model_validate(fixture["policy"])
+    facts = TargetExecutionFacts.model_validate(fixture["facts"])
+    root = Path(storage_provider_mountpoint(facts.spec, facts.policy))
+    kernel = fixture["kernel"]
+    dev = root.stat().st_dev
+    dev_text = f"{os.major(dev)}:{os.minor(dev)}"
+    source = facts.spec.snapshot.binding
+    endpoint = next(
+        owner.endpoint for owner in facts.owners if owner.target_id == facts.spec.target_id
+    )
+    row = (
+        f"{fixture_mount_id(root)} 1 {dev_text} / {root} rw,nosuid,nodev,noexec - nfs4 "
+        f"{source.server}:{source.export} rw,hard,addr={endpoint},"
+        "proto=tcp,vers=4.2,local_lock=none\n"
+    )
+    table = b"1 0 8:1 / / rw - xfs /dev/fixture rw\n"
+    if not fixture.get("underlay"):
+        table += row.encode()
+    monkeypatch.setattr("hfcache.storage_provider_identity._mountinfo", lambda _: table)
+    monkeypatch.setattr(
+        "hfcache.storage_provider_identity._read_host_volume_table",
+        f"NV SERVER PORT DEV FSID FSC\nv4 c0000201 801 {dev_text} a:{kernel} no\n".encode,
+    )
+    lock = locking.lock_path()
+    lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock.touch(mode=0o600, exist_ok=True)
+    held = lock.stat()
+    from hfcache.job_target_execution import NativeJobTargets  # noqa: PLC0415
+    from hfcache.storage_provider_bootstrap import _CapturedFile, decode_bootstrap  # noqa: PLC0415
+    from tests.unit.test_storage_provider_bootstrap import _settings  # noqa: PLC0415
+
+    body = json.dumps(
+        _settings()
+        | {
+            "archive_lock_inode": held.st_ino,
+            "archive_lock_device": held.st_dev,
+            "original_root": str(config.storage.archive_root),
+            "original_archive_id": config.storage.archive_id,
+            "approved_policies": [
+                {"version": version, "digest": digest}
+                for version, digest in sorted(
+                    {(policy.version, policy.digest), (facts.policy.version, facts.policy.digest)}
+                )
+            ],
+        }
+    ).encode()
+    capture = _CapturedFile(lock.parent / "fixture-enrollment", os.geteuid(), body, ())
+    monkeypatch.setattr(
+        NativeJobTargets, "private_view", lambda *_: Path("/proc/self/ns/mnt").stat().st_ino
+    )
+    return NativeJobTargets(
+        config, lock.parent / "fixture-policy", policy, capture, decode_bootstrap(body)
+    )
+
+
+def _target_fixtures(owned, tmp_path):
+    from tests.unit.test_storage_provider_contract import (  # noqa: PLC0415
+        OTHER_ARCHIVE_ID,
+        _policy,
+        _spec,
+    )
+
+    config, _, _, _, original, _, table, _ = owned
+    base = tmp_path / "managed"
+    policy = _policy().model_copy(update={"managed_mount_base": str(base)})
+    secondary = ArchiveLayout(base / "secondary")
+    secondary.root.mkdir(parents=True)
+    initialize_archive(
+        secondary,
+        archive_id=OTHER_ARCHIVE_ID,
+        table=parse_mount_table(nfs_line(str(secondary.root))),
+    )
+    table.write_text(nfs_line(str(original.root)) + nfs_line(str(secondary.root)))
+    specs = []
+    owners = []
+    for number, (layout, original_scope, archive_id) in enumerate(
+        ((original, True, config.storage.archive_id), (secondary, False, OTHER_ARCHIVE_ID)), 1
+    ):
+        data = _spec(policy, original=original_scope).model_dump(mode="json")
+        data["snapshot"]["archive_id"] = archive_id
+        if original_scope:
+            data["original_root"] = str(original.root)
+        spec = BoundStorageSpec.model_validate(data)
+        specs.append((layout, spec))
+        owners.append(
+            PhysicalOwner(
+                target_id=spec.target_id,
+                archive_id=archive_id,
+                endpoint="192.0.2.1",
+                filesystem_id=f"nfs4:000000000000000a:{number:016x}",
+                root_inode=layout.root.stat().st_ino,
+            )
+        )
+    targets = []
+    for number, (layout, spec) in enumerate(specs, 1):
+        facts = TargetExecutionFacts(spec=spec, policy=policy, owners=tuple(owners))
+        current = policy
+        if spec.target_id != "default":
+            # The deployed policy moved its managed base. The worker still
+            # needs the separately enrolled base frozen on the existing target.
+            current = policy.model_copy(
+                update={"version": policy.version + 1, "managed_mount_base": str(tmp_path / "new")}
+            )
+        fixture = {
+            "policy": current.model_dump(mode="json"),
+            "facts": facts.model_dump(mode="json"),
+            "kernel": number,
+        }
+        targets.append((layout, current, facts, fixture))
+    return targets
+
+
+def _target_intent(owned, command, facts, publication=None):
+    data = intent_for(owned, command).model_dump(mode="json")
+    data.update(
+        schema_version=2,
+        namespace="jobs-v2",
+        target_id=facts.spec.target_id,
+        archive_id=facts.spec.archive_id,
+        storage_spec_version=facts.spec.spec_version,
+        storage_snapshot_digest=storage_spec_digest(facts.spec),
+    )
+    data["request"].update(schema_version=2, namespace="jobs-v2")
+    if command == "verify":
+        data["request"].update(target_id=facts.spec.target_id, publication_id=publication)
+        return TargetVerificationIntent.model_validate(data)
+    return TargetLibraryIntent.model_validate(data)
+
+
+def test_target_qualified_processes_publish_and_verify_only_the_admitted_root(
+    owned, tmp_path, monkeypatch
+):
+    targets = _target_fixtures(owned, tmp_path)
+    config, _, _, metadata, *_ = owned
+    publications = []
+    for layout, policy, facts, fixture in targets:
+        for command in ("plan", "sync", "verify"):
+            publication = None
+            if command == "verify":
+                publication = json.loads(
+                    layout.repository(MODEL).revision_ref(CommitSha(SHA_A)).read_bytes()
+                )["publication_id"]
+                publications.append(publication)
+            intent = _target_intent(owned, command, facts, publication)
+            role = "verifier" if command == "verify" else "writer"
+            controller = Controller(
+                config, intent, metadata if command != "verify" else None, target=(policy, facts)
+            )
+            with serving(
+                tmp_path / ("socket-" + facts.spec.target_id + command), role, controller
+            ) as path:
+                observed = run_child(owned, path, role, target=fixture)
+            assert observed["executed"]
+            assert controller.outcome is not None
+            assert controller.outcome.exit_code == 0, controller.outcome
+            if command != "plan":
+                report = Path(controller.outcome.data["report"])
+                assert (layout.root / report).is_file()
+                assert all(
+                    not (peer.root / report).exists() for peer, *_ in targets if peer != layout
+                )
+                assert controller.outcome.data["archive_id"] == facts.spec.archive_id
+            if command == "verify":
+                assert observed["offline"] == "1"
+                assert not observed["facts"]
+            for report, _ in controller.accepted.values():
+                assert report.schema_version == 2
+                assert report.scope.target.target_id == facts.spec.target_id
+    assert len(set(publications)) == 2
+    layout, policy, facts, fixture = targets[1]
+    # Identical SHA on the other target has different immutable publication evidence.
+    wrong = Controller(
+        config,
+        _target_intent(owned, "verify", facts, publications[0]),
+        None,
+        target=(policy, facts),
+    )
+    with serving(tmp_path / "wrong-pub", "verifier", wrong) as path:
+        run_child(owned, path, "verifier", target=fixture)
+    assert wrong.outcome is not None
+    assert wrong.outcome.exit_code != 0
+    assert all(report.payload.kind != "checkpoint" for report, _ in wrong.accepted.values())
+    before = {path: path.read_bytes() for path in layout.root.rglob("*") if path.is_file()}
+    missing = Controller(
+        config, _target_intent(owned, "sync", facts), metadata, target=(policy, facts)
+    )
+    with serving(tmp_path / "underlay", "writer", missing) as path:
+        observed = run_child(owned, path, "writer", target=fixture | {"underlay": True})
+    assert missing.outcome is not None
+    assert missing.outcome.exit_code != 0
+    assert not observed["downloads"]
+    assert before == {path: path.read_bytes() for path in layout.root.rglob("*") if path.is_file()}
+    _target_maintenance(config, owned, targets, monkeypatch)
+
+
+def _target_maintenance(config, owned, targets, monkeypatch):
+    from hfcache.credentials import ResolvedToken, TokenSource  # noqa: PLC0415
+    from hfcache.hub import HubClient  # noqa: PLC0415
+    from hfcache.job_target_execution import JobTargetGuard  # noqa: PLC0415
+    from hfcache.services.commands import CommandServices  # noqa: PLC0415
+    from hfcache.services.context import ExecutionContext  # noqa: PLC0415
+    from hfcache.services.requests import MaintenanceRequest, RepairRequest  # noqa: PLC0415
+
+    hub = PinnedHub(
+        revisions={SHA_A: dict(CONTENT)}, heads={MODEL.selector: SHA_A, DATASET.selector: SHA_A}
+    )
+    client = HubClient(api=hub, token=ResolvedToken(source=TokenSource.NONE))
+    monkeypatch.setattr(HubClient, "of", lambda *_args, **_kwargs: client)
+    for index, (layout, _policy, facts, fixture) in enumerate(targets):
+        other = targets[1 - index][0]
+        old_peer = {p: p.read_bytes() for p in other.root.rglob("*") if p.is_file()}
+        native = _fixture_native(config, fixture, monkeypatch)
+        effective = materialize(
+            _target_intent(owned, "sync", facts), config, spec=facts.spec, policy=facts.policy
+        )
+        service = CommandServices(
+            effective, ExecutionContext.create(), target=JobTargetGuard(native, facts)
+        )
+        result = service.prune(MaintenanceRequest(selectors=(MODEL.selector,), apply=True))
+        assert result.exit_code == 0, result.errors
+        repaired = service.repair(
+            RepairRequest(f"{MODEL.selector}@{SHA_A}", "owned target qualification")
+        )
+        assert repaired.exit_code == 0, repaired.errors
+        ref = json.loads(layout.repository(MODEL).revision_ref(CommitSha(SHA_A)).read_bytes())
+        assert ref["publication_id"] == repaired.data["replacement_publication_id"]
+        assert old_peer == {p: p.read_bytes() for p in other.root.rglob("*") if p.is_file()}

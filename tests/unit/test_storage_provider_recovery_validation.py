@@ -54,7 +54,7 @@ def rows(index, sql, parameters=()):
 def historical_prefix(monkeypatch, version):
     """Retain the exact accepted prefix only while creating old native fixtures."""
     chain = database.MIGRATIONS[:version]
-    assert len(database.MIGRATIONS) == 18
+    assert len(database.MIGRATIONS) >= 19
     with monkeypatch.context() as predecessor:
         predecessor.setattr(database, "MIGRATIONS", chain)
         predecessor.setattr(backup_module, "MIGRATIONS", chain)
@@ -62,14 +62,14 @@ def historical_prefix(monkeypatch, version):
         yield chain
 
 
-@pytest.fixture(params=[15, 16, 17, 18])
+@pytest.fixture(params=[15, 16, 17, 18, 19])
 def schema(request):
     return request.param
 
 
 @pytest.fixture
 def provider_store(tmp_path, monkeypatch, schema):
-    assert len(database.MIGRATIONS) == 18
+    assert len(database.MIGRATIONS) >= 19
     with historical_prefix(monkeypatch, schema), _open(tmp_path) as (index, library, _jobs):
         targets = TargetState(index, library.bootstrap, policy())
         target = targets.create(

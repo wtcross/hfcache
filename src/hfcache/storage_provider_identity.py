@@ -14,7 +14,7 @@ import threading
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from hfcache.errors import SafetyError
 from hfcache.models import ArchiveSentinel, load, serialize
@@ -29,7 +29,6 @@ from hfcache.storage_mounts import (
     verify_nfs_mount,
 )
 from hfcache.storage_provider_contract import (
-    StorageProviderRequest,
     storage_provider_archive_binding,
     storage_provider_mountpoint,
 )
@@ -38,9 +37,14 @@ from hfcache.storage_provider_protocol import valid_filesystem_id
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
 
+    from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy
+    from hfcache.storage_mounts import MountRecord
+
 MAX_SENTINEL_BYTES = 65536
 _NFS_PORT = 2049
 _VOLUME_TABLE = Path("/proc/self/net/nfsfs/volumes")
+_HOST_VOLUME_TABLE = Path("/proc/1/net/nfsfs/volumes")
+_PROJECTED_HOST_VOLUMES = Path("/etc/hfcache/storage-provider/kernel/nfs-volumes")
 
 
 def _refuse(code: str = "HFMNT016") -> SafetyError:
@@ -67,7 +71,23 @@ def _mountinfo(path: Path) -> bytes:
         os.close(descriptor)
 
 
-def _views(request: StorageProviderRequest) -> tuple[NfsMountProof, NfsMountProof]:
+class StorageIdentityScope(Protocol):
+    """Exact immutable facts required for read-only qualification of either owner."""
+
+    @property
+    def spec(self) -> BoundStorageSpec: ...
+
+    @property
+    def policy(self) -> StorageProviderPolicy: ...
+
+    @property
+    def target_id(self) -> str: ...
+
+    @property
+    def digest(self) -> str: ...
+
+
+def _views(request: StorageIdentityScope) -> tuple[NfsMountProof, NfsMountProof]:
     # Precondition: protected provider bootstrap has qualified the host PID
     # namespace. Container PID1 is not an independently proven host view.
     binding = storage_provider_archive_binding(request.spec, request.policy)
@@ -223,17 +243,107 @@ def _volume_id(table: bytes, source: tuple[bytes, bytes]) -> str:
 
 
 def _read_volume_table() -> bytes:
-    descriptor = os.open(_VOLUME_TABLE, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    return _read_proc_volumes(_VOLUME_TABLE)
+
+
+def _read_host_volume_table() -> bytes:
+    # Native job enrollment separately proves the initial PID namespace. The
+    # offline verifier may have its own network namespace and no NFS client there.
     try:
-        info = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != 0
-            or info.st_mode & 0o222
-            or info.st_dev != Path("/proc/self/mountinfo").stat().st_dev
+        return _read_proc_volumes(_HOST_VOLUME_TABLE)
+    except FileNotFoundError, PermissionError:
+        return _read_projected_host_volumes()
+
+
+def _host_volume_projection() -> tuple[MountRecord, MountRecord]:
+    rows = parse_mountinfo(_mountinfo(Path("/proc/self/mountinfo")))
+    matches = [row for row in rows if row.mount_point == _PROJECTED_HOST_VOLUMES]
+    if len(matches) != 1:
+        raise _refuse()
+    row = matches[0]
+    host_rows = parse_mountinfo(_mountinfo(Path("/proc/1/mountinfo")))
+    host_proc = [item for item in host_rows if item.mount_point == Path("/proc")]
+    if (
+        len(host_proc) != 1
+        or host_proc[0].filesystem_type != "proc"
+        or host_proc[0].source != "proc"
+        or str(host_proc[0].root) != "/"
+        or any(
+            item.mount_point.is_relative_to("/proc")
+            and item.mount_point != Path("/proc")
+            and _HOST_VOLUME_TABLE.is_relative_to(item.mount_point)
+            for item in host_rows
+        )
+    ):
+        raise _refuse()
+    if (
+        row.filesystem_type != "proc"
+        or row.source != "proc"
+        or str(row.root) != "/1/net/nfsfs/volumes"
+        or row.device != host_proc[0].device
+        or not {"ro", "nosuid", "nodev", "noexec"}.issubset(row.options)
+        or "rw" in row.options
+        or row.optional_fields
+    ):
+        raise _refuse()
+    return row, host_proc[0]
+
+
+def _read_projected_host_volumes() -> bytes:
+    # The manager supplies the original kernel file as a read-only private mount.
+    # A same-named regular file or a bind of another task's network table refuses.
+    mount, host = _host_volume_projection()
+    descriptor = os.open(
+        _PROJECTED_HOST_VOLUMES, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    )
+    try:
+        _require_descriptor_mount(descriptor, mount.mount_id)
+        held = os.fstat(descriptor)
+        try:
+            original = _HOST_VOLUME_TABLE.stat(follow_symlinks=False)
+        except FileNotFoundError, PermissionError:
+            original = None
+        host_device = os.makedev(*host.device)
+        # A private procfs superblock in the same PID namespace has its own
+        # device. Its corresponding kernel entry still has the same inode number.
+        if original is not None and (
+            original.st_dev not in {host_device, Path("/proc/self/mountinfo").stat().st_dev}
+            or original.st_ino != held.st_ino
+            or original.st_mode != held.st_mode
+            or original.st_uid != held.st_uid
         ):
             raise _refuse()
-        return _bounded_read(descriptor, MAX_NFS_VOLUME_BYTES)
+        table = _read_volume_descriptor(descriptor, device=host_device)
+        _require_descriptor_mount(descriptor, mount.mount_id)
+        if (
+            _host_volume_projection() != (mount, host)
+            or not os.path.samestat(held, _PROJECTED_HOST_VOLUMES.stat(follow_symlinks=False))
+            or (original is not None and not os.path.samestat(original, _HOST_VOLUME_TABLE.stat()))
+        ):
+            raise _refuse()
+        return table
+    finally:
+        os.close(descriptor)
+
+
+def _read_volume_descriptor(descriptor: int, *, device: int) -> bytes:
+    info = os.fstat(descriptor)
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & 0o222
+        or info.st_dev != device
+    ):
+        raise _refuse()
+    return _bounded_read(descriptor, MAX_NFS_VOLUME_BYTES)
+
+
+def _read_proc_volumes(path: Path) -> bytes:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        return _read_volume_descriptor(
+            descriptor, device=Path("/proc/self/mountinfo").stat().st_dev
+        )
     finally:
         os.close(descriptor)
 
@@ -251,7 +361,11 @@ def _require_descriptor_mount(descriptor: int, mount_id: int) -> None:
 
 
 def _filesystem_id(
-    descriptor: int, proofs: tuple[NfsMountProof, NfsMountProof], *, legacy: bool
+    descriptor: int,
+    proofs: tuple[NfsMountProof, NfsMountProof],
+    *,
+    legacy: bool,
+    host_network: bool = False,
 ) -> str:
     held = os.fstat(descriptor)
     device = os.major(held.st_dev), os.minor(held.st_dev)
@@ -274,9 +388,10 @@ def _filesystem_id(
             namespaces[path] = os.fstat(pin)
             if not os.path.samestat(namespaces[path], path.stat()):
                 raise _refuse()
-        first = _volume_id(_read_volume_table(), source)
+        read_volumes = _read_host_volume_table if host_network else _read_volume_table
+        first = _volume_id(read_volumes(), source)
         if (
-            first != _volume_id(_read_volume_table(), source)
+            first != _volume_id(read_volumes(), source)
             or not os.path.samestat(held, os.fstat(descriptor))
             or any(
                 not os.path.samestat(original, path.stat()) for path, original in namespaces.items()
@@ -347,6 +462,7 @@ class InspectedStorageIdentity:
     sentinel_sha256: str
     host_mount: NfsMountProof
     executor_mount: NfsMountProof
+    host_network: bool = False
 
     @property
     def descriptor(self) -> int:
@@ -380,12 +496,12 @@ class InspectedStorageIdentity:
             b"hfcache-storage-identity-v1\0" + serialize(self.evidence()).encode()
         ).hexdigest()
 
-    def revalidate(self, request: StorageProviderRequest) -> None:
+    def revalidate(self, request: StorageIdentityScope) -> None:
         """Fresh mount and retained descriptor/sentinel checks before effects."""
         with self._lease.borrow() as descriptor:
             self._revalidate(request, descriptor)
 
-    def _revalidate(self, request: StorageProviderRequest, descriptor: int) -> None:
+    def _revalidate(self, request: StorageIdentityScope, descriptor: int) -> None:
         try:
             if self.request_digest != request.digest or _views(request) != (
                 self.host_mount,
@@ -412,6 +528,7 @@ class InspectedStorageIdentity:
                     descriptor,
                     (self.host_mount, self.executor_mount),
                     legacy=self.physical.filesystem_id.startswith("0x"),
+                    host_network=self.host_network,
                 )
                 != self.physical.filesystem_id
                 or _views(request) != (self.host_mount, self.executor_mount)
@@ -423,9 +540,10 @@ class InspectedStorageIdentity:
 
 @contextmanager
 def inspect_storage_identity(
-    request: StorageProviderRequest,
+    request: StorageIdentityScope,
     *,
     legacy: bool = False,
+    host_network: bool = False,
 ) -> Generator[InspectedStorageIdentity]:
     """Prove mounts before any target I/O, then pin and read exact identity.
 
@@ -449,12 +567,22 @@ def inspect_storage_identity(
                 request.target_id,
                 archive_id,
                 endpoint,
-                _filesystem_id(descriptor, (host, executor), legacy=legacy),
+                _filesystem_id(
+                    descriptor, (host, executor), legacy=legacy, host_network=host_network
+                ),
                 observed.st_ino,
             )
             lease = _IdentityLease(descriptor)
             identity = InspectedStorageIdentity(
-                request.digest, root, lease, observed.st_dev, physical, digest, host, executor
+                request.digest,
+                root,
+                lease,
+                observed.st_dev,
+                physical,
+                digest,
+                host,
+                executor,
+                host_network,
             )
             identity.revalidate(request)
         except MountProofError, OSError:

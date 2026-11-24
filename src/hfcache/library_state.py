@@ -750,7 +750,11 @@ class LibraryState:
             return self._read_policy(snapshot)
 
     def capture(
-        self, selectors: tuple[str, ...], *, maximum: int = MAX_CAPTURE_ENTRIES
+        self,
+        selectors: tuple[str, ...],
+        *,
+        maximum: int = MAX_CAPTURE_ENTRIES,
+        target_aware: bool = False,
     ) -> LibraryCapture:
         """Read one Library scope; the admission owner must guard it at commit."""
         if (
@@ -789,7 +793,7 @@ class LibraryState:
                 "JOIN repositories r USING(repository_key) WHERE v.removed=0 "
                 "ORDER BY r.repository_id)"
             )
-            if has_storage_authority(snapshot):
+            if not target_aware and has_storage_authority(snapshot):
                 active = snapshot.query(
                     "SELECT desired_state FROM storage_target_heads WHERE target_id='default'"
                 )

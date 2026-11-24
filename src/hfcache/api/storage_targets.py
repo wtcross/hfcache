@@ -18,9 +18,12 @@ from hfcache.api.auth import (
     require_capability,
 )
 from hfcache.api.commands import _key, _no_query, offload_command
+from hfcache.api.durable_jobs import TARGET_ROOT as JOBS_ROOT
+from hfcache.api.durable_jobs import target_job_executor
 from hfcache.api.models import ReadResponse
 from hfcache.errors import HfcacheError, OperationError, RequestError
 from hfcache.identity import RepositoryIdentity, parse_run_id, parse_selector
+from hfcache.job_identity import JobCommand
 from hfcache.library_models import RemoveLibraryEntry  # noqa: TC001 - FastAPI body annotation
 from hfcache.library_state import nonsecret_guard
 from hfcache.redaction import RedactionSnapshot
@@ -131,6 +134,14 @@ def _provider_available(request: Request, targets: TargetState) -> bool:
     return lane is not None and lane.state.targets is targets and lane.can_admit(lane.state)
 
 
+def _target_execution_available(request: Request, targets: TargetState) -> bool:
+    jobs = getattr(request.app.state, "job_state", None)
+    if jobs is None or jobs.index is not targets.index:
+        return False
+    available = target_job_executor(request, jobs)
+    return available is not None and available(JobCommand.SYNC) and available(JobCommand.VERIFY)
+
+
 def _provider(
     request: Request, *, write: bool = False
 ) -> tuple[StorageProviderState, SelectedNativeProviderLane]:
@@ -222,7 +233,7 @@ def install_storage_routes(  # noqa: PLR0915 - closed versioned SQL resource reg
                 registration_available=policy is not None,
                 library_destinations_available=True,
                 provider_operations_available=_provider_available(request, state),
-                target_aware_execution_available=False,
+                target_aware_execution_available=_target_execution_available(request, state),
                 provider_policy_version=policy.version if policy is not None else None,
             )
             return rendered(request, "storage profile", value.model_dump(mode="json"))
@@ -412,7 +423,7 @@ def install_storage_routes(  # noqa: PLR0915 - closed versioned SQL resource reg
             ),
         )
 
-    @app.get("/api/v3/jobs/{job_id}/storage", response_model=ReadResponse)
+    @app.get(JOBS_ROOT + "/{job_id}/storage", response_model=ReadResponse)
     async def job_storage(request: Request, job_id: str) -> Response:
         _no_query(request)
         require_capability(request.state.principal, Capability.READ)

@@ -54,6 +54,10 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
   proofs remain in the task. STG003 next eligible after local delivery; no actual
   NFS/provider/execution/UI or stage acceptance follows. Stages4–5 stay draft.
 
+- [x] STG-003 Implement constrained current-host storage realization
+  (2026-11-24, installed source `a8c6208d`). The [task record](plans/tasks/stg-003-host-storage-provider.md#stock-writer-qualification)
+  records the installed native and stock outcomes and the source gate.
+
 ## Database-owned configuration and jobs (2026-11-11)
 
 - [x] DBJ-001 Specify authority, lifecycle and preserved legacy evidence

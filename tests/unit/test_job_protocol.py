@@ -370,6 +370,9 @@ def test_payload_vocabulary_is_closed_and_plain_digest_ignores_object_insertion_
             )
     for reason in ("paused", "busy", "no_work", "metadata_capacity", "draining", "authorization"):
         assert ClaimIdle(schema_version=1, outcome="idle", reason=reason).reason == reason
+    assert ClaimIdle(schema_version=2, outcome="idle", reason="target_unavailable")
+    with pytest.raises(ValidationError):
+        ClaimIdle(schema_version=1, outcome="idle", reason="target_unavailable")
 
 
 @pytest.mark.parametrize(
@@ -397,3 +400,41 @@ def test_lease_never_defaults_missing_reconnect_evidence(field):
 
 def test_running_reconnect_lease_preserves_observed_sequence():
     assert _lease(attempt_state="running", last_sequence=17).last_sequence == 17
+
+
+def test_target_capability_and_ack_bind_both_original_anchor_and_destination():
+    from hfcache.job_protocol import TargetAttemptScope  # noqa: PLC0415
+
+    old = _scope()
+    original = old.model_dump(mode="json")
+    target = {
+        "target_id": "secondary",
+        "archive_id": CONTROLLER,
+        "spec_version": 3,
+        "snapshot_digest": "1" * 64,
+    }
+    scope = TargetAttemptScope.model_validate(original | {"target": target})
+    key = bytes(range(32))
+    signed = attempt_capability(key, scope)
+    assert signed != attempt_capability(key, old)
+    assert scope.binding() == old.binding()
+    for change in (
+        {"target_id": "other"},
+        {"archive_id": examples.ARCHIVE_ID},
+        {"spec_version": 4},
+        {"snapshot_digest": "2" * 64},
+    ):
+        changed = TargetAttemptScope.model_validate(original | {"target": target | change})
+        assert attempt_capability(key, changed) != signed
+    data = {
+        "scope": scope.model_dump(mode="json"),
+        "action": "report",
+        "sequence": 1,
+        "capability": signed,
+        "payload": {"kind": "heartbeat"},
+    }
+    assert decode_message(WorkerReport, data | {"schema_version": 2}).scope == scope
+    with pytest.raises(JobProtocolError):
+        decode_message(WorkerReport, data | {"schema_version": 1})
+    with pytest.raises(JobProtocolError):
+        decode_message(WorkerReport, data | {"schema_version": 2, "scope": original})

@@ -31,6 +31,8 @@ from hfcache.models import (
     TransactionIdField,
     as_tuple,
 )
+from hfcache.storage_models import JobStorageScopeView  # noqa: TC001 - frozen admission resource
+from hfcache.target_contract import TargetId  # noqa: TC001 - runtime Pydantic field
 
 MAX_JOB_ITEMS = 100
 MAX_MANAGED_REPOSITORIES = 10000
@@ -101,6 +103,21 @@ class SyncJobSubmission(pydantic.RootModel[JobSubmission | GuardedJobSubmission]
     model_config = ConfigDict(strict=True, frozen=True, hide_input_in_errors=True)
 
 
+def _library_scope(
+    entries: tuple[LibraryVersion, ...], managed: tuple[str, ...], requested: tuple[str, ...]
+) -> None:
+    selectors = tuple(entry.repository.selector for entry in entries)
+    if (
+        len(set(selectors)) != len(selectors)
+        or any(not entry.repository.enabled for entry in entries)
+        or managed != tuple(sorted(set(managed)))
+        or not {entry.repository.id for entry in entries}.issubset(managed)
+        or (requested and set(selectors) != set(requested))
+    ):
+        message = "invalid frozen Library job scope"
+        raise ValueError(message)
+
+
 class FrozenLibraryIntent(JobVersionedModel):
     schema_version: SchemaOne
     namespace: Literal["jobs-v1"]
@@ -124,17 +141,7 @@ class FrozenLibraryIntent(JobVersionedModel):
 
     @model_validator(mode="after")
     def scope(self) -> Self:
-        selectors = tuple(entry.repository.selector for entry in self.entries)
-        managed = self.managed_repositories
-        if (
-            len(set(selectors)) != len(selectors)
-            or any(not entry.repository.enabled for entry in self.entries)
-            or managed != tuple(sorted(set(managed)))
-            or not {entry.repository.id for entry in self.entries}.issubset(managed)
-            or (self.request.selectors and set(selectors) != set(self.request.selectors))
-        ):
-            message = "invalid frozen Library job scope"
-            raise ValueError(message)
+        _library_scope(self.entries, self.managed_repositories, self.request.selectors)
         return self
 
 
@@ -183,6 +190,93 @@ class FrozenVerificationIntent(JobVersionedModel):
 FrozenJobIntent = Annotated[
     FrozenLibraryIntent | FrozenVerificationIntent, Field(discriminator="command")
 ]
+
+
+class TargetJobSubmission(JobModel):
+    """The selected Library versions own their destination."""
+
+    schema_version: Annotated[Literal[2], BeforeValidator(_two)]
+    namespace: Literal["jobs-v2"]
+    selectors: Annotated[
+        tuple[WholeSelector, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+    ] = ()
+
+    @model_validator(mode="after")
+    def canonical(self) -> Self:
+        object.__setattr__(self, "selectors", tuple(sorted(set(self.selectors))))
+        return self
+
+
+class TargetVerificationSubmission(JobModel):
+    schema_version: Annotated[Literal[2], BeforeValidator(_two)]
+    namespace: Literal["jobs-v2"]
+    mode: Literal["revision"]
+    target_id: TargetId
+    revision: Annotated[str, BeforeValidator(_verification_revision), Field(max_length=256)]
+    publication_id: PublicationIdField
+
+
+class _TargetIntent(JobModel):
+    schema_version: Annotated[Literal[2], BeforeValidator(_two)]
+    namespace: Literal["jobs-v2"]
+    target_id: TargetId
+    archive_id: ArchiveIdField
+    storage_spec_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    storage_snapshot_digest: Sha256
+    authority_digest: Sha256
+    policy_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    policy: ProductPolicy
+
+
+class TargetLibraryIntent(_TargetIntent):
+    command: Literal["sync", "plan"]
+    request: TargetJobSubmission
+    entries: Annotated[
+        tuple[LibraryVersion, ...],
+        BeforeValidator(as_tuple),
+        Field(min_length=1, max_length=MAX_JOB_ITEMS),
+    ]
+    managed_repositories: Annotated[
+        tuple[RepositoryIdField, ...],
+        BeforeValidator(as_tuple),
+        Field(max_length=MAX_MANAGED_REPOSITORIES),
+    ]
+
+    @model_validator(mode="after")
+    def scope(self) -> Self:
+        _library_scope(self.entries, self.managed_repositories, self.request.selectors)
+        return self
+
+
+class TargetVerificationIntent(_TargetIntent):
+    command: Literal["verify"]
+    request: TargetVerificationSubmission
+    entries: Annotated[
+        tuple[LibraryVersion, ...], BeforeValidator(as_tuple), Field(max_length=0)
+    ] = ()
+    managed_repositories: Annotated[
+        tuple[RepositoryIdField, ...], BeforeValidator(as_tuple), Field(max_length=0)
+    ] = ()
+
+    @model_validator(mode="after")
+    def scope(self) -> Self:
+        if self.target_id != self.request.target_id:
+            message = "verification publication differs from the admitted target"
+            raise ValueError(message)
+        return self
+
+
+TargetJobIntent = Annotated[
+    TargetLibraryIntent | TargetVerificationIntent, Field(discriminator="command")
+]
+StoredJobIntent = FrozenJobIntent | TargetJobIntent
+JobRequest = (
+    JobSubmission
+    | GuardedJobSubmission
+    | JobVerificationSubmission
+    | TargetJobSubmission
+    | TargetVerificationSubmission
+)
 
 
 class JobPrincipal(JobModel):
@@ -271,29 +365,56 @@ class JobItem(JobModel):
     commit_sha: CommitShaField | None
 
 
+JobItems = Annotated[
+    tuple[JobItem, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+]
+
+
+def _detail_scope(job: JobHeader, intent: StoredJobIntent, items: tuple[JobItem, ...]) -> None:
+    expected = len(intent.entries) if intent.command == "sync" else 0
+    if (
+        job.command.value != intent.command
+        or job.policy_version != intent.policy_version
+        or job.item_count != expected
+        or len(items) != expected
+        or any(
+            item.ordinal != ordinal or item.configuration != intent.entries[ordinal]
+            for ordinal, item in enumerate(items)
+        )
+    ):
+        message = "job detail differs from immutable admission scope"
+        raise ValueError(message)
+
+
 class JobDetail(JobModel):
     job: JobHeader
     intent: FrozenJobIntent
-    items: Annotated[
-        tuple[JobItem, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
-    ]
+    items: JobItems
 
     @model_validator(mode="after")
     def scope(self) -> Self:
-        expected = len(self.intent.entries) if self.intent.command == "sync" else 0
-        if (
-            self.job.command.value != self.intent.command
-            or self.job.policy_version != self.intent.policy_version
-            or self.job.item_count != expected
-            or len(self.items) != expected
-            or any(
-                item.ordinal != ordinal or item.configuration != self.intent.entries[ordinal]
-                for ordinal, item in enumerate(self.items)
-            )
-        ):
-            message = "job detail differs from immutable admission scope"
-            raise ValueError(message)
+        _detail_scope(self.job, self.intent, self.items)
         return self
+
+
+class TargetJobDetail(JobModel):
+    job: JobHeader
+    intent: TargetJobIntent
+    items: JobItems
+
+    @model_validator(mode="after")
+    def scope(self) -> Self:
+        _detail_scope(self.job, self.intent, self.items)
+        return self
+
+
+StoredJobDetail = JobDetail | TargetJobDetail
+
+
+class NegotiatedJobDetail(pydantic.RootModel[StoredJobDetail]):
+    """The cumulative v3 reader preserves the admitted intent's original format."""
+
+    model_config = ConfigDict(strict=True, frozen=True, hide_input_in_errors=True)
 
 
 class JobPage(JobModel):
@@ -465,5 +586,29 @@ class JobAcceptance(JobVersionedModel):
     def creation(self) -> Self:
         if self.created and self.coalesced:
             message = "a new job cannot also be coalesced"
+            raise ValueError(message)
+        return self
+
+
+class TargetJobAcceptance(JobModel):
+    schema_version: Annotated[Literal[2], BeforeValidator(_two)]
+    namespace: Literal["jobs-v2"]
+    request_id: str = Field(min_length=1, max_length=128)
+    archive_id: ArchiveIdField
+    original_archive_id: ArchiveIdField
+    storage: JobStorageScopeView
+    job: JobHeader
+    created: bool
+    coalesced: bool
+    links: JobLinks
+
+    @model_validator(mode="after")
+    def scope(self) -> Self:
+        if (
+            self.storage.job_id != self.job.job_id
+            or self.storage.archive_id != self.archive_id
+            or (self.created and self.coalesced)
+        ):
+            message = "job acceptance differs from the admitted storage scope"
             raise ValueError(message)
         return self

@@ -437,3 +437,64 @@ def test_protected_runtime_matches_exact_wheel_members(
         (package / "unapproved.py").write_bytes(b"extra\n")
     with pytest.raises(ValueError, match=r"wheel|maintenance"):
         installer._installed_wheel(release, wheel)
+
+
+def test_published_schema_upgrade_requires_independently_matching_proof(
+    deployment, upgrade, monkeypatch
+):
+    schemas = dict.fromkeys(installer._SCHEMA_UPGRADE_DIGESTS, "c" * 64)
+    approved = upgrade.approval | {"schema_version": 3, **schemas}
+    opts = upgrade.options
+    opts.approval.write_bytes(installer.encoded(approved))
+    with pytest.raises(ValueError, match="separate approval"):
+        installer.upgrade_selected(opts)
+    opts.schema_upgrade_proposal = opts.root_proposal.parent / "exact-upgrade-root"
+    original = installer._selected_db_hold(None, None)
+    observed = dict(schemas)
+    observed["upgrade_preimage_sha256"] = "d" * 64
+
+    @contextlib.contextmanager
+    def hold(*args, schema_upgrade, **kwargs):
+        assert schema_upgrade == (opts.schema_upgrade_proposal, schemas)
+        with original(*args, **kwargs) as verify:
+            yield lambda: verify() | observed
+
+    monkeypatch.setattr(installer, "_selected_db_hold", lambda *_: hold)
+    with pytest.raises(ValueError, match="published schema lineage"):
+        installer.upgrade_selected(opts)
+    assert (deployment.prefix / "current").readlink().name == upgrade.old.name
+    observed.update(schemas)
+    target = installer.upgrade_selected(opts)
+    assert target.name == upgrade.target["release_id"]
+    assert installer.upgrade_selected(opts) == target
+    receipt = installer.decode(
+        (deployment.prefix / f".selected-upgrade-{target.name}.complete.json").read_bytes()
+    )
+    assert all(receipt["database"][key] == value for key, value in schemas.items())
+
+
+def test_published_schema_approval_can_rotate_an_evolved_schema19_writer(
+    upgrade, evolved, monkeypatch
+):
+    opts = upgrade.options
+    schemas = dict.fromkeys(installer._SCHEMA_UPGRADE_DIGESTS, "b" * 64)
+    approved = evolved.approval | {"schema_version": 3, **schemas}
+    opts.approval.write_bytes(installer.encoded(approved))
+    opts.schema_upgrade_proposal = opts.root_proposal.parent / "retained-upgrade"
+    original = installer._selected_db_hold(None, None)
+
+    @contextlib.contextmanager
+    def hold(*args, schema_upgrade, **kwargs):
+        assert schema_upgrade == (opts.schema_upgrade_proposal, schemas)
+        with original(*args, **kwargs) as verify:
+            yield lambda: verify() | schemas
+
+    monkeypatch.setattr(installer, "_selected_db_hold", lambda *_: hold)
+    target = installer.upgrade_selected(opts)
+    assert installer.upgrade_selected(opts) == target
+    assert evolved.calls == [False, True]
+    for missing in ("current_backup", "current_logical_sha256"):
+        incomplete = approved.copy()
+        del incomplete[missing]
+        with pytest.raises(ValueError, match=r"backup|approval"):
+            installer._upgrade_approval(installer.encoded(incomplete))

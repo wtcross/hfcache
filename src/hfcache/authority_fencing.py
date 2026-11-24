@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 
 from hfcache.api.lifecycle import open_directory
 from hfcache.errors import HfcacheError, OperationError
+from hfcache.job_boot import current_boot_id
 from hfcache.job_process import observed_process_identity
 from hfcache.job_protocol import JobProtocolError, ProcessIdentity, WorkerIdentity
 from hfcache.job_recovery import DescendantFence
@@ -215,7 +216,7 @@ class TransitionGuard:
                 raise unavailable()
             if identity.role == "startup" and self._borrowed_startup is not None:
                 _verify_startup_flock(Path(identity.path), descriptor)
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        boot = current_boot_id()
         for member in self.request.members:
             if member.boot_id != boot:
                 raise unavailable()
@@ -601,6 +602,37 @@ class CgroupFenceProvider:
                 raise unavailable()
         return value["receipt_digest"]
 
+    @property
+    def cohort_path(self) -> Path:
+        return Path(self._value["cgroup_path"])
+
+    @property
+    def cohort_id(self) -> str:
+        return self._value["cohort_id"]
+
+    @property
+    def profile_digest(self) -> str:
+        return self._value["profile_digest"]
+
+    @property
+    def qualification_digest(self) -> str:
+        return hashlib.sha256(self._raw).hexdigest()
+
+    def validate_profile(self) -> None:
+        """Recheck the enrolled parent even after its retired member unit is gone."""
+        value = self._value
+        info = self.cohort_path.stat(follow_symlinks=False)
+        if (
+            _protected_bytes(self.path) != self._raw
+            or (info.st_dev, info.st_ino) != (value["cgroup_device"], value["cgroup_inode"])
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0
+            or info.st_mode & 0o022
+            or current_boot_id() != value["boot_id"]
+        ):
+            raise unavailable()
+        self._receipt()
+
     def _empty_cgroup(self) -> str:
         from hfcache.storage import read_mount_table  # noqa: PLC0415 - bounded kernel view
 
@@ -679,8 +711,7 @@ class CgroupFenceProvider:
                 or request.members != self.members
                 or {(lock.role, lock.path) for lock in request.interlocks}
                 != {(lock.role, str(lock.path)) for lock in self.interlocks}
-                or Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-                != self._value["boot_id"]
+                or current_boot_id() != self._value["boot_id"]
             ):
                 return None
             receipt, cohort = self._receipt(), self._empty_cgroup()

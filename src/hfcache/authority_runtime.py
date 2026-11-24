@@ -56,11 +56,16 @@ if TYPE_CHECKING:
         TransitionGuard,
         TransitionInterlock,
     )
+    from hfcache.authority_models import SelectionIdentity
+    from hfcache.config import ApplicationConfig
     from hfcache.host_helper_client import HostHelperClient, OwnerRegistrationEnrollment
     from hfcache.job_identity import JobCommand
     from hfcache.job_models import JobPrincipal
+    from hfcache.job_process import PeerProcess
     from hfcache.job_protocol import WorkerIdentity, WorkerRole
     from hfcache.job_recovery import DescendantFence
+    from hfcache.job_target_execution import NativeJobTargets
+    from hfcache.job_target_recovery import RecoveryHello
     from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.server_config import InstalledPolicy, ServerConfig
     from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
@@ -280,6 +285,10 @@ class AuthorityRuntime:
                 intent_lock_path=settings.companion_lock,
                 authorize=self.authorize,
                 fencing=self._fence,
+                native_targets=self._native_job_targets(bootstrap, identity),
+                recovery_qualification=settings.qualification_file
+                if self.server.storage_targets.execution == "native"
+                else None,
             )
             self.barrier.validate()
             for role, path, uid in (
@@ -293,6 +302,33 @@ class AuthorityRuntime:
         except BaseException:
             self.close()
             raise
+
+    def _native_job_targets(
+        self, bootstrap: ApplicationConfig, identity: SelectionIdentity
+    ) -> NativeJobTargets | None:
+        from hfcache.job_target_execution import NativeJobTargets  # noqa: PLC0415
+
+        storage = self.server.storage_targets
+        if (
+            storage.execution != "native"
+            or storage.provider != "native"
+            or self.server.host_helper.enabled
+            or storage.policy_file is None
+        ):
+            return None
+        try:
+            native = NativeJobTargets.open(bootstrap, storage.policy_file)
+        except HfcacheError:
+            return None  # Provider-only enrollment still supports original jobs.
+        if native.settings.authority_marker != self.barrier.path or (
+            native.settings.scope.controller_id,
+            native.settings.selection_digest,
+        ) != (
+            identity.controller_id,
+            identity_digest(identity),
+        ):
+            return None
+        return native
 
     def offer_storage_provider_ownership(self, session: ProviderOwnerRegistrationSession) -> None:
         """Send two original descriptions from the current selected owner."""
@@ -470,7 +506,14 @@ class AuthorityRuntime:
             self.server.storage_targets.provider == "native"
             and not self.server.host_helper.enabled
             and self.server.storage_targets.policy_file is not None
-            and self.server.authority.execution_mode == "paused"
+            and (
+                self.server.authority.execution_mode == "paused"
+                or (
+                    self.server.storage_targets.execution == "native"
+                    and self.controller is not None
+                    and self.controller.native_targets is not None
+                )
+            )
             and self.marker.phase == "selected"
             and type(targets) is TargetState
             and targets.policy is not None
@@ -604,6 +647,8 @@ class AuthorityRuntime:
         driver = self._bind_storage_provider_driver(storage)
         policy = targets.policy.version, targets.policy.digest
         self._storage_provider_lane = SelectedNativeProviderLane(driver, policy, stopping=stopping)
+        if self.controller is not None and self.controller.native_targets is not None:
+            self.controller.bind_target_provider(self._storage_provider_lane)
         self._storage_provider_lane.start()
 
     def prepare_original_storage_checkpoint(
@@ -648,15 +693,22 @@ class AuthorityRuntime:
 
         if type(publication) not in {OriginalCheckpointPublication, StoppedOutcomePublication}:
             raise unavailable()
-        registration = self._operator_registration
+        registration = self._storage_provider_registration
         session = publication._session  # noqa: SLF001 - genuine constructor-bound receipt
         if (
             registration is None
-            or registration is not self._storage_provider_registration
             or not self._storage_provider_registration_delivered
             or session._native_registration is not registration  # noqa: SLF001
         ):
             raise unavailable()
+        if registration is not self._operator_registration:
+            fixture = registration._fixture_startup  # noqa: SLF001 - actual named issuer only
+            if (
+                self.server.storage_targets.execution != "native"
+                or fixture is None
+                or not fixture._owns_named_registration(self, registration)  # noqa: SLF001
+            ):
+                raise unavailable()
         # Each borrow validates the original socket-derived pidfd. Release the
         # session mutex before SQLite's writer obtains the publication commit guard.
         with registration.borrow_server() as (original, _), session.borrow_server() as (current, _):
@@ -1043,6 +1095,9 @@ class AuthorityRuntime:
                 binding=controller.binding,
                 authority_digest=controller.authority_digest,
                 handler=controller,
+                recovery=self._recover_target
+                if role == "writer" and controller.native_targets is not None
+                else None,
             )
             channel.start()
             self._roles.append(channel)
@@ -1056,6 +1111,94 @@ class AuthorityRuntime:
         finally:
             if parent >= 0:
                 os.close(parent)
+
+    def _recover_target(
+        self, connection: socket.socket, peer: PeerProcess, hello: RecoveryHello
+    ) -> None:
+        """Preserve this original registered SQL/API owner during offline inspection."""
+        from hfcache.authority_fencing import load_cgroup_guard  # noqa: PLC0415
+        from hfcache.job_target import TARGET_JOB_VERSION  # noqa: PLC0415
+        from hfcache.job_target_recovery import GrantWitness, RemoteInspection  # noqa: PLC0415
+
+        controller, settings, selection = (
+            self.controller,
+            self.server.authority.jobs,
+            self.marker.selection,
+        )
+        if (
+            controller is None
+            or settings is None
+            or settings.qualification_file is None
+            or selection is None
+            or controller.native_targets is None
+            or not controller._target_owner_current()  # noqa: SLF001
+        ):
+            raise unavailable()
+        attempt = controller._attempt()  # noqa: SLF001
+        if (
+            attempt is None
+            or hello.attempt_id != attempt["attempt_id"]
+            or attempt["schema_version"] != TARGET_JOB_VERSION
+            or attempt["controller_incarnation_id"] != controller.controller_incarnation_id
+        ):
+            raise unavailable()
+        worker = controller._worker_identity(attempt)  # noqa: SLF001
+        witness = GrantWitness(
+            controller.native_targets,
+            hello.attempt_id,
+            settings.qualification_file,
+            worker,
+            observer_pid=peer.identity.pid,
+            observer_start=peer.identity.start_ticks,
+        )
+        grant = witness.grant
+        origin = controller.recovery_origin(hello.attempt_id)
+        if (
+            origin.worker != worker
+            or origin.qualification_digest != witness.provider.qualification_digest
+            or any(
+                getattr(grant, name) != value
+                for name, value in origin.model_dump(
+                    exclude={"worker", "qualification_digest"}
+                ).items()
+            )
+        ):
+            raise unavailable()
+        if (grant.controller_pid, grant.controller_start_ticks, grant.execution_id) != (
+            os.getpid(),
+            controller._physical.start_ticks,  # noqa: SLF001
+            controller.binding.execution_id,
+        ):
+            raise unavailable()
+        witness.observer(peer.identity)
+        peer.check()
+        guard = load_cgroup_guard(
+            settings.qualification_file,
+            identity_digest=identity_digest(selection),
+            expected_interlocks=runtime_interlocks(
+                self.server, api_instance_lock_path=self.startup_lock.path
+            ),
+            borrowed_startup=self.startup_lock,
+        )
+        with guard.hold("target_recovery", identity_digest(selection)) as live:
+            self.require_writable()
+            owner = live.borrow_archive_lock()
+            with owner.hold(locking.lock_path()):
+
+                def original_owner() -> None:
+                    self.require_writable()
+                    owner.revalidate()
+                    controller.recovery_origin(hello.attempt_id)
+
+                remote = RemoteInspection(connection, peer, witness, live, original_owner)
+                disposition = None
+                try:
+                    disposition = controller.recover_stopped(archive_lock=owner, remote=remote)
+                    remote.finish(disposition)
+                finally:
+                    remote.join()
+                    if disposition in {"adopted", "cancelled", "retry_ready"}:
+                        controller.release_origin(hello.attempt_id)
 
     def require_writable(self) -> None:
         try:

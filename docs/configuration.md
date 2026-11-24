@@ -811,7 +811,16 @@ policy_file = "/etc/hfcache/storage-policy.json"
 | --- | --- |
 | `profile` | `"disabled"`; accepts only `"disabled"` or `"database"` |
 | `policy_file` | Absent; optional absolute normalized protected JSON file, read only at startup |
-| `provider` | `"disabled"` by default. Select `"native"` for an approved native service with paused database authority, a protected policy and public host administration disabled. |
+| `provider` | `"disabled"` by default. Select `"native"` for an enrolled native service with a protected policy and public host administration disabled. Provider-only operation requires paused database authority. To run jobs, also select native execution. |
+| `execution` | `"disabled"` by default. Select `"native"` for dedicated database job workers on realized targets. Requires an enrolled native provider, the database storage profile, its protected policy, configured worker roles and disabled public host administration. |
+
+For running native jobs select `authority.execution_mode = "running"` and
+both native storage switches. Supply the same protected policy to each
+dedicated job worker with `--storage-policy`. One selected API and SQLite
+owner retain the provider registration while the broker realizes or withdraws
+mounts and the workers consume them. The stock rootless registration profile
+continues to expose the original archive. See
+[native job worker custody](jobs.md#native-target-job-workers).
 
 An administrator selecting `provider = "native"` provisions the separate
 approved host provider and its existing independently protected bootstrap at

@@ -14,21 +14,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from hfcache.errors import OperationError, RequestError
 from hfcache.job_contract import AttemptState, ItemState
 from hfcache.job_event_parser import parse_retained_event
-from hfcache.job_execution import materialize
-from hfcache.job_identity import specification_digest
 from hfcache.job_measurements import JobMeasurement
 from hfcache.job_models import (
     MAX_JOB_EVENTS_PAGE,
-    FrozenJobIntent,
-    JobDetail,
     JobEvent,
     JobHistory,
-    JobItem,
     JobTerminalSummary,
 )
 from hfcache.job_observation_models import (
@@ -49,12 +44,12 @@ from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp, parse_timestamp
 from hfcache.read_database import Statement
 from hfcache.reporting import Envelope
+from hfcache.storage_sql import has_job_storage
 
 if TYPE_CHECKING:
     from hfcache.job_state import JobState
     from hfcache.read_database import ReadSnapshot, SQLRow
 
-_INTENT = TypeAdapter(FrozenJobIntent)
 _SAFE_INTEGER = 9007199254740991
 _MAX_RETAINED_EVENTS = 256
 _MAX_RETAINED_BYTES = 1048576
@@ -102,6 +97,18 @@ class JobObservations:
         job_id = _identifier(job_id)
         with self.index.snapshot() as view:
             header, floor, epoch = self._position(view, job_id)
+            archive_id = self.jobs.library.bootstrap.storage.archive_id
+            if has_job_storage(view):
+                archives = view.query(
+                    "SELECT q.archive_id FROM jobs j JOIN job_storage_scopes q "
+                    "ON q.job_id=j.job_id AND q.target_id=j.target_id "
+                    "JOIN storage_targets t ON t.target_id=q.target_id "
+                    "AND t.archive_id=q.archive_id WHERE j.job_id=? AND j.admission_sealed=1",
+                    (job_id,),
+                )
+                if len(archives) != 1:
+                    raise _unsafe()
+                archive_id = archives[0][0]
             items = view.query(_ITEMS, (job_id,))
             attempts = view.query(
                 "SELECT "
@@ -136,7 +143,7 @@ class JobObservations:
                 )
             return JobProgressSnapshot(
                 schema_version=1,
-                archive_id=self.jobs.library.bootstrap.storage.archive_id,
+                archive_id=archive_id,
                 execution_id=epoch,
                 observed_at=datetime.now(UTC),
                 job=_header(header),
@@ -391,12 +398,7 @@ class JobObservations:
         job_id = _identifier(job_id)
         with self.index.snapshot() as view:
             raw, _floor, _epoch = self._position(view, job_id)
-            specs = view.query(
-                "SELECT schema_version,command,intent_digest,specification "
-                "FROM job_specifications WHERE job_id=?",
-                (job_id,),
-            )
-            items = view.query(_ITEMS, (job_id,))
+            detail_rows = self.jobs._read_detail(view, job_id)  # noqa: SLF001 - shared immutable admission
             results = view.query(
                 "SELECT result,digest,byte_count FROM job_results WHERE job_id=?", (job_id,)
             )
@@ -476,7 +478,7 @@ class JobObservations:
                 ),
             )
         try:
-            if len(specs) != 1 or len(results) != 1 or len(attempts) != 1 or len(original) != 1:
+            if len(results) != 1 or len(attempts) != 1 or len(original) != 1:
                 raise _unsafe()
             if (
                 original[0][:3] != results[0]
@@ -484,41 +486,16 @@ class JobObservations:
                 or tuple(row[0] for row in transactions) != header.terminal.transaction_ids
             ):
                 raise _unsafe()
-            intent = _INTENT.validate_json(specs[0][3])
-            if (
-                specs[0][:3] != (1, header.command.value, header.intent_digest)
-                or specification_digest(intent.model_dump(mode="json")) != header.intent_digest
-                or intent.archive_id != self.jobs.library.bootstrap.storage.archive_id
-                or intent.authority_digest != self.jobs.library.bootstrap_digest
-            ):
-                raise _unsafe()
-            detail = JobDetail(
-                job=header,
-                intent=intent,
-                items=tuple(
-                    JobItem(
-                        ordinal=row[0],
-                        configuration=intent.entries[row[0]],
-                        state=ItemState(row[4]),
-                        commit_sha=row[5],
-                    )
-                    for row in items
-                ),
-            )
-            if any(
-                (
-                    row[1:4]
-                    != (*intent.entries[row[0]].repository.key, intent.entries[row[0]].version)
-                    or row[6] != intent.entries[row[0]].repository.revision
-                )
-                for row in items
-            ):
-                raise _unsafe()
-            fingerprint = materialize(intent, self.jobs.library.bootstrap).fingerprint()
+            detail = self.jobs._decode_detail(*detail_rows)  # noqa: SLF001 - detached from SQL snapshot
+            from hfcache.job_target_state import materialize_job  # noqa: PLC0415
+
+            fingerprint = materialize_job(
+                self.index, job_id, detail.intent, self.jobs.library.bootstrap
+            ).fingerprint()
             if attempts[0][1:] != (header.terminal.domain_run_id, fingerprint):
                 raise _unsafe()
             envelope = validate_result(detail, results[0], fingerprint, checkpoints)
-            return StoredJobResult(envelope, intent.archive_id, fingerprint)
+            return StoredJobResult(envelope, detail.intent.archive_id, fingerprint)
         except ValidationError, ValueError, TypeError, IndexError, AttributeError:
             raise _unsafe() from None
 
@@ -606,7 +583,11 @@ class JobObservations:
                 raise _unsafe()
             if work.command != detail.intent.command or original.run_id != attempts[0][0]:
                 raise _unsafe()
-            fingerprint = materialize(detail.intent, self.jobs.library.bootstrap).fingerprint()
+            from hfcache.job_target_state import materialize_job  # noqa: PLC0415
+
+            fingerprint = materialize_job(
+                self.index, job_id, detail.intent, self.jobs.library.bootstrap
+            ).fingerprint()
             if attempts[0][1] != fingerprint:
                 raise _unsafe()
             states = {

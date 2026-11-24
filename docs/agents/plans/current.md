@@ -4,13 +4,19 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) |
-| Current task | [STG-003](tasks/stg-003-host-storage-provider.md) |
+| Current task | [STG-004](tasks/stg-004-target-aware-execution.md) |
 | Execution model | `gpt-6.2-sol` for remaining work; completed execution records retain their recorded model |
-| Next action | Obtain the approved installed test profiles and server-read-only export, then finish STG-003 live qualification. |
+| Next action | Implement target-aware job admission, retry, execution and recovery under the existing global exclusion. |
 | Last completed plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) (completed 2026-11-14) |
-| Last completed task | [STG-002](tasks/stg-002-target-state-and-placements.md) (`2337415`) |
+| Last completed task | [STG-003](tasks/stg-003-host-storage-provider.md) (installed `a8c6208d`) |
 | Branch | main |
-| Updated | 2026-11-18 |
+| Updated | 2026-11-24 |
+
+## Earlier execution history
+
+| Earlier field | Value |
+| --- | --- |
+| Next action | Obtain the approved installed test profiles and server-read-only export, then finish STG-003 live qualification. |
 
 STG-001 and STG-002 are complete. STG-003 is selected and blocked on live
 qualification. Both observed kernel

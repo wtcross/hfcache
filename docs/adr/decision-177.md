@@ -4,6 +4,9 @@
 - Status: Accepted design; broker, installed profiles and actual NFS qualification required.
 - Date: 2026-11-16.
 
+[Decision 183](decision-183.md) extends the verified native profile to
+running target jobs while the same broker and registered API retain custody.
+
 ## Context
 
 An NFS mount helper can outlive the client that submitted its work. Killing a
@@ -472,8 +475,15 @@ administrator boundary when it selects database storage targets. The isolated
 administrator file has a fixed fixture path distinct from every bearer and
 worker source. This lets the disposable issuer exercise authenticated SQL
 administration over its Unix socket with the normal Host, Origin and CSRF
-checks. The API stays paused with web, MCP and the host helper disabled.
-Authenticated native provider readiness still gates provider operation admission.
+checks. The default fixture remains paused. A named, epoch-approved issuer
+may also select running authority with both native provider and target job
+execution. It must retain the original provider registration and both lock
+descriptions throughout realization, worker execution, drain and withdrawal.
+The issuer captures the fixed protected worker qualification and verifies the
+original case bootstrap inode in its service projection. Dedicated workers
+start with the realized mounts in private views and the original archive
+interlock. Web, MCP and the host helper stay disabled. Authenticated native
+provider readiness still gates provider operation admission.
 
 Managed unmount readiness is a separate observation scoped to that same
 registration, approved policy and fresh nonce. The protected receiver confirms

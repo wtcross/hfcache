@@ -25,7 +25,7 @@ from hfcache.storage_provider_owner_registration import (
 )
 from hfcache.storage_provider_state import StorageProviderState
 from hfcache.storage_provider_transport import ProviderBrokerClient
-from hfcache.storage_sql import INITIALIZATION_ABSENCE_VERSION
+from hfcache.storage_sql import INITIALIZATION_ABSENCE_VERSION, TARGET_JOB_SCHEMA_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -132,7 +132,8 @@ class SelectedStorageProviderDriver:
             and self._runtime._storage_provider_registration is self._registration
             and self._runtime._storage_provider_registration_delivered
             and selected is not None
-            and selected.schema_version == INITIALIZATION_ABSENCE_VERSION
+            and selected.schema_version
+            in {INITIALIZATION_ABSENCE_VERSION, TARGET_JOB_SCHEMA_VERSION}
             and self._storage.has_initialization_absence_schema
             and time.monotonic() < until
         ):

@@ -69,6 +69,7 @@ def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--expected-controller-uid", type=int, default=os.geteuid())
     parser.add_argument("--expected-socket-owner-uid", type=int)
     parser.add_argument("--hub-token-file", type=Path)
+    parser.add_argument("--storage-policy", type=Path)
     parser.add_argument("--once", action="store_true")
     return parser.parse_args(argv)
 
@@ -119,6 +120,17 @@ def _run(options: argparse.Namespace) -> int:
         ):
             raise JobProtocolError
         locking.LOCK_DIRECTORY = options.lock_directory
+        native = None
+        if options.storage_policy is not None:
+            from hfcache.job_target_execution import NativeJobTargets  # noqa: PLC0415
+
+            protected = (*paths, options.config)
+            if options.hub_token_file is not None:
+                protected += (options.hub_token_file,)
+            native = NativeJobTargets.open(
+                config, options.storage_policy, protected_paths=protected
+            )
+            native.private_view(os.getpid())
         stop = threading.Event()
         identity = observed_identity(new_run_id())
         client = JobClient(
@@ -134,6 +146,7 @@ def _run(options: argparse.Namespace) -> int:
                 identity,
                 companion_path=options.companion_lock,
                 hub_token_file=options.hub_token_file,
+                native_targets=native,
             )
 
             def stopping(*_args: object) -> None:

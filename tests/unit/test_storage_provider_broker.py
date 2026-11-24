@@ -631,6 +631,45 @@ def test_uncertain_owned_execution_accepts_only_one_stop_attempt(fake_coordinato
     assert h.executor._current is not None
 
 
+@pytest.mark.parametrize("closed_reason", [True, False])
+def test_first_unmount_actor_hold_logs_only_closed_local_facts(
+    fake_coordinator, monkeypatch, capsys, closed_reason
+):
+    receiver = fake_coordinator.coordinator
+    operation = message(action="unmount")
+    work = receiver._ledger.submit(operation, ())
+    receiver._actor_identity = threading.get_ident()
+    work.state = CoordinatorState.QUEUED
+
+    def refuse(_item):
+        if closed_reason:
+            reason = "creation-unproved"
+            raise module.ManagerAdapterError(reason)
+        message = "sensitive arbitrary exception, private source=/secrets"
+        raise ValueError(message)
+
+    monkeypatch.setattr(receiver, "_begin", refuse)
+    receiver._tick(work)
+    assert work.state is CoordinatorState.UNCERTAIN
+    assert work.native_receipt is None
+    reason = "creation-unproved" if closed_reason else "unverified"
+    chunks = capsys.readouterr().err.split()
+    assert chunks[:-1] == [
+        "Native",
+        "managed",
+        "unmount",
+        "held",
+        f"operation={operation.operation_id}",
+        f"reason={reason}",
+        "source=broker",
+    ]
+    assert chunks[-1].startswith("line=")
+    assert int(chunks[-1].removeprefix("line=")) > 0
+    receiver._tick(work)
+    assert work.state is CoordinatorState.UNCERTAIN
+    assert capsys.readouterr().err == ""
+
+
 @pytest.mark.parametrize("method", ["start", "stop_accepting", "close", "lifecycle"])
 def test_fork_copy_refuses_before_inherited_mutex_access(method):
     coordinator = object.__new__(ProtectedProviderCoordinator)

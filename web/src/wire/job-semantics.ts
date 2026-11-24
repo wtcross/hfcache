@@ -87,15 +87,20 @@ export const jobSemanticIds: readonly string[] = [
     "hfcache.job_models.AdmissionEventData.selection",
     "hfcache.job_models.JobEvent.payload_kind",
     "hfcache.job_models.JobSubmission.canonical",
+    "hfcache.job_models.TargetJobSubmission.canonical",
     "hfcache.job_models._two",
     "hfcache.job_models.GuardedJobSubmission.preconditions",
     "hfcache.job_models.FrozenLibraryIntent.scope",
+    "hfcache.job_models.TargetLibraryIntent.scope",
     "hfcache.job_models.JobPrincipal.identity",
     "hfcache.job_models.JobTerminalSummary.outcome",
     "hfcache.job_models.JobHeader.terminal_identity",
     "hfcache.job_models.JobDetail.scope",
+    "hfcache.job_models.TargetJobDetail.scope",
     "hfcache.job_models.JobHistory.event_order",
     "hfcache.job_models.JobAcceptance.creation",
+    "hfcache.job_models.TargetVerificationIntent.scope",
+    "hfcache.job_models.TargetJobAcceptance.scope",
 ];
 
 export function applyJobSemantic(id: string, value: unknown): void {
@@ -249,6 +254,7 @@ export function applyJobSemantic(id: string, value: unknown): void {
             check(key !== undefined && Object.hasOwn(record(row.data), key));
             return;
         }
+        case "hfcache.job_models.TargetJobSubmission.canonical":
         case "hfcache.job_models.JobSubmission.canonical":
             check(canonical(strings(row.selectors ?? [])));
             return;
@@ -265,6 +271,7 @@ export function applyJobSemantic(id: string, value: unknown): void {
             );
             return;
         }
+        case "hfcache.job_models.TargetLibraryIntent.scope":
         case "hfcache.job_models.FrozenLibraryIntent.scope": {
             const entries = list(row.entries).map(record);
             const selectors = entries.map((entry) =>
@@ -339,6 +346,7 @@ export function applyJobSemantic(id: string, value: unknown): void {
             if (row.terminal !== null)
                 check(record(row.terminal).state === row.state);
             return;
+        case "hfcache.job_models.TargetJobDetail.scope":
         case "hfcache.job_models.JobDetail.scope": {
             const job = record(row.job),
                 intent = record(row.intent);
@@ -370,6 +378,14 @@ export function applyJobSemantic(id: string, value: unknown): void {
             }
             return;
         }
+        case "hfcache.job_models.TargetVerificationIntent.scope":
+            check(row.target_id === record(row.request).target_id);
+            return;
+        case "hfcache.job_models.TargetJobAcceptance.scope":
+            check(record(row.storage).job_id === record(row.job).job_id);
+            check(record(row.storage).archive_id === row.archive_id);
+            check(!(row.created === true && row.coalesced === true));
+            return;
         case "hfcache.job_models.JobAcceptance.creation":
             check(!(row.created === true && row.coalesced === true));
             return;

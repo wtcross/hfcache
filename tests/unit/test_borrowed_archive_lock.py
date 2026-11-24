@@ -10,8 +10,10 @@ import pytest
 
 from hfcache import locking, preflight
 from hfcache.errors import SafetyError
+from hfcache.job_recovery import reconcile_attempt
 from hfcache.locking import borrow_exclusive_lock, require_archive_lock
 from hfcache.paths import ArchiveLayout
+from tests.fixtures import examples
 from tests.unit.test_library_state import _bootstrap
 
 COMPETING_OWNER = """
@@ -56,6 +58,46 @@ def _compete(path):
         check=False,
         timeout=10,
     ).returncode
+
+
+def test_external_flock_allows_only_readonly_reconciliation(tmp_path):
+    path = tmp_path / "hfcache.lock"
+    path.touch(mode=0o600)
+    script = """
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+fcntl.flock(fd, fcntl.LOCK_EX)
+print(fd, flush=True)
+sys.stdin.read()
+"""
+    with subprocess.Popen(
+        [sys.executable, "-I", "-c", script, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdout is not None
+        assert process.stdin is not None
+        try:
+            assert int(process.stdout.readline()) >= 0
+            info = path.stat()
+            with locking.observe_recovery_flock(path, process.pid, lambda: None):
+                decision = reconcile_attempt(
+                    ArchiveLayout(tmp_path),
+                    archive_id=examples.ARCHIVE_ID,
+                    domain_run_id="d" * 32,
+                    config_fingerprint="c" * 64,
+                    transactions=(),
+                    checkpoints=(),
+                )
+                assert decision.disposition == "retry_ready"
+                locking.require_archive_lock_inode(path, (info.st_dev, info.st_ino))
+                with pytest.raises(SafetyError):
+                    require_archive_lock()
+                assert _compete(path) == 11
+            assert _compete(path) == 11
+        finally:
+            process.stdin.close()
 
 
 def test_actual_process_exclusion_survives_borrowed_scope_and_record_stays_unchanged(held):

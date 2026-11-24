@@ -96,6 +96,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from hfcache.config import ApplicationConfig, RepositoryConfig
+    from hfcache.job_target_execution import JobTargetGuard
     from hfcache.models import PrunePlan
     from hfcache.reporting import VerificationReport
     from hfcache.sync import RunOutcome
@@ -143,6 +144,7 @@ class CommandServices:
     config_label: str = "installed configuration"
     curation_source: Callable[[], ApplicationConfig] | None = None
     execution: ExecutionHooks | None = None
+    target: JobTargetGuard | None = None
 
     @property
     def layout(self) -> ArchiveLayout:
@@ -265,29 +267,43 @@ class CommandServices:
         """Resolve and cost configured repositories without locks or archive writes."""
         with self.context.activate(), execution_hooks(self.execution):
             try:
-                self._require_metadata()
-                token = resolve_token(self.config.hub, token_file=self.token_file)
-                selected = _select(self.config, list(request.selectors))
-                client = HubClient.of(token, endpoint=self.config.hub.endpoint)
-                client.require_identity(self.config.hub.expected_account)
-                entries: list[dict[str, Any]] = []
-                problems: list[Problem] = []
-                for repository in selected:
-                    if repository.enabled:
-                        entry, failure = _planned(
-                            client, repository, self.config, cache_dir=self.layout.hub_cache
-                        )
-                        entries.append(entry)
-                        if failure is not None:
-                            problems.append(failure)
-                return ServiceResult(
-                    "plan",
-                    {"repositories": entries},
-                    errors=tuple(problems),
-                    exit_code=int(ExitCode.SYNC) if problems else 0,
-                )
+                if self.target is not None:
+                    with (
+                        exclusive_lock(
+                            lock_path(),
+                            command="plan",
+                            wait_seconds=self.config.sync.lock_wait_seconds,
+                            expected_inode=self.target.native.lock_inode,
+                        ),
+                        self.target.hold(self.layout.root),
+                    ):
+                        return self._plan(request)
+                return self._plan(request)
             except HfcacheError as error:
                 return _failure("plan", error)
+
+    def _plan(self, request: SelectionRequest) -> ServiceResult:
+        self._require_metadata()
+        token = resolve_token(self.config.hub, token_file=self.token_file)
+        selected = _select(self.config, list(request.selectors))
+        client = HubClient.of(token, endpoint=self.config.hub.endpoint)
+        client.require_identity(self.config.hub.expected_account)
+        entries: list[dict[str, Any]] = []
+        problems: list[Problem] = []
+        for repository in selected:
+            if repository.enabled:
+                entry, failure = _planned(
+                    client, repository, self.config, cache_dir=self.layout.hub_cache
+                )
+                entries.append(entry)
+                if failure is not None:
+                    problems.append(failure)
+        return ServiceResult(
+            "plan",
+            {"repositories": entries},
+            errors=tuple(problems),
+            exit_code=int(ExitCode.SYNC) if problems else 0,
+        )
 
     def synchronize(self, request: SelectionRequest = ALL_CONFIGURED) -> ServiceResult:
         """Guard, reconcile, then run the existing bounded/joined transfer engine."""
@@ -300,6 +316,7 @@ class CommandServices:
                 envelope = _run_envelope(self.config)
                 with guarded(
                     self.layout,
+                    target=self.target,
                     storage=self.config.storage,
                     command="sync",
                     lock_wait_seconds=self.config.sync.lock_wait_seconds,
@@ -354,7 +371,9 @@ class CommandServices:
             except HfcacheError as error:
                 return _failure("sync", error)
 
-    def verify(self, request: VerificationRequest) -> ServiceResult:
+    def verify(
+        self, request: VerificationRequest, *, publication_id: str | None = None
+    ) -> ServiceResult:
         """Resolve, hash, write report, and merge catalog within one archive lock."""
         with self.context.activate(), execution_hooks(self.execution):
             command = request.command
@@ -367,6 +386,7 @@ class CommandServices:
                     return LocalQueries(self.config).estimate_verification()
                 guard = guarded(
                     self.layout,
+                    target=self.target,
                     storage=self.config.storage,
                     command=command,
                     lock_wait_seconds=self.config.verification.lock_wait_seconds,
@@ -380,6 +400,14 @@ class CommandServices:
                         targets = resolve_run(
                             self.layout, _run_to_verify(self.layout, request.run_id)
                         )
+                    if publication_id is not None and (
+                        mode != "revision"
+                        or len(targets) != 1
+                        or targets[0].target is None
+                        or targets[0].target.reference.publication_id != publication_id
+                    ):
+                        message = "The requested retained publication is unavailable on this target"
+                        raise IntegrityError.single(message, code="HFVER007")
                     if current_execution() is not None:
                         _acknowledge_verification(self.layout, targets)
                     outcome = verify_targets(targets, started_at=self.context.started_at)
@@ -435,6 +463,7 @@ class CommandServices:
                 if request.apply:
                     with guarded(
                         self.layout,
+                        target=self.target,
                         storage=self.config.storage,
                         command=command,
                         lock_wait_seconds=self.config.sync.lock_wait_seconds,
@@ -477,6 +506,7 @@ class CommandServices:
                 if request.apply:
                     with guarded(
                         self.layout,
+                        target=self.target,
                         storage=self.config.storage,
                         command=command,
                         lock_wait_seconds=self.config.sync.lock_wait_seconds,
@@ -518,6 +548,7 @@ class CommandServices:
                 guard = (
                     guarded(
                         self.layout,
+                        target=self.target,
                         storage=self.config.storage,
                         command=command,
                         lock_wait_seconds=self.config.sync.lock_wait_seconds,
@@ -578,6 +609,7 @@ class CommandServices:
                 guard = (
                     guarded(
                         self.layout,
+                        target=self.target,
                         storage=self.config.storage,
                         command=command,
                         lock_wait_seconds=self.config.sync.lock_wait_seconds,
@@ -608,6 +640,7 @@ class CommandServices:
                 envelope = _run_envelope(self.config)
                 with guarded(
                     self.layout,
+                    target=self.target,
                     storage=self.config.storage,
                     command="repair",
                     lock_wait_seconds=self.config.sync.lock_wait_seconds,
@@ -646,6 +679,7 @@ class CommandServices:
             try:
                 with guarded(
                     self.layout,
+                    target=self.target,
                     storage=self.config.storage,
                     command="catalog refresh",
                     lock_wait_seconds=self.config.sync.lock_wait_seconds,

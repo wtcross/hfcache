@@ -4,6 +4,7 @@ Protected optional archive-root resolution is amended by
 [decision175](decision-175.md), preserving existing canonical policy/spec digests.
 Provider admission, ownership and outcome sidecars are specified by
 [decision176](decision-176.md), without rewriting the accepted migration chain.
+The enrolled execution profile is specified by [decision 183](decision-183.md).
 
 - Decision identity: 173.
 - Status: Accepted design; activation requires matching implementation and checks.
@@ -34,6 +35,15 @@ nonoriginal destination. Existing-key observation precedes fresh placement check
 New job target/spec scope must be part of atomic admission/seal/coalescing identity;
 historical intent JSON and digests are never rewritten. New nonoriginal execution
 requires a versioned target-aware job contract, not a default-labelled old intent.
+
+The negotiated job format uses schema 2 and `jobs-v2`. SQL migration 19
+preserves earlier intent bytes and keys. For new negotiated work, its seal
+joins exact Library versions and the destination or explicit Verify scope
+to the immutable target spec. Private worker messages retain the original
+controller binding and additionally authenticate the admitted target scope.
+A role capable of checking the target in its own mount namespace must be
+available for fresh admissions. Accepted keys and saved results can be read
+from SQLite when that role or the target is offline.
 
 ## Alternatives and consequences
 

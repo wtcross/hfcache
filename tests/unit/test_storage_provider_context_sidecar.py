@@ -32,9 +32,9 @@ from tests.fixtures.examples import (
 from tests.unit.test_storage_provider_journal import BOOT, epoch, snapshot
 
 
-def fixture_inputs():
+def fixture_inputs(*, schema=16):
     document, message = storage_provider_context_document()
-    selected, selection = epoch(message)
+    selected, selection = epoch(message, schema=schema)
     document.update(selection_digest=selection, epoch_digest=hashlib.sha256(selected).hexdigest())
     context = decode_execution_context(encode_execution_context(document))
     intake = decode_execution_intake(encode_execution_intake(message, context))
@@ -217,8 +217,8 @@ def store(tmp_path):
             owner.close()
 
 
-def admit_context(store):
-    intake, peer, receiver, selected = fixture_inputs()
+def admit_context(store, *, schema=16):
+    intake, peer, receiver, selected = fixture_inputs(schema=schema)
     return store._admit_context(
         intake,
         peer_binding=peer,
@@ -229,7 +229,8 @@ def admit_context(store):
     )
 
 
-def test_pair_publishes_context_first_and_same_precomputed_admission(store, monkeypatch):
+@pytest.mark.parametrize("schema", [16, 19])
+def test_pair_publishes_context_first_and_same_precomputed_admission(store, monkeypatch, schema):
     calls = []
     native = store._publish
 
@@ -243,12 +244,12 @@ def test_pair_publishes_context_first_and_same_precomputed_admission(store, monk
         native(name, raw)
 
     monkeypatch.setattr(store, "_publish", publish)
-    record = admit_context(store)
+    record = admit_context(store, schema=schema)
     assert record.context is not None
     assert len(calls) == 2
     assert calls[1][1] == (store.path / calls[1][0]).read_bytes()
     assert store.lookup(record.message.operation_id) == record
-    assert admit_context(store) == record
+    assert admit_context(store, schema=schema) == record
     assert len(calls) == 2
     assert not store.inspect().unresolved_names
 

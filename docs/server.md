@@ -1209,6 +1209,14 @@ the offline verifier boundary remain mandatory; shared UID does not establish
 filesystem or descendant isolation. Other UID/ACL/container profiles need their
 own qualified bindings and are not inferred from a source fixture.
 
+To run jobs on multiple native targets, use the enrolled database storage
+profile, select both native provider and native execution, and configure each
+worker with the same protected storage policy. Keep the enrolled API and broker
+running while the workers use the realized targets. Join the workers before
+requesting ordinary unmount through the provider. See the
+[storage settings](configuration.md#storage-resource-profile) and
+[native worker requirements](jobs.md#native-target-job-workers).
+
 The worker key must differ from every current public credential and any delivered
 Hub credential. Compare bounded protected bytes, including canonical trailing
 newlines, from the configured sources; different filenames/inodes alone do not

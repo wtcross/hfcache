@@ -31,6 +31,7 @@ from tests.unit.test_rest_security_gate import (
     STORAGE_ADMIN_POST_PATHS,
     STORAGE_ADMIN_READ_PATHS,
     STORAGE_READ_PATHS,
+    TARGET_JOBS_WRITER_POST_PATHS,
     WRITER_POSTS,
     concrete,
     raw_request,
@@ -67,7 +68,11 @@ def assert_rest_role_outcome(method, path, token, outcome):
         assert json.loads(payload)["code"] == "HFAPI002"
         assert received == 0
     elif method == "POST":
-        writer_only = path in JOBS_WRITER_POST_PATHS or path.removeprefix("/api/v1") in WRITER_POSTS
+        writer_only = (
+            path in JOBS_WRITER_POST_PATHS
+            or path in TARGET_JOBS_WRITER_POST_PATHS
+            or path.removeprefix("/api/v1") in WRITER_POSTS
+        )
         denied = (
             path in LIBRARY_POST_PATHS
             or path in STORAGE_ADMIN_POST_PATHS

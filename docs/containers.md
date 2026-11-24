@@ -477,15 +477,35 @@ defines it and the independent artifact-index.json.
 
 A stopped, already selected stock manual writer has a separate
 `upgrade-selected` operation. It advances only the immutable release selector
-to a newer compatible stock manual writer on the same host and service
+to a newer stock manual writer on the same host and service
 identity. Its root-protected release approval, original selected backup,
 live database comparison, physical locks and current enforcing maintenance
-qualification are independent prerequisites. The database authority marker,
-SQLite files, execution state, release identities and previous tree remain
-under their original custody. Release selection and service activation are
+qualification are independent prerequisites. The installer keeps the selected database marker, SQLite files, execution
+state and previous release tree under their original custody. Release selection and service activation are
 separate operations. See [the selected upgrade procedure](#stopped-selected-stock-upgrade).
 
 #### Stopped selected stock upgrade
+
+For a stock writer originally selected at schema18, close the activation
+assertions and drain the old registration before changing the database
+or the release. Keep them closed through both changes. Install the approved
+schema19 maintenance wheel separately. Verify the schema18 selection and
+backup with the matching predecessor, then use the schema19 maintenance
+commands to freeze, prepare and publish the successor. Retain both original
+cutover proposals, the upgrade root and service proposals, the sealed
+schema18 preimage and the sealed schema19 final backup. See the
+[selected schema upgrade procedure](database-authority.md#selected-schema-upgrade-contract).
+
+Reapply the approved stock marker file context to the newly published
+marker. Independently provision the protected stock provider bootstrap for
+its actual schema19 selection and the existing archive, lock inodes and
+current boot. Keep the previous bootstrap with the preserved preimage.
+Keep the stock grant retired and policy pending through release selection.
+Use the approval and command below before activating the successor. The
+matching final backup must still represent the complete stopped SQLite
+image, including committed WAL. The old binary cannot consume the new
+database. A rollback rehearsal uses the retained schema18 preimage and
+matched release. See [stock enrollment](stock-rootless-registration.md#enroll-and-observe).
 
 Capture the previous stock writer's protected release ID and index, selected
 marker identity and SHA-256, original API, archive and database owner lock
@@ -523,7 +543,7 @@ The protected JSON approval contains the following shared fields.
 
 | Field | Independent original or target observation |
 | --- | --- |
-| `schema_version`, `previous_release` | Integer 1 or 2 and the exact previously selected manual-writer release ID |
+| `schema_version`, `previous_release` | Integer 1, 2 or 3 and the exact previously selected manual-writer release ID |
 | `previous_index_sha256`, `target_manifest_sha256`, `target_index_sha256` | SHA-256 of the respective complete raw files |
 | `app_image`, `caddy_image` | Verified locally imported target IDs, each prefixed with `sha256:` |
 | `marker_identity`, `marker_sha256` | Selected marker's numeric device/inode pair and raw SHA-256 |
@@ -549,6 +569,20 @@ state. It seals a new complete backup containing the current schema and
 all tables, then checks the stopped source against that backup. The
 original publication manifest and the current backup manifest serve
 distinct purposes and both digests enter the release evidence.
+
+For approval schema 3, bind the common fields to the original cutover,
+release and locks. Use the device/inode and SHA-256 of the **published
+schema19 marker** for `marker_identity` and `marker_sha256`. Include
+`upgrade_root_sha256` and `upgrade_service_sha256`, the SHA-256 of the two
+upgrade proposal files, and `upgrade_preimage_sha256` and
+`upgrade_final_sha256`, the SHA-256 of each sealed backup's `manifest.json`.
+Supply `--schema-upgrade-proposal <upgrade-root-proposal>` with the command
+below. The verifier connects the two proposals and both complete backups
+to the original import and the new marker. The stopped live replica must match the sealed final image. For a subsequent
+compatible release after the published database has accumulated new observations,
+include both schema-2 current-backup fields in the schema-3 approval. The
+verifier checks that complete evolved image against the published schema19
+lineage and retains its own backup before the selector changes.
 
 The current independently qualified deployment descriptor binds its
 `identity_digest` to the SHA-256 of the approval file's exact bytes. Prepare

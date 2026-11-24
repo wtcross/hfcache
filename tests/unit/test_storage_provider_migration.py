@@ -1,4 +1,4 @@
-"""INV025/026 real protected metadata-only migrations 15 through 18; no Root/NFS/profile proof."""
+"""INV025/026 real protected metadata-only migrations 15 through 19; no Root/NFS/profile proof."""
 
 import hashlib
 import json
@@ -59,8 +59,12 @@ from tests.unit.test_storage_provider_original_checkpoint_sql import (
 from tests.unit.test_storage_provider_state import OwnedStoppedCustody
 
 
-def test_schema18_appends_to_exact_accepted_prefix():
-    assert len(database.MIGRATIONS) == 18
+def test_schema19_appends_to_exact_accepted_prefix():
+    assert len(database.MIGRATIONS) == 19
+    assert (
+        database.MIGRATIONS[17].checksum
+        == "360dbee02efcf422508cc5bb20e6acd9e18976ab52f7832c8cfbf5d8d0580003"
+    )
     assert database.MIGRATIONS[15].statements == REALIZATION_ABSENCE_SCHEMA
     assert database.MIGRATIONS[16].statements == PHYSICAL_ID_SCHEMA
     assert database.MIGRATIONS[17].statements == INITIALIZATION_ABSENCE_SCHEMA
@@ -83,22 +87,22 @@ def test_schema18_appends_to_exact_accepted_prefix():
     assert digest == "d9eb7bedba679c31ba7d8578f24db9318e7362991e19e44df46ff6f153f52f9d"
 
 
-def test_fresh_actual_cutover_seals18_without_archive_or_provider_effects(tmp_path):
+def test_fresh_actual_cutover_seals_current_without_archive_or_provider_effects(tmp_path):
     data = seed(tmp_path)
     workflow(data)
     selected = current_marker(data).selection
     assert selected is not None
-    assert selected.schema_version == 18
+    assert selected.schema_version == len(database.MIGRATIONS)
     image = verify_backup(
         tmp_path / "selected-image", expected=selected, bootstrap=bootstrap(tmp_path)
     )
-    assert image.manifest.identity.schema_version == 18
+    assert image.manifest.identity.schema_version == len(database.MIGRATIONS)
     with ReadIndex(
         settings(tmp_path),
         archive_root=data["archive"],
         archive_id=selected.archive_id,
         require_existing=True,
-        expected_schema_version=18,
+        expected_schema_version=len(database.MIGRATIONS),
     ) as index:
         validate_storage_provider_state(index)
         with index.snapshot() as view:
@@ -132,12 +136,17 @@ def test_current_schema_keeps_registered_absence_constraints_even_if_empty(tmp_p
             "SELECT checksum FROM read_index_schema WHERE version=16"
         ).fetchone() == (database.MIGRATIONS[15].checksum,)
     with pytest.raises(ReadIndexError):
-        ReadIndex(settings(tmp_path), require_existing=True, expected_schema_version=18, **options)
+        ReadIndex(
+            settings(tmp_path),
+            require_existing=True,
+            expected_schema_version=len(database.MIGRATIONS),
+            **options,
+        )
     with pytest.raises(OperationError):
         _metadata(image, "a" * 64, deadline=time.monotonic() + 30)
 
 
-@pytest.mark.parametrize("version", [14, 15, 16, 17])
+@pytest.mark.parametrize("version", [14, 15, 16, 17, 18])
 def test_selected_predecessor_refuses_ordinary_open_then_maintenance_preserves_graph(
     tmp_path, version
 ):
@@ -152,7 +161,7 @@ def test_selected_predecessor_refuses_ordinary_open_then_maintenance_preserves_g
             archive_root=data["archive"],
             archive_id=before.selection.archive_id,
             require_existing=True,
-            expected_schema_version=18,
+            expected_schema_version=len(database.MIGRATIONS),
         )
     status, proposal = freeze(data)
     assert status == 0
@@ -163,7 +172,7 @@ def test_selected_predecessor_refuses_ordinary_open_then_maintenance_preserves_g
     assert publish(data, proposal) == 0
     after = current_marker(data)
     assert after.selection is not None
-    assert after.selection.schema_version == 18
+    assert after.selection.schema_version == len(database.MIGRATIONS)
     assert after.selection.model_dump(exclude={"schema_version"}) == before.selection.model_dump(
         exclude={"schema_version"}
     )
@@ -188,7 +197,7 @@ def test_selected_predecessor_refuses_ordinary_open_then_maintenance_preserves_g
     assert not data["archive"].exists()
 
 
-@pytest.mark.parametrize("version", [14, 17])
+@pytest.mark.parametrize("version", [14, 17, 18])
 def test_migration_rollback_before_commit_preserves_frozen_predecessor_and_retries(
     tmp_path, version
 ):
@@ -228,9 +237,9 @@ def test_migration_rollback_before_commit_preserves_frozen_predecessor_and_retri
     assert current_marker(data).selection == before.selection
     with closing(sqlite3.connect(tmp_path / "database/read-index.sqlite")) as native:
         assert native.execute("PRAGMA user_version").fetchone() == (version,)
-        if version == 17:
-            assert provider_evidence_schema_current(native, 17)
-            assert not provider_evidence_schema_current(native, 18)
+        if version in {17, 18}:
+            assert provider_evidence_schema_current(native, version)
+            assert provider_evidence_schema_current(native, 18) == (version == 18)
         else:
             assert not native.execute(
                 "SELECT name FROM sqlite_schema WHERE name='storage_provider_execution_contexts'"
@@ -354,7 +363,7 @@ def test_populated_schema16_rebuild_rolls_back_then_preserves_native_history(tmp
     assert publish(data, proposal) == 0
     selected = current_marker(data).selection
     assert selected is not None
-    assert selected.schema_version == 18
+    assert selected.schema_version == len(database.MIGRATIONS)
     after_catalog, after_rows = _native_catalog_and_rows(image)
     before_catalog, before_rows = before
     assert after_rows == before_rows
@@ -367,6 +376,12 @@ def test_populated_schema16_rebuild_rolls_back_then_preserves_native_history(tmp
             "storage_provider_realization_absences",
             "storage_provider_absence_scope",
             "storage_provider_absence_result",
+            "job_attempts",
+            "job_specifications",
+            "job_storage_scope_insert",
+            "job_storage_scope_capture",
+            "job_storage_scope_seal",
+            "attempt_begin_claimed",
         }
     )
     assert set(after_catalog) - set(before_catalog) == {
@@ -377,11 +392,18 @@ def test_populated_schema16_rebuild_rolls_back_then_preserves_native_history(tmp
     final = verify_backup(
         tmp_path / "upgrade-final", expected=selected, bootstrap=bootstrap(tmp_path)
     )
-    assert final.manifest.identity.schema_version == 18
+    assert final.manifest.identity.schema_version == len(database.MIGRATIONS)
     assert not data["archive"].exists()
 
 
-def test_actual_process14_to18_and_predecessor_refusal_never_open_archive(tmp_path):
+@pytest.mark.parametrize(
+    ("version", "commit"),
+    [
+        (14, "23374156a69581782d2a416030df54aee2b20d6d"),
+        (18, "a8c6208dd11702f867639d4484860ceed781cea8"),
+    ],
+)
+def test_actual_upgrade_and_predecessor_refusal_never_open_archive(tmp_path, version, commit):
     environment = os.environ | {"PYTHONPATH": str(Path(__file__).parents[2] / "src")}
     result = subprocess.run(
         [
@@ -390,6 +412,8 @@ def test_actual_process14_to18_and_predecessor_refusal_never_open_archive(tmp_pa
             "-m",
             "tests.fixtures.storage_provider_migration_process",
             str(tmp_path),
+            "--predecessor",
+            str(version),
         ],
         env=environment,
         capture_output=True,
@@ -399,10 +423,10 @@ def test_actual_process14_to18_and_predecessor_refusal_never_open_archive(tmp_pa
     )
     assert result.returncode == 0, result.stdout + result.stderr
     receipt = json.loads(result.stdout.splitlines()[-1])
-    assert receipt["before"] == 14
-    assert receipt["after"] == 18
+    assert receipt["before"] == version
+    assert receipt["after"] == len(database.MIGRATIONS)
     assert receipt["old_refused"] == ["HFAPI023"]
-    assert receipt["old_source"] == "23374156a69581782d2a416030df54aee2b20d6d"
+    assert receipt["old_source"] == commit
     assert receipt["archive_created"] is False
     assert receipt["installed_qualification"] is False
 
@@ -421,7 +445,7 @@ def test_current_registered_owner_actual_protected_backup_restore_retains_legacy
     before = verify_backup(
         tmp_path / "upgrade-final", expected=selected, bootstrap=bootstrap(tmp_path)
     )
-    assert before.manifest.identity.schema_version == 18
+    assert before.manifest.identity.schema_version == len(database.MIGRATIONS)
     output, proposal = maintenance(
         data, kind, restore_backup=tmp_path / "upgrade-final" if kind == "restore" else None
     )
@@ -446,13 +470,13 @@ def test_current_registered_owner_actual_protected_backup_restore_retains_legacy
     assert observed.phase == ("restore_hold" if kind == "restore" else "selected")
     assert observed.selection == selected
     after = verify_backup(output / "final-image", expected=selected, bootstrap=bootstrap(tmp_path))
-    assert after.manifest.identity.schema_version == 18
+    assert after.manifest.identity.schema_version == len(database.MIGRATIONS)
     with ReadIndex(
         settings(tmp_path),
         archive_root=data["archive"],
         archive_id=selected.archive_id,
         require_existing=True,
-        expected_schema_version=18,
+        expected_schema_version=len(database.MIGRATIONS),
     ) as index:
         validate_storage_provider_state(index)
         with index.snapshot() as view:
@@ -480,7 +504,7 @@ def test_current_registered_owner_cannot_silently_restore_retained14_preimage(tm
     assert publish(data, proposal) == 0
     selected = current_marker(data)
     assert selected.selection is not None
-    assert selected.selection.schema_version == 18
+    assert selected.selection.schema_version == len(database.MIGRATIONS)
     config = bootstrap(tmp_path)
     preimage = verify_backup(tmp_path / "upgrade-preimage", expected=predecessor, bootstrap=config)
     with pytest.raises(OperationError):
@@ -514,7 +538,7 @@ def test_current_registered_owner_cannot_silently_restore_retained14_preimage(tm
     assert status != 0
     assert current_marker(data) == selected
     with closing(sqlite3.connect(tmp_path / "database/read-index.sqlite")) as native:
-        assert native.execute("PRAGMA user_version").fetchone() == (18,)
+        assert native.execute("PRAGMA user_version").fetchone() == (len(database.MIGRATIONS),)
     assert not data["archive"].exists()
 
 
@@ -555,7 +579,7 @@ def test_live_original14_sql_startup_owner_blocks_upgrade_until_actual_join(tmp_
     assert publish(data, proposal) == 0
     final = current_marker(data)
     assert final.selection is not None
-    assert final.selection.schema_version == 18
+    assert final.selection.schema_version == len(database.MIGRATIONS)
     assert not data["archive"].exists()
 
 
@@ -579,7 +603,7 @@ def test_current_native_checkpoint_row_survives_protected_backup_restore(
         archive_root=data["archive"],
         archive_id=selected.archive_id,
         require_existing=True,
-        expected_schema_version=18,
+        expected_schema_version=len(database.MIGRATIONS),
     ) as index:
         targets = TargetState(index, config, policy())
         state = StorageProviderState(targets)
@@ -596,7 +620,7 @@ def test_current_native_checkpoint_row_survives_protected_backup_restore(
             original = view.query("SELECT * FROM storage_provider_original_checkpoints")
             assert len(original) == 1
         validate_storage_provider_state(index)
-    # Actual private maintenance builds a fresh schema-18 backup before any restore.
+    # Actual private maintenance builds a fresh current-schema backup before any restore.
     output, proposal = maintenance(data, "backup", transition="7" * 32)
     assert (
         invoke(
@@ -660,7 +684,7 @@ def test_current_native_checkpoint_row_survives_protected_backup_restore(
         archive_root=data["archive"],
         archive_id=selected.archive_id,
         require_existing=True,
-        expected_schema_version=18,
+        expected_schema_version=len(database.MIGRATIONS),
     ) as index:
         validate_storage_provider_state(index)
         with index.snapshot() as view:

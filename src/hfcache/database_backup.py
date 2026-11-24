@@ -33,6 +33,7 @@ from hfcache.storage_provider_initialization_absence_schema import provider_evid
 from hfcache.storage_sql import (
     STORAGE_PROVIDER_VERSION,
 )
+from hfcache.target_job_schema import target_job_schema_current
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -173,6 +174,7 @@ def _metadata(  # noqa: PLR0912, PLR0915 - bounded native lineage and every owne
             type(version) is not int
             or not 1 <= version <= len(MIGRATIONS)
             or not provider_evidence_schema_current(connection, version)
+            or not target_job_schema_current(connection, version)
         ):
             raise unavailable()
         checksums = connection.execute(

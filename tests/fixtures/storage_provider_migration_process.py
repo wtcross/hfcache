@@ -22,12 +22,15 @@ from tests.fixtures.authority_import_process import bootstrap, settings
 from tests.fixtures.database_admin_process import seed, workflow
 from tests.fixtures.database_upgrade_process import OLD_STARTUP, freeze, prepare, publish
 
-PREDECESSOR = "23374156a69581782d2a416030df54aee2b20d6d"
+PREDECESSORS = {
+    14: "23374156a69581782d2a416030df54aee2b20d6d",
+    18: "a8c6208dd11702f867639d4484860ceed781cea8",
+}
 
 
 def selected_predecessor(root: Path, *, version: int = 14, legacy_state: str | None = None) -> dict:
     """Exercise the accepted predecessor migration prefix and protected cutover."""
-    assert version in {14, 15, 16, 17}
+    assert version in {14, 15, 16, 17, 18}
     assert legacy_state is None or version == 14
     chain = database.MIGRATIONS[:version]
     with (
@@ -84,8 +87,9 @@ def current_marker(data):
     return decode_marker(observed)
 
 
-def old14_source_refuses(data):
-    """Actual accepted14 source isolated before SQL/listener/archive access."""
+def predecessor_source_refuses(data, version):
+    """Actual accepted source isolated before SQL/listener/archive access."""
+    commit = PREDECESSORS[version]
     for name, text in (
         ("writer-token", "owned-provider-writer-" + "w" * 64),
         ("worker-secret", "owned-provider-worker-" + "s" * 64),
@@ -106,7 +110,7 @@ def old14_source_refuses(data):
     if len(located) > 4096:
         raise RuntimeError
     packed = subprocess.run(
-        ["git", "archive", PREDECESSOR, "src/hfcache"],
+        ["git", "archive", commit, "src/hfcache"],
         cwd=Path(located.strip()),
         capture_output=True,
         check=True,
@@ -114,7 +118,7 @@ def old14_source_refuses(data):
     ).stdout
     if len(packed) > 32 * 1024**2:
         raise RuntimeError
-    artifact = data["root"] / "accepted-schema14.zip"
+    artifact = data["root"] / f"accepted-schema{version}.zip"
     with artifact.open("xb") as output:
         os.fchmod(output.fileno(), 0o600)
         with (
@@ -151,22 +155,22 @@ def old14_source_refuses(data):
         timeout=30,
     )
     if result.returncode:
-        message = "owned old14 process refused outside expected boundary"
+        message = "owned predecessor process refused outside expected boundary"
         raise RuntimeError(message + result.stderr)
     return json.loads(result.stdout.splitlines()[-1]) | {
-        "source_commit": PREDECESSOR,
+        "source_commit": commit,
         "source_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
     }
 
 
-def run_route(root):
-    data = selected_predecessor(root)
+def run_route(root, version=14):
+    data = selected_predecessor(root, version=version)
     before = current_marker(data)
     status, proposal = freeze(data)
     if status or prepare(data, proposal) or publish(data, proposal):
         raise RuntimeError
     after = current_marker(data)
-    old = old14_source_refuses(data)
+    old = predecessor_source_refuses(data, version)
     assert before.selection is not None
     assert after.selection is not None
     return {
@@ -184,8 +188,9 @@ def run_route(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--predecessor", type=int, choices=tuple(PREDECESSORS), default=14)
     args = parser.parse_args()
-    print(json.dumps(run_route(args.directory)))  # noqa: T201 - bounded owned-process receipt
+    print(json.dumps(run_route(args.directory, args.predecessor)))  # noqa: T201 - bounded owned-process receipt
 
 
 if __name__ == "__main__":

@@ -1849,6 +1849,10 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   consumer/whole-Library trust and fourteen read-only MCP tools. Distinct exports
   do not prove independent capacity domains. Backups/restore retain exact target
   references; unavailable evidence holds affected work, never substitutes a root.
+  Negotiated job admission seals each Library version's desired target or the
+  explicit Verify target. A running attempt authenticates the original
+  controller and the frozen destination separately. Its publication and
+  verification checkpoints apply only to that target and archive UUID.
   Fresh NFSv4 physical evidence preserves both server filesystem ID components.
   Each mutation must reestablish the identity in the frozen inventory's scheme.
   An explicitly approved native validator can retain a first-mkdir EROFS for
@@ -1862,7 +1866,7 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   installation receipt to a separate client observation of the exact direct
   mount. Its storage identity, sentinel and executor drain require live proof.
   Registered native initialization requires the complete protected
-  three-role program enrollment, the selected schema18 owner, and fresh
+  three-role program enrollment, a selected schema18 or schema19 owner, and fresh
   policy-scoped readiness of the original registration. An existing-child
   terminal refusal binds the original stopped pre-mkdir creator and the
   separately stopped release of its same parent control mount before SQL

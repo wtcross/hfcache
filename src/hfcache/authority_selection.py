@@ -438,6 +438,10 @@ class ClosedAuthorityBarrier:
         self._mutex = threading.RLock()
 
     @property
+    def path(self) -> Path:
+        return self.barrier.path
+
+    @property
     def transition_id(self) -> str:
         return self.marker.transition_id
 

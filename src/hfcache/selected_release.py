@@ -10,13 +10,14 @@ import stat
 from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from hfcache.authority_guard import AuthorityBarrier, attest_stock_marker, read_barrier
 from hfcache.authority_models import ImportDelegation, value_digest
-from hfcache.authority_selection import decode_marker
+from hfcache.authority_selection import AuthorityMarker, decode_marker
 from hfcache.database_admin import (
     _DIRECTORY_MODE,
     _ROOT_MODE,
@@ -34,7 +35,6 @@ from hfcache.database_admin import (
     _verify_raw,
 )
 from hfcache.database_backup import (
-    NativeReplica,
     VerifiedBackup,
     _require_owner_flock,
     inspect_native_replica,
@@ -43,6 +43,8 @@ from hfcache.database_backup import (
     verify_live_replica,
 )
 from hfcache.database_restore import assert_no_restore_holds
+from hfcache.database_upgrade import _check_service, _read_root, _same_graph
+from hfcache.database_upgrade_models import UpgradeRootProposal, UpgradeServiceProposal
 from hfcache.job_attempt_schema import _ACTIVE
 from hfcache.read_database import MIGRATIONS
 from hfcache.storage_provider_bootstrap import (
@@ -50,10 +52,12 @@ from hfcache.storage_provider_bootstrap import (
     ProtectedProviderBootstrap,
     _local,
 )
+from hfcache.storage_sql import INITIALIZATION_ABSENCE_VERSION, TARGET_JOB_SCHEMA_VERSION
 
 if TYPE_CHECKING:
     from hfcache.authority_fencing import TransitionGuard
-    from hfcache.database_backup_models import BackupTable
+    from hfcache.database_backup import _Metadata
+    from hfcache.database_backup_models import BackupManifest, BackupTable
 
 type ReleaseCheck = Callable[[], dict[str, object]]
 _RENAME_NOREPLACE = 1
@@ -66,7 +70,7 @@ def _require(condition: bool) -> None:  # noqa: FBT001 - a required predicate
 
 
 def _bound_proposals(
-    settings: _Settings, root_path: Path, service_path: Path
+    settings: _Settings, root_path: Path, service_path: Path, *, cutover_schema: int
 ) -> tuple[RootProposal, str, ServiceProposal]:
     root, digest = _root_proposal(settings, root_path)
     _require(
@@ -84,7 +88,7 @@ def _bound_proposals(
         and service.database_owner_uid == root.database_owner_uid
         and service.backup_bundle == root.final_backup
         and service.selection.archive_id == settings.bootstrap.storage.archive_id
-        and service.selection.schema_version == len(MIGRATIONS)
+        and service.selection.schema_version == cutover_schema
     )
     return root, digest, service
 
@@ -115,14 +119,19 @@ def _original_images(
         and manifest.maintenance_digest == service.service_guard_digest
     )
     authority, index = _image_authority(image.bundle / manifest.image_name, settings)
-    authority.validate_selection(service.selection, require_paused=True)
-    native = authority.status()
+    # This private backup reader also checks a historical, checksummed cutover.
+    native = authority.status(supported_prefix=True)
     _require(
-        native.phase == "selected"
+        native.selection == service.selection
+        and native.phase == "selected"
         and native.transition_id == service.native_transition_id
         and native.sources_digest == root.sources_digest
     )
     with index.snapshot() as snapshot:
+        _require(
+            snapshot.query("SELECT mode FROM execution_control WHERE singleton=1")
+            in ((), (("paused",),))
+        )
         rows = snapshot.query(
             "SELECT generation,sources_digest,backup_digest,delegation_json FROM authority_runs"
         )
@@ -165,10 +174,10 @@ def _sql_owner(directory: Path, uid: int, gid: int) -> Generator[int]:
         yield owner
 
 
-def _original_marker(
+def _selected_marker(
     settings: _Settings,
     root: RootProposal,
-    service: ServiceProposal,
+    expected: AuthorityMarker,
     digest: str,
     identity: tuple[int, int],
 ) -> AuthorityBarrier:
@@ -181,14 +190,7 @@ def _original_marker(
         and witness.metadata[3:5] == (settings.root_uid, root.database_owner_gid)
         and stat.S_IMODE(witness.metadata[2]) == _ROOT_MODE
     )
-    marker = decode_marker(witness)
-    _require(
-        marker.phase == "selected"
-        and marker.selection == service.selection
-        and marker.transition_id == service.native_transition_id
-        and marker.restore_id is None
-        and marker.execution_id == service.execution_id
-    )
+    _require(decode_marker(witness) == expected)
     return witness
 
 
@@ -237,9 +239,16 @@ def _private_output(settings: _Settings, path: Path, excluded: tuple[Path, ...])
 
 
 def _current_lineage(
-    settings: _Settings, original: VerifiedBackup, replica: NativeReplica, service: ServiceProposal
+    settings: _Settings,
+    original: VerifiedBackup,
+    image: Path,
+    actual: _Metadata | BackupManifest,
+    service: ServiceProposal,
 ) -> None:
-    before, actual = original.manifest, replica.metadata
+    before = original.manifest
+    selection = before.selection
+    if selection is None:
+        raise _held()
     _require(
         actual.identity == before.identity
         and actual.schema_digest == before.schema_digest
@@ -254,11 +263,14 @@ def _current_lineage(
         return [table for table in tables if table.name.startswith("authority_")]
 
     _require(import_tables(actual.tables) == import_tables(before.tables))
-    authority, index = _image_authority(replica.image, settings)
-    authority.validate_selection(service.selection, require_paused=False)
-    state = authority.status()
-    _require(state.phase == "selected" and state.transition_id == service.native_transition_id)
-    assert_no_restore_holds(index, generation_id=service.selection.generation)
+    authority, index = _image_authority(image, settings)
+    state = authority.status(supported_prefix=True)
+    _require(
+        state.phase == "selected"
+        and state.selection == selection
+        and state.transition_id == service.native_transition_id
+    )
+    assert_no_restore_holds(index, generation_id=selection.generation)
     with index.snapshot() as snapshot:
         controls = snapshot.query(
             "SELECT c.mode,c.current_incarnation_id,i.role,i.controller_id,e.controller_id "
@@ -271,7 +283,7 @@ def _current_lineage(
     _require(len(controls) == 1)
     mode, incarnation, role, controller, epoch_controller = controls[0]
     _require(
-        epoch_controller == service.selection.controller_id
+        epoch_controller == selection.controller_id
         and mode in {"paused", "draining"}
         and (
             (incarnation is None and mode == "paused")
@@ -321,6 +333,9 @@ def _current_image(  # noqa: PLR0913, PLR0917 - one closed reader and publicatio
     *,
     require_existing: bool,
 ) -> VerifiedBackup:
+    selection = original.manifest.selection
+    if selection is None:
+        raise _held()
     workspace.mkdir(mode=_DIRECTORY_MODE)
     replica = inspect_native_replica(
         directory,
@@ -331,12 +346,12 @@ def _current_image(  # noqa: PLR0913, PLR0917 - one closed reader and publicatio
         owner_lock_fd=owner,
     )
     _require(replica.metadata.logical_digest == logical)
-    _current_lineage(settings, original, replica, service)
+    _current_lineage(settings, original, replica.image, replica.metadata, service)
     if not os.path.lexists(bundle):
         _require(not require_existing)
         pending = bundle.with_name(".selected-backup-" + uuid4().hex)
         sealed = seal_replica_backup(
-            replica, pending, selection=service.selection, bootstrap=settings.bootstrap, guard=guard
+            replica, pending, selection=selection, bootstrap=settings.bootstrap, guard=guard
         )
         with guard.commit_guard(guard.validate()):
             _publish_backup(pending, bundle, settings.root_uid)
@@ -344,7 +359,7 @@ def _current_image(  # noqa: PLR0913, PLR0917 - one closed reader and publicatio
         sealed = None
     current = verify_backup(
         bundle,
-        expected=service.selection,
+        expected=selection,
         bootstrap=settings.bootstrap,
         owner_uid=settings.root_uid,
     )
@@ -362,6 +377,85 @@ def _current_image(  # noqa: PLR0913, PLR0917 - one closed reader and publicatio
     return current
 
 
+@dataclass(frozen=True, slots=True)
+class _PublishedUpgrade:
+    root_path: Path
+    root: UpgradeRootProposal
+    prepared: UpgradeServiceProposal
+    hashes: dict[str, str]
+
+    @classmethod
+    def read(cls, settings: _Settings, path: Path) -> _PublishedUpgrade:
+        _require(path.parent == settings.context.selection_file.parent)
+        if not settings.fixture:
+            _local(path)
+        root, digest = _read_root(path, settings)
+        _require(
+            root.initial_selection.schema_version == INITIALIZATION_ABSENCE_VERSION
+            and len(MIGRATIONS) == TARGET_JOB_SCHEMA_VERSION
+        )
+        if not settings.fixture:
+            _local(Path(root.service_proposal))
+        raw = _read(Path(root.service_proposal), owner=root.database_owner_uid)
+        prepared = UpgradeServiceProposal.decode(raw)
+        return cls(
+            path,
+            root,
+            prepared,
+            {
+                "upgrade_root_sha256": digest,
+                "upgrade_service_sha256": hashlib.sha256(raw).hexdigest(),
+                "upgrade_preimage_sha256": root.preimage_manifest_digest,
+                "upgrade_final_sha256": prepared.final_manifest_digest,
+            },
+        )
+
+    def verify(
+        self, settings: _Settings, original: VerifiedBackup, service: ServiceProposal
+    ) -> VerifiedBackup:
+        root = self.root
+        _require(
+            root.cutover_proposal == service.root_proposal
+            and root.cutover_proposal_digest == service.root_proposal_digest
+            and root.initial_selection == service.selection
+        )
+        pre = verify_backup(
+            Path(root.preimage_bundle),
+            expected=root.initial_selection,
+            bootstrap=settings.bootstrap,
+            owner_uid=settings.root_uid,
+        )
+        _require(
+            pre.manifest == root.preimage_manifest
+            and pre.manifest_digest == root.preimage_manifest_digest
+        )
+        _current_lineage(
+            settings, original, pre.bundle / pre.manifest.image_name, pre.manifest, service
+        )
+        final = verify_backup(
+            Path(root.final_backup),
+            expected=self.prepared.selection,
+            bootstrap=settings.bootstrap,
+            owner_uid=root.database_owner_uid,
+        )
+        _check_service(
+            self.prepared, root, self.hashes["upgrade_root_sha256"], final, root_path=self.root_path
+        )
+        _same_graph(pre.manifest, final.manifest)
+        return final
+
+    def paths(self) -> tuple[Path, ...]:
+        return (
+            self.root_path,
+            Path(self.root.service_proposal),
+            *(
+                item
+                for bundle in (Path(self.root.preimage_bundle), Path(self.root.final_backup))
+                for item in (bundle, bundle / "manifest.json", bundle / "database.sqlite")
+            ),
+        )
+
+
 @contextmanager
 def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock lifetime
     settings: _Settings,
@@ -376,6 +470,7 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
     current_backup: Path | None = None,
     current_logical_sha256: str | None = None,
     require_current_backup: bool = False,
+    schema_upgrade: tuple[Path, dict[str, str]] | None = None,
 ) -> Generator[ReleaseCheck]:
     _require(
         (current_backup is None) == (current_logical_sha256 is None)
@@ -385,7 +480,16 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
             or re.fullmatch("[0-9a-f]{64}", current_logical_sha256) is not None
         )
     )
-    root, root_digest, service = _bound_proposals(settings, root_path, service_path)
+    upgrade = None
+    if schema_upgrade is not None:
+        upgrade = _PublishedUpgrade.read(settings, schema_upgrade[0])
+        _require(upgrade.hashes == schema_upgrade[1])
+    cutover_schema = (
+        len(MIGRATIONS) if upgrade is None else upgrade.root.initial_selection.schema_version
+    )
+    root, root_digest, service = _bound_proposals(
+        settings, root_path, service_path, cutover_schema=cutover_schema
+    )
     if root.pre_backup is None or root.raw_sources_bundle is None:
         raise _held()
     directory = Path(root.database_directory)
@@ -402,6 +506,7 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
         service_path,
         server_config,
         settings.server.archive_config,
+        *(upgrade.paths() if upgrade is not None else ()),
     )
     workspace = _private_output(settings, workspace, outputs)
     if current_backup is not None:
@@ -435,7 +540,17 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
             }
         )
         locks = {entry.role: (entry.device, entry.inode) for entry in roles}
-        witness = _original_marker(settings, root, service, marker_sha256, marker_identity)
+        marker = AuthorityMarker(
+            schema_version=1,
+            phase="selected",
+            restore_id=None,
+            execution_id=service.execution_id,
+            transition_id=service.native_transition_id
+            if upgrade is None
+            else upgrade.prepared.publication_id,
+            selection=service.selection if upgrade is None else upgrade.prepared.selection,
+        )
+        witness = _selected_marker(settings, root, marker, marker_sha256, marker_identity)
         stock = None if settings.fixture else _original_stock(settings, witness, locks["archive"])
         raw_manifest = raw / "manifest.json"
         members = SourceBackupManifest.decode(_read(raw_manifest, owner=settings.root_uid)).members
@@ -462,7 +577,8 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
         )
         initial = _original_files(files)
         _require(
-            _bound_proposals(settings, root_path, service_path) == (root, root_digest, service)
+            _bound_proposals(settings, root_path, service_path, cutover_schema=cutover_schema)
+            == (root, root_digest, service)
         )
         _require(
             hashlib.sha256(_read(server_config, owner=settings.root_uid)).hexdigest()
@@ -476,6 +592,9 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
             and service.selection.lock_inode == str(sql[1])
         )
         comparison, replica_workspace = image, workspace
+        if upgrade is not None:
+            _require(_PublishedUpgrade.read(settings, upgrade.root_path) == upgrade)
+            comparison = upgrade.verify(settings, image, service)
         backup_files: tuple[Path, ...] = ()
         backup_facts: tuple[tuple[int, ...], ...] = ()
         current_proof: dict[str, object] = {}
@@ -483,7 +602,7 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
             comparison = _current_image(
                 settings,
                 service,
-                image,
+                comparison,
                 directory,
                 workspace,
                 current_backup,
@@ -535,6 +654,16 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
                 "sql_lock": list(sql),
                 "backup_manifest_sha256": image.manifest_digest,
                 **current_proof,
+                **(
+                    {
+                        **upgrade.hashes,
+                        "upgrade_artifact_identities": [
+                            list(facts[:2]) for facts in _original_files(upgrade.paths())
+                        ],
+                    }
+                    if upgrade is not None
+                    else {}
+                ),
             }
 
         check()
@@ -554,6 +683,7 @@ def hold_selected_release(  # noqa: PLR0913 - independently bound installer appr
     current_backup: Path | None = None,
     current_logical_sha256: str | None = None,
     require_current_backup: bool = False,
+    schema_upgrade: tuple[Path, dict[str, str]] | None = None,
 ) -> Generator[ReleaseCheck]:
     """Called by the independently installed maintenance runtime, after external drain.
 
@@ -581,5 +711,6 @@ def hold_selected_release(  # noqa: PLR0913 - independently bound installer appr
         current_backup=current_backup,
         current_logical_sha256=current_logical_sha256,
         require_current_backup=require_current_backup,
+        schema_upgrade=schema_upgrade,
     ) as verify:
         yield verify

@@ -31,7 +31,7 @@ of those that are present is the table's, taken from `CHECK_ORDER` rather than
 from the order this module happens to build them in.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, Self, final
 
@@ -63,6 +63,7 @@ if TYPE_CHECKING:
 
     from hfcache.config import HubConfig, StorageConfig
     from hfcache.hub import HubClient
+    from hfcache.job_target_execution import JobTargetGuard
     from hfcache.paths import ArchiveLayout
     from hfcache.storage import MountEntry, MountFacts
 
@@ -521,6 +522,7 @@ def guarded(  # noqa: PLR0913 - each argument is one thing docs/cli.md sync cont
     needed_bytes: int = 0,
     table: Sequence[MountEntry] | None = None,
     borrowed_lock: BorrowedExclusiveLock | None = None,
+    target: JobTargetGuard | None = None,
 ) -> Iterator[tuple[Check, ...]]:
     """Hold the exclusive lock and prove every the preflight contract requirement, for one command.
 
@@ -533,13 +535,30 @@ def guarded(  # noqa: PLR0913 - each argument is one thing docs/cli.md sync cont
     held = (
         borrowed_lock.hold(lock_path())
         if borrowed_lock is not None
+        else exclusive_lock(
+            lock_path(),
+            command=command,
+            wait_seconds=lock_wait_seconds,
+            expected_inode=target.native.lock_inode,
+        )
+        if target is not None
         else exclusive_lock(lock_path(), command=command, wait_seconds=lock_wait_seconds)
     )
-    with held:
+    with held, target.hold(layout.root) if target is not None else nullcontext(None) as revalidate:
         try:
-            checks = require_storage_safety(
-                layout, storage=storage, needed_bytes=needed_bytes, table=table
-            )
+            if revalidate is None:
+                checks = require_storage_safety(
+                    layout, storage=storage, needed_bytes=needed_bytes, table=table
+                )
+            else:
+                checks = require_storage_safety(
+                    layout,
+                    storage=storage,
+                    needed_bytes=needed_bytes,
+                    table=table,
+                    revalidate=revalidate,
+                )
+                revalidate()
         except SafetyError as error:
             # docs/cli.md output discipline's `preflight.failed`, emitted here because this is the
             # one
@@ -564,6 +583,7 @@ def require_storage_safety(
     storage: StorageConfig,
     needed_bytes: int = 0,
     table: Sequence[MountEntry] | None = None,
+    revalidate: Callable[[], None] | None = None,
 ) -> tuple[Check, ...]:
     """Refuse to proceed unless every storage requirement is proven (docs/cli.md doctor contract).
 
@@ -578,7 +598,11 @@ def require_storage_safety(
     zero for a caller that is only establishing that the archive is usable.
     """
     checks = order_checks(
-        storage_checks(layout, storage=storage, needed_bytes=needed_bytes, table=table)
+        storage_checks(
+            layout, storage=storage, needed_bytes=needed_bytes, table=table, revalidate=revalidate
+        )
+        if revalidate is not None
+        else storage_checks(layout, storage=storage, needed_bytes=needed_bytes, table=table)
     )
     problems: list[Problem] = []
     for check in checks:

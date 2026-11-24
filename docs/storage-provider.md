@@ -248,7 +248,7 @@ initialization evidence before performing normal sentinel/semantic validation.
 Only that separate validation can report Ready. Receipt bytes, observed absence
 or a missing sentinel cannot construct any of the live phase capabilities.
 
-The ordinary native API requires selected schema18 and a fresh, separately
+The ordinary native API requires selected schema18 or schema19 and a fresh, separately
 authenticated initialization capability before admitting a new request or
 offering a queued request. The capability requires a qualified receiver for
 the entire control and archive sequence and the complete optional group of
@@ -887,9 +887,17 @@ separate protected administrator record. The bearer and worker sources must use
 other paths. The usual protected credential reader refuses symlink and hardlink
 aliases for the administrator. Configure the normal matching Host and Origin
 allowlists and send the Basic Origin, JSON content type and `X-HFCache-Request: 1`
-headers with mutations. The fixture uses its Unix listener with paused selected
-authority and disabled web, MCP and host helper. Provider operation admission
-still requires authenticated provider readiness.
+headers with mutations. The fixture uses its Unix listener and disables web,
+MCP and the host helper. Its default selected authority is paused. For two-target
+job qualification, the named fixture can select running authority with both
+native storage provider and native job execution. Enroll the separate worker
+cohort in the protected `job-qualification.json` beside its selected authority
+marker. Project the original case `bootstrap.json` at the fixed native bootstrap
+path in the issuer and worker services, and the original archive lock into their
+runtime directories. Start the dedicated workers in private mount namespaces
+after realization. Keep the same API and broker alive until the workers have
+drained and the provider has withdrawn the managed mount. Provider operation
+admission still requires authenticated provider readiness.
 
 Prepare the fixture journal as an existing Root-owned `0700` leaf. The Root
 capsule state can hold separately pinned artifact and configuration entries.

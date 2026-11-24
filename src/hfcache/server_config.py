@@ -403,11 +403,20 @@ class StorageTargetsConfig(_Strict):
     profile: Literal["disabled", "database"] = "disabled"
     policy_file: AbsolutePath | None = None
     provider: Literal["disabled", "native"] = "disabled"
+    execution: Literal["disabled", "native"] = Field(
+        default="disabled", exclude_if=lambda value: value == "disabled"
+    )
 
     @model_validator(mode="after")
     def explicit_policy(self) -> Self:
         if self.profile == "disabled" and self.policy_file is not None:
             _invalid("disabled storage targets accept no inactive provider policy")
+        if self.execution == "native" and (
+            self.provider != "native" or self.profile != "database" or self.policy_file is None
+        ):
+            _invalid(
+                "native target execution requires the same selected native provider and policy"
+            )
         if self.provider == "native" and (self.profile != "database" or self.policy_file is None):
             _invalid(
                 "native storage provider requires database storage targets and a protected policy"
@@ -454,8 +463,15 @@ class ServerConfig(_Strict):
             authority.profile != "database" or self.read_index.profile != "indexed"
         ):
             _invalid("storage targets require selected database authority and indexed reads")
+        if self.storage_targets.execution == "native" and (
+            self.host_helper.enabled or authority.jobs is None or authority.rootless_stock_marker
+        ):
+            _invalid(
+                "native target job execution requires dedicated database workers and no host helper"
+            )
         if self.storage_targets.provider == "native" and (
-            authority.execution_mode != "paused" or self.host_helper.enabled
+            (authority.execution_mode != "paused" and self.storage_targets.execution != "native")
+            or self.host_helper.enabled
         ):
             _invalid(
                 "native storage provider requires paused authority and disabled public host helper"

@@ -74,11 +74,12 @@ partial effects retain custody for recovery under the original operation.
    startup. The broker checks the approved release sources and each role's
    selected controller, selection, libc and actual protected source bytes
    against the approved capsule.
-3. Verify the [selected schema18 owner](database-operations.md#upgrade-a-selected-schema17-owner),
-   the original API and SQL lock loans, and fresh authenticated initialization
-   readiness for the selected policy. For a separately enrolled named
+3. Verify that the selected owner uses schema18 or schema19 and that the
+   broker holds the original API and SQL lock loans. Check fresh authenticated
+   initialization readiness for the selected policy. For a separately enrolled named
    disposable service pair, verify the captured systemd principal, original
-   registration and exact named API/broker units and effect cohorts.
+   registration and exact named API/broker units and effect cohorts. Follow the
+   [selected schema upgrade procedures](database-operations.md#upgrade-a-selected-schema17-owner).
 4. Qualify the effects with an explicitly owned NFS fixture and an independent
    confirmation for the approved absent child. Verify creator, control
    release, initializer and final validator custody before a Ready result.

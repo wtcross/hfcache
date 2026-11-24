@@ -40,6 +40,7 @@ from hfcache.api.catalog import install_catalog_routes
 from hfcache.api.catalog_refresh import install_catalog_refresh_route
 from hfcache.api.commands import install_command_routes
 from hfcache.api.configuration import install_configuration_route
+from hfcache.api.durable_jobs import TARGET_MUTATIONS as TARGET_JOB_MUTATIONS
 from hfcache.api.durable_jobs import install_job_routes
 from hfcache.api.host_actions import VALIDATIONS, install_host_action_routes
 from hfcache.api.host_routes import OBSERVER_STOPS, SCHEDULE_CHANGES
@@ -498,9 +499,14 @@ class Boundary:
         path, _ = self.project_path(scope)
         schedule_mutation = is_schedule_mutation(scope["method"], path)
         storage_mutation = is_storage_mutation(scope["method"], path)
+        # Starlette's terminal $ can match before one final LF. Authorize its
+        # matching target-job mutation, then reject the malformed alias.
+        canonical = path.removesuffix("\n")
+        target_job_mutation = scope["method"] == "POST" and canonical in TARGET_JOB_MUTATIONS
         command = (
             storage_mutation
             or schedule_mutation
+            or target_job_mutation
             or (
                 scope["method"] == "POST"
                 and path in getattr(self.owner.state, "command_routes", ())
@@ -525,10 +531,12 @@ class Boundary:
             raise AuthorizationError
         if command and path in administration:
             require_admin_capability(principal, administration[path])
-        if command and path in getattr(
+        if command and (canonical if target_job_mutation else path) in getattr(
             self.owner.state, "writer_routes", {PREFIX + "/syncs", PREFIX + "/verifications"}
         ):
             require_capability(principal, Capability.WRITE)
+        if target_job_mutation and path != canonical:
+            raise RequestError
         if (
             command
             and path == PREFIX + "/archive/initializations"

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import hfcache.storage_provider_identity as storage_identity
 from hfcache.errors import SafetyError
 from hfcache.models import dump
 from hfcache.paths import SENTINEL_NAME
@@ -390,3 +391,72 @@ def test_retained_spelling_or_different_scheme_never_proves_disjointness(other_f
     with pytest.raises(SafetyError) as failure:
         require_disjoint_target_identities(first, (other,))
     assert failure.value.problems[0].code == "HFMNT017"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "wrong-root",
+        "foreign-proc",
+        "non-proc",
+        "read-write",
+        "unhardened",
+        "propagating",
+        "stacked",
+        "ordinary-file",
+    ],
+)
+def test_native_host_volume_projection_requires_one_private_kernel_file(monkeypatch, change):
+    # A private worker procfs may have a distinct device; bind the original host.
+    device = os.makedev(0, 23)
+    host = b"44 71 0:23 / /proc rw,nosuid,nodev,noexec shared:13 - proc proc rw\n"
+    point = storage_identity._PROJECTED_HOST_VOLUMES
+    row = (
+        f"121 35 {os.major(device)}:{os.minor(device)} /1/net/nfsfs/volumes {point}"
+        " ro,nosuid,nodev,noexec - proc proc rw\n"
+    )
+    cases = {
+        "wrong-root": row.replace("/1/net/", "/2/net/"),
+        "foreign-proc": row.replace(f"{os.major(device)}:{os.minor(device)}", "987:123"),
+        "non-proc": row.replace(" - proc proc ", " - tmpfs tmpfs "),
+        "read-write": row.replace(" ro,", " rw,"),
+        "unhardened": row.replace(",noexec", ""),
+        "propagating": row.replace(" - proc", " master:8 - proc"),
+        "stacked": row + row.replace("121 35", "122 35"),
+        "ordinary-file": row.replace(str(point), "/etc/hfcache"),
+    }
+
+    def observed(path):
+        return host if path == Path("/proc/1/mountinfo") else row.encode()
+
+    monkeypatch.setattr(storage_identity, "_mountinfo", observed)
+    projected, original = storage_identity._host_volume_projection()
+    assert (projected.mount_id, original.mount_id) == (121, 44)
+    row = cases[change]
+    with pytest.raises(SafetyError):
+        storage_identity._host_volume_projection()
+
+
+def test_host_volume_fallback_only_for_direct_visibility_errors(monkeypatch):
+    calls = []
+
+    def projected():
+        calls.append("projection")
+        return b"kernel"
+
+    def denied(_path):
+        raise PermissionError
+
+    def unsafe(_path):
+        raise storage_identity._refuse()
+
+    monkeypatch.setattr(storage_identity, "_read_projected_host_volumes", projected)
+    monkeypatch.setattr(storage_identity, "_read_proc_volumes", lambda _path: b"direct")
+    assert storage_identity._read_host_volume_table() == b"direct"
+    monkeypatch.setattr(storage_identity, "_read_proc_volumes", unsafe)
+    with pytest.raises(SafetyError):
+        storage_identity._read_host_volume_table()
+    assert not calls
+    monkeypatch.setattr(storage_identity, "_read_proc_volumes", denied)
+    assert storage_identity._read_host_volume_table() == b"kernel"
+    assert calls == ["projection"]

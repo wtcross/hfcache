@@ -1848,6 +1848,11 @@ def _reconcile_command(args: argparse.Namespace, settings: _Settings) -> dict:
             settings.server.read_index,
             settings.bootstrap,
             root.initial_selection,
+            native_storage_policy=(
+                settings.server.storage_targets.policy_file
+                if settings.server.storage_targets.execution == "native"
+                else None
+            ),
             guard=live,
             barrier=ClosedAuthorityBarrier(witness, guard=live),
         )

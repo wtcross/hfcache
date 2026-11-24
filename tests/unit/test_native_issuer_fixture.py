@@ -392,7 +392,7 @@ def _seed_local_selection(base):
         _, identity = completed(service, base)
         assert service.select(identity) == identity
         assert identity.lock_inode == str((base / "database/.owner.lock").stat().st_ino)
-        assert index.runtime["schema_version"] == 18
+        assert index.runtime["schema_version"] == 19
     (base / "database").rename(base / "index")
     (base / "legacy.toml").rename(base / "archive.toml")
     (base / "runtime/companion.lock").touch(mode=0o600)
@@ -520,6 +520,57 @@ def _set_named_test_approval(prepared, monkeypatch, *, groups=(981,), epoch_matc
     approval.chmod(0o400)
     monkeypatch.setattr(os, "getresgid", lambda: (981, 981, 981))
     monkeypatch.setattr(os, "getgroups", lambda: list(groups))
+
+
+@pytest.mark.parametrize("mode", ["copy", "other-qualification", "unsigned", "named"])
+def test_running_fixture_requires_exact_bootstrap_qualification_and_named_approval(
+    tmp_path, monkeypatch, mode
+):
+    projected = tmp_path / "projected"
+    projected.mkdir()
+    origin = tmp_path / "bootstrap.json"
+    origin.write_text('{"scope":"fixture"}')
+    origin.chmod(0o440)
+    if mode == "copy":
+        projection = projected / "bootstrap.json"
+        projection.write_bytes(origin.read_bytes())
+        projection.chmod(0o440)
+    else:
+        # Two traversal paths open one real inode, as in the unit's private bind.
+        projection = projected / ".." / "bootstrap.json"
+    monkeypatch.setattr(fixture, "_NATIVE_BOOTSTRAP", projection)
+
+    def configure(base, configuration):
+        _configure_administrator(base, configuration)
+        qualification = tmp_path / "state-issuer-control/job-qualification.json"
+        qualification.write_text("{}")
+        qualification.chmod(0o440)
+        chosen = origin if mode == "other-qualification" else qualification
+        raw = configuration.read_text().replace(
+            'execution_mode="paused"', 'execution_mode="running"'
+        )
+        raw = raw.replace("[authority.jobs]", f'[authority.jobs]\nqualification_file="{chosen}"')
+        raw = raw.replace(
+            "[storage_targets]", '[storage_targets]\nprovider="native"\nexecution="native"'
+        )
+        configuration.write_text(raw)
+
+    scopes = _startup_scope(tmp_path, monkeypatch, selected_database=True, configure=configure)
+    if mode in {"copy", "other-qualification"}:
+        with pytest.raises(fixture.NativeIssuerFixtureError):
+            next(scopes)
+        return
+    scope = next(scopes)
+    try:
+        if mode == "named":
+            _set_named_test_approval(scope, monkeypatch)
+            with scope.acquire_original():
+                scope.require_acquired()
+        else:
+            with pytest.raises(fixture.NativeIssuerFixtureError), scope.acquire_original():
+                pytest.fail("unsigned fixture acquired the running authority's original")
+    finally:
+        scopes.close()
 
 
 @pytest.mark.parametrize(
@@ -1363,7 +1414,7 @@ def test_typed_fixture_entry_opens_real_sqlite_and_unix_listeners_after_proof(
                     await asyncio.to_thread(_join_bootstrap, runtime)
                     assert runtime.barrier == scope.selection
                     assert runtime.index is not None
-                    assert runtime.index.runtime["schema_version"] == 18
+                    assert runtime.index.runtime["schema_version"] == 19
                     assert runtime.server.authority.execution_mode == "paused"
                     assert runtime.server.storage_targets.profile == "disabled"
                     assert scope._files[manifest][1][6] == manifest.stat().st_size

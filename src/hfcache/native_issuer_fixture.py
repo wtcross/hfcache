@@ -45,6 +45,7 @@ _READ_CHUNK = 65536
 _ROOT_UID = 0
 _LOCAL = {0xEF53, 0x58465342, 0x9123683E, 0x01021994}
 _NAMED_REGISTRATION_PUBLICATION_SECONDS = 300
+_NATIVE_BOOTSTRAP = Path("/etc/hfcache/storage-provider/bootstrap.json")
 
 
 class NativeIssuerFixtureError(SafetyError):
@@ -150,6 +151,10 @@ class HeldNativeIssuerFixtureStartup:
         return self.fixture / "storage-provider-policy.json"
 
     @property
+    def _worker_qualification_path(self) -> Path:
+        return self.selection_path.with_name("job-qualification.json")
+
+    @property
     def policy(self) -> ServerConfig:
         return self._policy
 
@@ -205,11 +210,24 @@ class HeldNativeIssuerFixtureStartup:
             scope._selection = AuthorityBarrier(scope.selection_path, selection_raw, selection[1])
             marker = decode_marker(scope.selection)
             _need(marker.phase == "selected" and marker.selection is not None)
+            if scope.policy.authority.execution_mode == "running":
+                scope._capture_worker_enrollment()
             scope.validate()
         except BaseException:
             scope._failed = True
             raise NativeIssuerFixtureError(scope) from None
         return scope
+
+    def _capture_worker_enrollment(self) -> None:
+        from hfcache.storage_sql import TARGET_JOB_SCHEMA_VERSION  # noqa: PLC0415
+
+        identity = decode_marker(self.selection).selection
+        _need(identity is not None and identity.schema_version == TARGET_JOB_SCHEMA_VERSION)
+        self._capture_file(self._worker_qualification_path, protected=True)
+        original = self.state.parent / "bootstrap.json"
+        self._capture_file(original, protected=True)
+        self._capture_file(_NATIVE_BOOTSTRAP, protected=True)
+        _need(self._files[original][1:] == self._files[_NATIVE_BOOTSTRAP][1:])
 
     def require_known(self) -> None:
         self._custody.require_process()
@@ -303,10 +321,18 @@ class HeldNativeIssuerFixtureStartup:
         jobs = policy.authority.jobs
         if jobs is None:
             raise NativeIssuerFixtureError(self)
-        _need(
-            policy.authority.profile == "database" and policy.authority.execution_mode == "paused"
-        )
-        _need(policy.storage_targets.provider == "disabled")
+        _need(policy.authority.profile == "database")
+        storage = policy.storage_targets
+        if policy.authority.execution_mode == "running":
+            _need(
+                storage.profile == "database" and storage.provider == storage.execution == "native"
+            )
+            _need(jobs.qualification_file == self._worker_qualification_path)
+        else:
+            _need(
+                storage.provider == storage.execution == "disabled"
+                and jobs.qualification_file is None
+            )
         _need(policy.authority.selection_file == self.selection_path and jobs is not None)
         _need(policy.state_directory == self.fixture / "operations")
         _need(
@@ -329,7 +355,6 @@ class HeldNativeIssuerFixtureStartup:
             and jobs.instance_lock_directory == runtime / "instances"
         )
         _need(jobs.writer_uid == jobs.verifier_uid == os.geteuid() and os.geteuid() != 0)
-        _need(jobs.qualification_file is None)
         _need(
             policy.storage_targets.profile == "disabled"
             or policy.storage_targets.policy_file == self._storage_policy_path
@@ -400,6 +425,8 @@ class HeldNativeIssuerFixtureStartup:
             raise NativeIssuerFixtureError(self)
         approval = decode_issuer_artifact_approval(approval_raw)
         _need(json.loads(approval.body)["schema_version"] in {1, 2})
+        if self.policy.authority.execution_mode == "running":
+            _need(approval.systemd_principal is not None)
         if (principal := approval.systemd_principal) is not None:
             _need(principal.epoch_sha256 == self.selection.digest)
             _need(os.getresgid() == (principal.gid,) * 3 and os.getgroups() == [principal.gid])

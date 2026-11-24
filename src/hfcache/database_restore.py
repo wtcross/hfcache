@@ -7,7 +7,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,7 +49,63 @@ _MAX_EVIDENCE_BYTES = 256 * 1024
 _PREPARED = "prepared.json"
 
 
+def _reported_publications(index: ReadIndex, target_id: str) -> Generator[tuple]:
+    """Yield target-scoped Sync item and Verify checkpoint evidence in bounded pages."""
+    after = ("", -1)
+    while True:
+        with index.snapshot() as view:
+            rows = view.query(
+                "SELECT "
+                "e.job_id,e.ordinal,r.repository_type,r.repository_id,e.commit_sha,e.publication_id,"
+                "(SELECT c.manifest_digest FROM job_attempt_checkpoints c "
+                "WHERE c.job_id=e.job_id AND c.ordinal=e.ordinal "
+                "AND c.publication_id=e.publication_id AND c.manifest_digest IS NOT NULL "
+                "ORDER BY c.sequence DESC LIMIT 1) "
+                "FROM job_item_evidence e JOIN job_items i USING(job_id,ordinal) "
+                "JOIN jobs j ON j.job_id=e.job_id "
+                "JOIN repositories r ON r.repository_key=i.repository_key "
+                "WHERE j.target_id=? AND e.publication_id IS NOT NULL "
+                "AND (e.job_id,e.ordinal)>(?,?) ORDER BY e.job_id,e.ordinal LIMIT 256",
+                (target_id, *after),
+            )
+        if not rows:
+            break
+        yield from rows
+        after = rows[-1][0], rows[-1][1]
+
+    # Verify has no job items. Its evidence is bound to the admitted revision
+    # and publication even if that repository is absent from the current Library.
+    last_checkpoint = ""
+    while True:
+        with index.snapshot() as view:
+            rows = view.query(
+                "SELECT c.job_id,c.checkpoint_id,c.evidence_json->>'$.repository_type',"
+                "c.evidence_json->>'$.repository_id',c.commit_sha,c.publication_id,"
+                "CASE WHEN c.ordinal IS NULL AND "
+                "s.specification->>'$.request.target_id'=j.target_id AND "
+                "s.specification->>'$.request.publication_id'=c.publication_id AND "
+                "s.specification->>'$.request.revision'=(c.evidence_json->>'$.repository_type')"
+                "||':'||(c.evidence_json->>'$.repository_id')||'@'||c.commit_sha AND "
+                "c.evidence_json->>'$.commit_sha'=c.commit_sha AND "
+                "c.evidence_json->>'$.publication_id'=c.publication_id AND "
+                "c.evidence_json->>'$.manifest_sha256'=c.manifest_digest "
+                "THEN c.manifest_digest END "
+                "FROM job_attempt_checkpoints c JOIN jobs j ON j.job_id=c.job_id "
+                "JOIN job_specifications s ON s.job_id=j.job_id WHERE j.target_id=? "
+                "AND j.command='verify' AND s.schema_version=2 AND c.phase='verifying' "
+                "AND c.checkpoint_id>? ORDER BY c.checkpoint_id LIMIT 256",
+                (target_id, last_checkpoint),
+            )
+        if not rows:
+            return
+        yield from rows
+        last_checkpoint = rows[-1][1]
+
+
 class ClosedRestoreBarrier(Protocol):
+    @property
+    def path(self) -> Path: ...
+
     @property
     def transition_id(self) -> str: ...
 
@@ -216,11 +272,13 @@ class DatabaseRestore:
         guard: TransitionGuard | None = None,
         barrier: ClosedRestoreBarrier | None = None,
         limits: JobLimits | None = None,
+        native_storage_policy: Path | None = None,
     ) -> None:
         from hfcache.job_state import JobLimits  # noqa: PLC0415 - bounded operational metadata
 
         self.config, self.bootstrap, self.selection = config, bootstrap, selection.revalidated()
         self.guard, self.barrier = guard, barrier
+        self.native_storage_policy = native_storage_policy
         self.limits = limits if limits is not None else JobLimits()
         if config.profile != "indexed" or config.directory is None:
             raise unavailable()
@@ -705,7 +763,82 @@ class DatabaseRestore:
             row[3] is not None and row[3] == row[4],
         )
 
-    def _artifact_review(self, index: ReadIndex) -> tuple[bool, dict]:  # noqa: PLR0912, PLR0915 - bounded ordered metadata proof
+    def _artifact_review(
+        self, index: ReadIndex, pins: ExitStack, recheck: list[Callable[[], None]]
+    ) -> tuple[bool, dict]:
+        """Review each effect under its frozen target while the original global lock is held."""
+        from hfcache.errors import HfcacheError  # noqa: PLC0415
+        from hfcache.job_target import target_root  # noqa: PLC0415
+        from hfcache.job_target_execution import JobTargetGuard, NativeJobTargets  # noqa: PLC0415
+        from hfcache.job_target_state import read_target_execution_facts  # noqa: PLC0415
+        from hfcache.storage_models import MAX_STORAGE_TARGETS, storage_spec_digest  # noqa: PLC0415
+
+        deadline = time.monotonic() + _RESTORE_SECONDS
+        with index.snapshot() as view:
+            scopes = view.query(
+                "SELECT j.target_id,min(j.job_id),s.specification->>'$.storage_snapshot_digest' "
+                "FROM jobs j JOIN job_specifications s USING(job_id) WHERE s.schema_version=2 "
+                "AND (j.state!='cancelled' OR EXISTS(SELECT 1 FROM job_attempts a "
+                "WHERE a.job_id=j.job_id)) GROUP BY j.target_id,3 ORDER BY j.target_id,3 LIMIT ?",
+                (MAX_STORAGE_TARGETS + 1,),
+            )
+        if not scopes:
+            return self._review_layout(
+                index,
+                "default",
+                self.selection.archive_id,
+                self.bootstrap.storage.archive_root,
+                deadline,
+            )
+        if len(scopes) > MAX_STORAGE_TARGETS or self.native_storage_policy is None:
+            return False, {"kind": "target_custody_unavailable", "metadata_only": True}
+        targets = {"default": (self.selection.archive_id, self.bootstrap.storage.archive_root)}
+        evidence = []
+        target = None
+        try:
+            native = NativeJobTargets.open(self.bootstrap, self.native_storage_policy)
+            if (
+                self.barrier is None
+                or native.settings.authority_marker != self.barrier.path
+                or native.settings.scope.controller_id != self.selection.controller_id
+                or native.settings.selection_digest != self._identity_digest
+            ):
+                raise unavailable()
+            for target, job_id, digest in scopes:
+                if time.monotonic() >= deadline:
+                    raise unavailable()
+                facts = read_target_execution_facts(index, job_id)
+                spec = facts.spec
+                if (spec.target_id, storage_spec_digest(spec)) != (target, digest):
+                    raise unavailable()
+                root = target_root(self.bootstrap, spec, facts.policy)
+                recheck.append(pins.enter_context(JobTargetGuard(native, facts).hold(root)))
+                identity = (spec.archive_id, root)
+                if targets.setdefault(target, identity) != identity:
+                    raise unavailable()
+                evidence.append([target, spec.archive_id, spec.spec_version, digest])
+            reviews = {}
+            for target, (archive_id, root) in targets.items():
+                safe, report = self._review_layout(index, target, archive_id, root, deadline)
+                if not safe:
+                    return False, {**report, "target_id": target}
+                reviews[target] = report
+        except HfcacheError, OSError, ValueError:
+            return False, {
+                "kind": "target_custody_unavailable",
+                "target_id": target,
+                "metadata_only": True,
+            }
+        return True, {
+            "kind": "exact_target_metadata_review",
+            "metadata_only": True,
+            "targets": reviews,
+            "scopes": evidence,
+        }
+
+    def _review_layout(  # noqa: PLR0912, PLR0915 - bounded ordered metadata proof
+        self, index: ReadIndex, target_id: str, archive_id: str, root: Path, deadline: float
+    ) -> tuple[bool, dict]:
         from hfcache.catalog_storage import publication_binding, read_authority  # noqa: PLC0415
         from hfcache.identity import CommitSha, PublicationId  # noqa: PLC0415
         from hfcache.library_state import LibraryState  # noqa: PLC0415
@@ -713,7 +846,7 @@ class DatabaseRestore:
         from hfcache.paths import ArchiveLayout  # noqa: PLC0415
         from hfcache.transactions import read_journal  # noqa: PLC0415
 
-        layout = ArchiveLayout(self.bootstrap.storage.archive_root)
+        layout = ArchiveLayout(root)
         reader = MetadataReader(
             layout.root,
             QueryBounds(
@@ -723,7 +856,6 @@ class DatabaseRestore:
             ),
         )
         digest, publications, journals, configured = hashlib.sha256(), 0, 0, 0
-        deadline = time.monotonic() + _RESTORE_SECONDS
 
         def observe(value: object) -> None:
             if time.monotonic() >= deadline:
@@ -735,7 +867,7 @@ class DatabaseRestore:
                 layout.sentinel, maximum_bytes=self.config.collection_max_artifact_bytes
             )
             sentinel = ArchiveSentinel.model_validate_json(sentinel_raw)
-            if sentinel.archive_id != self.selection.archive_id:
+            if sentinel.archive_id != archive_id:
                 return False, {"kind": "archive_identity_mismatch", "metadata_only": True}
             observe(["archive", hashlib.sha256(sentinel_raw).hexdigest()])
             for spec in layout.required_directories():
@@ -790,50 +922,32 @@ class DatabaseRestore:
                         ]
                     )
                 configured += 1
-            after = ("", -1)
-            while True:
-                with index.snapshot() as view:
-                    rows = view.query(
-                        "SELECT "
-                        "e.job_id,e.ordinal,r.repository_type,r.repository_id,e.commit_sha,e.publication_id,"
-                        "(SELECT c.manifest_digest FROM job_attempt_checkpoints c "
-                        "WHERE c.job_id=e.job_id AND c.ordinal=e.ordinal "
-                        "AND c.publication_id=e.publication_id AND c.manifest_digest IS NOT NULL "
-                        "ORDER BY c.sequence DESC LIMIT 1) "
-                        "FROM job_item_evidence e JOIN job_items i USING(job_id,ordinal) "
-                        "JOIN repositories r ON r.repository_key=i.repository_key "
-                        "WHERE e.publication_id IS NOT NULL AND (e.job_id,e.ordinal)>(?,?) "
-                        "ORDER BY e.job_id,e.ordinal LIMIT 256",
-                        after,
-                    )
-                if not rows:
-                    break
-                for job_id, ordinal, kind, name, commit, publication, expected_digest in rows:
-                    identity = RepositoryIdentity.of(kind, name)
-                    manifest, actual_digest = publication_binding(
-                        layout,
-                        identity,
-                        CommitSha(commit),
-                        PublicationId(publication),
-                        reader=reader,
-                    )
-                    if expected_digest is None or actual_digest != expected_digest:
-                        return False, {
-                            "kind": "publication_metadata_mismatch",
-                            "metadata_only": True,
-                        }
-                    descriptor = reader.open(
-                        layout.repository(identity).instance(
-                            CommitSha(commit), PublicationId(publication)
-                        ),
-                        directory=True,
-                    )
-                    os.close(descriptor)
-                    observe(
-                        ["job_publication", job_id, ordinal, actual_digest, manifest.publication_id]
-                    )
-                    publications += 1
-                after = rows[-1][0], rows[-1][1]
+            for (
+                job_id,
+                evidence_id,
+                kind,
+                name,
+                commit,
+                publication,
+                expected_digest,
+            ) in _reported_publications(index, target_id):
+                identity = RepositoryIdentity.of(kind, name)
+                manifest, actual_digest = publication_binding(
+                    layout, identity, CommitSha(commit), PublicationId(publication), reader=reader
+                )
+                if expected_digest is None or actual_digest != expected_digest:
+                    return False, {"kind": "publication_metadata_mismatch", "metadata_only": True}
+                descriptor = reader.open(
+                    layout.repository(identity).instance(
+                        CommitSha(commit), PublicationId(publication)
+                    ),
+                    directory=True,
+                )
+                os.close(descriptor)
+                observe(
+                    ["job_publication", job_id, evidence_id, actual_digest, manifest.publication_id]
+                )
+                publications += 1
             return True, {
                 "kind": "exact_metadata_review",
                 "metadata_only": True,
@@ -850,7 +964,7 @@ class DatabaseRestore:
                 raise
             return False, {"kind": "missing_or_conflicting_artifact", "metadata_only": True}
 
-    def reconcile(  # noqa: PLR0915 - evidence and release remain one atomic native decision
+    def reconcile(
         self, index: ReadIndex, restore_id: str, *, checkpoint: Callable[[str], None] | None = None
     ) -> RestoreStatus:
         """Release only preserved authority and freshly reviewed safe queued work.
@@ -858,6 +972,16 @@ class DatabaseRestore:
         Older/unavailable current authority or started/unmapped effects retain
         global holds. Historical original results/scopes are never rewritten.
         """
+        with ExitStack() as lifetime:
+            return self._reconcile(index, restore_id, lifetime, checkpoint)
+
+    def _reconcile(  # noqa: PLR0915 - evidence and release remain one atomic native decision
+        self,
+        index: ReadIndex,
+        restore_id: str,
+        lifetime: ExitStack,
+        checkpoint: Callable[[str], None] | None,
+    ) -> RestoreStatus:
         from hfcache.authority_import import AuthorityImport  # noqa: PLC0415
         from hfcache.authority_models import decode_json  # noqa: PLC0415
         from hfcache.database_backup import _reader  # noqa: PLC0415 - immutable retained image only
@@ -911,8 +1035,23 @@ class DatabaseRestore:
         full_graph = current is not None and row[2] == row[3]
         archive_lock = live.borrow_archive_lock()
         archive_path = next(lock.path for lock in live.request.interlocks if lock.role == "archive")
+        pins = ExitStack()
+        recheck: list[Callable[[], None]] = []
+
+        @lifetime.callback
+        def release_pins() -> None:
+            # Re-enter on the calling thread. The SQL commit thread borrows the
+            # transition mutex independently while the original flock stays held.
+            if not recheck:
+                return
+            try:
+                with archive_lock.hold(Path(archive_path)):
+                    pins.close()
+            finally:
+                pins.close()
+
         with archive_lock.hold(Path(archive_path)):
-            artifacts_safe, artifact_evidence = self._artifact_review(index)
+            artifacts_safe, artifact_evidence = self._artifact_review(index, pins, recheck)
         artifact_digest = canonical_digest(artifact_evidence)
         now = format_timestamp(datetime.now(UTC))
         decisions = []
@@ -1058,6 +1197,10 @@ class DatabaseRestore:
             )
         if checkpoint is not None:
             checkpoint("restore_before_reconcile_commit")
+        if complete and recheck:
+            with archive_lock.hold(Path(archive_path)):
+                for witness in recheck:
+                    witness()
 
         @contextmanager
         def commit() -> Generator[None]:

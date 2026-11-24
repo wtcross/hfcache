@@ -134,19 +134,30 @@ def epoch(value, generation="e" * 32, *, schema=16):
     return raw, hashlib.sha256(module._canonical(selection)).hexdigest()
 
 
-@pytest.mark.parametrize("schema", [15, 16, 17, 18])
-def test_historical_epoch_accepts_supported_frozen_schema(schema):
+@pytest.mark.parametrize("schema", [15, 16, 17, 18, 19])
+def test_journal_retains_exact_selected_epoch_across_reopen(store, schema):
     value = message()
     raw, digest = epoch(value, schema=schema)
-    module._epoch(raw, value, digest, BOOT)
+    record = store.admit(value, epoch=raw, selection_digest=digest, boot_id=BOOT)
+    assert record.selected_epoch == raw
+    assert record.selection_digest == digest
+    before = snapshot(store.path)
+    store.close()
+    reopened = _JournalStore(store.path, owner_uid=os.getuid())
+    try:
+        assert reopened.lookup(value.operation_id) == record
+        assert snapshot(store.path) == before
+    finally:
+        reopened.close()
 
 
-@pytest.mark.parametrize("schema", [14, 19, True, "17", 17.0, None])
-def test_historical_epoch_rejects_unknown_or_malformed_schema(schema):
+@pytest.mark.parametrize("schema", [14, 20, True, "19", 19.0, None])
+def test_historical_epoch_rejects_unknown_or_malformed_schema(store, schema):
     value = message()
     raw, digest = epoch(value, schema=schema)
-    with pytest.raises(ProviderJournalError):
-        module._epoch(raw, value, digest, BOOT)
+    with pytest.raises(ProviderJournalError, match=r"^journal-unsafe$"):
+        store.admit(value, epoch=raw, selection_digest=digest, boot_id=BOOT)
+    assert snapshot(store.path) == {}
 
 
 def admit(store, value=None):

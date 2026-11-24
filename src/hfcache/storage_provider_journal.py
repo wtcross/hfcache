@@ -23,7 +23,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
-from hfcache.storage_provider_bootstrap import ProtectedProviderBootstrap, _local
+from hfcache.storage_provider_bootstrap import (
+    _SUPPORTED_PROVIDER_SCHEMAS,
+    ProtectedProviderBootstrap,
+    _local,
+)
 from hfcache.storage_provider_protocol import (
     MAX_REPLY_BYTES,
     MAX_REQUEST_BYTES,
@@ -60,6 +64,8 @@ _FILE_MODE = 0o600
 _MAX_PROC_BYTES = 8192
 _START_INDEX = 19
 _MAX_EPOCH_BYTES = 16384
+# INV-026: retain historical admissions alongside every selection the bootstrap accepts.
+_JOURNAL_SELECTION_SCHEMAS = _SUPPORTED_PROVIDER_SCHEMAS | {15, 16}
 _PUBLISHED_LINKS = 2
 _UNSAFE = "journal-unsafe"
 _ADMISSION = re.compile(r"([a-f0-9]{32})\.admit\.json")
@@ -329,11 +335,9 @@ def _epoch(raw: bytes, message: ProviderMessage, selection_digest: str, boot_id:
             )
         selection = value["selection"]
         _need(type(selection) is dict and selection.get("controller_id") == message.controller_id)
-        # Historical schema15 admissions survive the protected upgrade to 16.
-        # Only the active bootstrap can grant fresh work under the selected epoch.
         _need(
             type(selection.get("schema_version")) is int
-            and selection["schema_version"] in {15, 16, 17, 18}
+            and selection["schema_version"] in _JOURNAL_SELECTION_SCHEMAS
         )
         _need(hashlib.sha256(_canonical(selection)).hexdigest() == selection_digest)
         _need(

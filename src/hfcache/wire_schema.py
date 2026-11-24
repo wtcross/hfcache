@@ -162,13 +162,20 @@ def _check_discriminator(value: object) -> None:
     ):
         message = "Only closed managed-edit or frozen-job discriminators are audited"
         raise ValueError(message)
-    if value["propertyName"] == "command" and value["mapping"] != {
-        "sync": "#/$defs/FrozenLibraryIntent",
-        "plan": "#/$defs/FrozenLibraryIntent",
-        "verify": "#/$defs/FrozenVerificationIntent",
-    }:
+    if value["propertyName"] == "command" and value["mapping"] not in (
+        _job_commands("#/$defs/Frozen"),
+        _job_commands("#/$defs/Target"),
+    ):
         message = "Only the closed frozen job command mapping is audited"
         raise ValueError(message)
+
+
+def _job_commands(prefix: str) -> dict[str, str]:
+    return {
+        "sync": prefix + "LibraryIntent",
+        "plan": prefix + "LibraryIntent",
+        "verify": prefix + "VerificationIntent",
+    }
 
 
 def hook_identity(function: Callable[..., object]) -> tuple[str, Callable[..., object]]:
@@ -293,12 +300,17 @@ class Exporter:
                 authority = schema["cls"]
                 inner = schema["schema"]
                 expected = {
-                    "hfcache.job_models.JobSubmission",
-                    "hfcache.job_models.GuardedJobSubmission",
-                }
+                    "hfcache.job_models.SyncJobSubmission": {
+                        "hfcache.job_models.JobSubmission",
+                        "hfcache.job_models.GuardedJobSubmission",
+                    },
+                    "hfcache.job_models.NegotiatedJobDetail": {
+                        "hfcache.job_models.JobDetail",
+                        "hfcache.job_models.TargetJobDetail",
+                    },
+                }.get(authority.__module__ + "." + authority.__qualname__)
                 if (
-                    authority.__module__ + "." + authority.__qualname__
-                    != "hfcache.job_models.SyncJobSubmission"
+                    expected is None
                     or config.get("strict") is not True
                     or inner["type"] != "union"
                     or len(inner["choices"]) != len(expected)
@@ -352,17 +364,17 @@ class Exporter:
                 "repository-remove",
                 "settings-replace",
             }
+            grammar = {
+                "JobDetail.intent": _job_commands("hfcache.job_models.Frozen"),
+                "TargetJobDetail.intent": _job_commands("hfcache.job_models.Target"),
+            }
             frozen = (
-                path == "JobDetail.intent"
+                path in grammar
                 and schema["discriminator"] == "command"
                 and {
                     tag: _tagged_model_identity(choice) for tag, choice in schema["choices"].items()
                 }
-                == {
-                    "sync": "hfcache.job_models.FrozenLibraryIntent",
-                    "plan": "hfcache.job_models.FrozenLibraryIntent",
-                    "verify": "hfcache.job_models.FrozenVerificationIntent",
-                }
+                == grammar[path]
             )
             if not managed and not frozen:
                 message = "Only the closed managed-edit and frozen-job unions are audited"

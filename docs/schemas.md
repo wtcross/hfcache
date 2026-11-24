@@ -3844,6 +3844,25 @@ the terminal event digest. Both formats strictly bind to the immutable
 request, committed context, matching failed result and unavailable observation.
 A generic public failure or error string has no inventory authority.
 
+Schema19 retains the prior eighteen migration checksums. A legacy
+`job_specifications` row keeps schema1, namespace `jobs-v1`, its exact JSON
+and intent digest. A negotiated row uses schema2 and namespace `jobs-v2`.
+Its top-level `target_id`, `archive_id`, `storage_spec_version` and
+`storage_snapshot_digest` agree with its sealed `job_storage_scopes`
+row. For Sync and Plan, each selected Library version points to that target.
+For Verify, the immutable request includes the target ID, a revision selector
+with a commit SHA and a publication ID. A retry retains the parent's exact
+storage specification and narrows the work to the proven failed items with their
+original version and SHA pins.
+
+The negotiated private worker lease retains the controller's original archive
+binding and signs the job's target, archive UUID, spec version and digest.
+The worker receives the selected bound spec and the retained physical owner
+inventory. Attempt rows use the admitted target and archive UUID. Historical
+results reproduce their configuration fingerprint from the immutable spec
+and recorded provider policy. Archive sentinel, reference, manifest and
+publication formats keep their existing versions.
+
 For ordinary managed unmount the stopped-outcome1 envelope uses `unmount`
 in place of `payload`. It holds exactly `mount_id`, `realization_operation_id`,
 `realization_ack_digest`, `drain_digest`, `dispatch_digest`, `launch_digest`

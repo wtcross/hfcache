@@ -341,6 +341,73 @@ independent consumer copy pinned to one exact publication and full local path/
 size/hash verification before serving. See [consumers](consumers.md) and the
 [deployment acceptance checklist](deployment-centos-stream-10.md#acceptance-checklist).
 
+### Recover a job with a frozen storage target
+
+Read the job's v3 storage resource to identify its target, archive UUID,
+storage spec version and digest. A stopped-worker recovery must reacquire
+the original global lock and qualify that exact mounted target before
+inspecting its journal, references, manifests or staging. An identical
+repository and SHA on a healthy peer cannot supply this evidence.
+
+On a running native installation, keep the selected API and broker alive.
+Record the job ID, attempt ID and last acknowledged phase. Quiesce the
+enrolled worker cohort using the installation's normal service controls.
+Preserve the mount, original lock files and SQLite state. A worker waiting
+on NFS I/O still owns its attempt until its exit and descendant drain can
+be established.
+
+The native recovery observer runs separately from the stopped cohort. Start it
+after realization with a private read-only view of the admitted target, the
+installed worker configuration and policy, and access to the original API's
+private writer socket. The API retains the global archive lock. The observer
+checks that the API holds that exact lock, qualifies the mounted target and
+reads the stopped attempt's journal and publication evidence. The selected API
+records the decision in SQLite. Before starting a replacement worker, read the
+original job outcome and confirm the observer has drained. Keep an unresolved
+attempt and its evidence available for further inspection.
+
+For example, an installation may enroll a system service template named
+`hfcache-job-recovery@.service`. Its protected unit runs the installed
+`hfcache.job_target_recovery_runner` module with the original archive
+configuration, selected storage policy, private writer socket, original lock
+directory and `--attempt %i`. Run it outside the worker cohort with read-only
+archive access, no database or Hub credentials, and a complete host process
+view. The qualification must pin that unit's actual fragment.
+
+As a local administrator, set `attempt` to the original attempt ID,
+`native_python` to the approved installation's Python interpreter,
+`qualification` to the selected `authority.jobs.qualification_file`, and
+`writer_socket` to the host path of its private job writer socket. Start the
+enrolled observer and authorize its exact process. Use the installation's
+actual unit name.
+
+```bash
+systemctl start --no-block "hfcache-job-recovery@${attempt}.service"
+"$native_python" -I -B -m hfcache.job_target_recovery_enroll authorize \
+    --attempt "$attempt" --qualification "$qualification" \
+    --controller-socket "$writer_socket" \
+    --observer-unit "hfcache-job-recovery@${attempt}.service"
+```
+
+The enrollment command uses the protected native bootstrap at
+`/etc/hfcache/storage-provider/bootstrap.json`. An installation with a separately
+approved host bootstrap supplies its path with `--bootstrap`. The running API
+must still hold its original observation of the worker it dispatched. If that
+observation is unavailable, enrollment exits with code 20 and the attempt stays
+held. Preserve the local per-attempt authorization alongside the job evidence.
+
+If the observer exits before the API records a decision, read the original
+job outcome first. For an attempt still awaiting inspection, start the enrolled
+observer again and repeat the authorization command. Each authorization names
+one observer process and its start time. Retain the earlier authorization and
+use the same job and attempt IDs.
+
+Database restore retains archived job specifications and their SQLite policy
+records. Reconciliation checks each affected mounted target under its frozen
+spec. If a required target or qualifying native profile is unavailable, the
+database stays in restore hold. Preserve both locations and restore access
+to the admitted mount before retrying reconciliation.
+
 ## Supplemental discovery during recovery and rollback
 
 Historical tag snapshots and derived observations are independent atomic records,

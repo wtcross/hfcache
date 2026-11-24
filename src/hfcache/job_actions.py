@@ -21,7 +21,12 @@ from hfcache.job_action_models import (
 from hfcache.job_admission import RetryAdmission, RetryItemSource
 from hfcache.job_contract import ItemState
 from hfcache.job_identity import JobCommand, key_digest, principal_values
-from hfcache.job_models import FrozenLibraryIntent, JobEvent, JobSubmission, JobTerminalSummary
+from hfcache.job_models import (
+    FrozenLibraryIntent,
+    JobEvent,
+    JobTerminalSummary,
+    TargetLibraryIntent,
+)
 from hfcache.job_state import (
     _BINDING_BYTES,
     _HEADER,
@@ -40,6 +45,8 @@ from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hfcache.api.auth import Principal
     from hfcache.job_models import JobHeader
     from hfcache.job_state import Admission, JobState
@@ -61,7 +68,7 @@ class _Binding:
 
 @dataclass(frozen=True, slots=True)
 class _RetrySource:
-    intent: FrozenLibraryIntent
+    intent: FrozenLibraryIntent | TargetLibraryIntent
     original_specification: str
     source_intent_digest: str
     items: tuple[RetryItemSource, ...]
@@ -136,7 +143,12 @@ class JobActions:
         return Admission(self._job_header(found.result_job_id), created=False, coalesced=False)
 
     def cancel(
-        self, request: JobCancellationSubmission, principal: Principal, key: str
+        self,
+        request: JobCancellationSubmission,
+        principal: Principal,
+        key: str,
+        *,
+        legacy_only: bool = False,
     ) -> JobCancellationAcceptance:
         require_capability(principal, Capability.WRITE)
         try:
@@ -146,9 +158,12 @@ class JobActions:
         digest = key_digest(principal, key)
         body = request.model_dump(mode="json")
         requested = action_request_digest("cancel", body)
-        if found := self._binding("cancel", principal, digest):
-            if found.request_digest != requested:
-                raise _conflict()
+        found = self._binding("cancel", principal, digest)
+        if found is not None and found.request_digest != requested:
+            raise _conflict()
+        if legacy_only:
+            self.jobs.require_legacy_job(request.job_id)
+        if found is not None:
             result = self.lookup("cancel", principal, key)
             if not isinstance(result, JobCancellationAcceptance):
                 raise _unsafe()
@@ -174,7 +189,13 @@ class JobActions:
         raise OperationError(code="HFAPI009", status_code=503)
 
     def retry_failed(
-        self, request: JobRetrySubmission, principal: Principal, key: str
+        self,
+        request: JobRetrySubmission,
+        principal: Principal,
+        key: str,
+        *,
+        legacy_only: bool = False,
+        target_execution_available: Callable[[JobCommand], bool] | None = None,
     ) -> Admission:
         """Derive a new failed-item job from saved history, never current heads."""
         require_capability(principal, Capability.WRITE)
@@ -185,9 +206,12 @@ class JobActions:
         digest = key_digest(principal, key)
         body = request.model_dump(mode="json")
         requested = action_request_digest("retry", body)
-        if found := self._binding("retry", principal, digest):
-            if found.request_digest != requested:
-                raise _conflict()
+        found = self._binding("retry", principal, digest)
+        if found is not None and found.request_digest != requested:
+            raise _conflict()
+        if legacy_only:
+            self.jobs.require_legacy_job(request.source_job_id)
+        if found is not None:
             result = self.lookup("retry", principal, key)
             from hfcache.job_state import Admission  # noqa: PLC0415 - DAO forwarding cycle
 
@@ -215,6 +239,8 @@ class JobActions:
             b"hfcache\0retry-admission\0v1\0" + digest.encode("ascii")
         ).hexdigest()
         try:
+            if isinstance(child_intent, TargetLibraryIntent):
+                self.jobs.require_target_executor(JobCommand.SYNC, target_execution_available)
             for _ in range(3):
                 admitted = self.jobs._commit(  # noqa: SLF001 - shared owned atomic builder
                     command=JobCommand.SYNC,
@@ -245,7 +271,9 @@ class JobActions:
 
     def _retry_source(self, source_job_id: str) -> _RetrySource:
         source = self.jobs.get(source_job_id)
-        if source.job.state.value != "failed" or not isinstance(source.intent, FrozenLibraryIntent):
+        if source.job.state.value != "failed" or not isinstance(
+            source.intent, (FrozenLibraryIntent, TargetLibraryIntent)
+        ):
             raise RequestError(
                 code="HFAPI015", status_code=409, message="Job has no safe failed-item retry"
             )
@@ -304,15 +332,12 @@ class JobActions:
             )
         except ValueError, TypeError, IndexError:
             raise _unsafe() from None
-        child_request = JobSubmission(
-            schema_version=1,
-            namespace="jobs-v1",
-            selectors=tuple(item.configuration.repository.selector for item in selected),
-        )
         child_body = source.intent.model_dump(mode="json")
-        child_body["request"] = child_request.model_dump(mode="json")
+        child_body["request"]["selectors"] = [
+            item.configuration.repository.selector for item in selected
+        ]
         child_body["entries"] = [item.configuration.model_dump(mode="json") for item in selected]
-        child_intent = FrozenLibraryIntent.model_validate_json(_json(child_body))
+        child_intent = type(source.intent).model_validate_json(_json(child_body))
         specification = _json(child_intent.model_dump(mode="json"))
         if len(specification.encode()) > self.jobs.limits.max_specification_bytes:
             raise RequestError(code="HFAPI006", status_code=413)

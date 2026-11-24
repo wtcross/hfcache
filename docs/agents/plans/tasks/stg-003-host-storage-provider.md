@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | blocked |
+| Status | completed |
 | Plan | [Stage 3: Multiple storage targets](../2026-11-10-plan-multiple-storage-targets.md) |
 | Depends on | [STG-002](stg-002-target-state-and-placements.md) |
 | Owner | Codex |
@@ -60,19 +60,18 @@ Do not delete agent histories, ADR identity, licensing or provenance as cleanup.
 
 ## Validation
 
-The procedures below remain required for package acceptance. Partial source checks
-are recorded separately from unperformed installed-provider and actual NFS checks.
+The table records the source, installed profile and NFS results for this package.
 Use real SQLite/process/storage boundaries where the procedure requires them; mocks
 do not prove those properties. Full details are in the
 [testing reference](../support/stateful-control-plane/testing-and-acceptance.md).
 
 | Layer | Required procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| Unit | Test source/option/path validation, policy allowlists, operation idempotency and host-mode refusal. | passed | The `9100cf6b97d8` checkpoint passed all 17,987 selected Python tests and the static checks. Focused provider, preflight and protected imports retain their separate sources below. Installed and live checks retain their own requirements. |
-| Integration | Use isolated helper/provider fixtures for native/rootless bindings and restart/error behavior; real NFS semantics require a separate disposable fixture. | partial_pass | Current local SQLite/process checks include 100 storage and restore cases, 97 native capability/owner cases and 79 managed-unmount and terminal-receipt cases. Protected native operator NFS evidence is separate. Installed native/rootless roles and the integrated two-resident failure check remain required. |
-| Functional | Register and validate two authorized disposable NFS exports through the API/provider. Verify wrong-sentinel, read-only export and missing-mount refusals. | passed | Installed native `811d776e` completed initialization, validation, and ordinary unmount. The two-resident failure drill preserved a healthy target HTTP 200 and Library edit/readback during `HFMNT007`. Both missing bindings returned `HFMNT002`. On the separately provisioned bare read-only export the confined first write returned `EROFS`. See the November 22 evidence below. |
-| Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | partial_pass | Alignment passed for 238 human documents and 35 helpers. The human Storage targets guide links the register, test, select and disable journey to the protected provider qualification and drain rules. The installed operator walkthrough remains open. Dispositions and earlier evidence are below. |
-| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | passed | The complete cache-corrected `scripts/check.sh --require-web --with-build` checkpoint `9100cf6b97d8` exited zero without source drift. It includes 17,987 Python tests, three wheel profiles, the built browser and five real API fixture families, and 16 packaged CLI checks. The parent-stage gate remains a later requirement. |
+| Unit | Test source/option/path validation, policy allowlists, operation idempotency and host-mode refusal. | passed | The protected refusal correction passed 231 focused cases and 28 packaging cases. The guarded startup repair passed 514 scoped cases. The accepted candidate passed 79 restricted native and packaging tests. The gate below includes the provider validation and denial suites. |
+| Integration | Use isolated helper/provider fixtures for native/rootless bindings and restart/error behavior; real NFS semantics require a separate disposable fixture. | passed | The installed native and stock profiles have separate evidence. See the [stock qualification](#stock-writer-qualification) for the installed selection, original kernel locks, normal retirement and second cohort. |
+| Functional | Register and validate two authorized disposable NFS exports through the API/provider. Verify wrong-sentinel, read-only export and missing-mount refusals. | passed | Installed N10 initialized and tested the confirmed new child. The two-target drill retained a healthy HTTP read and Library edit during HFMNT007. The missing mounts returned HFMNT002. The bare read-only export returned EROFS. See the [native qualification](#november-22-native-qualification-and-stock-release). |
+| Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | passed | Release alignment passed for 241 human documents and 42 helpers. The [Storage targets guide](../../../storage-targets.md#register-and-test-a-destination) and [stock enrollment procedure](../../../stock-rootless-registration.md#enroll-and-observe) have installed examples recorded below. |
+| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | passed | The November 24 `rtk proxy scripts/check.sh --require-web --with-build` run passed all 28 phases on `a8c6208d` (tree `09177f66`). It recorded 19,057 default tests and 16 installed-wheel tests. Exit 0, zero source drift. Verified receipt SHA-256 `540dd5359b3ac2cea70bf64426ecf29d23835ea0c8830ada20a5e181f9c5db58`. STG-008 owns integrated Stage 3 acceptance. |
 
 Preserve failed attempts. Required missing checks leave the task blocked with a
 concrete prerequisite; do not invent success or call them not-applicable to bypass
@@ -85,7 +84,7 @@ The test fixture now joins that thread before releasing any borrowed inputs.
 All 26 affected tests passed, including a forced contention case. The earlier
 successful source checkpoint and this later failure have separate receipts.
 
-### Blocked live checks
+### Earlier installed and NFS prerequisites
 
 The operator authorized choosing the disposable native and rootless profiles
 and using both existing writable test exports. A fresh offline CentOS Stream
@@ -3832,6 +3831,135 @@ The prospective model assignments apply to the resumed work. STG-003 stays
 selected, and the later packages stay queued.
 
 ## Completion evidence
+
+### Production reader continuity
+
+On November 24 the authorized writer upgrade selected 0.3.12 with the
+original archive UUID and a verified local authority backup. The original
+NFS mount returned to its original read-write options after a 64.97-second
+host-side read-only window. The first stock API cohort transferred its two
+original locks and retired normally. The second transferred both locks
+and served the independent TLS reader under enforcing SELinux.
+
+All 695 saved current-reference, retained-revision and manifest responses
+matched. The indexed inventory contained 165 current model repositories,
+265 retained model publications and zero current or retained datasets.
+The single previously sampled model's eight files (1,030,096 bytes)
+matched its installed reader identities and manifest. This comparison
+used the saved physical hash evidence. The CLI and all 18 historical
+operation identities also passed. The first parallel metadata scan timed
+out during inventory. A serial retry completed with 713 fresh request IDs.
+The writer return receipt is
+`b4fddb328db36099d394898eac96556f7b81dc6baa02fdd8c8598795a8f73a9a`.
+The sample-to-installed-reader comparison is
+`dc4ba95bcfb00950e026083d5bbbdb5abee4c7faeb95d38fc516185bffee2805`.
+
+### Stock writer qualification
+
+On November 24 the isolated CentOS client `stock12-696b79c5` ran the
+installed 0.3.12 release from commit `a8c6208d`, tree `09177f66`. The
+wheel SHA-256 starts with `b57421e5452c0659` and the OCI configuration
+digest starts with `cce5604c7ddb26ab`. The private NFS server exported a
+new empty filesystem at `198.51.100.1:/stock12`. SELinux was enforcing.
+These two guests ran on the writer and had their own network and disks.
+
+The stock guarded helper authenticated the original read-only mount and
+absent authority marker. A reader reached capabilities, version and archive
+inspection over TLS. A different Basic-authenticated operator reached the
+built UI and host status. After ordinary shutdown, the commissioned
+archive had UUID `2bea67c3-e1ba-4bc9-96ea-f73ac70d71df` and initialization
+operation `20087d85ce6e1dc8abc938dbb509d222`. The installed maintenance
+program inventoried and froze its original sources, prepared the selected
+database under the service UID and published schema 18 with a whole database
+backup. The selected generation was `8540da7f541d45a9b405a5eb512008c2`.
+SQLite publication receipt SHA-256 begins `38020b143a5e41a5`.
+
+The system manager started the packaged publisher and host helper. The
+service account started its packaged API through the user manager. On each
+enrollment the independent observer and receiving broker authenticated the
+original API. The broker's two descriptor records matched both original
+kernel FLOCK records for startup inode `27:1955` and SQL owner
+`64515:1632145`. Both enrollments used the same boot, protected selection
+and original lock objects.
+
+| Installed observation | First enrollment | Second enrollment |
+| --- | --- | --- |
+| One-shot grant | `8c14244634b73b35dfcf4d94af58a550` | `9b194a740cb3d546dd60986c21ff6df0` |
+| Original API / broker PID | 12380 / 11967 | 14251 / 14058 |
+| Descriptor and kernel observation SHA-256 prefix | `a613efd44dce7415` | `45f87efd5a223327` |
+| Ordinary retirement SHA-256 prefix | `476f4b6bf13fc1ce` | `5c3f4e40044e9b68` |
+
+After each original owner exited, the receiver and publisher acknowledged
+retirement and the original actors and cgroups drained. The release checks
+observed no remaining kernel FLOCKs on those two inodes. The fresh second
+grant preserved the first spent grant. Across both enrollments the independent TLS reader
+reached the original operation by ID with its successful result, the
+archive, Library, capabilities and version. The Basic operator reached the
+built UI and rootless host status with all six privileged permissions
+disabled. On the second enrollment the operator also read the v3 storage
+profile, targets, original target detail and Library entries. The original
+was enabled and default. The stock profile reported provider operations
+unavailable. The installed native profile exercised those operations.
+
+After both ordinary retirements seven application and guard units were
+inactive, there were no remaining containers, and both guest kernels shut
+down normally. The 40-file evidence index is
+`f5b63ca0a4f792539f242d87ab11a4d29b124e4cd4ce096d2a60e61f86d7b650`.
+Its operator handoff identifies the original commands, source manifests,
+receipts, failed attempts, and three verified cold disk images.
+
+The 0.3.11 trial ended with a failed registration after its frozen Hub
+configuration rejected the launcher-supplied secret. Its guarded launch
+also returned HTTP 502. The 0.3.12 guarded client received HTTP 200 on the
+same routes. Its documented local credential preflight passed before the
+disposable authority was frozen. On the 0.3.12 guest the preceding
+commissioning unit changed metadata in its disposable Podman image store.
+The original graph and secret identities were retained and the verified
+images were reimported before the installed checks. Both unsuccessful
+0.3.11 and earlier 0.3.12 source gate attempts retain their own receipts.
+
+The November 21 native failure drill kept both provisioned writable NAS
+targets mounted in one capacity domain. The November 19 direct read-only
+check received `EROFS` (errno 30) from the provisioned nested export on
+the writer's client-rw mount. The guarded directory creation left its
+reserved name absent. The 0.3.12 source comparison matched
+8/8 direct read-only inputs, 18/18 admission and effect inputs, 2/2
+initialization inputs, 23/25 paired inputs and 85/89 broader broker inputs.
+All 15 packaged native effect and Library modules matched the reference
+release. The shared guard, bootstrap, launcher and owner-registration
+differences are itemized in the comparison receipt, SHA-256
+`c740df00665c99ccc59224260f7309727acbdab0e23d7997d634f5fe0cb9eb7b`.
+
+On 0.3.10 the installed wheel rolled back a failed SQLite migration,
+retried with the original lock, refused an older reader with HFAPI023 and
+restored into `restore_hold`. Packaged reads covered model and dataset
+references and manifests, the API-backed CLI and all fourteen MCP tools.
+The retained receipts begin `64518ec6ebe7cb40` and `7b9220927ccda563`.
+
+A separate client on the lab network received ENOENT for the test child
+before enrollment. Its original receipt begins `f60c2cb0425da640`.
+Production 0.3.10 had a separate failed registration. Its stopped authority
+comparison retained 165 current models, 265 immutable publication
+identities and 11,964 manifest file entries. It contained no indexed
+dataset. The writer retired both original processes and preserved the
+expired grant and socket inodes. An independent process then acquired and
+released all three original locks. The selected database, WAL, SHM and
+both legacy stores matched their stopped fingerprints. The failed
+registration remains indeterminate. The cold postcheck SHA-256 is
+`307318425c1fc506fa255e909a4bcec1dbee074032d584b5eb5ffacc6f793bab`.
+Production release selection and public reader verification have a separate
+site handoff.
+
+The human [Storage targets](../../../storage-targets.md) guide covers the
+register, test, select and disable workflow. This package created the
+[provider reference](../../../storage-provider.md), [native program
+procedure](../../../native-provider-programs.md) and [stock registration
+procedure](../../../stock-rootless-registration.md). It updated the API,
+CLI, configuration, containers, database authority and operations,
+deployment, development, host administration, invariants, jobs, schemas,
+scripts, security, server and storage requirements. ADRs 175–182 and
+amendments to 127, 152, 172 and 173 record the design. All earlier human
+pages and execution records were retained.
 
 ### November 22 native qualification and stock release
 

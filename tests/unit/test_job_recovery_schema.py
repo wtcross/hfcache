@@ -96,7 +96,7 @@ def test_existing_sealed_schema_eight_claim_survives_native_parent_rebuild(tmp_p
                     "claim_sealed": 0,
                 }
                 row["token_digest"] = capability_digest(
-                    attempt_capability(KEY, controller._scope(row))
+                    attempt_capability(KEY, controller._scope(row, detail))
                 )
                 metadata = library.metadata_snapshot()
 

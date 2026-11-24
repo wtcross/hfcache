@@ -84,7 +84,7 @@ export function ModelRoundtrip() {
                     1,
                     maximum,
                 );
-            const originals = cases(root.originals, 1024),
+            const originals = cases(root.originals, 2048),
                 incorrect = cases(root.incorrect, 4);
             for (const item of originals)
                 decodeNamed(item.definition, item.value);

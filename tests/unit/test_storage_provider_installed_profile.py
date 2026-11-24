@@ -111,6 +111,12 @@ def test_captured_unit_requires_single_exact_public_command_and_digest(monkeypat
     monkeypatch.setattr(profile, "_unit_files", lambda *_: None)
     for expected, ok in (
         (drop, True),
+        (
+            drop + b"BindReadOnlyPaths=/proc/sys/kernel/random/boot_id:"
+            b"/run/hfcache-storage-provider/boot-id\n",
+            True,
+        ),
+        (drop + b"BindReadOnlyPaths=/proc/sys:/run/hfcache-storage-provider/boot-id\n", False),
         (drop + b"PrivateDevices=no\n", False),
         (drop.replace(b"serve ", b"other "), False),
     ):

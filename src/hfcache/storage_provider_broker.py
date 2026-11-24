@@ -17,9 +17,10 @@ import hashlib
 import json
 import math
 import os
+import sys
 import threading
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -42,7 +43,11 @@ from hfcache.storage_provider_executor import ProtectedProviderExecutor, Provide
 from hfcache.storage_provider_failed_realization_stopped import _first_realization
 from hfcache.storage_provider_issuer_service import ProtectedNativeIssuerService
 from hfcache.storage_provider_journal import ProviderEffectJournal, _process_start
-from hfcache.storage_provider_manager import SystemManagerMountAdapter
+from hfcache.storage_provider_manager import (
+    _REASONS,
+    ManagerAdapterError,
+    SystemManagerMountAdapter,
+)
 from hfcache.storage_provider_manifest import (
     PortableReleaseRefusedError,
     ProviderPhysicalOwner,
@@ -130,6 +135,42 @@ _MAX_CLOSE_SECONDS = 5
 _INVENTORY_DOMAIN = b"hfcache-storage-validation-inventory-v1\0"
 _RECEIVED_METADATA_BYTES = 64 * 1024
 _STOPPED_RECEIPT_BYTES = MAX_REPLY_BYTES + MAX_EVIDENCE_BYTES + MAX_STOPPED_ACK_BYTES
+
+
+def _report_unmount_hold(operation_id: str, error: BaseException) -> None:
+    """Write one bounded local diagnostic without serializing exception values or frames."""
+    # Operation IDs are admitted protocol data. Check the closed spelling again
+    # before writing to the system journal. The source line is local release code.
+    if len(operation_id) != 32 or any(c not in "0123456789abcdef" for c in operation_id):  # noqa: PLR2004
+        return
+    modules = {
+        "hfcache.storage_provider_broker",
+        "hfcache.storage_provider_manager_ordinary",
+        "hfcache.storage_provider_manager_ordinary_drain",
+        "hfcache.storage_provider_managed_unmount_actor",
+    }
+    reason = (
+        error.reason
+        if type(error) is ManagerAdapterError and error.reason in _REASONS
+        else "unverified"
+    )
+    trace = error.__traceback__
+    source, line = "coordinator", 0
+    while trace is not None:
+        module = trace.tb_frame.f_globals.get("__name__")
+        if (
+            isinstance(module, str)
+            and module in modules
+            and trace.tb_frame.f_code.co_name != "_need"
+        ):
+            source, line = module.removeprefix("hfcache.storage_provider_"), trace.tb_lineno
+        trace = trace.tb_next
+    # A failed journal write leaves the original hold intact.
+    with suppress(OSError, ValueError):
+        sys.stderr.write(
+            f"Native managed unmount held operation={operation_id} "
+            f"reason={reason} source={source} line={line}\n"
+        )
 
 
 class ProviderCoordinatorError(ValueError):
@@ -1997,8 +2038,12 @@ class ProtectedProviderCoordinator:
                     self._retire_stopped_intakes(item)
             elif item.state == CoordinatorState.UNCERTAIN:
                 self._dispatch_stop(item)
-        except BaseException:  # noqa: BLE001 - retain real ownership after any actor failure
+        except BaseException as error:  # noqa: BLE001 - retain ownership after any actor failure
+            first_hold = item.state is not CoordinatorState.UNCERTAIN
             self._state(item, CoordinatorState.UNCERTAIN, "provider-owner-unresolved")
+            request = item.message.request
+            if first_hold and request is not None and request.action == "unmount":
+                _report_unmount_hold(item.message.operation_id, error)
 
     def _run(self) -> None:
         self._actor_identity = threading.get_ident()

@@ -4,7 +4,7 @@ import type {
     ClientProblem,
     ClientRead,
     JobProgressSnapshot,
-    JobDetail,
+    NegotiatedJobDetail,
     JobAggregateOutcome,
     JobAggregateAttempt,
 } from "../wire/generated";
@@ -122,7 +122,7 @@ export interface RequestBinding {
     readonly operationId?: string;
     readonly operation?: ClientOperation;
     readonly job?: JobProgressSnapshot;
-    readonly jobDetail?: JobDetail;
+    readonly jobDetail?: NegotiatedJobDetail;
     readonly jobOutcome?: JobAggregateOutcome;
     readonly jobAttempt?: JobAggregateAttempt;
     readonly jobId?: string;

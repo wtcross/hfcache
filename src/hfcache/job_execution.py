@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Self
 from pydantic import BeforeValidator, Field, model_validator
 
 from hfcache.config import ApplicationConfig, Revision, StorageConfig
+from hfcache.config_models import SchemaOne  # noqa: TC001 - Pydantic fields
 from hfcache.identity import (
     CommitSha,
     RepositoryIdentity,
@@ -25,7 +26,7 @@ from hfcache.identity import (
 )
 from hfcache.job_contract import JobModel, JobVersionedModel
 from hfcache.job_measurements import MAX_BYTE_COUNTER
-from hfcache.job_models import FrozenLibraryIntent, SchemaOne
+from hfcache.job_target import TARGET_JOB_VERSION, target_root
 from hfcache.models import (
     ArchivePath,
     CommitShaField,
@@ -37,13 +38,15 @@ from hfcache.models import (
     TransactionIdField,
     as_tuple,
 )
+from hfcache.storage_models import storage_spec_digest
 from hfcache.tags import Tags  # noqa: TC001 - Pydantic validates the annotated value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
     from hfcache.job_measurements import MetricKind
-    from hfcache.job_models import FrozenVerificationIntent
+    from hfcache.job_models import StoredJobIntent
+    from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy
 
 _DIGEST_LENGTH = 64
 
@@ -343,32 +346,57 @@ def acknowledge_transaction(transaction_id: TransactionId) -> None:
 
 
 def materialize(
-    intent: FrozenLibraryIntent | FrozenVerificationIntent, bootstrap: ApplicationConfig
+    intent: StoredJobIntent,
+    bootstrap: ApplicationConfig,
+    *,
+    spec: BoundStorageSpec | None = None,
+    policy: StorageProviderPolicy | None = None,
 ) -> ApplicationConfig:
     """Combine real frozen product values with already trusted protected bootstrap.
 
     The caller verifies the protected bootstrap digest before using this pure
     function. Desired references remain unchanged; persisted SHA pins are separate.
     """
-    policy = intent.policy
+    root = bootstrap.storage.archive_root
+    if intent.schema_version == TARGET_JOB_VERSION:
+        if (
+            spec is None
+            or policy is None
+            or (spec.target_id, spec.archive_id, spec.spec_version, storage_spec_digest(spec))
+            != (
+                intent.target_id,
+                intent.archive_id,
+                intent.storage_spec_version,
+                intent.storage_snapshot_digest,
+            )
+        ):
+            message = "missing or contradictory immutable execution target"
+            raise ValueError(message)
+        root = target_root(bootstrap, spec, policy)
+    elif (
+        spec is not None or policy is not None or intent.archive_id != bootstrap.storage.archive_id
+    ):
+        message = "original execution differs from its protected bootstrap"
+        raise ValueError(message)
+    product = intent.policy
     storage = StorageConfig.model_validate(
         {
-            "archive_root": str(bootstrap.storage.archive_root),
-            "archive_id": bootstrap.storage.archive_id,
-            "publication_mode": policy.publication_mode,
-            "maximum_revisions": policy.maximum_revisions,
-            "minimum_free_space_gib": policy.minimum_free_space_gib,
-            "minimum_free_space_percent": policy.minimum_free_space_percent,
+            "archive_root": str(root),
+            "archive_id": intent.archive_id,
+            "publication_mode": product.publication_mode,
+            "maximum_revisions": product.maximum_revisions,
+            "minimum_free_space_gib": product.minimum_free_space_gib,
+            "minimum_free_space_percent": product.minimum_free_space_percent,
         }
     )
     return ApplicationConfig(
         schema_version=bootstrap.schema_version,
         hub=bootstrap.hub,
         storage=storage,
-        sync=policy.sync,
-        verification=policy.verification,
-        repair=policy.repair,
+        sync=product.sync,
+        verification=product.verification,
+        repair=product.repair,
         repositories=tuple(entry.repository for entry in intent.entries)
-        if isinstance(intent, FrozenLibraryIntent)
+        if intent.command != "verify"
         else (),
     )

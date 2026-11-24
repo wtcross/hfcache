@@ -3,6 +3,24 @@
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
 
+## 0.3.13 — Unreleased
+
+- Submit Sync and Plan against saved Library destinations and Verify against
+  an exact target, revision and publication through the v3 job resources.
+  Accepted jobs and retries retain their original target and storage spec.
+  Legacy jobs and clients remain pinned to the original archive.
+- The selected SQLite upgrade to schema19 preserves existing job and
+  publication identities. Keep the verified schema18 preimage and matching
+  maintenance release for rollback. See the
+  [upgrade procedure](docs/database-operations.md#upgrade-a-selected-schema18-owner).
+- A stopped stock rootless installation can select the new release after
+  publishing its schema19 database. The installer verifies the original
+  cutover and both upgrade backups before switching the release.
+  [Stock upgrade procedure](docs/containers.md#stopped-selected-stock-upgrade)
+- Native installations can render optional systemd units for the publishing
+  worker, offline verifier and stopped-worker recovery observer.
+  [Worker installation](docs/jobs.md#render-the-optional-centos-service-fragments)
+
 ## 0.3.12 — 2026-11-23
 
 - Allow a helper-enabled guarded rootless API to verify a genuinely absent

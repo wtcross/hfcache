@@ -94,7 +94,9 @@ class CommandLockControl:
 
 @dataclass(slots=True)
 class _LockOwnership:
+    descriptor: int
     active: bool = True
+    observed: Callable[[], None] | None = None
 
 
 _lock_ownership: ContextVar[_LockOwnership | None] = ContextVar("archive_lock_owner", default=None)
@@ -103,10 +105,24 @@ _lock_ownership: ContextVar[_LockOwnership | None] = ContextVar("archive_lock_ow
 def require_archive_lock(*, expected: object | None = None) -> object:
     """Require the caller's still-active common lock without acquiring it again (AD-17)."""
     owner = _lock_ownership.get()
-    if owner is None or not owner.active or (expected is not None and owner is not expected):
+    if (
+        owner is None
+        or not owner.active
+        or owner.observed is not None
+        or (expected is not None and owner is not expected)
+    ):
         message = "supplemental writes require the original caller's archive lock"
         raise SafetyError.single(message, code="HFMNT010")
     return owner
+
+
+def require_readonly_archive_lock() -> None:
+    """Require the original common lock or a fresh kernel observation for read-only inspection."""
+    owner = _lock_ownership.get()
+    if owner is None or not owner.active:
+        raise _borrow_refusal()
+    if owner.observed is not None:
+        owner.observed()
 
 
 _command_control: ContextVar[CommandLockControl | None] = ContextVar("command_lock", default=None)
@@ -118,6 +134,7 @@ _KERNEL_FLOCK = re.compile(
     r"([0-9a-fA-F]+):([0-9a-fA-F]+):([1-9][0-9]*)\s+0\s+EOF"
 )
 _FDINFO_BYTES = 16384
+_PROC_LOCKS_BYTES = 4 * 1024 * 1024
 
 
 def _borrow_refusal() -> SafetyError:
@@ -150,9 +167,18 @@ class BorrowedExclusiveLock:
             or ".." in expected.parts
         ):
             raise _borrow_refusal()
+        self.validate_descriptor(self._path, self._descriptor)
+
+    def revalidate(self) -> None:
+        """Recheck the original local descriptor and kernel ownership inside its live guard."""
+        with self._validity():
+            self._validate(self._path)
+
+    @staticmethod
+    def validate_descriptor(path: Path, descriptor: int) -> None:
         try:
-            held = os.fstat(self._descriptor)
-            linked = self._path.stat(follow_symlinks=False)
+            held = os.fstat(descriptor)
+            linked = path.stat(follow_symlinks=False)
             if (
                 not stat.S_ISREG(held.st_mode)
                 or held.st_uid != os.geteuid()
@@ -161,7 +187,7 @@ class BorrowedExclusiveLock:
                 or (held.st_dev, held.st_ino) != (linked.st_dev, linked.st_ino)
             ):
                 raise _borrow_refusal()
-            with Path(f"/proc/self/fdinfo/{self._descriptor}").open("rb") as stream:
+            with (Path("/proc/self/fdinfo") / str(descriptor)).open("rb") as stream:
                 raw = stream.read(_FDINFO_BYTES + 1)
             if len(raw) > _FDINFO_BYTES:
                 raise _borrow_refusal()
@@ -190,7 +216,7 @@ class BorrowedExclusiveLock:
             control = _command_control.get()
             if control is not None and (not control.allow_lock or _controlled_owner.get()):
                 raise _borrow_refusal()
-            ownership = _LockOwnership()
+            ownership = _LockOwnership(self._descriptor)
             token = _lock_ownership.set(ownership)
             controlled = _controlled_owner.set(control is not None)
             try:
@@ -206,6 +232,26 @@ class BorrowedExclusiveLock:
                 _controlled_owner.reset(controlled)
 
 
+def require_archive_lock_inode(path: Path, expected: tuple[int, int]) -> None:
+    """Join this command's current global flock to the originally enrolled inode."""
+    owner = _lock_ownership.get()
+    if owner is None or not owner.active:
+        raise _borrow_refusal()
+    if owner.observed is not None:
+        owner.observed()
+        linked = path.stat(follow_symlinks=False)
+        if (linked.st_dev, linked.st_ino) != expected:
+            raise _borrow_refusal()
+        return
+    try:
+        held = os.fstat(owner.descriptor)
+        if (held.st_dev, held.st_ino) != expected:
+            raise _borrow_refusal()
+        BorrowedExclusiveLock.validate_descriptor(path, owner.descriptor)
+    except OSError:
+        raise _borrow_refusal() from None
+
+
 def borrow_exclusive_lock(
     path: Path,
     descriptor: int,
@@ -214,6 +260,60 @@ def borrow_exclusive_lock(
 ) -> BorrowedExclusiveLock:
     """Trusted transition adapter; a pathname or serialized proof cannot grant it."""
     return BorrowedExclusiveLock(path, descriptor, validity, _key=_BORROW_KEY)
+
+
+@contextmanager
+def observe_recovery_flock(
+    path: Path, original_pid: int, recheck_peer: Callable[[], None]
+) -> Iterator[None]:
+    """Read-only recovery in a second process; the issuer retains its original OFD."""
+    if _lock_ownership.get() is not None or original_pid <= 1 or original_pid == os.getpid():
+        raise _borrow_refusal()
+
+    def fresh() -> None:
+        recheck_peer()
+        try:
+            linked = path.stat(follow_symlinks=False)
+            if (
+                not stat.S_ISREG(linked.st_mode)
+                or linked.st_uid != os.geteuid()
+                or stat.S_IMODE(linked.st_mode) != LOCK_MODE
+                or linked.st_nlink != 1
+            ):
+                raise _borrow_refusal()
+            with Path("/proc/locks").open("rb") as stream:
+                rows = stream.read(_PROC_LOCKS_BYTES + 1)
+            if len(rows) > _PROC_LOCKS_BYTES:
+                raise _borrow_refusal()
+            # The kernel formats a single granted row as in fdinfo, without
+            # the "lock:" label. Waiters ("->") never match a granted FLOCK.
+            expected = (
+                original_pid,
+                os.major(linked.st_dev),
+                os.minor(linked.st_dev),
+                linked.st_ino,
+            )
+            holders = [
+                (int(pid), int(major, 16), int(minor, 16), int(inode))
+                for row in rows.decode("ascii").splitlines()
+                if (match := _KERNEL_FLOCK.fullmatch("lock: " + row))
+                for pid, major, minor, inode in (match.groups(),)
+            ]
+            if [holder for holder in holders if holder[1:] == expected[1:]] != [expected]:
+                raise _borrow_refusal()
+        except OSError, ValueError:
+            raise _borrow_refusal() from None
+        recheck_peer()
+
+    fresh()
+    owner = _LockOwnership(-1, observed=fresh)
+    token = _lock_ownership.set(owner)
+    try:
+        yield
+        fresh()
+    finally:
+        owner.active = False
+        _lock_ownership.reset(token)
 
 
 @contextmanager
@@ -269,6 +369,7 @@ def exclusive_lock(
     command: str,
     wait_seconds: float,
     poll_seconds: float = _POLL_SECONDS,
+    expected_inode: tuple[int, int] | None = None,
 ) -> Iterator[Path]:
     """Hold the exclusive lock for the body, or raise `HFMNT010` (docs/cli.md doctor contract).
 
@@ -291,12 +392,19 @@ def exclusive_lock(
                 message="Parent or nested command lock acquisition is forbidden",
             )
         control.waiting()
-    path.parent.mkdir(mode=LOCK_DIRECTORY_MODE, parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, LOCK_MODE)
+    if expected_inode is None:
+        path.parent.mkdir(mode=LOCK_DIRECTORY_MODE, parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, LOCK_MODE)
+    else:
+        descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
+        if expected_inode is not None:
+            held = os.fstat(descriptor)
+            if (held.st_dev, held.st_ino) != expected_inode or not stat.S_ISREG(held.st_mode):
+                raise _borrow_refusal()
         _acquire(descriptor, path, command=command, wait_seconds=wait_seconds, poll=poll_seconds)
         token = _controlled_owner.set(control is not None)
-        ownership = _LockOwnership()
+        ownership = _LockOwnership(descriptor)
         owner_token = _lock_ownership.set(ownership)
         try:
             if control is not None:

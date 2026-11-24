@@ -1837,6 +1837,14 @@ for atomic promotion (`FS-04`).
 
 ## Explicit database authority profile
 
+Negotiated durable jobs retain one SQL owner and the deployment's original
+exclusive archive lock. The controller's original archive identity remains
+the compatibility anchor. An authenticated target-aware worker additionally
+binds the admitted job's physical target, archive UUID, spec version and
+digest to its execution lease. The selected archive supplies its own cache,
+staging directories, publication tree, journals and reports. The control
+database, execution slot and original lock remain deployment-local.
+
 [Decision 168](adr/decision-168.md) and the [durable jobs contract](jobs.md)
 narrowly amend FW-01/FW-02 and the non-resuming lane/scheduler exclusion for an
 explicitly selected database authority profile. It is not yet selectable.

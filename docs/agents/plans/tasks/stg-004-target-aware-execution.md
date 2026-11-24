@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | pending |
+| Status | active |
 | Plan | [Stage 3: Multiple storage targets](../2026-11-10-plan-multiple-storage-targets.md) |
 | Depends on | [STG-003](stg-003-host-storage-provider.md) |
-| Owner | Unassigned until authorized activation |
+| Owner | Stage 3 implementation |
 
 ## Outcome
 
@@ -67,11 +67,11 @@ do not prove those properties. Full details are in the
 
 | Layer | Required procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| Unit | Test target context/path construction, authority revalidation and target-qualified result/verification identity. | not_run | Planning-only bundle; no implementation executed. |
-| Integration | Run sync/verify/prune/repair fixtures against two isolated roots with identical repository/SHA names and inject mount-binding changes. | not_run | Planning-only bundle; required fixture and commands must be recorded during execution. |
-| Functional | Submit jobs to each target through the real API and inspect actual files/manifests/results, including target disable during queued work. | not_run | Planning-only bundle; owned validation only, not production authorization. |
-| Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | not_run | Must accompany the behavior change. |
-| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | not_run | Record actual command, tree identity, date and outcome. |
+| Unit | Test target context/path construction, authority revalidation and target-qualified result/verification identity. | Passed focused suites | `tests/unit/test_job_protocol.py`, `test_job_worker.py`, `test_target_job_schema.py`, `test_target_jobs_api.py` cover frozen intent and protocol scope, wrong publication, and missing target. |
+| Integration | Run sync/verify/prune/repair fixtures against two isolated roots with identical repository/SHA names and inject mount-binding changes. | Passed on local roots | Real SQLite and subprocess Plan/Sync/Verify, guarded prune/repair, stopped-worker recovery and ordinary-file publications. The offline observer inspected the admitted publication under the original controller's kernel flock. A two-target backup/restore held both queued jobs until the retained Verify manifest was restored. Kernel NFS identity and enrollment came from fixtures. |
+| Functional | Submit jobs to each target through the real API and inspect actual files/manifests/results, including target disable during queued work. | HTTP/SQLite and installed two-target publication passed | A queued job retained its scope after drain. The installed API admitted four successful Syncs and four exact Verifies on two resident NFS archives. A separate consumer copied each publication through a read-only view. A linked retry used the parent's resolved revision and target. |
+| Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | Alignment and native role examples passed | `rtk proxy .venv/bin/python scripts/check-docs.py` checked 242 human documents and 44 helpers. The v3 Sync example parsed against its authoritative model, and `systemd-analyze verify` accepted all three rendered roles. |
+| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | Original assembled gate failed; corrections applied | On November 24, `rtk proxy scripts/check.sh --require-web --with-build` reached the default pytest suite on tree `20cd6821` before the installed journal refusal. A subsequent run on `5981e34c` passed its first seven steps and reached 20% of pytest before the stock installer repair and native unit delivery superseded that tree. The complete assembly `ad8ac527` (tree `e980761c`) finished default pytest with 19,144 passed, six failed and 52 deselected. All 2,123 tracked inputs matched at termination. The six failures and their repairs are recorded below. |
 
 Preserve failed attempts. Required missing checks leave the task blocked with a
 concrete prerequisite; do not invent success or call them not-applicable to bypass
@@ -79,10 +79,161 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 
 ## Execution notes and interruption handoff
 
-Not started. This task is part of a draft plan. On authorized activation, confirm its
-dependencies, inspect the actual working tree and record implementation choices,
-owned files, substantive checkpoints, blockers and the next concrete action here.
-Keep ephemeral coordination in the execution system and canonical task status here.
+Activated after installed provider qualification at `a8c6208d`. Implement the
+negotiated job format, its atomic SQL admission, and the native worker's
+target-bound execution and recovery under the existing global lock. Preserve
+legacy job and publication identities. Schema 19 retains earlier migration
+checksums. ADR-183 and INV-026 describe the target scope. Human reference
+changes cover the v3 REST resources, schema and configuration negotiation,
+dedicated native workers, verified publication selection and restore holds.
+
+The first installed schema19 Validate reached its original checkpoint and
+committed its SQL execution context. The broker's journal then refused the
+selection as `journal-unsafe`. The original custodian withdrew its fixture
+through the constrained provider. The unresolved operation, SQLite files and
+checkpoint remain preserved. The journal now uses the same supported selection
+schemas as the native bootstrap and retains earlier journal records. The
+repaired wheel accepted the original captured epoch. The 220 focused journal,
+bootstrap, native runtime and context tests include schema19 paired publication
+and replay as well as refusal of unsupported epochs before publication.
+
+On the same writer, the repaired installed broker validated the original test
+archive and realized the managed test archive. SQLite recorded both successful
+observations and the executor acknowledged both stops. Both NFS mounts were
+resident when the writer and verifier registered. The first v3 model Sync
+failed before Hub access or publication with `HFMNT016`. The worker's systemd
+unit recursively bound each mount parent, giving each NFS leaf two entries in
+its private mount table. Removing those two parent exceptions in a confined
+diagnostic unit presented one leaf per target, each with the approved source
+and `rw,nosuid,nodev,noexec`. The original registered fragments are pinned.
+The [worker guide](../../../jobs.md#native-target-job-workers) documents cold
+qualification with the narrower units.
+
+The original managed withdrawal for that registration remained unresolved.
+After its actors had stopped and released their locks, an ordinary host
+unmount removed its managed fixture. The custodian released the original
+fixture. SQLite retained the running operation and its original journal.
+
+On the next registration both targets became Ready. A Sync timed out at
+the archive lock after the provider recorded its stopped acknowledgment.
+The controller now waits for the broker to confirm release before it claims
+work. A pre-commit check rolls back a raced claim and its attempt events.
+The focused controller, serial provider, REST and stopped-worker suites
+passed 80 cases. A separate Sync resolved the model on the real NFS target
+and saved a failed transaction and run report. The disposable worker's
+setgid restriction prevented publication staging. The worker guide now
+specifies the writer and offline verifier modes required by the consumer
+contract. This registration's own broker then drained and unmounted the
+managed target, recorded success in SQLite and acknowledged its stop.
+The original custodian withdrew the second mount. Both mountpoints were
+clear and all seven original locks were available.
+
+The installed 0.3.13 wheel with SHA-256
+`4b5e89fd8c761eb040dc67ded5ce36ad7315394951377fb1ce4892cc731f3c6f`
+ran on the writer with the model and dataset assigned to each target in
+turn. The original and managed archives shared a capacity domain. A first
+Sync remained queued until the provider released the global flock. The
+local Hub then returned HTTP 503 for the resolved model payload. After the
+original job failed, its v3 Retry published the same immutable model
+revision on the original target. SQLite retained the failed attempts and
+their original run reports.
+
+Physical readback found different publication IDs on the two archives for
+each identical repository and revision. The normal offline verifier checked
+all four publications. The unmodified consumer example copied the four
+payloads under a separate UID through read-only views on the writer. Each
+copy matched its own manifest. The retained evidence includes the current
+and retained revision refs, manifests, copied bytes, and target-local reports.
+After the workers stopped, the same registered provider drained and removed
+its managed mount. The original custodian withdrew its mount. Both test
+exports were absent in all 37 observed mount namespaces and all seven
+original locks were available.
+
+A separate installed worker began a managed Plan with both test exports
+mounted. The API accepted cancellation while the worker waited for the
+selected repository. Its original process exited and its cgroup disappeared.
+The enrolled read-only observer then reconciled that attempt under the
+original controller's archive lock and exited successfully. The API returned
+`cancelled`, one stopped attempt and `original_availability=not_produced`.
+The selected Library entry remained in the intent. At this point the Plan
+had produced zero item rows, transactions, reports or publications. The
+first evidence reader expected one item and stopped after the observer exited.
+Reading the original job and outcome established the actual cardinality
+without replaying the Plan or authorizing another observer.
+Both physical inventories still matched the original four publications.
+The same provider drained and unmounted the managed target under operation
+`92667e2a1bb9416d84171a7e457d9823`, and SQLite recorded its successful
+outcome and stopped acknowledgment.
+The original custodian then withdrew the other mount. Neither case source
+remained in the 35 visible mount namespaces. All seven original guards
+were available, the temporary socket labels were restored and SELinux
+remained enforcing. An independent read of a copy of the stopped database
+and WAL found the original cancellation recovery record, one stopped
+attempt, zero materialized items and zero original results.
+
+The stock 0.3.12 release verifier originally required both the schema18
+cutover marker and the latest schema. A disposable stock authority went
+through the normal backed-up freeze, prepare and publish commands on the
+same host. The repaired installer accepted its schema19 successor and
+verified the original cutover, upgrade preimage, final backup and original
+locks. A subsequent release rotation preserved ordinary model and dataset
+Library changes. The stale backup and wrong preimage cases refused. All
+52 installer and selected-release tests passed. The production writer
+continued serving 0.3.12 during these checks.
+
+The assembled wheel (`77e66ab0`) matched all 695 saved original reader
+responses from 0.3.12, covering 165 models, 265 publications and 11,964
+manifest entries. The saved inventory contained zero datasets. The owned
+NFS workload above exercised dataset publication and verification on both
+targets. The assembled wheel differs from the NFS job wheel only in the
+stock release verifier and its wheel record.
+
+The assembled gate on `e980761c` found a failure while preparing the
+historical schema-8 migration fixture. It called the current claim helper
+without the sealed job intent, before inserting its simulated old attempt.
+The fixture now passes the original admitted intent as the controller does
+for a fresh claim. In a real database the schema-9 migration retained the
+old token digest, attempt seal and selected ordinal. Both migration cases
+passed and the original foreign-key check was clean.
+
+The same run exercised the optional MCP profile with the new v3 REST
+routes. With MCP enabled and disabled, a reader's Sync request correctly
+returned HTTP 403 before the body was read. The separate REST/MCP parity
+test still expected HTTP 422 for v3 writer-only routes. It now uses the
+existing writer-only route inventory. The two acceptance and REST modules
+passed all 56 cases. Five additional cases checked actual Unix and TCP
+listeners and all fourteen indexed tools with archive access denied.
+
+The read-page browser fixture contained 1,141 distinct serialized Python
+examples after v3 job support. Its 1,024-example ceiling prevented the
+page from exercising its decoder. With the finite fixture allowance
+updated, Chromium decoded all 1,141 and rejected all four independent
+invalid examples at both URL prefixes. All 16 browser cases passed.
+The production-built UI passed the indexed read, durable job observation
+and recovery, and database Library/Jobs journeys through owned Caddy,
+Basic authentication and SQLite. The database case reopened the process
+and exercised restore-hold at both prefixes. The initial indexed and
+database fixtures placed assets beneath world-writable `/tmp`. Startup
+refused that path, then passed with byte-identical builds beneath a
+protected directory. The standalone and protected builds had the same
+asset manifest digest (`230f7db3`).
+
+On the same detached assembly, the wheel built and all three locked install
+profiles passed. All 16 installed-wheel tests passed. The web checks included
+4,828 unit tests, 5,214 tests in the combined component run, 16 sandboxed
+browser smoke tests and the Library at 200% zoom and 320 CSS pixels. These
+commands ran separately while the default Python suite continued.
+
+Three cases in the assembled Python suite failed before a job attempt was
+inserted. Each retained SQLite database showed the original archive inside
+the managed mount base. A provider test module had registered another test
+module as a global pytest plugin, which changed the storage policy used by
+unrelated tests. The application refused the overlapping roots. Collecting
+the two affected modules reproduced all three failures. Scoping the provider
+fixtures to their owning module allowed the same three cases to exercise
+retry after a destination edit and both orderings of the global execution
+slot. All 63 cases in the four affected modules passed together. The same
+three cases also passed with all 19,202 tests collected.
 
 ## Completion evidence
 

@@ -13,7 +13,13 @@ from pydantic import TypeAdapter, ValidationError
 
 from hfcache.errors import ExitCode
 from hfcache.job_contract import ItemState
-from hfcache.job_models import FrozenVerificationIntent, JobDetail, JobItem, JobTerminalSummary
+from hfcache.job_models import (
+    FrozenVerificationIntent,
+    JobItem,
+    JobTerminalSummary,
+    StoredJobDetail,
+    TargetVerificationIntent,
+)
 from hfcache.models import ArchivePath, TransactionIdField, parse_timestamp
 from hfcache.reporting import Envelope, RepositoryRunResult, RunReport, VerificationReport
 from hfcache.wire_models import PlannedRepositoryPayload, PlanPayload
@@ -73,7 +79,7 @@ def _critical(checkpoints: tuple[OutcomeCheckpoint, ...]) -> bool:
 
 
 def _preflight_items(
-    detail: JobDetail, checkpoints: tuple[OutcomeCheckpoint, ...]
+    detail: StoredJobDetail, checkpoints: tuple[OutcomeCheckpoint, ...]
 ) -> tuple[ItemOutcome, ...] | None:
     if any(item.state is not ItemState.QUEUED for item in detail.items) or checkpoints:
         return None
@@ -154,7 +160,7 @@ def _failed_item(
 
 
 def _sync_items(
-    detail: JobDetail,
+    detail: StoredJobDetail,
     result: RunReport,
     checkpoints: tuple[OutcomeCheckpoint, ...],
 ) -> tuple[tuple[ItemOutcome, ...], bool]:
@@ -196,7 +202,10 @@ def _sync_items(
 
 
 def _bound_report(
-    result: RunReport | VerificationReport, detail: JobDetail, envelope: Envelope, fingerprint: str
+    result: RunReport | VerificationReport,
+    detail: StoredJobDetail,
+    envelope: Envelope,
+    fingerprint: str,
 ) -> bool:
     return (
         result.archive_id == detail.intent.archive_id
@@ -211,22 +220,28 @@ def _bound_report(
 
 
 def _verify_scope(
-    detail: JobDetail,
+    detail: StoredJobDetail,
     result: VerificationReport,
     checkpoints: tuple[OutcomeCheckpoint, ...],
 ) -> bool:
     from hfcache.identity import parse_selector  # noqa: PLC0415 - pure identity boundary
 
-    if not isinstance(detail.intent, FrozenVerificationIntent):
+    if not isinstance(detail.intent, (FrozenVerificationIntent, TargetVerificationIntent)):
         return False
     expected_exit = ExitCode.INTEGRITY if result.findings else ExitCode.SUCCESS
     if result.exit_code != expected_exit:
         return False
     selected = parse_selector(detail.intent.request.revision)
+    requested_publication = (
+        detail.intent.request.publication_id
+        if isinstance(detail.intent, TargetVerificationIntent)
+        else None
+    )
     if result.mode != "revision" or any(
         (finding.repository_type, finding.repository_id)
         != (selected.identity.type, selected.identity.id)
         or (finding.commit_sha is not None and finding.commit_sha != selected.commit_sha)
+        or (requested_publication is not None and finding.publication_id != requested_publication)
         for finding in result.findings
     ):
         return False
@@ -234,6 +249,9 @@ def _verify_scope(
     if any(
         checkpoint.ordinal is not None
         or checkpoint.commit_sha != selected.commit_sha
+        or (
+            requested_publication is not None and checkpoint.publication_id != requested_publication
+        )
         or checkpoint.publication_id is None
         or checkpoint.manifest_digest is None
         for checkpoint in observed
@@ -245,7 +263,7 @@ def _verify_scope(
 
 
 def _classify_report(
-    detail: JobDetail,
+    detail: StoredJobDetail,
     envelope: Envelope,
     report: str | None,
     *,
@@ -300,7 +318,7 @@ def _classify_report(
 
 
 def classify_outcome(  # noqa: PLR0913 - explicit immutable scope and evidence inputs
-    detail: JobDetail,
+    detail: StoredJobDetail,
     envelope: Envelope,
     *,
     domain_run_id: str,

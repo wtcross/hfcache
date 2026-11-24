@@ -38,8 +38,9 @@ if TYPE_CHECKING:
 MAX_BOOTSTRAP_BYTES = 1048576
 MAX_APPROVED_POLICIES = 256
 MAX_PATH_BYTES = 4096
-PROVIDER_SCHEMA_VERSION = 18
-_SUPPORTED_PROVIDER_SCHEMAS = frozenset({17, PROVIDER_SCHEMA_VERSION})
+PROVIDER_SCHEMA_VERSION = 19
+_INITIALIZATION_SCHEMAS = frozenset({18, PROVIDER_SCHEMA_VERSION})
+_SUPPORTED_PROVIDER_SCHEMAS = _INITIALIZATION_SCHEMAS | {17}
 ARCHIVE_LOCK_MODE = 0o600
 MAX_FDINFO_BYTES = 16384
 _LOCAL_FILESYSTEMS = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs"})
@@ -509,7 +510,7 @@ class ProtectedProviderBootstrap:
     def supports_registered_initialization(self) -> bool:
         """Check the selected schema supports durable existing-child refusals."""
         marker = json.loads(self.admission_epoch())
-        return marker["selection"]["schema_version"] == PROVIDER_SCHEMA_VERSION
+        return marker["selection"]["schema_version"] in _INITIALIZATION_SCHEMAS
 
     def admission_epoch(self) -> bytes:
         """Retain exact selected provenance; bytes cannot reconstruct permission."""

@@ -132,7 +132,7 @@ def _report(  # noqa: PLR0913 - independent owned protocol fixture dimensions
     controller, peer, lease, sequence, payload, *, ordinal=None, role="writer"
 ):
     message = WorkerReport(
-        schema_version=1,
+        schema_version=lease.schema_version,
         action="report",
         scope=lease.scope.model_copy(update={"item_ordinal": ordinal}),
         capability=lease.capability,

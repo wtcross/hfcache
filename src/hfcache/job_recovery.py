@@ -14,7 +14,7 @@ from hfcache.identity import CommitSha, RepositoryIdentity, TransactionId
 from hfcache.job_contract import JobModel
 from hfcache.job_execution import ExecutionCheckpoint  # noqa: TC001 - frozen runtime input
 from hfcache.job_protocol import WorkerIdentity, canonical_bytes
-from hfcache.locking import require_archive_lock
+from hfcache.locking import require_readonly_archive_lock
 from hfcache.models import RunIdField, Sha256, Timestamp  # noqa: TC001 - runtime fields
 from hfcache.paths import ArchiveLayout, RepositoryLayout
 from hfcache.reporting import RunReport
@@ -78,7 +78,7 @@ def reconcile_attempt(  # noqa: PLR0911, PLR0913, PLR0912 - closed evidence matr
     engine. A prepared/published item without the complete original run report
     stays attention, including an exact current ref whose retention is unknown.
     """
-    require_archive_lock()
+    require_readonly_archive_lock()
     if len(transactions) > _MAX_TRANSACTIONS or len(checkpoints) > _MAX_CHECKPOINTS:
         return ArtifactDecision("hold", {"reason": "evidence_capacity"})
     journals = []

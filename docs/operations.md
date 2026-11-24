@@ -122,6 +122,13 @@ Keep the verifier available for API outcome handoff, then drain it. A free flock
 PID, elapsed timeout or wrapper exit alone proves neither completion nor death.
 Preserve both operation stores, scheduled pending handles and original lock inodes.
 
+For a job submitted under `/api/v3/jobs`, read the job's `storage-scope`
+link before investigating an outage. It identifies the admitted target,
+archive UUID and spec version even if the Library destination has since
+changed. Keep the original API, broker and mount available while a native
+worker is missing. Follow the [stopped target job procedure](recovery.md#recover-a-job-with-a-frozen-storage-target)
+before replacing the worker or requesting an unmount.
+
 ## Plan, diagnose and synchronize
 
 Installed `plan` and read-only doctor accept a reader. Both are keyed jobs that
