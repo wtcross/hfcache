@@ -71,7 +71,8 @@ WITH intent AS (
         AND tf.repository_key=p.repository_key
     WHERE p.target_id='default' AND {scope} {repository} AND index_visible(r.repository_id)
 ), publications AS MATERIALIZED (
-    SELECT cp.publication_key,cp.repository_key,cp.commit_sha,cp.publication_generation,
+    SELECT cp.catalog_generation,cp.target_id,cp.publication_key,cp.repository_key,
+           s.repository_type,cp.commit_sha,cp.publication_generation,
            e.publication_id,coalesce(o.coverage,'missing') AS raw_coverage,o.header_json,
            o.observed_at,
            index_visible(cp.commit_sha) AND index_visible(e.publication_id)
@@ -102,7 +103,7 @@ WITH intent AS (
     SELECT p.repository_key,d.format FROM intent i JOIN publications p
     JOIN dataset_formats d ON d.catalog_generation=i.generation
         AND d.publication_key=p.publication_key
-    WHERE p.visible AND p.raw_coverage IN ('usable','partial')
+    WHERE p.repository_type='dataset' AND p.visible AND p.raw_coverage IN ('usable','partial')
       AND index_visible(d.format) AND d.format=lower(d.format)
 )
 """
@@ -114,7 +115,7 @@ _COVERAGE = """
                p.technical_failed
                OR NOT index_json_visible(json_extract(p.header_json,'$.sources'))
                OR NOT index_json_visible(json_extract(p.header_json,'$.dataset_formats'))
-               OR EXISTS (SELECT 1 FROM variants v WHERE v.catalog_generation=i.generation
+               OR EXISTS (SELECT 1 FROM variants v WHERE v.catalog_generation=p.catalog_generation
                    AND v.publication_key=p.publication_key
                    AND NOT index_json_visible(v.variant_json))
            ) THEN 'partial' ELSE p.raw_coverage END AS state
@@ -143,7 +144,25 @@ _COVERAGE_VALUES = (
 )
 
 _MATCHES = """
-, text_matches AS MATERIALIZED (
+, text_matches AS {text_matches}, matching_variants AS {materialized} (
+    SELECT p.catalog_generation,p.target_id,p.repository_key,p.publication_key,v.variant_id,
+           p.commit_sha,p.publication_id,
+           p.publication_generation,v.format,
+           CASE WHEN v.quantization IS NULL OR index_visible(v.quantization)
+                THEN v.quantization END AS quantization,
+           CASE WHEN v.quantization_method IS NULL OR index_visible(v.quantization_method)
+                THEN v.quantization_method END AS quantization_method
+    FROM intent i {variant_subjects}
+    CROSS JOIN variants v ON v.catalog_generation=p.catalog_generation
+        AND v.publication_key=p.publication_key
+    WHERE p.repository_type='model' AND p.visible AND p.raw_coverage IN ('usable','partial')
+      AND v.eligible=1
+      {technical_filters}
+      AND index_variant_eligible(v.variant_json,v.eligible)
+), matched AS {matched}
+"""
+
+_TEXT_MATCHES = """MATERIALIZED (
     SELECT s.* FROM scoped s JOIN intent i
     WHERE (i.query_text IS NULL OR instr(s.folded_id,i.query_text)>0 OR EXISTS (
             SELECT 1 FROM effective_tags t WHERE t.repository_key=s.repository_key
@@ -154,24 +173,7 @@ _MATCHES = """
       AND (i.tags_any='[]' OR EXISTS (SELECT 1 FROM effective_tags t
             JOIN json_each(i.tags_any) requested ON t.tag=requested.value
             WHERE t.repository_key=s.repository_key))
-), matching_variants AS {materialized} (
-    SELECT p.repository_key,p.publication_key,v.variant_id,p.commit_sha,p.publication_id,
-           p.publication_generation,v.format,
-           CASE WHEN v.quantization IS NULL OR index_visible(v.quantization)
-                THEN v.quantization END AS quantization,
-           CASE WHEN v.quantization_method IS NULL OR index_visible(v.quantization_method)
-                THEN v.quantization_method END AS quantization_method
-    FROM intent i CROSS JOIN text_matches t ON t.repository_type='model'
-    CROSS JOIN publications p ON p.repository_key=t.repository_key
-    CROSS JOIN variants v ON v.catalog_generation=i.generation
-        AND v.publication_key=p.publication_key
-    WHERE p.visible AND p.raw_coverage IN ('usable','partial') AND v.eligible=1
-      {technical_filters}
-      AND index_variant_eligible(v.variant_json,v.eligible)
-), matched AS MATERIALIZED (
-    SELECT t.* FROM text_matches t JOIN intent i WHERE {technical_match}
-)
-"""
+)"""
 
 _SEARCH_CTES = """
 , page AS MATERIALIZED (
@@ -181,7 +183,7 @@ _SEARCH_CTES = """
     SELECT m.*,count(*) OVER(PARTITION BY m.repository_key) AS variant_count,
            row_number() OVER(PARTITION BY m.repository_key ORDER BY
                 length(m.publication_generation),m.publication_generation,
-                m.commit_sha,m.publication_id,m.variant_id) AS rank
+                m.commit_sha,m.publication_id,m.variant_id,m.target_id) AS rank
     FROM page p JOIN matching_variants m USING(repository_key)
 ), page_tags AS (
     SELECT t.repository_key,json_group_array(t.tag ORDER BY t.tag) AS tags
@@ -192,18 +194,20 @@ _SEARCH_CTES = """
 )
 """
 
-_SEARCH_ROWS = """
+_SEARCH_PROJECTION = """
 SELECT 1,p.repository_type,p.repository_id,json_array(
        p.enabled,p.archived,p.origin,p.tag_at,json(coalesce(t.tags,'[]')),
        json(coalesce(f.formats,'[]')),coalesce(m.variant_count,0),
-       m.commit_sha,m.publication_id,m.publication_generation,v.variant_json)
+       m.commit_sha,m.publication_id,m.publication_generation,v.variant_json{attribution})
 FROM page p JOIN intent i
 LEFT JOIN page_tags t USING(repository_key)
 LEFT JOIN page_formats f USING(repository_key)
 LEFT JOIN page_variants m ON m.repository_key=p.repository_key AND m.rank=1
-LEFT JOIN variants v ON v.catalog_generation=i.generation
+LEFT JOIN variants v ON v.catalog_generation=m.catalog_generation
     AND v.publication_key=m.publication_key AND v.variant_id=m.variant_id
 """
+
+_SEARCH_ROWS = _SEARCH_PROJECTION.format(attribution="")
 
 # Each page contributes at most its current and representative publication. No
 # retained collection or per-repository query is materialized for the browser.
@@ -280,7 +284,7 @@ def _limit() -> QueryLimitError:
 
 
 def _absent(scope: IndexedScope) -> RequestError:
-    if scope.health.observation.state != "current_as_observed":
+    if not scope.can_establish_absence:
         return RequestError(
             code="HFAPI009", status_code=503, message="Selected catalog cannot establish absence"
         )
@@ -323,6 +327,10 @@ class _Selection:
             scope=_SCOPE[self.query.scope], repository=repository, publications=publication
         )
 
+    @property
+    def text_filtered(self) -> bool:
+        return bool(self.query.q or self.query.tags_all or self.query.tags_any)
+
     def matches(self, facets: tuple[Facet, ...] = ()) -> str:
         filters = " ".join(
             f"AND {sql}"
@@ -330,13 +338,33 @@ class _Selection:
             if getattr(self.query, field) is not None
         )
         shared_variants = self.query.technical_required or any(facet != "tag" for facet in facets)
+        # Unfiltered subjects are the shared scoped relation. Copying it for both
+        # text and technical matching builds full-catalog tables and indexes twice.
         return _MATCHES.format(
+            text_matches=(
+                _TEXT_MATCHES if self.text_filtered else "NOT MATERIALIZED (SELECT * FROM scoped)"
+            ),
             materialized="MATERIALIZED" if shared_variants else "NOT MATERIALIZED",
+            variant_subjects=(
+                "CROSS JOIN text_matches t ON t.repository_type='model' "
+                "CROSS JOIN publications p ON p.repository_key=t.repository_key"
+                if self.text_filtered
+                else "CROSS JOIN publications p"
+            ),
             technical_filters=filters,
-            technical_match=_TECHNICAL_MATCH if self.query.technical_required else "1",
+            matched=(
+                "MATERIALIZED (SELECT t.* FROM text_matches t JOIN intent i WHERE "
+                + _TECHNICAL_MATCH
+                + ")"
+                if self.query.technical_required
+                else "NOT MATERIALIZED (SELECT * FROM text_matches)"
+            ),
         )
 
     def select(self, sql: str, window: PageWindow) -> tuple[SQLRow, ...]:
+        return self.scope.snapshot.query(self.base + sql, self.parameters(window))
+
+    def parameters(self, window: PageWindow) -> tuple[SQLValue, ...]:
         _check_window(window)
         identity, query = self.identity, self.query
         sha, publication = self.exact or (None, None)
@@ -358,7 +386,7 @@ class _Selection:
             window.limit + 1,
             window.offset,
         )
-        return self.scope.snapshot.query(self.base + sql, parameters)
+        return parameters
 
     def coverage(self, values: list[int]) -> CatalogCoverage:
         (
@@ -512,25 +540,29 @@ def search(scope: IndexedScope, query: CatalogQuery, window: PageWindow) -> Inde
     )
 
 
-def _facet_union(facets: tuple[Facet, ...]) -> str:
+def _facet_union(facets: tuple[Facet, ...], selection: _Selection) -> str:
+    # Tags and dataset formats already belong to scoped subjects. Intersect them
+    # with matched repositories only when a text or technical predicate is active.
+    filtered = selection.text_filtered or selection.query.technical_required
+    join = "JOIN matched m USING(repository_key)" if filtered else ""
     queries = []
     for facet in facets:
         if facet == "tag":
             queries.append(
-                "SELECT 'tag' AS facet,m.repository_key,t.tag AS value "
-                "FROM matched m JOIN effective_tags t USING(repository_key)"
+                "SELECT 'tag' AS facet,t.repository_key,t.tag AS value "
+                f"FROM effective_tags t {join}"
             )
         else:
             queries.append(
-                f"SELECT '{facet}' AS facet,m.repository_key,v.{facet} AS value "
-                "FROM matched m JOIN matching_variants v USING(repository_key) "
-                f"WHERE v.{facet} IS NOT NULL"
+                # Each matching model variant already passed every text and technical predicate.
+                f"SELECT '{facet}' AS facet,v.repository_key,v.{facet} AS value "
+                f"FROM matching_variants v WHERE v.{facet} IS NOT NULL"
             )
     if "format" in facets:
         queries.append(
-            "SELECT 'format' AS facet,m.repository_key,f.format AS value "
-            "FROM matched m JOIN visible_formats f USING(repository_key) JOIN intent i "
-            "WHERE m.repository_type='dataset' AND (i.format IS NULL OR f.format=i.format)"
+            "SELECT 'format' AS facet,f.repository_key,f.format AS value "
+            f"FROM visible_formats f {join} JOIN intent i "
+            "WHERE i.format IS NULL OR f.format=i.format"
         )
     return " UNION ALL ".join(queries)
 
@@ -566,7 +598,7 @@ def _facets(
     rows = selection.select(
         _COVERAGE
         + selection.matches(requested)
-        + _FACET_CTES.format(members=_facet_union(requested))
+        + _FACET_CTES.format(members=_facet_union(requested, selection))
         + _COVERAGE_ROW.format(coverage=_COVERAGE_VALUES, total="")
         + " UNION ALL "
         + _FACET_ROWS.format(predicate=_FACET_OFFSET)
@@ -686,7 +718,7 @@ def library(
         _check_facets(facets)
     statement = _COVERAGE + selection.matches(facets) + _SEARCH_CTES
     if facets:
-        statement += _FACET_CTES.format(members=_facet_union(facets))
+        statement += _FACET_CTES.format(members=_facet_union(facets, selection))
     statement += (
         _COVERAGE_ROW.format(coverage=_COVERAGE_VALUES, total=",(SELECT count(*) FROM matched)")
         + " UNION ALL "
@@ -827,10 +859,12 @@ def detail(
 
 _VARIANT_PAGE = """
 , visible_variants AS MATERIALIZED (
-    SELECT p.publication_key,p.commit_sha,p.publication_id,p.publication_generation,
+    SELECT p.catalog_generation,p.publication_key,p.commit_sha,p.publication_id,
+           p.publication_generation,
            p.raw_coverage,v.variant_id
     FROM publications p JOIN intent i
-    JOIN variants v ON v.catalog_generation=i.generation AND v.publication_key=p.publication_key
+    JOIN variants v ON v.catalog_generation=p.catalog_generation
+       AND v.publication_key=p.publication_key
     WHERE p.visible AND index_variant_visible(v.variant_json)
 ), page AS (
     SELECT * FROM visible_variants ORDER BY
@@ -843,7 +877,7 @@ UNION ALL
 SELECT 1,row_number() OVER(ORDER BY length(p.publication_generation),p.publication_generation,
                                   p.commit_sha,p.publication_id,p.variant_id),
        json_array(p.commit_sha,p.publication_id,p.publication_generation,p.raw_coverage,v.variant_json)
-FROM page p JOIN intent i JOIN variants v ON v.catalog_generation=i.generation
+FROM page p JOIN intent i JOIN variants v ON v.catalog_generation=p.catalog_generation
     AND v.publication_key=p.publication_key AND v.variant_id=p.variant_id
 ORDER BY section,ordinal
 """
@@ -861,6 +895,11 @@ def variants(  # noqa: PLR0913 - exact publication selectors and paging are inde
     if identity.type != "model":
         raise RequestError
     selection = _exact(scope, identity, revision_scope, commit_sha, publication_id)
+    return variant_page(selection, window)
+
+
+def variant_page(selection: _Selection, window: PageWindow) -> IndexedSlice:
+    scope = selection.scope
     rows = selection.select(_COVERAGE + _VARIANT_PAGE.format(coverage=_COVERAGE_VALUES), window)
     values = json.loads(rows[0][2])
     coverage, total = selection.coverage(values[:-1]), values[-1]

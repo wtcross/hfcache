@@ -1,7 +1,7 @@
 /** INV-018/021: catalog evidence is joined by authority and exact identity, never position. */
 import { canonicalHex, repositorySegments } from "../api/identity";
 import type { ApiScope } from "../api/identity";
-import type { IndexedReadResponse } from "../api/client";
+import type { IndexedReadResponse, QualifiedReadResponse } from "../api/client";
 import type { ReadResponse } from "../api/types";
 import { sameApiScope } from "../state/authority";
 import type {
@@ -9,6 +9,9 @@ import type {
     IndexedLibraryPayload,
     CatalogSearchPayload,
     RepositoriesPayload,
+    QualifiedLibraryPayload,
+    QualifiedLibraryRow,
+    PublicationLocator,
     RepositoryPayload,
     RepositoryStatusPayload,
     RevisionPayload,
@@ -27,6 +30,8 @@ export interface LibraryEnrichments {
 }
 export interface LibraryRow {
     readonly key: string;
+    readonly qualified?: QualifiedLibraryRow;
+    readonly representativeLocator?: PublicationLocator | null;
     readonly entry: CatalogEntry;
     readonly inventory: RepositoryPayload | null;
     readonly status: Pick<
@@ -305,6 +310,38 @@ export function joinIndexedLibraryRows(
                 currentRevision: row.current_revision,
                 representativeRevision: row.representative_revision,
                 enrichment: complete ? "complete" : "partial",
+            } satisfies LibraryRow);
+        }),
+    );
+}
+
+/** INV-024: qualified row evidence stays attached to the target that supplied it. */
+export function joinQualifiedLibraryRows(
+    scope: ApiScope,
+    response: QualifiedReadResponse<QualifiedLibraryPayload>,
+): readonly LibraryRow[] {
+    if (response.observation.original_archive_id !== scope.archiveId)
+        throw new LibraryJoinError("authority");
+    const { rows, search } = response.envelope.data;
+    const members = index(rows, libraryRepositoryKey);
+    index(search.entries, libraryRepositoryKey);
+    if (members.size !== search.entries.length)
+        throw new LibraryJoinError("identity");
+    return Object.freeze(
+        search.entries.map((entry) => {
+            const key = libraryRepositoryKey(entry);
+            const qualified = members.get(key);
+            if (qualified === undefined) throw new LibraryJoinError("identity");
+            return Object.freeze({
+                key,
+                entry,
+                qualified,
+                representativeLocator: entry.representative_locator,
+                inventory: null,
+                status: null,
+                currentRevision: null,
+                representativeRevision: null,
+                enrichment: "complete",
             } satisfies LibraryRow);
         }),
     );

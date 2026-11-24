@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the current revision of one archived repository, and verify it locally.
+"""Copy an archived publication and verify it locally.
 
 This is the reference implementation of the publication identity and copying
 contract in `docs/consumers.md`. It runs on a *downstream* host that mounts only the
@@ -7,25 +7,23 @@ archive's `published/` directory, read-only, and it deliberately depends on
 **nothing but the Python standard library** — a consumer should not have to install
 this project, or any project, to take a copy.
 
-Each copy attempt:
+Choose a repository's current revision or an exact saved publication locator.
 
-1. Read `refs/current.json` **once**. The ref is not re-read during the copy: it
-   can change under a running consumer, and a copy that followed it would mix two
-   revisions.
-2. Resolve the `tree` and `manifest` it names, and prove both stay under the
-   mount before opening either.
+1. For a current revision, read `refs/current.json` once per attempt. For a
+   saved locator, match its archive UUID to the provisioned mount's UUID and
+   retain that locator for every attempt.
+2. Resolve the selected `tree` and `manifest` under the mount. A saved locator
+   also identifies the expected SHA-256 of the manifest itself.
 3. Copy the immutable tree to a temporary directory beside the destination.
 4. Verify every file against the manifest — the complete path set, each size, and
    each SHA-256, streamed in bounded chunks.
 5. Rename the temporary directory into place, so a partial copy is never mistaken
    for a finished one.
 
-Failure is retryable by design. A repair can retire the instance the ref named
-while this is running; the retired tree stays readable for a grace period, but if
-this consumer is slow enough, or the grace has expired, the tree can disappear
-underneath it. The consumer contract's answer is to discard the partial copy, re-read
-`current.json`, and restart from whatever it now names — which is what
-`--attempts` does.
+A repair can retire an instance during a copy. If its grace period expires,
+the consumer discards any partial copy. Repository mode reads the current ref
+again on a retry. Locator mode retries the same publication and fails if it
+remains unavailable.
 
 Usage:
 
@@ -36,6 +34,9 @@ Usage:
     ./copy-revision.py --mount /mnt/hfcache --type dataset \\
         --repository hf-internal-testing/fixtures_ade20k \\
         --destination ./ade20k --json
+
+    ./copy-revision.py --mount /mnt/hfcache --locator publication.json \\
+        --archive-id d92a43a9-c6d5-43fc-9f80-abf249d1ebf9 --destination ./saved
 
 Exit codes are this script's own and are not the application's CLI exit codes:
 
@@ -49,11 +50,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
+from uuid import UUID
 
 CHUNK = 1024 * 1024
 """Read size for hashing. Model files do not fit in memory and are not loaded."""
@@ -108,23 +111,76 @@ def under(root: Path, relative: str, *, what: str) -> Path:
     return resolved
 
 
-def read_json(path: Path, *, what: str) -> dict[str, Any]:
+def read_json(
+    path: Path, *, what: str, expected_digest: str | None = None, limit: int | None = None
+) -> dict[str, Any]:
     """Read one JSON object, turning a vanished file into a retry rather than a crash."""
     try:
-        payload = json.loads(path.read_bytes())
+        with path.open("rb") as source:
+            raw = source.read() if limit is None else source.read(limit + 1)
+        if limit is not None and len(raw) > limit:
+            message = f"{what} exceeds its length limit"
+            raise FatalError(message)
+        if expected_digest is not None and hashlib.sha256(raw).hexdigest() != expected_digest:
+            message = f"{what} differs from the digest in the saved locator"
+            raise FatalError(message)
+        payload = json.loads(raw)
     except FileNotFoundError as error:
         message = f"{what} is gone: {path}"
         raise RetryableError(message) from error
     except OSError as error:
         message = f"{what} could not be read: {path}: {error}"
         raise RetryableError(message) from error
-    except json.JSONDecodeError as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         message = f"{what} is not valid JSON: {path}: {error}"
         raise FatalError(message) from error
     if not isinstance(payload, dict):
         message = f"{what} is not a JSON object: {path}"
         raise FatalError(message)
     return payload
+
+
+def read_locator(path: Path, archive_id: str) -> dict[str, Any]:
+    """Pin a published export and its exact ordinary-file paths (INV-026)."""
+    item = read_json(path, what="the saved locator", limit=4096)
+    patterns = {
+        "target_id": r"[a-z0-9][a-z0-9-]{0,63}",
+        "repository_type": r"model|dataset",
+        "repository_id": r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}",
+        "commit_sha": r"[a-f0-9]{40}",
+        "publication_id": r"[a-f0-9]{32}",
+        "manifest_digest": r"[a-f0-9]{64}",
+    }
+    if set(item) != {*patterns, "export", "tree", "manifest", "publication_generation"} or any(
+        not isinstance(item[key], str) or not re.fullmatch(pattern, item[key])
+        for key, pattern in patterns.items()
+    ):
+        message = "invalid publication locator fields"
+        raise FatalError(message)
+    try:
+        canonical_id = str(UUID(archive_id))
+    except ValueError as error:
+        message = "--archive-id must be the canonical UUID assigned to the published mount"
+        raise FatalError(message) from error
+    if archive_id != canonical_id or item["export"] != {
+        "archive_id": archive_id,
+        "subtree": "published",
+    }:
+        message = "the locator does not select this mount's published export"
+        raise FatalError(message)
+    generation = item["publication_generation"]
+    if type(generation) is not int or generation < 1:
+        message = "invalid locator publication generation"
+        raise FatalError(message)
+    repo = TYPES[item["repository_type"]] + "/" + item["repository_id"]
+    instance = item["commit_sha"] + "/" + item["publication_id"]
+    if (
+        item["tree"] != f"repos/{repo}/revisions/{instance}"
+        or item["manifest"] != f"manifests/{repo}/{instance}.json"
+    ):
+        message = "locator paths must identify its exact publication in the published export"
+        raise FatalError(message)
+    return item
 
 
 # --------------------------------------------------------------------------- #
@@ -269,14 +325,43 @@ def verify(root: Path, files: list[dict[str, Any]]) -> list[str]:
 
 
 def attempt(
-    mount: Path, repository_type: str, repository_id: str, destination: Path
+    mount: Path,
+    repository_type: str,
+    repository_id: str,
+    destination: Path,
+    *,
+    locator: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One whole copy-and-verify, from reading the reference to the final rename."""
-    resolved = resolve(mount, repository_type, repository_id)
-    reference = resolved["reference"]
-    manifest_path = resolved["manifest"]
-    manifest = read_json(manifest_path, what="the manifest")
+    mounted, local = mount.resolve(), destination.resolve()
+    if mounted.is_relative_to(local) or local.is_relative_to(mounted):
+        message = "choose a local destination outside the published mount and its ancestors"
+        raise FatalError(message)
+    if locator is None:
+        resolved = resolve(mount, repository_type, repository_id)
+        reference = resolved["reference"]
+        tree = resolved["tree"]
+        manifest_path = resolved["manifest"]
+    else:
+        reference = locator
+        tree = under(mount, locator["tree"], what="the pinned tree")
+        manifest_path = under(mount, locator["manifest"], what="the pinned manifest")
+    manifest = read_json(
+        manifest_path,
+        what="the manifest",
+        expected_digest=locator["manifest_digest"] if locator else None,
+    )
     files = manifest_files(manifest, manifest_path)
+
+    if locator is not None and (
+        any(
+            manifest.get(key) != locator[key]
+            for key in ("repository_type", "repository_id", "publication_generation")
+        )
+        or manifest.get("tree") != "published/" + locator["tree"]
+    ):
+        message = "the manifest identity differs from the pinned publication"
+        raise FatalError(message)
 
     if manifest.get("commit_sha") != reference["commit_sha"] or manifest.get(
         "publication_id"
@@ -291,7 +376,7 @@ def attempt(
     staging = Path(tempfile.mkdtemp(prefix=f".{destination.name}.", dir=str(destination.parent)))
     working = staging / "tree"
     try:
-        copy_tree(resolved["tree"], working)
+        copy_tree(tree, working)
         problems = verify(working, files)
         if problems:
             # A verification failure against a *complete* manifest is retryable
@@ -326,9 +411,29 @@ def attempt(
 # --------------------------------------------------------------------------- #
 
 
+def selected_locator(
+    parser: argparse.ArgumentParser, arguments: argparse.Namespace
+) -> dict[str, Any] | None:
+    if arguments.locator is None:
+        if arguments.archive_id is not None or not (arguments.type and arguments.repository):
+            parser.error(
+                "use --type and --repository for a current copy, or --locator and --archive-id"
+            )
+        return None
+    if not arguments.archive_id:
+        parser.error("--locator requires the --archive-id assigned to the mount")
+    locator = read_locator(arguments.locator, arguments.archive_id)
+    if (arguments.type is not None and arguments.type != locator["repository_type"]) or (
+        arguments.repository is not None and arguments.repository != locator["repository_id"]
+    ):
+        parser.error("the requested repository differs from the locator")
+    arguments.type, arguments.repository = locator["repository_type"], locator["repository_id"]
+    return locator
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Copy and verify the current revision of an archived repository.",
+        description="Copy and verify a current revision or a saved publication.",
     )
     parser.add_argument(
         "--mount",
@@ -336,8 +441,10 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="the archive's published/ directory, as mounted on this host",
     )
-    parser.add_argument("--type", required=True, help="model or dataset")
-    parser.add_argument("--repository", required=True, help="<org>/<name>")
+    parser.add_argument("--type", help="model or dataset")
+    parser.add_argument("--repository", help="<org>/<name>")
+    parser.add_argument("--locator", type=Path, help="saved target-qualified publication locator")
+    parser.add_argument("--archive-id", help="archive UUID assigned to this published mount")
     parser.add_argument(
         "--destination",
         required=True,
@@ -348,7 +455,7 @@ def main(argv: list[str] | None = None) -> int:
         "--attempts",
         type=int,
         default=3,
-        help="how many times to restart from a re-read reference; default 3",
+        help="maximum copy attempts (default 3). A saved locator stays fixed across retries",
     )
     parser.add_argument("--json", action="store_true", help="emit one JSON object on stdout")
     arguments = parser.parse_args(argv)
@@ -360,11 +467,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"--mount is not a directory: {arguments.mount}", file=sys.stderr)
         return 2
 
+    try:
+        locator = selected_locator(parser, arguments)
+    except (FatalError, RetryableError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     last = ""
     for number in range(1, arguments.attempts + 1):
         try:
             result = attempt(
-                arguments.mount, arguments.type, arguments.repository, arguments.destination
+                arguments.mount,
+                arguments.type,
+                arguments.repository,
+                arguments.destination,
+                locator=locator,
             )
         except FatalError as error:
             print(f"error: {error}", file=sys.stderr)
@@ -374,6 +490,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"attempt {number}/{arguments.attempts} failed: {error}", file=sys.stderr)
             continue
         result["attempts"] = number
+        if locator is not None:
+            result.update(target_id=locator["target_id"], archive_id=arguments.archive_id)
         if arguments.json:
             print(json.dumps(result, indent=2, sort_keys=True))
         else:

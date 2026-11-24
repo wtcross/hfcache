@@ -1,4 +1,8 @@
-import { IndexedObservation } from "./IndexedObservation";
+import { PublicationLocator } from "./PublicationLocator";
+import {
+    IndexedObservation,
+    QualifiedObservationDetails,
+} from "./IndexedObservation";
 import {
     useCallback,
     useEffect,
@@ -64,6 +68,8 @@ function numeric(value: FormDataEntryValue | null): number | undefined {
 function formValues(filters: LibraryFilters): Readonly<Record<string, string>> {
     return {
         q: filters.q ?? "",
+        target_id: filters.target_id ?? "",
+        desired_target_id: filters.desired_target_id ?? "",
         tag_all: (filters.tag_all ?? []).join(", "),
         tag_any: (filters.tag_any ?? []).join(", "),
         format: filters.format ?? "",
@@ -80,6 +86,8 @@ function appliedSummary(filters: LibraryFilters): string {
     const labels = [
         ["type", "Type"],
         ["q", "Text"],
+        ["target_id", "Observed target"],
+        ["desired_target_id", "Desired target"],
         ["tag_all", "All tags"],
         ["tag_any", "Any tags"],
         ["format", "Format"],
@@ -130,6 +138,8 @@ const notices: Readonly<
         "This browser reached its 32-page limit. Narrow the filters or refresh from the first page.",
     cursor_cycle:
         "The server returned a repeated continuation. Paging stopped; refresh before continuing.",
+    qualified_unavailable:
+        "Storage target metadata is unavailable. Check the connection or clear target filters and refresh.",
     join_unavailable:
         "Some inventory or snapshot enrichment is unavailable. Missing evidence is shown as unknown.",
 };
@@ -191,7 +201,18 @@ function Row({
         repositoryType: entry.repository_type,
         repositoryId: entry.repository_id,
     };
-    const currentView: RepositoryView = { pair: null, tab: "overview" };
+    const currentTarget =
+        row.qualified?.placements.find(
+            (placement) => placement.membership === "current",
+        )?.locator.target_id ?? row.qualified?.desired_target_id;
+    const currentView: RepositoryView = {
+        pair: null,
+        tab: "overview",
+        ...(currentTarget == null ? {} : { targetId: currentTarget }),
+    };
+    const matchingTarget = row.representativeLocator?.target_id;
+    const matchingScope =
+        matchingTarget === undefined ? {} : { targetId: matchingTarget };
     return (
         <tr>
             <td>
@@ -348,6 +369,7 @@ function Row({
                                                         .publication_id,
                                             },
                                             tab: "details",
+                                            ...matchingScope,
                                         })
                                     }
                                     onClick={(event) => {
@@ -362,6 +384,7 @@ function Row({
                                                         representative.publication_id,
                                                 },
                                                 tab: "details",
+                                                ...matchingScope,
                                             });
                                     }}
                                 >
@@ -382,6 +405,12 @@ function Row({
                             : "Unmanaged archive"
                         : "Not archived"}
                 </span>
+                {row.qualified !== undefined && (
+                    <small>
+                        Desired target{" "}
+                        {row.qualified.desired_target_id ?? "None"}
+                    </small>
+                )}
                 <small>
                     {entry.configured
                         ? entry.enabled === true
@@ -396,48 +425,120 @@ function Row({
                         <small>Last run: {row.status.last_run_status}</small>
                     )}
             </td>
-            <td>
-                {row.currentRevision === null ? (
-                    <strong>
-                        {!entry.archived ||
-                        row.inventory?.current_publication_id === null
-                            ? "No current snapshot"
-                            : "Snapshot not joined"}
-                    </strong>
-                ) : (
-                    <>
+            {row.qualified === undefined ? (
+                <td>
+                    {row.currentRevision === null ? (
                         <strong>
-                            {logicalBytes(row.currentRevision.total_bytes)}
+                            {!entry.archived ||
+                            row.inventory?.current_publication_id === null
+                                ? "No current snapshot"
+                                : "Snapshot not joined"}
                         </strong>
-                        <small>
-                            {count(row.currentRevision.file_count)} files ·
-                            logical size
-                        </small>
-                        <small>
-                            Verification:{" "}
-                            {row.currentRevision.verification_state}
-                        </small>
-                        <details>
-                            <summary>Exact publication</summary>
-                            <code>{row.currentRevision.commit_sha}</code>
-                            <br />
-                            <code>{row.currentRevision.publication_id}</code>
-                        </details>
-                    </>
-                )}
-                <small>
-                    {row.inventory === null
-                        ? "Retained revision count not observed"
-                        : `${count(row.inventory.retained_revisions)} retained revisions`}
-                </small>
-                {row.enrichment !== "complete" && (
-                    <small className="library-warning">
-                        {row.enrichment === "changed"
-                            ? "Snapshot changed across reads; refresh to rejoin evidence"
-                            : "Some enrichment is not observed on this bounded page"}
+                    ) : (
+                        <>
+                            <strong>
+                                {logicalBytes(row.currentRevision.total_bytes)}
+                            </strong>
+                            <small>
+                                {count(row.currentRevision.file_count)} files ·
+                                logical size
+                            </small>
+                            <small>
+                                Verification:{" "}
+                                {row.currentRevision.verification_state}
+                            </small>
+                            <details>
+                                <summary>Exact publication</summary>
+                                <code>{row.currentRevision.commit_sha}</code>
+                                <br />
+                                <code>
+                                    {row.currentRevision.publication_id}
+                                </code>
+                            </details>
+                        </>
+                    )}
+                    <small>
+                        {row.inventory === null
+                            ? "Retained revision count not observed"
+                            : `${count(row.inventory.retained_revisions)} retained revisions`}
                     </small>
-                )}
-            </td>
+                    {row.enrichment !== "complete" && (
+                        <small className="library-warning">
+                            {row.enrichment === "changed"
+                                ? "Snapshot changed across reads; refresh to rejoin evidence"
+                                : "Some enrichment is not observed on this bounded page"}
+                        </small>
+                    )}
+                </td>
+            ) : (
+                <td>
+                    {row.qualified.placements.length === 0 && (
+                        <strong>No publications observed</strong>
+                    )}
+                    {row.qualified.placements.map((placement) => {
+                        const { locator } = placement;
+                        const view: RepositoryView = {
+                            pair: {
+                                commitSha: locator.commit_sha,
+                                publicationId: locator.publication_id,
+                            },
+                            tab: "overview",
+                            targetId: locator.target_id,
+                        };
+                        const revision =
+                            placement.membership === "current"
+                                ? row.qualified?.members.find(
+                                      (member) =>
+                                          member.target_id ===
+                                          locator.target_id,
+                                  )?.current_revision
+                                : null;
+                        return (
+                            <details
+                                key={`${locator.target_id}:${locator.commit_sha}:${locator.publication_id}`}
+                            >
+                                <summary>
+                                    {locator.target_id} ·{" "}
+                                    {placement.membership.replace("_", " ")} ·{" "}
+                                    {placement.verification_state}
+                                </summary>
+                                <small>
+                                    Availability{" "}
+                                    {placement.availability.replace("_", " ")}
+                                </small>
+                                <small>
+                                    Last observed{" "}
+                                    {placement.observed_at === null ? (
+                                        "Unknown"
+                                    ) : (
+                                        <time dateTime={placement.observed_at}>
+                                            {placement.observed_at}
+                                        </time>
+                                    )}
+                                </small>
+                                {revision && (
+                                    <small>
+                                        {logicalBytes(revision.total_bytes)} ·{" "}
+                                        {count(revision.file_count)} files
+                                    </small>
+                                )}
+                                <PublicationLocator locator={locator} />
+                                <a
+                                    href={
+                                        repositoryPath(target, basePath) +
+                                        repositoryFragment(view)
+                                    }
+                                    onClick={(event) =>
+                                        onOpenRepository?.(event, target, view)
+                                    }
+                                >
+                                    Inspect {locator.target_id} publication
+                                </a>
+                            </details>
+                        );
+                    })}
+                </td>
+            )}
         </tr>
     );
 }
@@ -470,7 +571,8 @@ export function Library({
     const [tagGroup, setTagGroup] = useState<"tag_all" | "tag_any">("tag_all");
     const catalog =
         state.catalog.result?.kind === "success" ||
-        state.catalog.result?.kind === "indexed_success"
+        state.catalog.result?.kind === "indexed_success" ||
+        state.catalog.result?.kind === "qualified_success"
             ? state.catalog.result.payload
             : null;
     const visibleSelection =
@@ -633,6 +735,8 @@ export function Library({
             }
             const next = apply({
                 q: text("q"),
+                target_id: text("target_id"),
+                desired_target_id: text("desired_target_id"),
                 tag_all: tags("tag_all"),
                 tag_any: tags("tag_any"),
                 format: text("format"),
@@ -709,10 +813,17 @@ export function Library({
     function facet(facet: LibraryFacet) {
         const result = state.facets[facet].result;
         return state.facetCompatible[facet] &&
-            (result?.kind === "success" || result?.kind === "indexed_success")
+            (result?.kind === "success" ||
+                result?.kind === "indexed_success" ||
+                result?.kind === "qualified_success")
             ? result.payload
             : null;
     }
+    const incompleteCoverage =
+        catalog?.coverage.incomplete === true ||
+        state.qualifiedObservation?.targets.some(
+            (target) => target.coverage === "incomplete",
+        ) === true;
     const tagFacet = facet("tag");
     const mainFailure = state.catalog.result;
     const failureCode =
@@ -728,6 +839,11 @@ export function Library({
                 observation={state.observation}
                 availability={state.availability}
             />
+            {state.qualifiedObservation && (
+                <QualifiedObservationDetails
+                    observation={state.qualifiedObservation}
+                />
+            )}
             <form
                 ref={form}
                 onSubmit={submitFilters}
@@ -823,6 +939,26 @@ export function Library({
                                 apply({ revision_scope });
                             }}
                         />
+                        {state.qualified && (
+                            <>
+                                <label>
+                                    Observed target
+                                    <input
+                                        name="target_id"
+                                        key={filters.target_id ?? ""}
+                                        defaultValue={filters.target_id}
+                                    />
+                                </label>
+                                <label>
+                                    Desired target
+                                    <input
+                                        name="desired_target_id"
+                                        key={filters.desired_target_id ?? ""}
+                                        defaultValue={filters.desired_target_id}
+                                    />
+                                </label>
+                            </>
+                        )}
                         <ChoiceControl
                             key={"provenance:" + String(state.authGeneration)}
                             label="Tag provenance"
@@ -1017,12 +1153,12 @@ export function Library({
             {catalog !== null && (
                 <p
                     className={
-                        catalog.coverage.incomplete
+                        incompleteCoverage
                             ? "library-coverage-warning library-warning"
                             : "library-muted"
                     }
                 >
-                    {catalog.coverage.incomplete
+                    {incompleteCoverage
                         ? "Coverage is incomplete. Zero known matches does not prove absence."
                         : "Coverage is complete for this read scope."}
                 </p>

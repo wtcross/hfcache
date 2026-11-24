@@ -28,6 +28,7 @@ from hfcache.client_indexed import (
 )
 from hfcache.client_metadata import describe_client
 from hfcache.client_models import ClientIndexedRead
+from hfcache.client_qualified_models import ClientQualifiedRead, MetadataRead
 from hfcache.client_runs import (
     read_run_report,
     read_runs_page,
@@ -70,7 +71,7 @@ if TYPE_CHECKING:
 
     from hfcache.client import ApiClient
     from hfcache.client_indexed import ReaderResult
-    from hfcache.client_models import ClientEvents, MetadataRead
+    from hfcache.client_models import ClientEvents
 
 
 __all__ = ["app"]
@@ -123,6 +124,8 @@ class GlobalOptions:
     api_socket: Path | None = None
     api_token_file: Path | None = None
     read_profile: str | None = None
+    target_id: str | None = None
+    desired_target_id: str | None = None
     config_explicit: bool = False
     detach: bool = False
     idempotency_key: str | None = None
@@ -333,14 +336,24 @@ app.add_typer(runs_app)
 
 
 def _show_run_read(ctx: typer.Context, response: MetadataRead) -> None:
-    notice = None if isinstance(response, ClientIndexedRead) else run_read_metadata(response)
+    notice = (
+        None
+        if isinstance(response, (ClientIndexedRead, ClientQualifiedRead))
+        else run_read_metadata(response)
+    )
     if notice is not None:
         typer.echo(notice, err=True)
     result = response.envelope
     _show_result(
         ctx,
         reader_result(response),
-        rows=result.data["runs"] if not result.exit_code and result.command == "runs" else (),
+        rows=(
+            [f"{run['target_id']}  {run['run_id']}" for run in result.data["runs"]]
+            if isinstance(response, ClientQualifiedRead)
+            else result.data["runs"]
+        )
+        if not result.exit_code and result.command == "runs"
+        else (),
         lines={"run id": result.run_id, "command": result.command},
     )
 
@@ -485,7 +498,7 @@ def _show_result(
     options = _options(ctx)
     envelope = result_envelope(result)
     encoded = notice = None
-    if isinstance(result, ClientIndexedRead):
+    if isinstance(result, (ClientIndexedRead, ClientQualifiedRead)):
         try:
             if options.json_output:
                 encoded = serialize(indexed_payload(result), indent=None)
@@ -585,8 +598,18 @@ def main(
         str | None,
         typer.Option(
             "--read-profile",
-            metavar="legacy|indexed",
+            metavar="legacy|indexed|target-qualified",
             help="Select the authenticated read contract.",
+        ),
+    ] = None,
+    target_id: Annotated[
+        str | None, typer.Option("--target-id", help="Select an observed storage target for reads.")
+    ] = None,
+    desired_target_id: Annotated[
+        str | None,
+        typer.Option(
+            "--desired-target-id",
+            help="Filter configured destination on qualified aggregate reads.",
         ),
     ] = None,
     detach: Annotated[
@@ -631,6 +654,8 @@ def main(
         api_socket=api_socket,
         api_token_file=api_token_file,
         read_profile=read_profile,
+        target_id=target_id,
+        desired_target_id=desired_target_id,
         config_explicit=config_source is not None and config_source.name == "COMMANDLINE",
         detach=detach,
         idempotency_key=idempotency_key,
@@ -665,7 +690,7 @@ def serve(
     started_at = utc_now()
     try:
         options = _options(ctx)
-        cli_client.check_job_options(options)
+        cli_client.check_job_options(options, local=True)
         if options.token_file is not None or options.config_path != DEFAULT_CONFIG_PATH:
             message = (
                 "serve uses --server-config; archive policy and Hub credentials "
@@ -694,7 +719,7 @@ def version(
     Use --server to request the authenticated API writer version instead."""
     started_at = utc_now()
     try:
-        cli_client.check_job_options(_options(ctx))
+        cli_client.check_job_options(_options(ctx), local=not server)
     except HfcacheError as error:
         _report_failure(ctx, "version", started_at, error)
     if server:
@@ -741,7 +766,7 @@ def config_validate(
     started_at = utc_now()
     options = _options(ctx)
     try:
-        cli_client.check_job_options(options, scope_read=not local)
+        cli_client.check_job_options(options, scope_read=not local, local=local)
     except HfcacheError as error:
         _report_failure(ctx, "config validate", started_at, error)
     if not local:
@@ -1079,6 +1104,18 @@ def status(ctx: typer.Context, selectors: SelectorArgument = None) -> None:
         _show_result(ctx, response)
         return
     payload = result.data
+    if isinstance(response, ClientQualifiedRead):
+        _show_result(
+            ctx,
+            response,
+            rows=[
+                f"{r['repository_type']}:{r['repository_id']}"
+                f"  desired {r['desired_target_id'] or '-'}"
+                f"  observed {', '.join(m['target_id'] for m in r['members']) or '-'}"
+                for r in payload["repositories"]
+            ],
+        )
+        return
     archive = payload["archive"]
     entries = payload["repositories"]
     rows = []
@@ -1353,6 +1390,23 @@ def list_repositories(
     result = result_envelope(response)
     if result.exit_code:
         _show_result(ctx, response)
+    if isinstance(response, ClientQualifiedRead):
+        if revisions:
+            rows = [
+                f"{r['locator']['target_id']}  {r['locator']['repository_type']}:"
+                f"{r['locator']['repository_id']}  {r['locator']['commit_sha']}"
+                f"  {r['locator']['publication_id']}"
+                for r in result.data["revisions"]
+            ]
+        else:
+            rows = [
+                f"{r['repository_type']}:{r['repository_id']}"
+                f"  desired {r['desired_target_id'] or '-'}"
+                f"  observed {', '.join(m['target_id'] for m in r['members']) or '-'}"
+                for r in result.data["repositories"]
+            ]
+        _show_result(ctx, response, rows=rows)
+        return
     entries = result.data.get("repositories", [])
     _show_result(
         ctx,

@@ -53,7 +53,8 @@ string that could identify a local executable.
 | `--max-pages` | `1000`; integer 1–10,000 across all metadata tool reads, including current and both manifest collections, not silent truncation |
 | `--timeout` | `30` seconds; finite `(0, 300]` overall deadline including negotiation and page reads |
 | `--mode` | `auto` or `legacy`; normal supported negotiation or explicit initialize-handshake compatibility |
-| `--read-profile` | `legacy` or `indexed`; explicit application read contract, independently of MCP protocol negotiation |
+| `--read-profile` | `legacy`, `indexed` or `target-qualified`. Selects the application metadata contract independently of MCP protocol negotiation |
+| `--target-id` | Select an observed target with the qualified profile. Required for exact repository discovery |
 | `--type`, `--repository` | Both together select one repository for exact current/manifest discovery; omitted means inventory only |
 
 The example walks repository inventory and prints one JSON object with
@@ -567,3 +568,20 @@ visible qualification. No tool starts reconciliation, refreshes, writes, accesse
 arbitrary paths or serves payloads. Legacy mode retains schema 1 and its fresh-byte
 filesystem checks. Matching server/client activation is required before selecting
 the indexed profile.
+
+## Target-qualified read profile
+
+Use the canonical `/mcp/` endpoint with the dedicated MCP reader credential.
+A database storage-target server selects the qualified registry when the client
+sends `Hfcache-Read-Schema: 3` on every request, including initialization,
+tool discovery and tool calls. The example selects this through
+`--read-profile target-qualified`. Omit the header for the existing server
+profile. Each registry declares the same fourteen read-only tool names.
+
+Use `target_id` to select observed data. The inventory, search, entry and facet
+tools accept `desired_target_id` for configured placement. Reference, manifest,
+variant, exact report and estimate tools require a named target. An exact
+SHA/publication pair on a catalog entry also requires a target. Each qualified
+response contains the target observations and a schema-1 command envelope.
+A resolved exact publication includes its target and export-relative locator.
+Target selection confers no additional metadata or filesystem entitlement.

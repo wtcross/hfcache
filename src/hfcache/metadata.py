@@ -54,6 +54,7 @@ class MetadataReader:
         self.bounds = bounds
         self._entries = 0
         self._bytes = 0
+        self._root_fd: int | None = None
 
     def _limit(self) -> None:
         msg = "metadata query budget exceeded"
@@ -74,12 +75,17 @@ class MetadataReader:
             if not path.is_absolute() or ".." in path.parts:
                 message = "metadata path is not contained by its archive"
                 raise ValueError(message)
-            descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
-            for index, part in enumerate(path.parts[1:]):
-                is_directory = directory or index < len(path.parts) - 2
+            if self._root_fd is None:
+                descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+                components = path.parts[1:]
+            else:
+                descriptor = os.dup(self._root_fd)
+                components = path.relative_to(self.root).parts
+            for index, part in enumerate(components):
+                is_directory = directory or index < len(components) - 1
                 flags = os.O_NOFOLLOW
                 flags |= (
-                    (os.O_PATH if metadata_only and index == len(path.parts) - 2 else os.O_RDONLY)
+                    (os.O_PATH if metadata_only and index == len(components) - 1 else os.O_RDONLY)
                     | os.O_DIRECTORY
                     if is_directory
                     else (os.O_PATH if metadata_only else os.O_RDONLY | os.O_NONBLOCK)

@@ -341,3 +341,20 @@ versioned multi-target reads, caches and cursors. Per-target health and generati
 selection cannot weaken coherent promotion, outage isolation or metadata trust.
 The original projection/schema history is preserved; activation requires matching
 implementation, clients and acceptance.
+
+### Qualified reader implementation
+
+The database storage profile exposes an additional handshake at
+`/api/v3/reads/profile`. A request selects the original controller projection
+and the requested managed generation heads in a single SQLite snapshot.
+Target and desired-placement filters select observed copies and Library
+intent respectively. Queries bind their cursor to the authenticated visibility
+cohort, selected generations and relevant Library membership. Each exact read
+has one target. Its immutable locator pins the consumer's export and manifest.
+
+Use the existing collector slot for all sources. Before promoting a managed
+scan, the collector verifies the provider-approved source from its own view
+and compares the target and spec with the current SQL selection. A failed
+source keeps its last usable generation, with a separate health observation.
+A blocked source retains the slot until it drains. Read requests can keep
+serving the other selected catalogs throughout. [Target-qualified discovery](../discovery.md#target-qualified-discovery)

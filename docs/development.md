@@ -949,6 +949,13 @@ process reopen and real paused backup/restore phases exercise the same public jo
 identity and held admission at both empty and `/management` prefixes. REST, CLI
 and fourteen read-only MCP tools retain their existing boundaries.
 
+The same build exercises target-qualified Library and repository reads at
+`/management`. The fixture creates two owned publication trees and supplies
+the managed mount identity locally. The browser filters desired and observed
+placements, opens exact files on each target and reads the managed target's
+last-known inventory during an outage. Pass `--qualified-reads` to run that
+journey on its own.
+
 All fixtures use generated credentials and synthetic source-owned archives/state.
 A path, browser, API, SQL, worker or closure failure refuses acceptance and retains
 its evidence; a forced cleanup cannot satisfy normal drain. Use a short local

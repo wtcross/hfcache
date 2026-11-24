@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | active |
+| Status | completed |
 | Plan | [Stage 3: Multiple storage targets](../2026-11-10-plan-multiple-storage-targets.md) |
 | Depends on | [STG-003](stg-003-host-storage-provider.md) |
 | Owner | Stage 3 implementation |
@@ -71,7 +71,7 @@ do not prove those properties. Full details are in the
 | Integration | Run sync/verify/prune/repair fixtures against two isolated roots with identical repository/SHA names and inject mount-binding changes. | Passed on local roots | Real SQLite and subprocess Plan/Sync/Verify, guarded prune/repair, stopped-worker recovery and ordinary-file publications. The offline observer inspected the admitted publication under the original controller's kernel flock. A two-target backup/restore held both queued jobs until the retained Verify manifest was restored. Kernel NFS identity and enrollment came from fixtures. |
 | Functional | Submit jobs to each target through the real API and inspect actual files/manifests/results, including target disable during queued work. | HTTP/SQLite and installed two-target publication passed | A queued job retained its scope after drain. The installed API admitted four successful Syncs and four exact Verifies on two resident NFS archives. A separate consumer copied each publication through a read-only view. A linked retry used the parent's resolved revision and target. |
 | Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | Alignment and native role examples passed | `rtk proxy .venv/bin/python scripts/check-docs.py` checked 242 human documents and 44 helpers. The v3 Sync example parsed against its authoritative model, and `systemd-analyze verify` accepted all three rendered roles. |
-| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | Original assembled gate failed; corrections applied | On November 24, `rtk proxy scripts/check.sh --require-web --with-build` reached the default pytest suite on tree `20cd6821` before the installed journal refusal. A subsequent run on `5981e34c` passed its first seven steps and reached 20% of pytest before the stock installer repair and native unit delivery superseded that tree. The complete assembly `ad8ac527` (tree `e980761c`) finished default pytest with 19,144 passed, six failed and 52 deselected. All 2,123 tracked inputs matched at termination. The six failures and their repairs are recorded below. |
+| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | Passed all 28 steps on `a7122b92` | On November 24, `rtk proxy scripts/check.sh --require-web --with-build` reached the default pytest suite on tree `20cd6821` before the installed journal refusal. A subsequent run on `5981e34c` passed its first seven steps and reached 20% of pytest before the stock installer repair and native unit delivery superseded that tree. The complete assembly `ad8ac527` (tree `e980761c`) finished default pytest with 19,144 passed, six failed and 52 deselected. All 2,123 tracked inputs matched at termination. The six failures and their repairs are recorded below. On corrected tree `6c70da3e` all 19,150 default and 16 installed-wheel tests passed, as did every required web/build step. |
 
 Preserve failed attempts. Required missing checks leave the task blocked with a
 concrete prerequisite; do not invent success or call them not-applicable to bypass
@@ -237,8 +237,15 @@ three cases also passed with all 19,202 tests collected.
 
 ## Completion evidence
 
-None. Before marking completed, record the final relevant source/tree identity,
-acceptance outcomes, exact unit/integration/functional/gate commands, human-document
-dispositions, remaining separately authorized operator actions and commit or explicit
-uncommitted-delivery state. Update the existing selector/progress handoff as required
-without duplicating task status into a second tracker.
+The local delivery is `a7122b92b7dd8842539a6ecee8e8fa69018cf42e`, tree
+`6c70da3ea6ea6d34f019713bf98da63df22f339b`. On November 24 the exact
+source passed `rtk proxy scripts/check.sh --require-web --with-build`.
+The default suite passed 19,150 tests in 6,708 seconds. The three locked
+wheel installation profiles, built UI journeys, and 16 installed-wheel
+cases passed. All 2,123 tracked inputs matched after the run. The gate
+log SHA-256 is `7acb2179c51efcd506abc1e3398850a8163e4297cf48b82d4df3a63149b52e83`.
+
+The two-target installed jobs and stopped-worker reconciliation above used
+owned NFS archives. The original production reader continued on 0.3.12.
+Its later schema upgrade needs a fresh backup and a stopped writer window.
+The target-qualified metadata and reader interfaces belong to STG-005.

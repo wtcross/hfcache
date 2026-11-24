@@ -178,6 +178,22 @@ Default changes affect new explicit selections only. They never retarget a saved
 entry, accepted job, retry or legacy client. Target names are presentation, never
 paths.
 
+## Find existing copies
+
+The target-qualified read profile is available under `/api/v3/reads`.
+Filter Library or catalog results by `desired_target_id` to find configured
+destinations, or by `target_id` to find observed copies. Each repository has
+one Library identity. Its copies carry their own archive UUID, publication,
+verification evidence and observation time. An unavailable source retains
+its last selected inventory and its age. A target awaiting its first
+inventory has unknown coverage.
+
+For an exact reference, manifest or report, specify its target ID.
+Each consumer locator identifies the archive's published export and the
+exact immutable tree and manifest inside it. The original v1/v2 reads and
+saved unqualified links stay pinned to the adopted archive. See the
+[copy procedure](consumers.md#copy-an-exact-placement).
+
 ## Disable or retire a destination
 
 If the target is the selected default, first select another enabled default.

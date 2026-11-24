@@ -258,3 +258,39 @@ Use the [indexed browser fixture](development.md#indexed-browsing-fixture) with
 `--large-catalog` for production-built browsing over the large projection.
 The [read-index runbook](database-operations.md) covers freshness, failures,
 preservation, backup/reopen and profile rollback.
+
+## Storage-qualified collection
+
+A controller serving database storage targets uses one background archive source
+slot for the adopted original and the registered managed targets. Each target has
+its own catalog selection, source health and retry schedule. A blocked call holds
+the slot until it exits, including across a service lifespan. Its late result
+cannot advance any selection. Other selected metadata remains available from
+SQLite with its own observation times. Waiting sources can age past the freshness
+window. A registered target without a successful scan has unknown coverage.
+
+The managed collector binds an existing archive-root view to the protected
+specification, actual NFS source, recorded physical owner and sentinel. The
+collector checks the reading namespace and file descriptor before and after the
+bounded inventory. It reads through the existing metadata capability on a
+qualified writable NFS leaf or a locally read-only view of that leaf. A published-only
+consumer export cannot provide private journal and verification records. The stock
+rootless service projects only the original archive. A missing or unqualified managed
+mount preserves last-known rows and does not start a mount or change execution admission.
+
+A native API with a private network namespace can receive the host NFS volume
+table through the same system-manager read-only file projection as the native
+verifier. Bind `/proc/1/net/nfsfs/volumes` to
+`/etc/hfcache/storage-provider/kernel/nfs-volumes`. The collector qualifies
+the exact procfs mount and file descriptor in its own mount namespace. Linux
+may report shared and master propagation groups on this read-only regular
+file. The collector rechecks the complete mount record, including those groups. The kernel
+volume must match the held NFS superblock's device, endpoint and full registered
+filesystem ID. A missing match leaves the managed source unavailable.
+
+Library, search and facet pages share the indexed reader's bounded in-memory
+cache. Each request first reads current Library and target observations from
+SQLite. A saved page can be reused only for the same reader visibility, filters,
+page position, Library version history and target observations. A collection
+that advances the observation time or a provider outage requires a fresh page
+even when publication membership is unchanged.

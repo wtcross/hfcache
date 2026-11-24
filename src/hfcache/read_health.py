@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING, Any, Literal
 from hfcache.models import format_timestamp, parse_timestamp
 from hfcache.read_database import ReadIndexError, Statement
 from hfcache.read_models import ObservationTimes, ReadObservation
+from hfcache.read_target import SELECTED
 
 if TYPE_CHECKING:
     from hfcache.database_policy import ProductWitness
-    from hfcache.read_database import ReadIndex, ReadSnapshot
+    from hfcache.read_database import ReadIndex, ReadSnapshot, SQLRow
     from hfcache.read_health_source import StorageObservation
+    from hfcache.read_target import ManagedReadTarget
     from hfcache.server_config import ReadIndexConfig
 
 CollectorPhase = Literal[
@@ -70,13 +72,19 @@ def _optional_time(value: datetime | None) -> str | None:
 
 
 def record_collector_progress(
-    index: ReadIndex, progress: CollectorProgress, *, now: datetime | None = None
+    index: ReadIndex,
+    progress: CollectorProgress,
+    *,
+    now: datetime | None = None,
+    target_id: str = "default",
+    heartbeat_waiting: bool = False,
 ) -> None:
     """Publish a bounded heartbeat without changing any selected source rows."""
+    when = format_timestamp(now or datetime.now(UTC))
     index.submit(
         (
             Statement(
-                "INSERT INTO collector_progress VALUES('default',1,?,?,?,?,?,?,?,?) "
+                "INSERT INTO collector_progress VALUES(?,1,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(target_id) DO UPDATE SET heartbeat_generation=heartbeat_generation+1,"
                 "heartbeat_at=excluded.heartbeat_at,phase=excluded.phase,"
                 "pending_domains_json=excluded.pending_domains_json,"
@@ -85,7 +93,8 @@ def record_collector_progress(
                 "last_attempt_at=coalesce(excluded.last_attempt_at,collector_progress.last_attempt_at),"
                 "last_complete_scan=coalesce(excluded.last_complete_scan,collector_progress.last_complete_scan)",
                 (
-                    format_timestamp(now or datetime.now(UTC)),
+                    target_id,
+                    when,
                     progress.phase,
                     json.dumps(progress.pending_domains, separators=(",", ":")),
                     progress.pending_repository_count,
@@ -94,6 +103,18 @@ def record_collector_progress(
                     _optional_time(progress.last_attempt_at),
                     _optional_time(progress.last_complete_scan),
                 ),
+            ),
+            *(
+                (
+                    Statement(
+                        "UPDATE collector_progress SET heartbeat_at=?,"
+                        "heartbeat_generation=heartbeat_generation+1 "
+                        "WHERE target_id<>?",
+                        (when, target_id),
+                    ),
+                )
+                if heartbeat_waiting
+                else ()
             ),
         )
     ).result()
@@ -107,11 +128,18 @@ def record_storage_observation(  # noqa: PLR0913 - optional SQL product witness 
     observation: StorageObservation | None = None,
     reason: str | None = None,
     product_witness: ProductWitness | None = None,
+    managed: ManagedReadTarget | None = None,
+    target_id: str = "default",
 ) -> None:
     """Store an attempt while retaining a distinct last successful observation."""
     payload = None
     state = "incomplete" if reason == "source_incomplete" else "unavailable"
     if observation is not None:
+        if target_id != "default" and (
+            managed is None or managed.spec.target_id != target_id or product_witness is None
+        ):
+            message = "managed observation requires the captured target and product witnesses"
+            raise ReadIndexError.single(message, code="HFAPI005")
         payload = json.dumps(observation.payload, separators=(",", ":"), allow_nan=False)
         if len(payload.encode()) > _MAX_PAYLOAD_BYTES:
             message = "storage observation exceeds the local response budget"
@@ -119,15 +147,27 @@ def record_storage_observation(  # noqa: PLR0913 - optional SQL product witness 
         state, reason = "available", None
     index.submit(
         (
-            *((product_witness.statement(),) if product_witness else ()),
+            *(w.statement() for w in (product_witness, managed) if w is not None),
+            *(
+                (
+                    Statement(
+                        "SELECT 1 WHERE " + SELECTED + "=?2",
+                        (target_id, catalog_generation),
+                        require_rows=True,
+                    ),
+                )
+                if observation is not None
+                else ()
+            ),
             Statement(
-                "INSERT INTO storage_observations VALUES('default',?,?,?,?,?,?,?) "
+                "INSERT INTO storage_observations VALUES(?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(target_id,kind) DO UPDATE SET attempt_at=excluded.attempt_at,"
                 "state=excluded.state,reason=excluded.reason,"
                 "observed_at=coalesce(excluded.observed_at,storage_observations.observed_at),"
                 "catalog_generation=coalesce(excluded.catalog_generation,storage_observations.catalog_generation),"
                 "payload_json=coalesce(excluded.payload_json,storage_observations.payload_json)",
                 (
+                    target_id,
                     kind,
                     format_timestamp(datetime.now(UTC)),
                     state,
@@ -172,36 +212,47 @@ def read_health_snapshot(
     snapshot: ReadSnapshot, config: ReadIndexConfig, *, now: datetime | None = None
 ) -> IndexHealthView:
     """Read health and provenance within the caller's indexed transaction."""
+    (row,) = snapshot._health_query()  # noqa: SLF001 - fixed owner SQL has no general bypass flag
+    return health_from_row(row, config, now=now)
+
+
+def health_from_row(
+    row: SQLRow,
+    config: ReadIndexConfig,
+    *,
+    now: datetime | None = None,
+    target_id: str = "default",
+    observation_type: type[ReadObservation] = ReadObservation,
+) -> IndexHealthView:
+    """Interpret a selected target's provenance from the caller's SQLite snapshot."""
     (
-        (
-            controller_id,
-            archive_id,
-            generation,
-            ready,
-            policy,
-            curation,
-            coverage,
-            reconciled,
-            inventory,
-            metadata,
-            reports,
-            policy_at,
-            health_at,
-            source,
-            source_reason,
-            source_observed_at,
-            health_generation,
-            phase,
-            heartbeat_generation,
-            heartbeat_at,
-            domains,
-            repository_count,
-            failed_attempts,
-            queue_depth,
-            last_attempt,
-            last_complete,
-        ),
-    ) = snapshot._health_query()  # noqa: SLF001 - fixed owner SQL has no general bypass flag
+        controller_id,
+        archive_id,
+        generation,
+        ready,
+        policy,
+        curation,
+        coverage,
+        reconciled,
+        inventory,
+        metadata,
+        reports,
+        policy_at,
+        health_at,
+        source,
+        source_reason,
+        source_observed_at,
+        health_generation,
+        phase,
+        heartbeat_generation,
+        heartbeat_at,
+        domains,
+        repository_count,
+        failed_attempts,
+        queue_depth,
+        last_attempt,
+        last_complete,
+    ) = row
     if generation and ready != "ready":
         message = "selected catalog health scope is invalid"
         raise ReadIndexError.single(message, code="HFAPI023")
@@ -223,10 +274,10 @@ def read_health_snapshot(
         ),
     )
     return IndexHealthView(
-        ReadObservation(
+        observation_type(
             controller_id=controller_id,
             archive_id=archive_id,
-            target_id="default",
+            target_id=target_id,  # pyrefly: ignore[bad-argument-type]
             catalog_generation=generation or None,
             policy_fingerprint=policy,
             curation_fingerprint=curation,
@@ -277,12 +328,24 @@ def read_storage_observation(
     """Read one phase using catalog health from the same SQLite snapshot."""
     rows = snapshot.query(
         "SELECT state,attempt_at,reason,observed_at,catalog_generation,payload_json "
-        "FROM storage_observations WHERE target_id='default' AND kind=?",
-        (kind,),
+        "FROM storage_observations WHERE target_id=? AND kind=?",
+        (health.observation.target_id, kind),
     )
     if not rows:
         return None
-    stored, attempt_at, reason, observed_at, observed_generation, payload = rows[0]
+    return storage_from_row(rows[0], kind, health, config, now=now)
+
+
+def storage_from_row(
+    row: SQLRow,
+    kind: StorageKind,
+    health: IndexHealthView,
+    config: ReadIndexConfig,
+    *,
+    now: datetime | None = None,
+) -> StorageView:
+    """Apply the same per-domain freshness rule to bulk and exact reads."""
+    stored, attempt_at, reason, observed_at, observed_generation, payload = row
     state: Literal["available", "stale", "unavailable"] = "unavailable"
     observed = _time(observed_at)
     if payload is not None:

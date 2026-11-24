@@ -29,12 +29,12 @@ from hfcache.target_contract import (  # noqa: TC001 - runtime Pydantic fields
     TargetId,
     TargetSnapshot,
 )
+from hfcache.target_identity import MAX_STORAGE_TARGETS
 
 SAFE_VERSION_LIMIT = 9_007_199_254_740_991
 ResourceVersion = Annotated[int, Field(strict=True, ge=1, le=SAFE_VERSION_LIMIT)]
 ExpectedVersion = Annotated[int, Field(strict=True, ge=0, le=SAFE_VERSION_LIMIT)]
 StorageLifecycle = Literal["enabled", "draining", "disabled", "retired"]
-MAX_STORAGE_TARGETS = 256
 
 
 def _absolute_root(value: object) -> str:

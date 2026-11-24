@@ -32,6 +32,7 @@ import {
     validateIndexedProfile,
     validateIndexedRead,
 } from "../wire/indexed-semantics";
+import { validateQualifiedRead } from "../wire/qualified-semantics";
 import type { IndexedBinding } from "../wire/indexed-semantics";
 import {
     completePolicyIntent,
@@ -47,6 +48,7 @@ interface Contract<S, F> {
     readonly responseKind:
         | "read"
         | "indexed_read"
+        | "qualified_read"
         | "raw"
         | "acceptance"
         | "job_acceptance"
@@ -66,13 +68,13 @@ interface Contract<S, F> {
 type Query<K extends keyof typeof wire.routeContracts> = ReturnType<
     (typeof wire.routeContracts)[K]["decodeQuery"]
 >;
-export type IndexedRoute = {
+type RoutesOfKind<Kind extends string> = {
     [
         K in keyof typeof wire.routeContracts
-    ]: (typeof wire.routeContracts)[K]["responseKind"] extends "indexed_read"
-        ? K
-        : never;
+    ]: (typeof wire.routeContracts)[K]["responseKind"] extends Kind ? K : never;
 }[keyof typeof wire.routeContracts];
+export type IndexedRoute = RoutesOfKind<"indexed_read">;
+export type QualifiedRoute = RoutesOfKind<"qualified_read">;
 export type IndexedReadResponse<T> = Omit<
     wire.ClientIndexedRead,
     "envelope"
@@ -101,6 +103,24 @@ export type IndexedReadResult<T> =
           readonly reason: "timeout" | "network";
       }
     | { readonly kind: "aborted" };
+export type QualifiedReadResponse<T> = Omit<
+    wire.ClientQualifiedRead,
+    "envelope"
+> & {
+    readonly envelope: Omit<wire.ClientQualifiedRead["envelope"], "data"> & {
+        readonly data: T;
+    };
+};
+export interface QualifiedReadOptions extends ReadOptions {
+    readonly expectedPublication?: wire.PublicationLocator;
+}
+export type QualifiedReadResult<T> =
+    | Exclude<IndexedReadResult<T>, { kind: "success" }>
+    | {
+          readonly kind: "success";
+          readonly response: QualifiedReadResponse<T>;
+          readonly payload: T;
+      };
 export type PageQuery = Query<"status_default">;
 export type CatalogQuery = Query<"catalog_search_default">;
 export type JournalQuery = Omit<Query<"host_journal_default">, "source"> & {
@@ -499,6 +519,9 @@ export class ApiClient {
     private readonly fetcher: typeof globalThis.fetch;
     private readonly authenticationMethod: "basic" | "bearer" | null;
     private readonly timeoutMs: number;
+    private qualifiedController: string | null = null;
+    private qualifiedOriginal: string | null = null;
+    private qualifiedArchives = new Map<string, string>();
     private readonly operations = new Map<string, wire.ClientOperation>();
     private jobStreams = 0;
     private readonly jobActions = new Map<
@@ -631,6 +654,7 @@ export class ApiClient {
                 case "read":
                 case "operation_result":
                     break;
+                case "qualified_read":
                 case "indexed_read":
                 case "raw":
                 case "acceptance":
@@ -850,14 +874,60 @@ export class ApiClient {
         IndexedReadResult<
             ReturnType<(typeof wire.routeContracts)[K]["decodeSuccess"]>
         >
+    > {
+        return this.readCatalog(route, path, query, profileInput, options);
+    }
+    readQualified<K extends QualifiedRoute>(
+        route: K,
+        path: ReturnType<(typeof wire.routeContracts)[K]["decodePath"]>,
+        query: ReturnType<(typeof wire.routeContracts)[K]["decodeQuery"]>,
+        profileInput: wire.QualifiedReadProfile,
+        options?: QualifiedReadOptions,
+    ): Promise<
+        QualifiedReadResult<
+            ReturnType<(typeof wire.routeContracts)[K]["decodeSuccess"]>
+        >
+    > {
+        return this.readCatalog(route, path, query, profileInput, options);
+    }
+    private readCatalog<K extends IndexedRoute>(
+        route: K,
+        path: ReturnType<(typeof wire.routeContracts)[K]["decodePath"]>,
+        query: ReturnType<(typeof wire.routeContracts)[K]["decodeQuery"]>,
+        profileInput: wire.ReadProfile,
+        options?: ReadOptions,
+    ): Promise<
+        IndexedReadResult<
+            ReturnType<(typeof wire.routeContracts)[K]["decodeSuccess"]>
+        >
     >;
-    async readIndexed(
-        route: IndexedRoute,
+    private readCatalog<K extends QualifiedRoute>(
+        route: K,
+        path: ReturnType<(typeof wire.routeContracts)[K]["decodePath"]>,
+        query: ReturnType<(typeof wire.routeContracts)[K]["decodeQuery"]>,
+        profileInput: wire.QualifiedReadProfile,
+        options?: QualifiedReadOptions,
+    ): Promise<
+        QualifiedReadResult<
+            ReturnType<(typeof wire.routeContracts)[K]["decodeSuccess"]>
+        >
+    >;
+    private async readCatalog(
+        route: IndexedRoute | QualifiedRoute,
         path: unknown,
         query: unknown,
-        profileInput: wire.ReadProfile,
-        options: ReadOptions = {},
-    ): Promise<IndexedReadResult<JsonObject>> {
+        profileInput: wire.ReadProfile | wire.QualifiedReadProfile,
+        options: QualifiedReadOptions = {},
+    ): Promise<
+        | Exclude<IndexedReadResult<never>, { kind: "success" }>
+        | {
+              kind: "success";
+              response:
+                  | IndexedReadResponse<JsonObject>
+                  | QualifiedReadResponse<JsonObject>;
+              payload: JsonObject;
+          }
+    > {
         const contract: Contract<JsonObject, never> =
             wire.routeContracts[route];
         const controller = new AbortController(),
@@ -872,21 +942,49 @@ export class ApiClient {
             controller.abort();
         }, this.timeoutMs);
         try {
-            if (contract.responseKind !== "indexed_read")
+            const qualified = contract.responseKind === "qualified_read";
+            if (!qualified && contract.responseKind !== "indexed_read")
                 throw new WireError("schema");
-            const profile = wire.decodeReadProfile(
-                canonicalInput(profileInput),
-            );
-            validateIndexedProfile(profile, this.scope.archiveId);
+            const profile = qualified
+                ? wire.decodeQualifiedReadProfile(canonicalInput(profileInput))
+                : wire.decodeReadProfile(canonicalInput(profileInput));
+            const archive =
+                profile.schema_version === 3
+                    ? profile.original_archive_id
+                    : profile.archive_id;
+            if (
+                this.scope.archiveId !== null &&
+                archive !== this.scope.archiveId
+            )
+                throw new WireError("semantic");
             const parameters: Readonly<Record<string, string>> =
                 contract.decodePath(canonicalInput(path));
             const decodedQuery = contract.decodeQuery(canonicalInput(query));
             if (!isRecord(decodedQuery)) throw new WireError("schema");
+            const expectedPublication =
+                options.expectedPublication === undefined
+                    ? undefined
+                    : wire.decodePublicationLocator(
+                          canonicalInput(options.expectedPublication),
+                      );
+            if (
+                expectedPublication !== undefined &&
+                (!qualified ||
+                    expectedPublication.target_id !== decodedQuery.target_id)
+            )
+                throw new WireError("semantic");
             const type = parameters.repository_type;
             if (type !== undefined && type !== "model" && type !== "dataset")
                 throw new WireError("semantic");
+            if (
+                qualified &&
+                (typeof decodedQuery.commit_sha !==
+                    typeof decodedQuery.publication_id ||
+                    (decodedQuery.commit_sha !== undefined &&
+                        typeof decodedQuery.target_id !== "string"))
+            )
+                throw new WireError("semantic");
             const context: IndexedBinding = {
-                profile,
                 ...(typeof decodedQuery.limit === "number"
                     ? { limit: decodedQuery.limit }
                     : {}),
@@ -975,12 +1073,13 @@ export class ApiClient {
                 "observation",
                 "envelope",
                 "next_cursor",
+                ...(qualified ? ["publication"] : []),
             ]);
             const envelope = wireObject(top.envelope, envelopeFields);
-            const response = wire.decodeClientIndexedRead({
-                ...top,
-                envelope: { ...envelope, data: {} },
-            });
+            const fields = { ...top, envelope: { ...envelope, data: {} } };
+            const response = qualified
+                ? wire.decodeClientQualifiedRead(fields)
+                : wire.decodeClientIndexedRead(fields);
             if (
                 response.envelope.exit_code !== 0 ||
                 !contract.commands.includes(response.envelope.command)
@@ -999,10 +1098,51 @@ export class ApiClient {
                     data: payload,
                 }),
             });
-            validateIndexedRead(complete, context);
+            if (complete.schema_version === 3 && profile.schema_version === 3) {
+                validateQualifiedRead(
+                    complete,
+                    context,
+                    profile,
+                    decodedQuery,
+                    expectedPublication,
+                );
+            } else if (
+                complete.schema_version === 2 &&
+                profile.schema_version === 2
+            ) {
+                validateIndexedRead(complete, { ...context, profile });
+            } else throw new WireError("semantic");
             if (contract.commands.includes("card read"))
                 await validateCardDigest(payload);
             if (wasAborted(controller.signal)) throw new WireError("semantic");
+            if (complete.schema_version === 3) {
+                const scope = complete.observation;
+                if (
+                    (this.qualifiedController !== null &&
+                        this.qualifiedController !== scope.controller_id) ||
+                    (this.qualifiedOriginal !== null &&
+                        this.qualifiedOriginal !== scope.original_archive_id)
+                )
+                    throw new WireError("semantic");
+                const identities = new Map(this.qualifiedArchives);
+                for (const target of scope.targets) {
+                    const previous = identities.get(target.target_id);
+                    if (
+                        previous !== undefined &&
+                        previous !== target.archive_id
+                    )
+                        throw new WireError("semantic");
+                    identities.set(target.target_id, target.archive_id);
+                }
+                if (
+                    identities.size > 256 ||
+                    new Set(identities.values()).size !== identities.size
+                )
+                    throw new WireError("semantic");
+                this.qualifiedController = scope.controller_id;
+                this.qualifiedOriginal = scope.original_archive_id;
+                this.qualifiedArchives = identities;
+            }
             return { kind: "success", response: complete, payload };
         } catch (error) {
             if (options.signal?.aborted === true) return { kind: "aborted" };
@@ -1032,6 +1172,37 @@ export class ApiClient {
                         error instanceof WireError ? error.reason : "schema",
                 } as const;
             }
+        }
+        return result;
+    }
+    async readQualifiedProfile(options: ReadOptions = {}) {
+        const result = await this.rawRead(
+            wire.routeContracts.qualified_read_profile_default,
+            options,
+        );
+        if (
+            result.kind === "api_problem" &&
+            result.status === 404 &&
+            this.qualifiedController === null &&
+            result.problem.code === "HFAPI007"
+        )
+            return { kind: "route_absent" } as const;
+        if (result.kind === "success") {
+            const { controller_id, original_archive_id } = result.payload;
+            if (
+                (this.scope.archiveId !== null &&
+                    original_archive_id !== this.scope.archiveId) ||
+                (this.qualifiedController !== null &&
+                    controller_id !== this.qualifiedController) ||
+                (this.qualifiedOriginal !== null &&
+                    original_archive_id !== this.qualifiedOriginal)
+            )
+                return {
+                    kind: "protocol_failure",
+                    reason: "semantic",
+                } as const;
+            this.qualifiedController = controller_id;
+            this.qualifiedOriginal = original_archive_id;
         }
         return result;
     }

@@ -21,7 +21,7 @@ provide technical evidence, not a claim of installed-host acceptance.
 
 | Area | Start here | Related implementation decisions |
 | --- | --- | --- |
-| Storage targets | [Target identity and workflows](../storage-targets.md) | [Placement identity](decision-171.md), [Constrained realization](decision-172.md) |
+| Storage targets | [Target identity and workflows](../storage-targets.md) | [Placement identity](decision-171.md), [Constrained realization](decision-172.md), [Qualified observations](decision-167.md#qualified-reader-implementation) |
 | Managed configuration | [Configuration read and preview](../api.md#managed-configuration-read-and-assessment-responses) | [Private bounded reconstruction from exact installed bytes](decision-153.md), [Guarded helper application](decision-141.md) |
 | Protected credential ACLs | [Server credential sources](../server.md#credentials-and-capabilities) | [Validate the exact read-only service ACL on a protected credential](decision-152.md) |
 | Complete snapshots and observations | [AD-01 — Archive complete snapshots at resolved immutable commits](ad-01.md), [AD-02 — Begin with the latest observed revision without backfill](ad-02.md), [AD-03 — Retain revisions observed by scheduled runs](ad-03.md) | [The repository-relative path grammar is published](decision-014.md), [Collision folding is deliberately stricter than any one filesystem](decision-015.md) |

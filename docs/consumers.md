@@ -34,6 +34,26 @@ never select a target themselves. A name or default change cannot reinterpret an
 old locator; copies on other targets remain independent. The single mount example
 above represents one selected placement. See [target identity](storage-targets.md#identity-and-compatibility).
 
+### Copy an exact placement
+
+Save the `publication` object from a target-qualified exact read to a local
+JSON file. Use its `export.archive_id` to look up the corresponding published
+mount in your site's export configuration. Supply the archive UUID assigned
+to that mount along with the locator.
+
+```bash
+python3 copy-revision.py --locator publication.json \
+  --mount /mnt/archive-b --archive-id 3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90 \
+  --destination ./selected-revision --json
+```
+
+The helper checks the export identity, repository, SHA, publication ID and
+generation, both relative paths and the digest of the manifest bytes. It
+then verifies the complete local file set. Retries keep the saved locator
+even if a different publication becomes current. The operator provisions
+the published-only mount and its server-enforced read access. An API or MCP
+credential grants metadata access to the whole Library.
+
 What you will find under it:
 
 ```text
@@ -58,11 +78,12 @@ and hold the cache, transaction journals, and provenance.
 
 ## 2. The contract, in one paragraph
 
-Read `refs/current.json` **once**. It names a `tree` and a `manifest`, both
-relative to the directory you mounted. Copy the tree. Verify every file in the
-copy against the manifest — the complete path set, each size, each SHA-256. If
-anything fails, throw the partial copy away, read `current.json` again, and start
-over from whatever it now names.
+For the current revision, read `refs/current.json` **once** per attempt.
+For an exact publication, use the saved locator and its provisioned published
+mount. Both supply a `tree` and a `manifest` relative to that mount. Copy the
+tree and verify the complete path set, every size and every SHA-256. Discard
+any partial copy. A retry in current-revision mode reads the ref again, while
+a locator retry keeps the original publication and manifest digest.
 
 Reading the ref once is the part people get wrong. The archive can publish a new
 revision, or a repair can replace an instance, while your copy is running. A
@@ -171,10 +192,10 @@ operator convention.
 
 ### Copy and verify
 
-The helper selects **only the current publication**, reading `current.json`
-once per attempt. It has no SHA or retained-publication selection flag. Browser,
-REST and MCP discovery can inspect exact retained publications, but passing a
-retained locator to this helper is not supported.
+The command below selects the current publication by repository and reads
+`current.json` once per attempt. To install a specific retained publication,
+follow [Copy an exact placement](#copy-an-exact-placement) with its saved
+locator and a fresh destination in the same model store.
 
 Continue with the model store created above. Choose a new destination for each
 attempted workflow; this example creates a UUID-named path without creating the
@@ -298,9 +319,8 @@ leaves the current choice unchanged. The retired instance **stays readable at
 its original path** for a grace period (seven days by default), so a copy that
 resolved the old locator can finish.
 
-If your copy outlives the grace, or the tree disappears for any other reason, the
-helper treats it as retryable — discards the partial copy, re-reads the reference,
-and restarts:
+If the tree disappears during a copy, the helper discards the partial copy.
+In the following current-revision run, it retries by reading the reference again.
 
 ```text
 attempt 1/2 failed: the published tree went away while it was being copied: …/revisions/71034c5d…/e0b802874ceb4b1dbb48e0376923c766
@@ -309,7 +329,7 @@ error: giving up after 2 attempts: the published tree went away while it was bei
 exit=1
 ```
 
-Each new attempt follows its newly read reference. After repair switches
+Each current-revision attempt follows its newly read reference. After repair switches
 `current.json`, the helper selects the new publication even while the old locator
 remains readable during grace. For example:
 
@@ -319,9 +339,10 @@ current.json now names instance ffffffffffffffffffffffffffffffff; the old instan
  verified: True  files: 10
 ```
 
-A verification failure is also retried. A new attempt may select a newer or
-repaired current publication; the mismatch itself does not establish its cause.
-Persistent failure after `--attempts` requires investigation — see §8.
+Locator mode keeps the original publication through every retry. If its grace
+expires, a later repair remains a separate publication requiring its own
+locator. Investigate a persistent verification failure after `--attempts`
+using §8.
 
 ---
 
@@ -433,6 +454,7 @@ snapshot, and neither is something a consumer can or should attempt.
 | --- | --- |
 | Copy and verify a model | `copy-revision.py --mount /mnt/hfcache --type model --repository <org>/<name> --destination <dir>` |
 | Copy and verify a dataset | `copy-revision.py --mount /mnt/hfcache --type dataset --repository <org>/<name> --destination <dir>` |
+| Copy a saved publication | `copy-revision.py --mount /mnt/hfcache --archive-id <mount-uuid> --locator publication.json --destination <dir>` |
 | Machine-readable result | add `--json` |
 | More retries on a busy archive | add `--attempts 5` |
 | Which revision is current | `cat /mnt/hfcache/repos/<models-or-datasets>/<org>/<repo>/refs/current.json` |

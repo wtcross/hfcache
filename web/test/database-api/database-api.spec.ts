@@ -84,7 +84,13 @@ function configuration() {
                 ? "reopen"
                 : value["phase"] === "held"
                   ? "held"
-                  : "full",
+                  : value["phase"] === "qualified"
+                    ? "qualified"
+                    : "full",
+        qualified:
+            value["phase"] === "qualified"
+                ? object(ready["qualified_read"])
+                : undefined,
         followJob:
             value["phase"] === "reopen" ? text(value["follow_job"]) : undefined,
         priorBootstrap:
@@ -282,6 +288,192 @@ test("normal saved Library, Settings and durable Jobs work without browser stora
         for (const name of ["archive_id", "controller_id", "generation"])
             expect(text(object(bootstrap["authority"])[name])).toBeTruthy();
         evidence.bootstrap = bootstrap;
+        if (fixture.phase === "qualified") {
+            const selected = object(fixture.qualified);
+            const repository = text(selected["repository"]);
+            const target = text(selected["target_id"]);
+            const archive = text(selected["archive_id"]);
+            const pair = `commit_sha=${text(selected["commit_sha"])}&publication_id=${text(selected["publication_id"])}`;
+            const cached = base + "/ui/library/cached";
+            const root = page.getByRole("region", {
+                name: "Repository library",
+            });
+            const secondary = root.getByText(`${target} · current · failed`, {
+                exact: true,
+            });
+            const original = root.getByText("default · current · verified", {
+                exact: true,
+            });
+            await page.goto(cached);
+            await expect(
+                root.getByRole("checkbox", {
+                    name: "Select model " + repository,
+                }),
+            ).toHaveCount(1);
+            await expect(
+                root.getByText("Desired target " + target, { exact: true }),
+            ).toBeVisible();
+            await expect(original).toBeVisible();
+            await expect(secondary).toBeVisible();
+            await secondary.click();
+            const placement = secondary.locator("..");
+            await expect(
+                placement.getByText(archive, { exact: true }),
+            ).toBeVisible();
+            await expect(
+                placement.getByText(text(selected["manifest"]), {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expect(
+                placement.getByText(text(selected["tree"]), { exact: true }),
+            ).toBeVisible();
+            await placement
+                .getByRole("link", { name: `Inspect ${target} publication` })
+                .click();
+            const repositoryPath =
+                base + "/ui/repositories/model/" + repository;
+            await expect(page).toHaveURL(
+                repositoryPath +
+                    "#" +
+                    pair +
+                    "&tab=overview&target_id=" +
+                    target,
+            );
+            const repositoryDetails = page.getByRole("region", {
+                name: "Repository details",
+                exact: true,
+            });
+            await expect(
+                repositoryDetails.getByText("Desired target " + target, {
+                    exact: false,
+                }),
+            ).toBeVisible();
+            await expect(
+                repositoryDetails.getByText("Publication locator", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await page
+                .getByRole("tab", { name: "Revisions", exact: true })
+                .click();
+            await expect(
+                repositoryDetails.getByRole("button", {
+                    name:
+                        "View publication " + text(selected["publication_id"]),
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await page.getByRole("tab", { name: "Files & manifest" }).click();
+            await expect(
+                page.getByText("README.md", { exact: true }),
+            ).toBeVisible();
+            await expect(page).toHaveURL(
+                repositoryPath + "#" + pair + "&tab=files&target_id=" + target,
+            );
+
+            await page.goto(repositoryPath + "#" + pair + "&tab=files");
+            await expect(
+                page.getByText("opaque.weights", { exact: true }),
+            ).toBeVisible();
+            await expect(
+                page.getByText("README.md", { exact: true }),
+            ).toHaveCount(0);
+            await expect(page).toHaveURL(
+                repositoryPath + "#" + pair + "&tab=files",
+            );
+
+            await page.goto(cached);
+            await root
+                .getByText("Filters and page size", { exact: true })
+                .click();
+            const desiredTarget = root.getByRole("textbox", {
+                name: "Desired target",
+                exact: true,
+            });
+            const applyFilters = root.getByRole("button", {
+                name: "Apply filters",
+                exact: true,
+            });
+            await desiredTarget.fill("default");
+            await applyFilters.click();
+            await expect(
+                root.getByText("Known matching repositories: 0", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await root
+                .getByRole("textbox", { name: "Observed target", exact: true })
+                .fill(target);
+            await desiredTarget.fill(target);
+            await root
+                .getByRole("button", { name: "Apply filters", exact: true })
+                .click();
+            await expect(secondary).toBeVisible();
+            await expect(original).toHaveCount(0);
+            expect(
+                new URLSearchParams(new URL(page.url()).hash.slice(1)).get(
+                    "target_id",
+                ),
+            ).toBe(target);
+            expect(
+                new URLSearchParams(new URL(page.url()).hash.slice(1)).get(
+                    "desired_target_id",
+                ),
+            ).toBe(target);
+            await root
+                .getByRole("button", { name: "Clear filters", exact: true })
+                .click();
+            await expect(original).toBeVisible();
+
+            await control("managed-source-unavailable");
+            await root
+                .getByRole("button", { name: "Refresh library", exact: true })
+                .click();
+            await expect(original).toBeVisible();
+            await expect(secondary).toBeVisible();
+            await root.getByText(/^Storage target observations/u).click();
+            const stale = root.getByRole("region", {
+                name: "Storage target " + target,
+                exact: true,
+            });
+            await expect(
+                stale.getByText(
+                    /Stale indexed data|Indexed data is unavailable/u,
+                ),
+            ).toBeVisible();
+            await expect(
+                stale.getByText("Last observed inventory", { exact: true }),
+            ).toBeVisible();
+            await page.goto(
+                repositoryPath + "#" + pair + "&tab=files&target_id=" + target,
+            );
+            await expect(
+                page.getByText("README.md", { exact: true }),
+            ).toBeVisible();
+            await page.goto(repositoryPath + "#" + pair + "&tab=files");
+            await expect(
+                page.getByText("opaque.weights", { exact: true }),
+            ).toBeVisible();
+            expect(requests.filter((item) => item.method !== "GET")).toEqual(
+                [],
+            );
+            expect(errors).toEqual([]);
+            evidence.qualifiedReads = {
+                repository,
+                target,
+                archive,
+                manifestDigest: text(selected["manifest_digest"]),
+                crossRouteExactOverviewAndRevisions: true,
+                samePairDifferentTargetFiles: true,
+                managedStaleSourceRead: true,
+                originalBookmark: true,
+                filtersInBookmark: true,
+            };
+            evidence.requests = requests;
+            evidence.passed = true;
+            return;
+        }
         if (fixture.phase === "held") {
             const id = text(fixture.heldJob);
             const known = await detail(id);

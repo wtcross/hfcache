@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Literal
@@ -22,6 +22,7 @@ from hfcache.read_health import (
 from hfcache.read_health_source import collect_storage_health, collect_verification_estimate
 from hfcache.read_hints import MAX_HINT_REPOSITORIES, RefreshHint
 from hfcache.read_ingest import import_catalog, record_health
+from hfcache.read_target import capture_managed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from hfcache.read_database import ReadIndex
     from hfcache.read_health import CollectorPhase, SourceState, StorageKind
     from hfcache.server_config import InstalledPolicy
+    from hfcache.storage_models import StorageProviderPolicy
 
 _LOGGER = logging.getLogger(__name__)
 _STARTUP_GRACE_SECONDS = 0.1
@@ -84,10 +86,27 @@ def _retry_interval(period: int, failures: int) -> int:
     return max(period, min(300, period * (2 ** min(max(0, failures - 1), 6))))
 
 
+@dataclass(slots=True)
+class _TargetSchedule:
+    periodic: float = 0.0
+    earliest_hint: float = 0.0
+    failed_attempts: int = 0
+    storage_failures: dict[StorageKind, tuple[int, float]] = field(default_factory=dict)
+    last_attempt: datetime | None = None
+    last_complete: datetime | None = None
+
+
 class ReadReconciler:
     """Own one local import supervisor and at most one archive source slot."""
 
-    def __init__(self, index: ReadIndex, policy: InstalledPolicy | DatabasePolicy) -> None:
+    def __init__(
+        self,
+        index: ReadIndex,
+        policy: InstalledPolicy | DatabasePolicy,
+        *,
+        storage_targets: bool = False,
+        approved_policy: StorageProviderPolicy | None = None,
+    ) -> None:
         self._index = index
         self._policy = policy
         self._config = index.config
@@ -100,10 +119,12 @@ class ReadReconciler:
         self._wake = threading.Condition()
         self._pending: RefreshHint | None = None
         self._active: RefreshHint | None = None
-        self._failed_attempts = 0
-        self._storage_failures: dict[StorageKind, tuple[int, float]] = {}
-        self._last_attempt: datetime | None = None
-        self._last_complete: datetime | None = None
+        self._storage_targets = storage_targets
+        self._approved_policy = approved_policy
+        self._target_id = "default"
+        self._schedule = _TargetSchedule()
+        self._schedules = {"default": self._schedule}
+        self._next_heartbeat = 0.0
         self._supervisor = threading.Thread(target=self._run, name="hfcache-index-reconcile")
         self._supervisor.start()
 
@@ -127,8 +148,9 @@ class ReadReconciler:
         if self._stop.is_set():
             return
         with self._wake:
-            held = _coalesce(self._active, self._pending)
+            held = _coalesce(self._active, self._pending) if self._target_id == "default" else None
         try:
+            beat = self._storage_targets and time.monotonic() >= self._next_heartbeat
             record_collector_progress(
                 self._index,
                 CollectorProgress(
@@ -139,11 +161,15 @@ class ReadReconciler:
                         if held is None
                         else (None if held.repositories is None else len(held.repositories))
                     ),
-                    failed_attempts=self._failed_attempts,
-                    last_attempt_at=self._last_attempt,
-                    last_complete_scan=self._last_complete,
+                    failed_attempts=self._schedule.failed_attempts,
+                    last_attempt_at=self._schedule.last_attempt,
+                    last_complete_scan=self._schedule.last_complete,
                 ),
+                target_id=self._target_id,
+                heartbeat_waiting=beat,
             )
+            if beat:
+                self._next_heartbeat = time.monotonic() + _HEARTBEAT_SECONDS
         except Exception:  # noqa: BLE001 - local health refusal must not strand collection
             _LOGGER.warning("read_index_progress_write_failed")
 
@@ -158,7 +184,11 @@ class ReadReconciler:
             return
         try:
             record_health(
-                self._index, state, observed_at=observed_at or datetime.now(UTC), reason=reason
+                self._index,
+                state,
+                observed_at=observed_at or datetime.now(UTC),
+                reason=reason,
+                target_id=self._target_id,
             )
         except Exception:  # noqa: BLE001 - a local index refusal cannot strand the scheduler
             _LOGGER.warning("read_index_health_write_failed")
@@ -174,43 +204,63 @@ class ReadReconciler:
         if initializing:
             self._health("initializing", reason="initializing")
 
-    def _wait_for_attempt(self, periodic: float, earliest_hint: float) -> bool:
-        phase: CollectorPhase = "backoff" if self._failed_attempts else "idle"
-        heartbeat = 0.0
-        while not self._stop.is_set():
-            if time.monotonic() >= heartbeat:
-                self._progress(phase)
-                heartbeat = time.monotonic() + _HEARTBEAT_SECONDS
-            with self._wake:
-                now = time.monotonic()
-                due = min(periodic, earliest_hint) if self._pending is not None else periodic
-                if now >= due:
-                    self._active, self._pending = self._pending, None
-                    return True
-                self._wake.wait(max(0.0, min(heartbeat, due) - now))
-        return False
+    def _discover_targets(self) -> None:
+        if not self._storage_targets:
+            return
+        try:
+            with self._index.snapshot() as snapshot:
+                targets = snapshot.query("SELECT target_id FROM storage_targets ORDER BY target_id")
+            for (target_id,) in targets:
+                self._schedules.setdefault(target_id, _TargetSchedule())
+        except ReadIndexError:
+            _LOGGER.warning("read_index_target_discovery_failed")
 
     def _run(self) -> None:
         if self._stop.wait(_STARTUP_GRACE_SECONDS):
             return
         self._mark_initializing()
-        periodic = earliest_hint = time.monotonic()
-        while self._wait_for_attempt(periodic, earliest_hint):
-            started = time.monotonic()
-            self._last_attempt = datetime.now(UTC)
+        discovery = 0.0
+        while not self._stop.is_set():
+            now = time.monotonic()
+            if now >= discovery:
+                self._discover_targets()
+                discovery = now + self._config.reconcile_interval_seconds
+            if now >= self._next_heartbeat:
+                self._progress("backoff" if self._schedule.failed_attempts else "idle")
+                self._next_heartbeat = time.monotonic() + _HEARTBEAT_SECONDS
+            with self._wake:
+                due = {target: schedule.periodic for target, schedule in self._schedules.items()}
+                if self._pending is not None:
+                    due["default"] = min(due["default"], self._schedules["default"].earliest_hint)
+                target = min(due, key=lambda target: due[target])
+                delay = min(due[target], discovery) - now
+                if self._storage_targets and _SOURCE_SLOT.locked():
+                    self._wake.wait(_HEARTBEAT_SECONDS)
+                    continue
+                if delay > 0:
+                    self._wake.wait(min(delay, _HEARTBEAT_SECONDS))
+                    continue
+                self._target_id, self._schedule = target, self._schedules[target]
+                if target == "default":
+                    self._active, self._pending = self._pending, None
+            self._schedule.last_attempt = datetime.now(UTC)
             collected = self._reconcile()
             self._active = None
             if collected is None:
-                self._failed_attempts = min(64, self._failed_attempts + 1)
-                periodic = earliest_hint = time.monotonic() + _retry_interval(
-                    self._config.reconcile_interval_seconds, self._failed_attempts
+                self._schedule.failed_attempts = min(64, self._schedule.failed_attempts + 1)
+                self._schedule.periodic = self._schedule.earliest_hint = (
+                    time.monotonic()
+                    + _retry_interval(
+                        self._config.reconcile_interval_seconds, self._schedule.failed_attempts
+                    )
                 )
-                continue
-            self._failed_attempts = 0
-            catalog, generation = collected
-            self._observe_storage(catalog, generation)
-            earliest_hint = time.monotonic()
-            periodic = started + self._config.reconcile_interval_seconds
+            else:
+                self._schedule.failed_attempts = 0
+                catalog, generation, source_policy = collected
+                self._observe_storage(catalog, generation, source_policy)
+                self._schedule.earliest_hint = time.monotonic()
+                self._schedule.periodic = now + self._config.reconcile_interval_seconds
+            self._progress("backoff" if self._schedule.failed_attempts else "idle")
 
     def _launch_source[T](
         self, observe: Callable[[], T], completed: Future[_Completion[T]]
@@ -279,12 +329,24 @@ class ReadReconciler:
             "incomplete" if reason == "source_incomplete" else "unavailable", reason=reason
         )
 
-    def _reconcile(self) -> tuple[CollectedCatalog, int] | None:
+    def _reconcile(
+        self,
+    ) -> tuple[CollectedCatalog, int, InstalledPolicy | FrozenDatabasePolicy] | None:
         deadline = time.monotonic() + self._config.collection_timeout_seconds
         try:
-            source_policy = (
-                self._policy.capture() if isinstance(self._policy, DatabasePolicy) else self._policy
-            )
+            if self._target_id == "default":
+                source_policy = (
+                    self._policy.capture()
+                    if isinstance(self._policy, DatabasePolicy)
+                    else self._policy
+                )
+            elif isinstance(self._policy, DatabasePolicy) and self._storage_targets:
+                source_policy = capture_managed(
+                    self._policy, self._target_id, self._approved_policy
+                )
+            else:
+                self._source_failed("source_unavailable")
+                return None
         except Exception:  # noqa: BLE001 - changed/refused SQL product state is not an empty archive
             self._source_failed("source_unavailable")
             return None
@@ -320,19 +382,19 @@ class ReadReconciler:
             catalog.metadata_complete and catalog.reports_complete and catalog.verification_complete
         )
         if complete:
-            self._last_complete = catalog.observed_at
+            self._schedule.last_complete = catalog.observed_at
         self._health(
             "available" if complete else "incomplete",
             reason=None if complete else "source_incomplete",
             observed_at=catalog.observed_at,
         )
-        return catalog, generation
+        return catalog, generation, source_policy
 
     def _storage_failed(self, kind: StorageKind, generation: int, reason: _SourceReason) -> None:
         if self._stop.is_set():
             return
-        streak = min(64, self._storage_failures.get(kind, (0, 0.0))[0] + 1)
-        self._storage_failures[kind] = (
+        streak = min(64, self._schedule.storage_failures.get(kind, (0, 0.0))[0] + 1)
+        self._schedule.storage_failures[kind] = (
             streak,
             time.monotonic() + _retry_interval(self._config.reconcile_interval_seconds, streak),
         )
@@ -342,24 +404,17 @@ class ReadReconciler:
                 kind,
                 generation,
                 reason=reason,
+                target_id=self._target_id,
             )
         except Exception:  # noqa: BLE001 - preserve previous evidence
             _LOGGER.warning("read_index_storage_observation_write_failed")
 
-    def _observe_storage(self, catalog: CollectedCatalog, generation: int) -> None:
-        if isinstance(self._policy, DatabasePolicy):
-            if catalog.product_witness is None:
-                self._storage_failed("health", generation, "source_incomplete")
-                self._storage_failed("estimate", generation, "source_incomplete")
-                return
-            source_policy = FrozenDatabasePolicy(
-                self._policy.root,
-                self._policy.archive_id,
-                catalog.policy,
-                catalog.product_witness,
-            )
-        else:
-            source_policy = self._policy
+    def _observe_storage(
+        self,
+        catalog: CollectedCatalog,
+        generation: int,
+        source_policy: InstalledPolicy | FrozenDatabasePolicy,
+    ) -> None:
         for kind, seconds, collect in (
             ("health", _HEALTH_SECONDS, collect_storage_health),
             ("estimate", _ESTIMATE_SECONDS, collect_verification_estimate),
@@ -367,7 +422,7 @@ class ReadReconciler:
             with self._wake:
                 if self._pending is not None or self._stop.is_set():
                     return
-            if time.monotonic() < self._storage_failures.get(kind, (0, 0.0))[1]:
+            if time.monotonic() < self._schedule.storage_failures.get(kind, (0, 0.0))[1]:
                 continue
             deadline = time.monotonic() + seconds
             observation = self._observe(
@@ -384,8 +439,10 @@ class ReadReconciler:
                         generation,
                         observation=observation,
                         product_witness=catalog.product_witness,
+                        managed=catalog.managed,
+                        target_id=self._target_id,
                     )
                 except Exception:  # noqa: BLE001 - preserve previous evidence
                     self._storage_failed(kind, generation, "source_incomplete")
                 else:
-                    self._storage_failures.pop(kind, None)
+                    self._schedule.storage_failures.pop(kind, None)

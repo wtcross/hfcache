@@ -124,11 +124,11 @@ class MetadataReadPort(Protocol):
     async def estimate_verification(self) -> ToolRead: ...
 
 
-async def read_metadata(
-    work: Awaitable[ToolRead] | Callable[[], Awaitable[ToolRead]],
+async def read_metadata[T](
+    work: Awaitable[T] | Callable[[], Awaitable[T]],
     *,
-    output_model: ReadOutputModel | None = None,
-) -> ToolRead:
+    output_model: type | None = None,
+) -> T:
     try:
         result = await (work() if callable(work) else work)
         if output_model is not None and type(result) is not output_model:

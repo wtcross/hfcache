@@ -14,9 +14,9 @@ from pydantic import BeforeValidator, Field, model_validator
 from hfcache.config_models import SchemaOne  # noqa: TC001 - Pydantic runtime version validator
 from hfcache.job_contract import JobModel
 from hfcache.models import ArchiveIdField, Sha256, as_tuple
+from hfcache.target_identity import TargetId  # noqa: TC001 - shared public Pydantic field
 
 LEGACY_TARGET_ID = "default"
-TargetId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$", strict=True)]
 PositiveVersion = Annotated[int, Field(strict=True, ge=1)]
 
 # A closed initial profile; deployment may authorize a subset, never add options.

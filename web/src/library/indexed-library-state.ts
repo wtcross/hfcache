@@ -1,14 +1,18 @@
 /** INV-024: one charged composed page; explicit facet continuation stays bounded. */
 import type { ReadOptions } from "../api/types";
-import type { IndexedReadResponse } from "../api/client";
-import type { QueryHandle, QuerySnapshot } from "../state/query-state";
+import type { IndexedReadResponse, QualifiedReadResponse } from "../api/client";
+import { toQualifiedQuery } from "../state/query-state";
+import type {
+    QueryHandle,
+    QueryResult,
+    QuerySnapshot,
+} from "../state/query-state";
 import {
     indexedAvailability,
     mergeObservation,
     sameObservationScope,
     toIndexedQuery,
 } from "../state/indexed-observation";
-import type { IndexedQueryResult } from "../state/indexed-observation";
 import type {
     CatalogFacetPayload,
     CatalogSearchPayload,
@@ -16,6 +20,9 @@ import type {
     EmptyPayload,
     IndexedLibraryPayload,
     ReadProfile,
+    QualifiedLibraryPayload,
+    QualifiedReadProfile,
+    QualifiedObservation,
 } from "../wire/generated";
 import {
     DEFAULT_LIBRARY_FILTERS,
@@ -23,7 +30,7 @@ import {
     normalizeLibraryFilters,
 } from "./filters";
 import type { LibraryFilters } from "./filters";
-import { joinIndexedLibraryRows } from "./joins";
+import { joinIndexedLibraryRows, joinQualifiedLibraryRows } from "./joins";
 import { LIBRARY_FACETS, MAX_LIBRARY_PAGES } from "./library-state";
 import type {
     LibraryController,
@@ -49,36 +56,76 @@ const UNAVAILABLE: Page<never> = Object.freeze({
     phase: "unavailable",
     reason: "authentication",
 });
-function success<T>(page: Page<T>): IndexedReadResponse<T> | undefined {
-    return page.result?.kind === "indexed_success"
+type Response<T> = IndexedReadResponse<T> | QualifiedReadResponse<T>;
+type Composed =
+    | IndexedReadResponse<IndexedLibraryPayload>
+    | QualifiedReadResponse<QualifiedLibraryPayload>;
+type Source = {
+    readonly observation: ReadObservation | QualifiedObservation;
+    readonly envelope: {
+        readonly data: {
+            readonly search: Pick<
+                CatalogSearchPayload,
+                "catalog_identity" | "coverage"
+            >;
+        };
+    };
+};
+function success<T>(page: Page<T>): Response<T> | undefined {
+    return page.result?.kind === "indexed_success" ||
+        page.result?.kind === "qualified_success"
         ? page.result.response
         : undefined;
 }
+function composedResponse(
+    page: Page<IndexedLibraryPayload>,
+    qualifiedPage: Page<QualifiedLibraryPayload>,
+): Composed | undefined {
+    if (qualifiedPage.result?.kind === "qualified_success")
+        return qualifiedPage.result.response;
+    if (page.result?.kind === "indexed_success") return page.result.response;
+    return undefined;
+}
 function projected<T, U>(page: Page<T>, project: (value: T) => U): Page<U> {
-    if (page.result?.kind === "indexed_success") {
-        const payload = project(page.result.payload),
-            original = page.result.response;
-        return Object.freeze({
-            ...page,
-            result: Object.freeze({
-                kind: "indexed_success" as const,
-                payload,
-                response: Object.freeze({
-                    ...original,
-                    envelope: Object.freeze({
-                        ...original.envelope,
-                        data: payload,
-                    }),
-                }),
-            }),
+    const result = page.result;
+    if (
+        result?.kind === "indexed_success" ||
+        result?.kind === "qualified_success"
+    ) {
+        const payload = project(result.payload);
+        const envelope = Object.freeze({
+            ...result.response.envelope,
+            data: payload,
         });
-    }
-    if (page.result?.kind === "success")
         return {
             ...page,
-            result: { kind: "protocol_failure", reason: "schema" },
+            result:
+                result.kind === "indexed_success"
+                    ? {
+                          kind: "indexed_success",
+                          payload,
+                          response: Object.freeze({
+                              ...result.response,
+                              envelope,
+                          }),
+                      }
+                    : {
+                          kind: "qualified_success",
+                          payload,
+                          response: Object.freeze({
+                              ...result.response,
+                              envelope,
+                          }),
+                      },
         };
-    return { ...page, result: page.result };
+    }
+    return {
+        ...page,
+        result:
+            result?.kind === "success"
+                ? { kind: "protocol_failure", reason: "schema" }
+                : result,
+    };
 }
 function isStale<T>(page: Page<T>): boolean {
     return page.result?.kind === "api_problem" && page.result.status === 409;
@@ -95,6 +142,8 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         disposed = false;
     let cursors: (string | undefined)[] = [undefined];
     let main: Slot<IndexedLibraryPayload> | null = null;
+    let qualifiedMain: Slot<QualifiedLibraryPayload> | null = null;
+    let qualified: QualifiedReadProfile | null = null;
     let overrides: Partial<Record<LibraryFacet, Slot<CatalogFacetPayload>>> =
         {};
     let facetSeen: Partial<Record<LibraryFacet, Set<string>>> = {};
@@ -127,6 +176,8 @@ export function createIndexedLibraryStore(controller: LibraryController) {
     function retire() {
         forget(main);
         main = null;
+        forget(qualifiedMain);
+        qualifiedMain = null;
         clearFacets();
     }
     function resetPages() {
@@ -140,26 +191,49 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         return value;
     }
     function slot<T>(
-        routeId: "indexed_library_default" | "indexed_catalog_facets_default",
+        routeId:
+            | "indexed_library_default"
+            | "indexed_catalog_facets_default"
+            | "qualified_library_default"
+            | "qualified_catalog_facets_default",
         query: Readonly<Record<string, unknown>>,
-        load: (options: ReadOptions) => Promise<IndexedQueryResult<T>>,
+        load: (options: ReadOptions) => Promise<QueryResult<T, EmptyPayload>>,
     ): Slot<T> {
         const handle = controller.queries.query<T, EmptyPayload>(
-            { routeId, predicates: query, readProfile: profile() },
+            { routeId, predicates: query, readProfile: qualified ?? profile() },
             load,
         );
         return { handle, unsubscribe: handle.subscribe(emit) };
     }
     function ensureMain() {
-        if (main !== null) return main;
+        if (qualifiedMain !== null || main !== null)
+            return qualifiedMain ?? main;
         const cursor = cursors[pageIndex];
         const query = {
             ...filters,
             facet: LIBRARY_FACETS,
             ...(cursor === undefined ? {} : { cursor }),
         };
-        const port = api,
-            selected = profile();
+        const port = api;
+        const qualifiedProfile = qualified;
+        if (qualifiedProfile !== null) {
+            qualifiedMain = slot(
+                "qualified_library_default",
+                query,
+                (options) =>
+                    toQualifiedQuery(
+                        port.readQualified(
+                            "qualified_library_default",
+                            {},
+                            query,
+                            qualifiedProfile,
+                            options,
+                        ),
+                    ),
+            );
+            return qualifiedMain;
+        }
+        const selected = profile();
         main = slot("indexed_library_default", query, (options) =>
             toIndexedQuery(
                 port.readIndexed(
@@ -180,8 +254,27 @@ export function createIndexedLibraryStore(controller: LibraryController) {
             facet: name,
             ...(cursor === undefined ? {} : { cursor }),
         };
-        const port = api,
-            selected = profile();
+        const port = api;
+        const qualifiedProfile = qualified;
+        if (qualifiedProfile !== null) {
+            const value = slot(
+                "qualified_catalog_facets_default",
+                query,
+                (options) =>
+                    toQualifiedQuery(
+                        port.readQualified(
+                            "qualified_catalog_facets_default",
+                            {},
+                            query,
+                            qualifiedProfile,
+                            options,
+                        ),
+                    ),
+            );
+            overrides[name] = value;
+            return value;
+        }
+        const selected = profile();
         const value = slot("indexed_catalog_facets_default", query, (options) =>
             toIndexedQuery(
                 port.readIndexed(
@@ -211,6 +304,7 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         pending = null;
         retire();
         resetPages();
+        qualified = null;
         api = port;
         authGeneration = state.generation;
         connected = available;
@@ -222,21 +316,20 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         return !disposed && pageActive && connected && generation === held;
     }
     function compatible(
-        value: IndexedReadResponse<CatalogFacetPayload>,
-        composed: {
-            readonly observation: ReadObservation;
-            readonly envelope: {
-                readonly data: {
-                    readonly search: Pick<
-                        CatalogSearchPayload,
-                        "catalog_identity" | "coverage"
-                    >;
-                };
-            };
-        },
+        value: Response<CatalogFacetPayload>,
+        composed: Source,
     ) {
+        const left = value.observation,
+            right = composed.observation;
+        const matches =
+            "targets" in left
+                ? "targets" in right &&
+                  left.catalog_identity === right.catalog_identity &&
+                  left.controller_id === right.controller_id &&
+                  left.original_archive_id === right.original_archive_id
+                : !("targets" in right) && sameObservationScope(left, right);
         return (
-            sameObservationScope(value.observation, composed.observation) &&
+            matches &&
             value.envelope.data.catalog_identity ===
                 composed.envelope.data.search.catalog_identity &&
             JSON.stringify(value.envelope.data.coverage) ===
@@ -244,26 +337,17 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         );
     }
     function facetSource() {
-        const response =
-            main === null ? undefined : success(main.handle.snapshot());
-        if (response === undefined) return undefined;
-        return {
-            observation: response.observation,
-            envelope: {
-                data: {
-                    search: {
-                        catalog_identity:
-                            response.envelope.data.search.catalog_identity,
-                        coverage: response.envelope.data.search.coverage,
-                    },
-                },
-            },
-        };
+        return composedResponse(
+            main?.handle.snapshot() ?? IDLE,
+            qualifiedMain?.handle.snapshot() ?? IDLE,
+        );
     }
     function snapshot(): LibrarySnapshot {
         sessionChanged();
         const empty = connected && !disposed ? IDLE : UNAVAILABLE,
-            page = main?.handle.snapshot() ?? empty;
+            indexedPage = main?.handle.snapshot() ?? empty,
+            qualifiedPage = qualifiedMain?.handle.snapshot() ?? empty,
+            page = qualified === null ? indexedPage : qualifiedPage;
         const extra = LIBRARY_FACETS.map(
             (name) => overrides[name]?.handle.snapshot() ?? empty,
         );
@@ -278,6 +362,7 @@ export function createIndexedLibraryStore(controller: LibraryController) {
             pageIndex,
             pending,
             page,
+            qualified,
             ...extra,
         ];
         if (
@@ -286,9 +371,16 @@ export function createIndexedLibraryStore(controller: LibraryController) {
             sources.every((value, index) => value === cachedSources[index])
         )
             return cached;
-        const composed = success(page),
-            catalog = projected(page, (value) => value.search);
-        let observation = composed?.observation ?? null;
+        const composed = composedResponse(indexedPage, qualifiedPage);
+        const catalog =
+            qualified === null
+                ? projected(indexedPage, (value) => value.search)
+                : projected(qualifiedPage, (value) => value.search);
+        const source = composed?.observation;
+        const qualifiedObservation =
+            source !== undefined && "targets" in source ? source : null;
+        let observation =
+            source !== undefined && !("targets" in source) ? source : null;
         const facetPage = (name: LibraryFacet): Page<CatalogFacetPayload> => {
             const override = overrides[name]?.handle.snapshot() ?? empty,
                 captured = success(override);
@@ -299,20 +391,29 @@ export function createIndexedLibraryStore(controller: LibraryController) {
                 captured !== undefined &&
                 compatible(captured, composed)
             ) {
-                observation = mergeObservation(
-                    observation ?? composed.observation,
-                    captured.observation,
-                );
+                if (
+                    observation !== null &&
+                    !("targets" in captured.observation)
+                )
+                    observation = mergeObservation(
+                        observation,
+                        captured.observation,
+                    );
                 return override;
+            }
+            function pick(
+                value: IndexedLibraryPayload | QualifiedLibraryPayload,
+            ) {
+                const panel = value.facets[name];
+                if (panel === undefined)
+                    throw new LibraryFilterError("invalid");
+                return panel;
             }
             return composed === undefined
                 ? empty
-                : projected(page, (value) => {
-                      const panel = value.facets[name];
-                      if (panel === undefined)
-                          throw new LibraryFilterError("invalid");
-                      return panel;
-                  });
+                : qualified === null
+                  ? projected(indexedPage, pick)
+                  : projected(qualifiedPage, pick);
         };
         const facets = {
             tag: facetPage("tag"),
@@ -342,7 +443,14 @@ export function createIndexedLibraryStore(controller: LibraryController) {
             failed = false;
         if (composed !== undefined) {
             try {
-                rows = joinIndexedLibraryRows(api.scope, composed);
+                const result = qualifiedPage.result;
+                if (result?.kind === "qualified_success")
+                    rows = joinQualifiedLibraryRows(api.scope, result.response);
+                else if (indexedPage.result?.kind === "indexed_success")
+                    rows = joinIndexedLibraryRows(
+                        api.scope,
+                        indexedPage.result.response,
+                    );
             } catch {
                 failed = true;
                 viewNotice = "join_unavailable";
@@ -351,24 +459,31 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         const partial =
             composed !== undefined &&
             (composed.envelope.data.search.coverage.incomplete ||
-                composed.observation.coverage === "incomplete");
-        const phase = failed
-            ? "failed"
-            : composed !== undefined &&
-                page.phase === "ready" &&
-                composed.envelope.data.search.total_matches === 0
-              ? partial
-                  ? "partial_empty"
-                  : "empty"
-              : page.phase;
+                observation?.coverage === "incomplete" ||
+                qualifiedObservation?.targets.some(
+                    (item) => item.coverage === "incomplete",
+                ) === true);
+        const phase =
+            failed || notice === "qualified_unavailable"
+                ? "failed"
+                : composed !== undefined &&
+                    page.phase === "ready" &&
+                    composed.envelope.data.search.total_matches === 0
+                  ? partial
+                      ? "partial_empty"
+                      : "empty"
+                  : page.phase;
         const available =
             page.result?.kind === "indexed_success" ||
+            page.result?.kind === "qualified_success" ||
             page.result?.kind === "success" ||
             page.result?.kind === "domain_failure"
                 ? null
                 : indexedAvailability(page.result);
         cached = Object.freeze({
             observation,
+            qualifiedObservation,
+            qualified: qualified !== null,
             availability: available,
             generation,
             authGeneration,
@@ -421,15 +536,35 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         reuseFacets = false,
     ): Promise<void> {
         if (disposed || !pageActive || !connected) return;
-        const slot = ensureMain(),
-            held = generation;
+        const held = generation;
+        if (qualified === null && controller.discoverQualified !== undefined) {
+            const discovery = await controller.discoverQualified();
+            if (!current(held) || discovery.kind === "aborted") return;
+            if (discovery.kind === "selected") qualified = discovery.profile;
+            else if (discovery.kind !== "absent") {
+                notice = "qualified_unavailable";
+                return;
+            }
+        }
+        if (
+            qualified === null &&
+            (filters.target_id !== undefined ||
+                filters.desired_target_id !== undefined)
+        ) {
+            notice = "qualified_unavailable";
+            return;
+        }
+        const slot = ensureMain();
+        if (slot === null) return;
         await slot.handle.refresh();
         if (!current(held)) return;
-        const page = slot.handle.snapshot();
-        if (isStale(page) && resetAllowed) {
+        const indexedPage = main?.handle.snapshot() ?? IDLE;
+        const qualifiedPage = qualifiedMain?.handle.snapshot() ?? IDLE;
+        const page = qualified === null ? indexedPage : qualifiedPage;
+        if ((isStale(indexedPage) || isStale(qualifiedPage)) && resetAllowed) {
             return restart("stale_cursor");
         }
-        const response = success(page);
+        const response = composedResponse(indexedPage, qualifiedPage);
         if (response === undefined || page.phase !== "ready") return;
         const nextIdentity = response.envelope.data.search.catalog_identity;
         if (
@@ -481,7 +616,7 @@ export function createIndexedLibraryStore(controller: LibraryController) {
     function pause() {
         generation++;
         pending = null;
-        for (const slot of [main, ...Object.values(overrides)])
+        for (const slot of [main, qualifiedMain, ...Object.values(overrides)])
             if (
                 ["loading", "stale"].includes(
                     slot?.handle.snapshot().phase ?? "idle",
@@ -521,10 +656,7 @@ export function createIndexedLibraryStore(controller: LibraryController) {
         nextPage() {
             if (pending !== null || disposed || !connected)
                 return Promise.resolve();
-            const cursor =
-                main === null
-                    ? null
-                    : success(main.handle.snapshot())?.next_cursor;
+            const cursor = facetSource()?.next_cursor;
             if (cursor === undefined || cursor === null)
                 return Promise.resolve();
             if (pageIndex + 1 >= MAX_LIBRARY_PAGES) {
@@ -543,6 +675,8 @@ export function createIndexedLibraryStore(controller: LibraryController) {
             notice = null;
             forget(main);
             main = null;
+            forget(qualifiedMain);
+            qualifiedMain = null;
             return run(() => load(true, true));
         },
         previousPage() {
@@ -553,6 +687,8 @@ export function createIndexedLibraryStore(controller: LibraryController) {
             notice = null;
             forget(main);
             main = null;
+            forget(qualifiedMain);
+            qualifiedMain = null;
             return run(() => load(true, true));
         },
         nextFacetPage(name: LibraryFacet) {
@@ -613,6 +749,7 @@ export function createIndexedLibraryStore(controller: LibraryController) {
             if (!value) pause();
             else {
                 main?.handle.invalidate();
+                qualifiedMain?.handle.invalidate();
                 emit();
             }
         },

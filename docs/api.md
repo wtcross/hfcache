@@ -1323,7 +1323,7 @@ explicit capability flags:
 | `registration_available` | A protected approved-binding policy was loaded at startup |
 | `library_destinations_available` | Versioned desired-placement resources are exposed |
 | `provider_operations_available` | A provider admission owner is selected with this exact SQL target owner; false in the current unqualified runtime profile |
-| `target_aware_execution_available` | `false`; nonoriginal job intake is not enabled |
+| `target_aware_execution_available` | The job executor shares the target registry’s SQLite authority and has workers for both Sync/Plan and Verify |
 
 With no loaded approved policy, registration refuses503/HFAPI023 while existing
 SQL reads remain usable. With a policy loaded, an unknown binding refuses422/HFAPI006.
@@ -1502,3 +1502,25 @@ intent JSON/digest and sealed target/spec scope remain unchanged. Fresh
 legacy requests with a nonoriginal destination refuse with 422. A v3 job
 selection spanning multiple saved targets conflicts with 409. The current built browser still uses v2 Library
 resources and does not expose destination selection.
+
+## Target-qualified indexed metadata
+
+With the database storage-target profile enabled, authenticate and request
+`GET /api/v3/reads/profile`. This schema-3 profile pins the controller and
+original archive UUID before collection. A qualified read uses the indexed read
+route suffix under `/api/v3/reads`. Its wrapper contains `observation`,
+`publication`, `request_id`, the existing command `envelope` and
+`next_cursor`. The observation names every selected target and its own observed
+generation, freshness and coverage. A target may retain usable last-known data
+while unavailable. A target with no usable generation reports incomplete coverage.
+
+Use the query parameter `target_id` for observed placement. Inventory, Library,
+catalog search, detail and facets also accept `desired_target_id` for configured
+intent. Exact reference, manifest, file/dependency page, card, variants, report,
+health and estimate requests require one `target_id`. An exact catalog-detail
+SHA and publication pair also requires a target. The `runs/{run_id}` query
+accepts `report_type=verification` to require verification evidence. Qualified
+publication locators identify the target and the logical published export by
+archive UUID. Both paths are relative to that export. Existing v1 and v2 reads
+stay pinned to the adopted original archive. Metadata access covers the whole
+Library. The consumer needs its own grant on the selected read-only export.

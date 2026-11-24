@@ -7,7 +7,8 @@ import {
 import type { ExactPublication } from "../api/identity";
 import { uriPath } from "../api/url-paths";
 import { codePointLength } from "../wire/json";
-import { wireObject } from "../wire/runtime";
+import { routeContracts } from "../wire/generated";
+import { wireRequestObject, wireObject } from "../wire/runtime";
 import { canonicalUiPrefix } from "../wire/ui-semantics";
 
 export interface RepositoryTarget {
@@ -30,6 +31,7 @@ export type RepositoryTab = (typeof REPOSITORY_TABS)[number];
 export interface RepositoryView {
     readonly pair: PublicationPair | null;
     readonly tab: RepositoryTab;
+    readonly targetId?: string;
 }
 export const MAX_REPOSITORY_FRAGMENT_BYTES = 8192;
 const MAX_REPOSITORY_PATH_BYTES = 4096;
@@ -159,7 +161,12 @@ export function parseRepositoryFragment(fragment: string): RepositoryView {
                     entry.slice(separator + 1).replaceAll("+", " "),
                 );
                 if (
-                    !["commit_sha", "publication_id", "tab"].includes(name) ||
+                    ![
+                        "commit_sha",
+                        "publication_id",
+                        "tab",
+                        "target_id",
+                    ].includes(name) ||
                     Object.hasOwn(fields, name)
                 )
                     invalid();
@@ -179,7 +186,12 @@ export function parseRepositoryFragment(fragment: string): RepositoryView {
                       commitSha: fields.commit_sha,
                       publicationId: fields.publication_id,
                   });
-        return Object.freeze({ pair, tab });
+        const targetId = checkedTargetId(fields.target_id);
+        return Object.freeze({
+            pair,
+            tab,
+            ...(targetId === undefined ? {} : { targetId }),
+        });
     } catch (error) {
         if (error instanceof RepositoryRouteError) throw error;
         throw new RepositoryRouteError("invalid");
@@ -188,7 +200,7 @@ export function parseRepositoryFragment(fragment: string): RepositoryView {
 
 export function repositoryFragment(view: RepositoryView): string {
     try {
-        const fields = wireObject(view, ["pair", "tab"]);
+        const fields = wireRequestObject(view, ["pair", "tab"], ["targetId"]);
         if (!isRepositoryTab(fields.tab)) invalid();
         const pair = fields.pair === null ? null : pairValue(fields.pair);
         const query = new URLSearchParams();
@@ -197,11 +209,21 @@ export function repositoryFragment(view: RepositoryView): string {
             query.set("publication_id", pair.publicationId);
         }
         query.set("tab", fields.tab);
+        const targetId = checkedTargetId(fields.targetId);
+        if (targetId !== undefined) query.set("target_id", targetId);
         return "#" + query.toString();
     } catch (error) {
         if (error instanceof RepositoryRouteError) throw error;
         throw new RepositoryRouteError("invalid");
     }
+}
+
+function checkedTargetId(value: unknown): string | undefined {
+    return value === undefined
+        ? undefined
+        : routeContracts.qualified_library_default.decodeQuery({
+              target_id: value,
+          }).target_id;
 }
 
 /** Shared constructor keeps current resolution and an explicitly selected pair distinct. */

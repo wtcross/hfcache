@@ -1638,6 +1638,11 @@ installed confinement requires the selected profile's validation.
   failed results stay outside it. Indexed REST seals a size-checked body and
   rechecks the raw credential registry before delivery. Existing legacy streaming
   and final MCP transport guards remain in force.
+  A qualified read selects each target's generation in one SQL snapshot.
+  An incomplete or failed scan preserves the last selected generation on that
+  target and records its own freshness. A target awaiting its first usable
+  generation contributes unknown coverage. One collector slot serves the
+  targets and retains an overdue source until it joins.
 
 Contract: [indexed discovery](discovery.md#indexed-observations),
 [decision 167](adr/decision-167.md), [writer control isolation](adr/decision-170.md).
@@ -1849,6 +1854,11 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   consumer/whole-Library trust and fourteen read-only MCP tools. Distinct exports
   do not prove independent capacity domains. Backups/restore retain exact target
   references; unavailable evidence holds affected work, never substitutes a root.
+  A qualified read groups observed copies by repository. Each locator binds
+  the stable target ID, archive UUID, published subtree, exact publication,
+  manifest digest and export-relative paths. The selected generation and
+  current Library membership bind its paginated results. The same SHA on
+  another target carries its own publication and verification evidence.
   Negotiated job admission seals each Library version's desired target or the
   explicit Verify target. A running attempt authenticates the original
   controller and the frozen destination separately. Its publication and

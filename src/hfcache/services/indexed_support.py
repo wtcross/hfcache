@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 from hfcache.errors import RequestError
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from hfcache.read_database import ReadSnapshot
     from hfcache.read_health import IndexHealthView
     from hfcache.read_visibility import ReadVisibility
@@ -22,9 +24,17 @@ class IndexedScope:
     health: IndexHealthView
     config: ReadIndexConfig
     generation: int
-    archive_root: str
+    archive_root: str | None
     catalog_identity: str
     visibility: ReadVisibility
+    observation_time: datetime | None = None
+
+    @property
+    def can_establish_absence(self) -> bool:
+        observation = self.health.observation
+        return observation.state == "current_as_observed" and (
+            self.observation_time is None or observation.coverage == "complete"
+        )
 
 
 @dataclass(frozen=True, slots=True)

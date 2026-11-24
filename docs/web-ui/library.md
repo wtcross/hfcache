@@ -6,13 +6,14 @@ for Hub access, cached metadata, inventory collection or a browser-storage
 record. Use the installation's public prefix when present. Check the
 [interface release and selected profile](README.md) before use.
 
-The current built browser uses the original-target v2 Library contract and has no
-Storage destination selector yet. The separately enabled
-[v3 storage resources](../api.md#storage-resource-profile) provide SQL target
-registration and desired placement for administrators; they do not enable provider
-operations or target-aware Sync. A newer resource's nonoriginal destination must
-not be edited through an old form that cannot represent it: the server refuses
-that scope instead of resetting it to the original target.
+On a database-backed indexed installation with target-qualified reads enabled,
+**Cached content** shows one row per model or dataset across the selected
+storage targets. **Desired target** shows current saved placement intent.
+The publication column shows the observed target, membership and integrity of
+each listed copy. Expand a publication to see its archive UUID, paths relative
+to the published export, and the link to inspect that exact target and
+publication. The [storage resources](../api.md#storage-resource-profile)
+contract describes deployment profiles and administrator capabilities.
 
 ## Read saved repositories and choose work
 
@@ -267,6 +268,22 @@ physical disk usage, space savings, transfer requirements, RAM or GPU memory.
 Hardlinks can make sums of logical sizes count shared storage repeatedly. The
 cached view does not invent archive-wide disk usage or global active-job totals from
 one loaded page or browser recovery registry.
+
+## Filter observed copies or saved destinations
+
+Open **Filters and page size** to enter an **Observed target** or a **Desired
+target**, then choose **Apply filters**. The first scopes publication evidence
+to one target. The second matches configured placement intent and can show
+a repository before that destination has a copy. Both filters can be used
+together. Blank fields leave their respective scope open. Target filters
+are saved in the Library fragment as `target_id` and `desired_target_id`.
+
+Open **Storage target observations** for each selected target's archive UUID,
+last inventory observation and its age, reconciliation time, storage
+observation and coverage. A stale target can contribute last-known copies.
+Incomplete coverage leaves missing copies unknown. An installation with the
+older indexed profile continues to show original-target indexed reads and
+does not expose these filters.
 
 ## Page and bookmark a bounded read
 

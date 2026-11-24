@@ -53,13 +53,22 @@ from hfcache.client_models import (
     ClientOperation,
     ClientProblem,
     ClientRead,
-    MetadataRead,
     Submission,
 )
+from hfcache.client_qualified import MAX_QUALIFIED_BYTES, check_decode_budget, validate_frame
+from hfcache.client_qualified import select as select_qualified
+from hfcache.client_qualified_models import ClientQualifiedRead, MetadataRead
 from hfcache.errors import ConfigurationError, HfcacheError
 from hfcache.http_transport import create_http_client
 from hfcache.identity import CommitSha, PublicationId, RepositoryIdentity, parse_run_id
-from hfcache.redaction import redact_text
+from hfcache.qualified_read_models import (
+    PublicationLocator,
+    QualifiedCatalogDetailPayload,
+    QualifiedCatalogSearchPayload,
+    QualifiedReadProfile,
+)
+from hfcache.redaction import redact_text, sanitize
+from hfcache.target_identity import MAX_STORAGE_TARGETS
 from hfcache.taxonomy import classify
 from hfcache.url_paths import uri_path
 
@@ -71,7 +80,7 @@ if TYPE_CHECKING:
     from hfcache.services.requests import CatalogRefreshRequest
 
 _KEY = re.compile(r"[A-Za-z0-9._~+-]{1,128}")
-_PATH = re.compile(r"/api/v[12](?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
+_PATH = re.compile(r"/api/v[123](?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
 _MAX_DEPTH = 32
 _MAX_HEADER_BYTES = 32768
 _MAX_LENGTH_DIGITS = 20
@@ -153,11 +162,25 @@ def _key(value: str) -> str:
     return value
 
 
-def _row_digest(row: object) -> bytes:
+def _row_digest(row: object, *, qualified: bool = False) -> bytes:
     projection = row
     if isinstance(row, dict):
         if "operation_id" in row or "run_id" in row:
-            projection = {key: row[key] for key in ("operation_id", "run_id") if key in row}
+            projection = {
+                key: row[key] for key in ("target_id", "operation_id", "run_id") if key in row
+            }
+        elif qualified and isinstance(row.get("locator"), dict):
+            locator = row["locator"]
+            projection = {
+                key: locator[key]
+                for key in (
+                    "target_id",
+                    "repository_type",
+                    "repository_id",
+                    "commit_sha",
+                    "publication_id",
+                )
+            }
         elif "repository_id" in row:
             projection = {
                 key: row[key]
@@ -201,6 +224,8 @@ class ApiClient:
         self._archive_id = config.expected_archive_id
         self._capabilities: Capabilities | None = None
         self._read_profile: ReadProfile | None = None
+        self._qualified_profile: QualifiedReadProfile | None = None
+        self._target_archives: dict[str, str] = {}
         self._operations: dict[str, ClientOperation] = {}
         self._operation_requests: dict[str, str] = {}
 
@@ -233,8 +258,13 @@ class ApiClient:
             self._archive_id = archive_id
 
     def _payload(  # noqa: PLR0912 - one bounded frame validation boundary
-        self, response: httpx.Response, deadline: float | None = None
+        self, response: httpx.Response, deadline: float | None = None, *, qualified: bool = False
     ) -> dict[str, Any]:
+        limit = (
+            min(self.config.max_response_bytes, MAX_QUALIFIED_BYTES)
+            if qualified
+            else self.config.max_response_bytes
+        )
         headers = response.headers
         if sum(len(key) + len(value) for key, value in headers.raw) > _MAX_HEADER_BYTES:
             raise ClientProtocolError
@@ -260,13 +290,13 @@ class ApiClient:
             ):
                 raise ClientProtocolError
             length = int(lengths[0])
-            if length > self.config.max_response_bytes:
+            if length > limit:
                 raise ClientProtocolError
         body = bytearray()
         for part in response.iter_bytes():
             if deadline is not None and self.monotonic() >= deadline:
                 raise ClientConnectionError
-            if len(body) + len(part) > self.config.max_response_bytes:
+            if len(body) + len(part) > limit:
                 raise ClientProtocolError
             body.extend(part)
         if length is not None and len(body) != length:
@@ -274,6 +304,8 @@ class ApiClient:
         if deadline is not None and self.monotonic() >= deadline:
             raise ClientConnectionError
         try:
+            if qualified:
+                check_decode_budget(body)
             payload = json.loads(
                 body.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant
             )
@@ -294,7 +326,7 @@ class ApiClient:
             raise ClientProtocolError
         return content
 
-    def _exchange(  # noqa: PLR0912, PLR0913 - one bounded request/response ownership boundary
+    def _exchange(  # noqa: PLR0912, PLR0913, PLR0915 - one bounded request/response ownership boundary
         self,
         method: str,
         path: str,
@@ -305,6 +337,12 @@ class ApiClient:
         deadline: float | None = None,
         expected_status: Literal[200, 202] | None = None,
     ) -> tuple[dict[str, Any], httpx.Headers]:
+        qualified = path.startswith("/api/v3/reads/")
+        if (self.config.target_id is not None or self.config.desired_target_id is not None) and (
+            method != "GET"
+            or (not qualified and path not in {"/api/v1/capabilities", "/api/v1/version"})
+        ):
+            raise ClientProtocolError
         if self._http.is_closed:
             raise ClientConnectionError
         if expected_status is not None and (
@@ -358,7 +396,7 @@ class ApiClient:
                 ) as response:
                     if response.is_redirect:
                         raise ClientProtocolError  # noqa: TRY301 - classified after transmission
-                    payload = self._payload(response, deadline)
+                    payload = self._payload(response, deadline, qualified=qualified)
                     if response.status_code >= HTTPStatus.BAD_REQUEST:
                         self._remote_error(response.status_code, payload)
                     if response.status_code != required_status:
@@ -402,24 +440,54 @@ class ApiClient:
             request_id=problem.request_id,
         )
 
-    def read(
-        self, path: str, params: Mapping[str, Any] | None = None, *, _deadline: float | None = None
+    def read(  # noqa: PLR0912 - independent negotiated profiles and legacy compatibility
+        self,
+        path: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        _deadline: float | None = None,
+        expected_publication: PublicationLocator | None = None,
     ) -> MetadataRead:
         if not isinstance(path, str):
             raise ClientProtocolError
-        logical = "/api/v1" + path[7:] if path.startswith("/api/v2/") else path
-        indexed = self.config.read_profile == "indexed" and indexed_route(logical) is not None
+        qualified = self.config.read_profile == "target-qualified"
+        explicit = path.startswith("/api/v3/reads/")
+        if path.startswith("/api/v3/") and (not explicit or not qualified):
+            raise ClientProtocolError
+        logical = (
+            "/api/v1" + path.removeprefix("/api/v3/reads")
+            if explicit
+            else ("/api/v1" + path[7:] if path.startswith("/api/v2/") else path)
+        )
+        mapped = indexed_route(logical)
+        indexed = self.config.read_profile == "indexed" and mapped is not None
         if path.startswith("/api/v2/") and not indexed:
             raise ClientProtocolError
+        scoped = qualified and mapped is not None
+        allowed = (
+            _CATALOG_FILTERS
+            if logical.startswith("/api/v1/catalog/") or logical == "/api/v1/library"
+            else {"limit", "cursor", "selector", "type", "after"}
+        )
+        if scoped:
+            allowed = allowed | {"target_id", "desired_target_id", "report_type"}
         if params is not None and any(
-            key
-            not in (
-                _CATALOG_FILTERS
-                if logical.startswith("/api/v1/catalog/") or logical == "/api/v1/library"
-                else {"limit", "cursor", "selector", "type", "after"}
-            )
-            or redact_text(str(value)) != str(value)
+            key not in allowed or redact_text(str(value)) != str(value)
             for key, value in params.items()
+        ):
+            raise ClientProtocolError
+        if scoped and mapped is not None:
+            return self._qualified_read(mapped, params, _deadline, expected_publication)
+        if (
+            explicit
+            or expected_publication is not None
+            or (
+                qualified
+                and logical not in {"/api/v1/version", "/api/v1/capabilities"}
+                and not re.fullmatch(
+                    r"/api/v1/operations(?:/[a-f0-9]{32}(?:/(?:result|events))?)?", logical
+                )
+            )
         ):
             raise ClientProtocolError
         if indexed:
@@ -459,8 +527,61 @@ class ApiClient:
             raise ClientConnectionError
         return result
 
-    def read_profile(self, *, _deadline: float | None = None) -> ReadProfile:
-        """Negotiate only the explicitly selected indexed contract, with pinned authority."""
+    def _qualified_read(
+        self,
+        mapped: str,
+        params: Mapping[str, Any] | None,
+        deadline: float | None,
+        expected: PublicationLocator | None,
+    ) -> ClientQualifiedRead:
+        actual = "/api/v3/reads" + mapped.removeprefix("/api/v2")
+        selected = select_qualified(
+            actual,
+            params or {},
+            target_id=self.config.target_id,
+            desired_target_id=self.config.desired_target_id,
+        )
+        profile3 = self.qualified_read_profile(_deadline=deadline)
+        payload, _ = self._exchange("GET", actual, params=selected.query, deadline=deadline)
+        try:
+            frame = validate_frame(selected, profile3, payload, expected)
+        except KeyError, TypeError, ValueError, HfcacheError:
+            raise ClientProtocolError from None
+        identities = {item.target_id: item.archive_id for item in frame.observation.targets}
+        if any(self._target_archives.get(key, value) != value for key, value in identities.items()):
+            raise ClientProtocolError
+        combined = self._target_archives | identities
+        if len(combined) > MAX_STORAGE_TARGETS or len(set(combined.values())) != len(combined):
+            raise ClientProtocolError
+        self._target_archives = combined
+        if deadline is not None and self.monotonic() >= deadline:
+            raise ClientConnectionError
+        return frame
+
+    def qualified_read_profile(self, *, _deadline: float | None = None) -> QualifiedReadProfile:
+        """Pin the selected controller and original archive without accepting an older profile."""
+        if self.config.read_profile != "target-qualified":
+            raise ClientProtocolError
+        if self._qualified_profile is None:
+            try:
+                payload, _ = self._exchange("GET", "/api/v3/reads/profile", deadline=_deadline)
+                if sanitize(payload) != payload:
+                    raise ClientProtocolError
+                profile = QualifiedReadProfile.model_validate(payload)
+            except RemoteApiError as error:
+                if error.status_code == HTTPStatus.NOT_FOUND:
+                    raise ClientProtocolError from None
+                raise
+            except ValueError:
+                raise ClientProtocolError from None
+            self._identity(profile.original_archive_id)
+            self._qualified_profile = profile
+        return self._qualified_profile
+
+    def read_profile(self, *, _deadline: float | None = None) -> ReadProfile | QualifiedReadProfile:
+        """Negotiate the explicitly selected read contract and pin its controller."""
+        if self.config.read_profile == "target-qualified":
+            return self.qualified_read_profile(_deadline=_deadline)
         if self.config.read_profile != "indexed":
             raise ClientProtocolError
         if self._read_profile is None:
@@ -529,7 +650,7 @@ class ApiClient:
             if current != identity or not isinstance(page.envelope.data.get(field), list):
                 raise ClientProtocolError
             for row in page.envelope.data[field]:
-                digest = _row_digest(row)
+                digest = _row_digest(row, qualified=isinstance(page, ClientQualifiedRead))
                 if (
                     digest in rows_seen
                     or len(rows_seen) * len(digest) >= self.config.max_response_bytes
@@ -555,7 +676,11 @@ class ApiClient:
         key: str | None = None,
         on_key: Callable[[str], None] | None = None,
     ) -> Submission:
-        if path not in JOB_ROUTES:
+        if (
+            self.config.target_id is not None
+            or self.config.desired_target_id is not None
+            or path not in JOB_ROUTES
+        ):
             raise ClientProtocolError
         retained = _key(uuid4().hex if key is None else key)
         content = self._encode_body(body)
@@ -880,7 +1005,9 @@ class ApiClient:
     ) -> CatalogRead[CatalogSearchPayload]:
         return validate_catalog(
             self.read("/api/v1/catalog/search", self._catalog_params(query)),
-            CatalogSearchPayload,
+            QualifiedCatalogSearchPayload
+            if self.config.read_profile == "target-qualified"
+            else CatalogSearchPayload,
             "catalog.search",
         )
 
@@ -910,10 +1037,19 @@ class ApiClient:
         revision_scope: Literal["current", "retained"] = "current",
         commit_sha: str | None = None,
         publication_id: str | None = None,
-    ) -> CatalogRead[CatalogDetailPayload]:
+    ) -> CatalogRead[CatalogDetailPayload] | CatalogRead[QualifiedCatalogDetailPayload]:
         params = self._catalog_exact(revision_scope, commit_sha, publication_id)
+        response = self.read(self._catalog_path(identity), params)
+        if isinstance(response, ClientQualifiedRead):
+            qualified = validate_catalog(response, QualifiedCatalogDetailPayload, "catalog.detail")
+            if qualified.payload is not None and (
+                qualified.payload.entry.repository_type,
+                qualified.payload.entry.repository_id,
+            ) != (identity.type, identity.id):
+                raise ClientProtocolError
+            return qualified
         found = validate_catalog(
-            self.read(self._catalog_path(identity), params),
+            response,
             CatalogDetailPayload,
             "catalog.detail",
         )

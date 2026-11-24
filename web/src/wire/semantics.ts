@@ -37,6 +37,11 @@ import {
 } from "./indexed-semantics";
 import { pythonIsPrintable } from "./unicode";
 import {
+    applyQualifiedSemantic,
+    qualifiedContextIds,
+    qualifiedSemanticIds,
+} from "./qualified-semantics";
+import {
     applyUiSemantic,
     uiSemanticIds,
     uiContextSemanticIds,
@@ -236,12 +241,18 @@ export const implementedSemanticIds: readonly string[] = [
     ...cardSemanticIds,
     ...indexedSemanticIds,
     ...indexedContextSemanticIds,
+    ...qualifiedSemanticIds,
+    ...qualifiedContextIds,
     ...jobSemanticIds,
     ...jobRecoverySemanticIds,
     ...storageProviderSemanticIds,
 ];
 
 export function applySemantic(id: string, value: unknown): void {
+    if (qualifiedSemanticIds.includes(id)) {
+        applyQualifiedSemantic(id, value);
+        return;
+    }
     if (storageProviderSemanticIds.includes(id)) {
         applyStorageProviderSemantic(id, value);
         return;

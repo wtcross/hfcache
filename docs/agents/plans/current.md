@@ -4,11 +4,11 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) |
-| Current task | [STG-004](tasks/stg-004-target-aware-execution.md) |
+| Current task | [STG-005](tasks/stg-005-target-qualified-reads.md) |
 | Execution model | `gpt-6.2-sol` for remaining work; completed execution records retain their recorded model |
-| Next action | Implement target-aware job admission, retry, execution and recovery under the existing global exclusion. |
+| Next action | Implement target-qualified Library reads and exact consumer locators. |
 | Last completed plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) (completed 2026-11-14) |
-| Last completed task | [STG-003](tasks/stg-003-host-storage-provider.md) (installed `a8c6208d`) |
+| Last completed task | [STG-004](tasks/stg-004-target-aware-execution.md) (`a7122b92`) |
 | Branch | main |
 | Updated | 2026-11-24 |
 

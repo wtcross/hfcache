@@ -192,6 +192,24 @@ describe("bounded exact-publication fragments", () => {
             expect(isRepositoryTab(tab)).toBe(true);
         },
     );
+    test("pins an explicit storage target without changing the original bookmark syntax", () => {
+        const original = repositoryFragment({ pair, tab: "files" });
+        const qualified = repositoryFragment({
+            pair,
+            tab: "files",
+            targetId: "secondary",
+        });
+        expect(qualified).toBe(original + "&target_id=secondary");
+        expect(parseRepositoryFragment(qualified)).toEqual({
+            pair,
+            tab: "files",
+            targetId: "secondary",
+        });
+        expect(parseRepositoryFragment(original)).toEqual({
+            pair,
+            tab: "files",
+        });
+    });
     test("old retained and repaired instances with the same SHA remain separate", () => {
         const repaired = { ...pair, publicationId: "c".repeat(32) };
         const original = parseRepositoryFragment(
@@ -221,6 +239,11 @@ describe("bounded exact-publication fragments", () => {
         `#commit_sha=${pair.commitSha}&publication_id=${"B".repeat(32)}`,
         `#commit_sha=${pair.commitSha}&publication_id=${pair.publicationId}&commit_sha=${pair.commitSha}`,
         "#tab=files&tab=files",
+        "#tab=files&target_id=default&target_id=secondary",
+        "#target_id=../../default",
+        "#target_id=Secondary",
+        "#target_id=",
+        "#target_id=secondary%0A",
         "#tab=files&%74ab=overview",
         "#tab=unknown",
         "#tab=Files",

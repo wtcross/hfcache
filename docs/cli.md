@@ -50,7 +50,9 @@ hfcache --client-config /etc/hfcache/client.toml --json status
 | `--api-url URL` | none | Explicit API URL, mutually exclusive with `--api-socket`; overrides the configured endpoint group |
 | `--api-socket PATH` | none | Explicit API Unix socket; overrides the configured endpoint group |
 | `--api-token-file PATH` | none | Explicit API credential source, distinct from the Hub `--token-file` |
-| `--read-profile legacy\|indexed` | client `read_profile`, default `legacy` | Explicit metadata read contract, with authenticated profile negotiation for indexed reads |
+| `--read-profile legacy\|indexed\|target-qualified` | client `read_profile`, default `legacy` | Select a metadata contract. Indexed and target-qualified reads authenticate their profile before reading |
+| `--target-id ID` | client `target_id`, normally absent | Select observed copies on one storage target for a qualified read |
+| `--desired-target-id ID` | client `desired_target_id`, normally absent | Filter aggregate qualified repository results by saved Library destination |
 | `--detach` | off | Return separately identified admission after a keyed job's 202 rather than waiting for its terminal result |
 | `--idempotency-key KEY` | generated before POST | Deliberate same-route/body retry using an existing nonsecret key; no automatic new-key replay |
 | `--wait-timeout SECONDS` | client `wait_timeout` | Finite total observation budget for a submitted job or `operations wait`, not server cancellation or its queue/lock deadline |
@@ -622,6 +624,11 @@ observation` line with request ID and observation, bounded to4 KiB, including in
 quiet mode. The controller, target, generation and original report identity stay
 fixed throughout collection. A stale or incomplete observation remains qualified
 after reconstruction.
+
+With the target-qualified profile, JSON includes the schema-3 observation and
+the locator on exact publication reads. Human output includes the selected
+targets and their observed coverage. Supply a target for an exact report.
+[Qualified client options and examples](api-client.md#read-multiple-storage-targets)
 
 ### `verify`
 

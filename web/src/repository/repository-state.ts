@@ -19,6 +19,10 @@ import type {
     IndexedReportPayload,
     IndexedStatusPayload,
     ReadObservation,
+    QualifiedObservation,
+    QualifiedPlacement,
+    QualifiedRevision,
+    PublicationLocator,
     ReferencePayload,
     RepositoriesPayload,
     RepositoryCardRead,
@@ -65,6 +69,11 @@ export interface RepositoryPagination {
 export interface RepositorySnapshot {
     readonly indexed: boolean;
     readonly observation: ReadObservation | null;
+    readonly qualifiedObservation?: QualifiedObservation | null;
+    readonly locator?: PublicationLocator | null;
+    readonly qualifiedRevisions?: readonly QualifiedRevision[];
+    readonly desiredTargetId?: string | null;
+    readonly placements?: readonly QualifiedPlacement[];
     readonly availability: "initializing" | "unavailable" | null;
     readonly generation: number;
     readonly authGeneration: number;
@@ -113,7 +122,8 @@ export interface RepositorySnapshot {
 type Controller = Pick<
     SessionController,
     "snapshot" | "subscribe" | "queries" | "apiReads"
->;
+> &
+    Partial<Pick<SessionController, "discoverQualified">>;
 interface Slot<T> {
     readonly handle: QueryHandle<T, EmptyPayload>;
     readonly unsubscribe: () => void;
@@ -947,7 +957,11 @@ function createLegacyRepositoryStore(controller: Controller) {
         sessionChanged();
         let checked: ExactPublication;
         try {
-            if (!isRepositoryTab(nextView.tab)) throw new Error("invalid");
+            if (
+                nextView.targetId !== undefined ||
+                !isRepositoryTab(nextView.tab)
+            )
+                throw new Error("invalid");
             checked = exactPublication(
                 nextTarget,
                 nextView.pair ?? {

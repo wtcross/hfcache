@@ -10,10 +10,23 @@ import pytest
 from pydantic import BaseModel, TypeAdapter
 
 from hfcache import archive
-from hfcache.indexed_wire_models import _Projection, _SchemaOne
+from hfcache.client_qualified_models import ClientQualifiedRead
+from hfcache.indexed_wire_models import (
+    IndexedManifestFilesPayload,
+    IndexedRunReportPayload,
+    _Projection,
+    _SchemaOne,
+)
 from hfcache.job_contract import AttemptState
+from hfcache.qualified_read_models import QualifiedLibraryPayload, validate_qualified_binding
 from hfcache.read_models import ReadCapability
-from hfcache.wire_registry import AUTHORITIES, ROUTES, request_authorities, validate_payload
+from hfcache.wire_registry import (
+    AUTHORITIES,
+    QUALIFIED_ROUTES,
+    ROUTES,
+    request_authorities,
+    validate_payload,
+)
 from hfcache.wire_schema import build_contracts
 from tests import web_wire_corpus
 
@@ -32,8 +45,10 @@ def original_models():
         "hfcache.catalog_query_models",
         "hfcache.catalog_refresh_models",
         "hfcache.client_models",
+        "hfcache.client_qualified_models",
         "hfcache.read_models",
         "hfcache.indexed_wire_models",
+        "hfcache.qualified_read_models",
         "hfcache.host_models",
         "hfcache.host_actions_models",
         "hfcache.config_models",
@@ -65,7 +80,7 @@ def original_models():
 
 
 def test_original_serializer_corpus_covers_every_public_named_definition(corpus):
-    assert len(corpus) == 1135
+    assert len(corpus) == 1190
     assert len({entry["case_id"] for entry in corpus}) == len(corpus)
     names = {entry["definition"] for entry in corpus}
     assert names == build_contracts()["definitions"].keys()
@@ -145,6 +160,113 @@ def test_mode_fixture_inventory_and_original_canonical_request_bodies_are_comple
         "revision": None,
         "run_id": None,
     }
+
+
+def test_qualified_routes_have_independent_selected_sql_responses(corpus):
+    frames = [entry for entry in corpus if entry["definition"] == "ClientQualifiedRead"]
+    for route in QUALIFIED_ROUTES:
+        samples = [entry for entry in corpus if entry["case_id"].endswith("-" + route.id)]
+        assert samples, route.id
+        for entry in samples:
+            if route.response_kind == "raw":
+                assert entry["definition"] == route.success
+            else:
+                assert entry in frames
+                frame = ClientQualifiedRead.model_validate(entry["value"])
+                assert frame.envelope.command in route.commands
+                assert route.success is not None
+                validate_qualified_binding(
+                    frame, validate_payload(route.success, frame.envelope.data)
+                )
+
+
+def test_qualified_library_retains_per_target_local_evidence_during_outage(corpus):
+    first, current, stale = [
+        ClientQualifiedRead.model_validate(entry["value"])
+        for entry in corpus
+        if entry["case_id"].endswith("-qualified_library")
+    ]
+    original, second = first.observation.targets
+    assert original.catalog_generation is not None
+    assert second.catalog_generation is None
+    assert [item.state for item in current.observation.targets] == [
+        "current_as_observed",
+        "current_as_observed",
+    ]
+    assert [item.state for item in stale.observation.targets] == ["current_as_observed", "stale"]
+    live_library = QualifiedLibraryPayload.model_validate(current.envelope.data)
+    stale_library = QualifiedLibraryPayload.model_validate(stale.envelope.data)
+    (row,) = stale_library.rows
+    live = {item.locator: item for item in live_library.rows[0].placements}
+    assert set(live) == {item.locator for item in row.placements}
+    colliding = [item for item in row.placements if item.locator.commit_sha == f"{11:040x}"]
+    assert {item.verification_state for item in colliding} == {"verified", "failed"}
+    assert {item.locator.target_id: item.availability for item in colliding} == {
+        "default": "last_observed",
+        second.target_id: "unavailable",
+    }
+    (entry,) = stale_library.search.entries
+    representative = next(p for p in colliding if p.locator == entry.representative_locator)
+    assert representative.membership == "retained"
+    peer = next(p for p in colliding if p.locator.target_id != representative.locator.target_id)
+    changed = stale_library.model_dump(mode="json")
+    member = next(
+        m
+        for m in changed["rows"][0]["members"]
+        if m["target_id"] == representative.locator.target_id
+    )
+    member["representative_revision"]["verification_state"] = peer.verification_state
+    with pytest.raises(ValueError, match="Qualified read identity"):
+        QualifiedLibraryPayload.model_validate(changed)
+    member["representative_revision"]["verification_state"] = representative.verification_state
+    member["current_revision"] = None
+    QualifiedLibraryPayload.model_validate(changed)
+    assert member["status"]["verification_state"] != representative.verification_state
+    member["status"]["verification_state"] = representative.verification_state
+    with pytest.raises(ValueError, match="Qualified read identity"):
+        QualifiedLibraryPayload.model_validate(changed)
+    member["status"] = None
+    QualifiedLibraryPayload.model_validate(changed)
+
+
+@pytest.mark.parametrize(
+    ("route_id", "definition"),
+    [
+        ("qualified_files", "IndexedManifestFilesPayload"),
+        ("qualified_report", "IndexedReportPayload"),
+    ],
+)
+def test_qualified_collisions_refuse_valid_evidence_from_the_wrong_target(
+    corpus, route_id, definition
+):
+    frames = {}
+    for entry in corpus:
+        if entry["case_id"].endswith("-" + route_id):
+            frame = ClientQualifiedRead.model_validate(entry["value"])
+            if route_id != "qualified_report" or frame.envelope.run_id == "1" * 32:
+                frames.setdefault(frame.observation.targets[0].target_id, frame)
+    assert len(frames) == 2
+    original = frames.pop("default")
+    (other,) = frames.values()
+    left = validate_payload(definition, original.envelope.data)
+    right = validate_payload(definition, other.envelope.data)
+    if route_id == "qualified_files":
+        assert isinstance(left, IndexedManifestFilesPayload)
+        assert isinstance(right, IndexedManifestFilesPayload)
+        assert original.publication is not None
+        assert other.publication is not None
+        assert original.publication.commit_sha == other.publication.commit_sha
+        assert original.publication.publication_id == other.publication.publication_id
+        assert original.publication.export.archive_id != other.publication.export.archive_id
+        assert left.entries != right.entries
+    else:
+        assert isinstance(left, IndexedRunReportPayload)
+        assert isinstance(right, IndexedRunReportPayload)
+    assert left.source_digest != right.source_digest
+    with pytest.raises(ValueError, match="Qualified read identity"):
+        validate_qualified_binding(original, right)
+    with pytest.raises(ValueError, match="Qualified read identity"):
+        validate_qualified_binding(other, left)
 
 
 def test_factory_needs_no_network_or_archive_initialization_and_cleans_its_tree(

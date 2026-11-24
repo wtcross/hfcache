@@ -3,6 +3,66 @@
 AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.qualified_read_models._three",
+            "0274cac256a40b4938ab6ed819a5dfca988271944d48e3f3fb74db1bafeb50d2",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedReadProfile.exact_capabilities",
+            "3f7cf126cec56bc173c52fee5a508d33e6fcbc995ea22c15736219126c57c59f",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedObservation.selected_targets",
+            "59c226a7a033f50d32430ca78af8bc7039451e7b3bfd7a2a9005f9b999b47a79",
+        ),
+        (
+            "hfcache.qualified_read_models.PublicationLocator.published_paths",
+            "d2399525882cb48679d4f25ea19828de45db841f5f691277320c8e954d5819b8",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedRead.usable_scope",
+            "303da8488443ec3f7f7b821325116ed9c860d978ffb8f75d3e96cbd8a0a1e257",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedCatalogEntry.observed_members",
+            "487c91512c041db162433065b0206e637b03337fed1cd42175be4c95ef32291b",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedCatalogSearchPayload.bounded_placements",
+            "9b215a1aa69cdbd63203400ebfc5334a6940548251b14ca6a0f13efe6c60e9d3",
+        ),
+        (
+            "hfcache.qualified_read_models.LocatedObservation.publication_identity",
+            "6cc1f2e88c40253a59d9a34cd95780d97fc7fd7c878bf16a0a3c41da802c8766",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedCatalogDetailPayload.distinct_observations",
+            "44e09d3c20250225e524d2806036b6a5df551ee9e5be7941335a86a685f26513",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedLibraryPayload.same_page",
+            "2242015f9e6639d63b50671a6102faf67b85b1cc4d2a3f73b72b5ab69316ac64",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedArchive.hidden_archive_root",
+            "65a4beb2524df5eb92fca5d7bacca6cedbedfdfabe3b8f0c005f242209bd70a3",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedRevision.exact_revision",
+            "12b3eab6e7116fad1b7f9dd8d2a86a252ccadd65723502e34c34aec896bb55ef",
+        ),
+        (
+            "hfcache.qualified_read_models.QualifiedRun.report_identity",
+            "c8b276d607392862ba8f13b61bc4fb7f8e40794b40a7a1b3ccb5045358a6cf27",
+        ),
+        (
+            "hfcache.client_qualified_models.ClientQualifiedRead.required_envelope_version",
+            "7ab9f142ad2189a94a90f2e26c29dbfdab91ff46e275543349fd5b93f75bcfac",
+        ),
+        (
+            "hfcache.client_qualified_models.ClientQualifiedRead.coherent_envelope",
+            "1f431f1da70f65495774d4c7ba7295a43ffd8fd5fcf7286d9efd756dde700b69",
+        ),
+        (
             "hfcache.storage_provider_contract._confirmed",
             "4f38341b55434ab5ff3ddd6028245e458c3e3f7052aaa9be3b29f9a37da1709a",
         ),
@@ -733,6 +793,46 @@ AUDITED_HOOKS: dict[str, str] = dict(  # noqa: C406 - multiline source pins rema
 AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins remain reviewable
     (
         (
+            "hfcache.client_qualified",
+            "05a928cd02dce22205c4ccfe2068f2586e20f2be8d350d520906ee7d25448f8b",
+        ),
+        (
+            "hfcache.target_identity",
+            "4ea755b85dae7be78603c4655586461713348fb389f2f264d6899da3c569c1d9",
+        ),
+        (
+            "hfcache.qualified_selection",
+            "a7f625b9f99370f0f9fa06ea5f89ad36a8729a5ee2c0fe524058814302c975fa",
+        ),
+        (
+            "hfcache.api.qualified_reads",
+            "677560fa1535495b64f124a364c26bacce838ece9c047ce9e257d2d82b58c957",
+        ),
+        (
+            "hfcache.services.qualified_queries",
+            "bc254eea1dd448056464dc1ac50504ee9f516100dfe1492cbff0fce29df71266",
+        ),
+        (
+            "hfcache.services.qualified_scope",
+            "0001c8f7c843c7d39e307724d9ac614e75bea163c0e23a2b662918dfeb8f5408",
+        ),
+        (
+            "hfcache.services.qualified_catalog",
+            "2df077b70080a9c8ac1f0e89f709445c0491fe8f40535e9a29ea35fc5e11ca16",
+        ),
+        (
+            "hfcache.services.qualified_repository",
+            "e7813c19e250ffca6d9126df8328cf73038ba7815eeb294073943040496779ea",
+        ),
+        (
+            "hfcache.qualified_read_models",
+            "24a37cd1609191c36ef09cb008c03246ad638705fe0f749b3eaa77a18d9b7c80",
+        ),
+        (
+            "hfcache.client_qualified_models",
+            "dff492654834da91d8746ec4509b8de7bcd415a08c744f0e767e897cd574e2ab",
+        ),
+        (
             "hfcache.storage_provider_contract",
             "848d77a2f4e92583c7729efe57383b7be39cc20a565cb1d3883b24e4e327735c",
         ),
@@ -785,19 +885,19 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.client_indexed",
-            "9fe30cb0b98d2b14ba82919cf5966c850c3fd3b5a60761c5320814e22011e7f2",
+            "1583452224d262c2ecb7eeb849fc75f3a9a6e7b638ddb8e06f91d61679cc135b",
         ),
         (
             "hfcache.services.indexed_catalog",
-            "150f427e4eb47940ad8c8eb301ddb4690e6966cc5273ad2a5073b321e338f959",
+            "a2327cf30ad8cdeb058f7216d0d0f7853889e5ffb4972d02ccb8413b204f845a",
         ),
         (
             "hfcache.services.indexed_reports",
-            "bc1127f25da4875f1bb7683561e4f923a0b9f26e388d351ef68b96677bf7d034",
+            "2f322017949f9cd7c293ef5288c883243cf9e914ac8bf425f0091eb8e0465ae7",
         ),
         (
             "hfcache.services.indexed_repository",
-            "f6f997a1e3c06c5c4c14262fbd7a508e67119c9d4b7722e03ebf59bd3783e4dd",
+            "5d21e8253be01fc2f27631c59851ec2ef41627fb3d9e6dd3f6cd5b6b0545ae99",
         ),
         (
             "hfcache.services.indexed_queries",
@@ -835,7 +935,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.metadata",
-            "35d81b7b80664169c58e94bb8901f16f263b2b92a09fc93dcd4759e9ecfca2e1",
+            "033d11c1c04f10a8bdd56f365c801449dc56d534feaf1cf5dd4556dea5ee2a55",
         ),
         (
             "hfcache.catalog_storage",
@@ -871,7 +971,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.ui_models", "f2ffbaf14d89e3cb7701490ab337a7f20c812b3f20d5523f52b9b76127ca8d0e"),
         (
             "hfcache.api.app",
-            "7b7bf54488d1797dc206cff2b1d8dc31d800258993abe89e9d0ab3c49bdc3d5b",
+            "a3ce9a39050a11caa8edad2f1347e04d8055f387e2b741804aff34797094facc",
         ),
         (
             "hfcache.api.catalog",
@@ -915,11 +1015,11 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.client",
-            "ea6585054b61e5917baeaac8d01fff4c4dac13e6c89089353d19f53ce4b27a9b",
+            "7c6f9146d5bd99d84af2506556d87894008fb8f46682d6b0fd532a8d2772972b",
         ),
         (
             "hfcache.client_catalog",
-            "f308fe4daed85445e6302ffd5d5d3cb218d9c10b6f4d4906cdb1879ecec3474f",
+            "67831237b1014d1c1878c0c9b4a4bc8d7337376366e85e736fbdf2124e155ae1",
         ),
         (
             "hfcache.client_models",

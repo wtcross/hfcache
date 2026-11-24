@@ -5,14 +5,14 @@ import re
 from typing import TYPE_CHECKING
 
 from hfcache.client_errors import ClientProtocolError
-from hfcache.client_indexed import collect_report, observation_notice
+from hfcache.client_indexed import collect_report, observation_notice, report_archive_id
 from hfcache.client_models import (
     Capabilities,
     ClientIndexedRead,
     ClientRead,
-    MetadataRead,
     exact_version,
 )
+from hfcache.client_qualified_models import ClientQualifiedRead, MetadataRead
 from hfcache.errors import ConfigurationError, HfcacheError
 from hfcache.redaction import redact_text
 from hfcache.reporting import RecoveryReport, RunReport, VerificationReport
@@ -88,6 +88,15 @@ def read_runs_page(
     if response.envelope.exit_code:
         return response
     _successful_read(response, "runs")
+    if isinstance(response, ClientQualifiedRead):
+        runs = response.envelope.data["runs"]
+        if (
+            len(runs) > effective_limit
+            or (response.next_cursor is not None and not runs)
+            or (cursor is not None and response.next_cursor == cursor)
+        ):
+            raise ClientProtocolError
+        return response
     rows = response.envelope.data.get("runs")
     if (
         set(response.envelope.data) != {"runs"}
@@ -113,7 +122,7 @@ def read_run_report(client: ApiClient, run_id: str) -> MetadataRead:
     if response.envelope.exit_code:
         return response
     _successful_read(response, "runs read")
-    if isinstance(response, ClientIndexedRead):
+    if isinstance(response, (ClientIndexedRead, ClientQualifiedRead)):
         response = collect_report(
             response,
             checked,
@@ -138,7 +147,7 @@ def read_run_report(client: ApiClient, run_id: str) -> MetadataRead:
     if (
         response.envelope.run_id != checked
         or report.run_id != checked
-        or report.archive_id != response.archive_id
+        or report.archive_id != report_archive_id(response)
     ):
         raise ClientProtocolError
     run_read_metadata(response)
@@ -152,7 +161,7 @@ def run_read_metadata(response: MetadataRead) -> str | None:
     if response.envelope.command not in {"runs", "runs read"}:
         raise ClientProtocolError
     _successful_read(response, response.envelope.command)
-    if isinstance(response, ClientIndexedRead):
+    if isinstance(response, (ClientIndexedRead, ClientQualifiedRead)):
         return observation_notice(response)
     cursor = response.next_cursor
     if cursor is not None and not _CURSOR.fullmatch(cursor):

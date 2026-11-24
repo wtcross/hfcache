@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, Field, create_model
 
 from hfcache import indexed_wire_models as indexed_payloads
+from hfcache import qualified_read_models as qualified_payloads
 from hfcache import ui_models
 from hfcache import wire_models as payloads
 from hfcache.card_models import RepositoryCardRead
@@ -30,6 +31,7 @@ from hfcache.client_models import (
     ClientProblem,
     ClientRead,
 )
+from hfcache.client_qualified_models import ClientQualifiedRead
 from hfcache.config_models import (
     ConfigApplicationOutcome,
     ConfigRead,
@@ -93,6 +95,8 @@ AUTHORITIES: dict[str, Any] = {
     "ClientRead": ClientRead,
     "ClientIndexedRead": ClientIndexedRead,
     "ReadProfile": ReadProfile,
+    "QualifiedReadProfile": qualified_payloads.QualifiedReadProfile,
+    "ClientQualifiedRead": ClientQualifiedRead,
     "Acceptance": Acceptance,
     "ApiProblem": ClientProblem,
     "Capabilities": Capabilities,
@@ -152,6 +156,11 @@ AUTHORITIES: dict[str, Any] = {
     "PlacementLibraryPage": PlacementLibraryPage,
     "JobStorageScopeView": JobStorageScopeView,
 }
+AUTHORITIES.update(
+    (name, value)
+    for name, value in vars(qualified_payloads).items()
+    if name.startswith("Qualified") and name.endswith("Payload")
+)
 AUTHORITIES.update(
     (name, value)
     for name, value in vars(indexed_payloads).items()
@@ -827,6 +836,42 @@ INDEXED_ROUTES = (
     _indexed("repository_card", _INDEXED_PUBLICATION + "/card", "card read", "RepositoryCardRead"),
 )
 
+_QUALIFIED_PAYLOADS = {
+    "indexed_library": "QualifiedLibraryPayload",
+    "indexed_catalog_search": "QualifiedCatalogSearchPayload",
+    "indexed_catalog_detail": "QualifiedCatalogDetailPayload",
+    "indexed_status": "QualifiedStatusPayload",
+    "indexed_repositories": "QualifiedRepositoriesPayload",
+    "indexed_revisions": "QualifiedRevisionsPayload",
+    "indexed_runs": "QualifiedRunsPayload",
+}
+
+QUALIFIED_ROUTES = (
+    Route(
+        "qualified_read_profile",
+        "GET",
+        "/api/v3/reads/profile",
+        "default",
+        "raw",
+        (),
+        "QualifiedReadProfile",
+        (),
+        binding_ids=("qualified.profile",),
+    ),
+    *(
+        replace(
+            route,
+            id=route.id.replace("indexed_", "qualified_", 1),
+            path=route.path.replace("/api/v2/", "/api/v3/reads/", 1),
+            response_kind="qualified_read",
+            success=_QUALIFIED_PAYLOADS.get(route.id, route.success),
+            binding_ids=("qualified.response",),
+        )
+        for route in INDEXED_ROUTES
+        if route.response_kind == "indexed_read"
+    ),
+)
+
 
 LIBRARY_RESOURCE_ROUTES = (
     Route(
@@ -1339,6 +1384,7 @@ STORAGE_RESOURCE_ROUTES = tuple(
 ROUTES = (
     READ_ROUTES
     + INDEXED_ROUTES
+    + QUALIFIED_ROUTES
     + LIBRARY_RESOURCE_ROUTES
     + DURABLE_JOB_ROUTES
     + TARGET_JOB_ROUTES

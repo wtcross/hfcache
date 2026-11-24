@@ -55,6 +55,7 @@ from hfcache.api.lifecycle import MetadataPool, instance_lock
 from hfcache.api.maintenance import install_maintenance_routes
 from hfcache.api.models import ApiProblem, OperationView, PageQuery, ReadResponse
 from hfcache.api.operations import OperationLimits, OperationReceipt, OperationStore
+from hfcache.api.qualified_reads import install_qualified_routes
 from hfcache.api.runner import OperationRunner
 from hfcache.api.storage_targets import (
     install_storage_routes,
@@ -90,6 +91,7 @@ from hfcache.identity import CommitSha, PublicationId, RepositoryIdentity, RunId
 from hfcache.json_encoding import JsonLimitError, bounded_json_bytes, bounded_json_size
 from hfcache.logging import configure_daemon
 from hfcache.metadata import QueryBounds
+from hfcache.qualified_read_models import QualifiedRead, QualifiedReadProfile
 from hfcache.read_models import READ_CAPABILITIES, IndexedRead, ReadProfile
 from hfcache.redaction import RedactionSnapshot, is_sanitized_json, sanitize
 from hfcache.reporting import Envelope, RuntimeVersions
@@ -116,6 +118,7 @@ if TYPE_CHECKING:
     from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.services.indexed_queries import IndexedQueries, IndexedResult
     from hfcache.services.mcp_queries import QueryPage
+    from hfcache.services.qualified_queries import QualifiedQueries, QualifiedResult
     from hfcache.services.queries import MetadataQueries
     from hfcache.storage_models import StorageProviderPolicy
     from hfcache.verification_protocol import VerificationDelegate
@@ -133,8 +136,8 @@ _MAX_JSON_DEPTH = 32
 
 
 @dataclass(frozen=True, slots=True)
-class _PreparedIndexedRead:
-    payload: IndexedRead
+class _PreparedRead[T]:
+    payload: T
     body: bytes
     redaction: RedactionSnapshot
 
@@ -912,6 +915,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             application.state.read_index = None
             application.state.indexed_queries = None
             application.state.read_profile = None
+            application.state.qualified_queries = None
+            application.state.qualified_profile = None
             application.state.storage_state = None
             application.state.storage_provider_policy = None
             read_index = None
@@ -1069,6 +1074,16 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                             server.limits.max_page_size,
                             server.limits.max_response_bytes,
                         )
+                        if server.storage_targets.profile == "database":
+                            from hfcache.services.qualified_queries import (  # noqa: PLC0415
+                                QualifiedQueries,
+                            )
+
+                            qualified = QualifiedQueries(application.state.indexed_queries)
+                            application.state.qualified_queries = qualified
+                            application.state.qualified_profile = await asyncio.to_thread(
+                                qualified.profile
+                            )
                         application.state.read_profile = ReadProfile(
                             schema_version=2,
                             profile="indexed",
@@ -1282,6 +1297,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                     application.state.read_index = None
                     application.state.indexed_queries = None
                     application.state.read_profile = None
+                    application.state.qualified_queries = None
+                    application.state.qualified_profile = None
                     application.state.storage_state = None
                     application.state.storage_provider_policy = None
                 finally:
@@ -1325,11 +1342,22 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                     await startup.enter_async_context(
                         application.state.mcp_app.lifespan(application.state.mcp_app)
                     )
+                    qualified_mcp = application.state.qualified_mcp_app
+                    if qualified_mcp is not None:
+                        await startup.enter_async_context(qualified_mcp.lifespan(qualified_mcp))
                 if application.state.read_index is not None:
                     from hfcache.read_reconcile import ReadReconciler  # noqa: PLC0415
 
                     application.state.read_reconciler = ReadReconciler(
-                        application.state.read_index, application.state.policy
+                        application.state.read_index,
+                        application.state.policy,
+                        storage_targets=application.state.storage_state is not None,
+                        approved_policy=(
+                            None
+                            if server.authority.rootless_stock_marker
+                            or server.host_helper.profile == "rootless"
+                            else application.state.storage_provider_policy
+                        ),
                     )
                 try:
                     yield
@@ -1447,7 +1475,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
 
     async def indexed_payload(
         request: Request, read: Callable[[IndexedQueries], IndexedResult]
-    ) -> _PreparedIndexedRead:
+    ) -> _PreparedRead[IndexedRead]:
         pool = getattr(app.state, "pool", None)
         queries = getattr(app.state, "indexed_queries", None)
         if pool is None or pool.closed or queries is None:
@@ -1460,7 +1488,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
         )
         context = request.state.execution_context
 
-        def work() -> _PreparedIndexedRead:
+        def work() -> _PreparedRead[IndexedRead]:
             redaction = RedactionSnapshot.capture()
             page = read(queries.for_authority(authority))
             payload = IndexedRead(
@@ -1494,7 +1522,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             if not redaction.current():
                 message = "Indexed presentation became unavailable"
                 raise SafetyError.single(message, code="HFAPI009")
-            return _PreparedIndexedRead(payload, encoded, redaction)
+            return _PreparedRead(payload, encoded, redaction)
 
         lease = pool.submit(work)
         request.state.metadata_leases.append(lease)
@@ -1510,8 +1538,57 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
         prepared = await indexed_payload(request, read)
         return Response(prepared.body, media_type="application/json")
 
-    def read_profile(_request: Request) -> Response:
-        profile = getattr(app.state, "read_profile", None)
+    async def qualified_payload(
+        request: Request, read: Callable[[QualifiedQueries], QualifiedResult]
+    ) -> _PreparedRead[QualifiedRead]:
+        pool = getattr(app.state, "pool", None)
+        queries = getattr(app.state, "qualified_queries", None)
+        if pool is None or pool.closed or queries is None:
+            message = "Qualified metadata service is unavailable"
+            raise SafetyError.single(message, code="HFAPI009")
+        principal = request.state.principal
+        authority = (
+            f"{principal.authentication_method.value}:{principal.credential_class.value}:"
+            f"{principal.subject}"
+        )
+        context = request.state.execution_context
+
+        def work() -> _PreparedRead[QualifiedRead]:
+            redaction = RedactionSnapshot.capture()
+            page = read(queries.for_authority(authority))
+            payload = QualifiedRead(
+                schema_version=3,
+                request_id=context.request_id or "",
+                observation=page.observation,
+                publication=page.publication,
+                envelope=page.result.envelope(context),
+                next_cursor=page.next_cursor,
+            )
+            body = payload.model_dump(mode="json")
+            if not is_sanitized_json(body):
+                message = "Qualified presentation became unavailable"
+                raise SafetyError.single(message, code="HFAPI009")
+            try:
+                encoded = bounded_json_bytes(body, limit=server.limits.max_response_bytes)
+            except JsonLimitError:
+                raise RequestError(status_code=413) from None
+            return _PreparedRead(payload, encoded, redaction)
+
+        lease = pool.submit(work)
+        request.state.metadata_leases.append(lease)
+        prepared = await lease.future
+        if not prepared.redaction.current():
+            message = "Qualified presentation became unavailable"
+            raise SafetyError.single(message, code="HFAPI009")
+        return prepared
+
+    async def execute_qualified(
+        request: Request, read: Callable[[QualifiedQueries], QualifiedResult]
+    ) -> Response:
+        prepared = await qualified_payload(request, read)
+        return Response(prepared.body, media_type="application/json")
+
+    def profile_response(profile: ReadProfile | QualifiedReadProfile | None) -> Response:
         if profile is None:
             message = "Indexed metadata service is unavailable"
             raise SafetyError.single(message, code="HFAPI009")
@@ -1530,8 +1607,17 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             lambda request, *, repositories: _page_query(
                 request, server, repositories=repositories
             ),
-            read_profile,
+            lambda _: profile_response(app.state.read_profile),
         )
+        if server.storage_targets.profile == "database":
+            install_qualified_routes(
+                app,
+                execute_qualified,
+                lambda request, *, repositories: _page_query(
+                    request, server, repositories=repositories
+                ),
+                lambda _: profile_response(app.state.qualified_profile),
+            )
 
     if server.mcp_enabled:
         # Optional import is deliberately below the enabled branch: base/server
@@ -1625,6 +1711,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             prepared = await indexed_payload(get_http_request(), read)
             return prepared.payload
 
+        async def execute_mcp_qualified(
+            read: Callable[[QualifiedQueries], QualifiedResult],
+        ) -> QualifiedRead:
+            return (await qualified_payload(get_http_request(), read)).payload
+
         indexed = server.read_index.profile == "indexed"
         app.state.mcp_app = create_mcp_app(
             lambda: getattr(app.state, "credentials", None),
@@ -1637,9 +1728,19 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             max_page_size=server.limits.max_page_size,
             indexed=indexed,
         )
+        app.state.qualified_mcp_app = (
+            create_mcp_app(
+                lambda: getattr(app.state, "credentials", None),
+                qualified=execute_mcp_qualified,
+                max_page_size=server.limits.max_page_size,
+            )
+            if indexed and server.storage_targets.profile == "database"
+            else None
+        )
         app.state.mcp_server = app.state.mcp_app.state.fastmcp_server
         app.state.mcp_transport = BoundedMCPTransport(
             app.state.mcp_app,
+            qualified=app.state.qualified_mcp_app,
             capacity=server.limits.metadata_workers + server.limits.metadata_queue,
             maximum=server.limits.max_response_bytes,
             indexed=indexed,

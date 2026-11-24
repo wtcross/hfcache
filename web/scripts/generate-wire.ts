@@ -23,6 +23,8 @@ for (const [relative, exportName] of [
     ["config-semantics.ts", "configSemanticIds"],
     ["card-semantics.ts", "cardSemanticIds"],
     ["indexed-semantics.ts", "indexedSemanticIds"],
+    ["qualified-semantics.ts", "qualifiedSemanticIds"],
+    ["qualified-semantics.ts", "qualifiedContextIds"],
     ["indexed-semantics.ts", "indexedContextSemanticIds"],
     ["job-semantics.ts", "jobSemanticIds"],
     ["job-recovery-semantics.ts", "jobRecoverySemanticIds"],
@@ -426,6 +428,7 @@ const routes = array(ir.routes).map((entry) => {
             "operation_result",
             "ui_bootstrap",
             "indexed_read",
+            "qualified_read",
         ].includes(string(route.response_kind)) ||
         !["none", "opaque"].includes(string(route.cursor))
     )
@@ -449,7 +452,16 @@ const routes = array(ir.routes).map((entry) => {
         throw new Error("Unbound path parameters.");
     array(route.query_parameters).forEach((parameter) => {
         const record = object(parameter);
-        keys(record, ["name", "node", "repeated"]);
+        const fields = ["name", "node", "repeated"];
+        if (Object.hasOwn(record, "required")) {
+            if (
+                record.required !== true ||
+                route.response_kind !== "qualified_read"
+            )
+                throw new Error("Unexpected required query field.");
+            fields.push("required");
+        }
+        keys(record, fields);
         name(record.name);
         typeOf(record.node);
         if (boolean(record.repeated) && object(record.node).kind !== "array")
@@ -506,7 +518,7 @@ function parameters(value: unknown, query: boolean): unknown {
             return {
                 name: string(parameter.name),
                 node: parameter.node,
-                required: !query,
+                required: !query || parameter.required === true,
             };
         }),
     };

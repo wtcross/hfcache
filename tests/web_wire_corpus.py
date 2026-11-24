@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import pytest
 from pydantic import BaseModel, TypeAdapter
 
 from hfcache.api.command_models import CommandModel
@@ -49,6 +50,7 @@ from hfcache.client_models import (
     ClientProblem,
     ClientRead,
 )
+from hfcache.client_qualified_models import ClientQualifiedRead
 from hfcache.config import ApplicationConfig, RepositoryConfig
 from hfcache.config_models import (
     ConfigApplicationSubmission,
@@ -104,6 +106,11 @@ from hfcache.library_models import (
 from hfcache.metadata import QueryBounds
 from hfcache.paths import ArchiveLayout
 from hfcache.preflight import Check
+from hfcache.qualified_read_models import (
+    QualifiedRead,
+    QualifiedReadProfile,
+    validate_qualified_binding,
+)
 from hfcache.quarantine import QuarantineCleanupPlan, QuarantineFile
 from hfcache.read_collection import collect_archive
 from hfcache.read_database import ReadIndex
@@ -116,6 +123,7 @@ from hfcache.read_health import (
 from hfcache.read_health_source import collect_storage_health, collect_verification_estimate
 from hfcache.read_ingest import import_catalog, record_health
 from hfcache.read_models import READ_CAPABILITIES, ReadCapability, ReadProfile
+from hfcache.read_target import capture_managed
 from hfcache.recovery import (
     ArchiveHealth,
     AreaFinding,
@@ -131,6 +139,7 @@ from hfcache.services.candidates import validate_candidate
 from hfcache.services.commands import _planned
 from hfcache.services.context import ExecutionContext, ServiceResult
 from hfcache.services.indexed_queries import IndexedQueries
+from hfcache.services.qualified_queries import QualifiedQueries, QualifiedResult
 from hfcache.services.queries import LocalQueries, PublicationQuery, RepositoryQuery
 from hfcache.storage_models import (
     ActualStoragePlacement,
@@ -157,7 +166,13 @@ from hfcache.wire_models import (
     OriginalIntent,
     PublicIntentDisposition,
 )
-from hfcache.wire_registry import AUTHORITIES, ROUTES, request_authorities, validate_payload
+from hfcache.wire_registry import (
+    AUTHORITIES,
+    QUALIFIED_ROUTES,
+    ROUTES,
+    request_authorities,
+    validate_payload,
+)
 from hfcache.wire_schema import build_contracts
 from tests.fixtures import examples
 from tests.fixtures.host_actions_examples import EXPECTED, host_action_examples
@@ -168,7 +183,9 @@ from tests.fixtures.job_recovery_examples import (
 )
 from tests.unit import test_read_ingest as ingest
 from tests.unit.test_hub import Entry, FakeApi, client
-from tests.web_functional_fixture import seed_archive, write_model
+from tests.unit.test_indexed_catalog import _capture
+from tests.unit.test_managed_read_ingest import owned_two_sources
+from tests.web_functional_fixture import seed_archive, seed_publication, write_model
 
 
 def request_samples() -> dict[str, dict[str, Any]]:
@@ -1295,6 +1312,152 @@ def _indexed_samples(root: Path) -> list[tuple[str, BaseModel | dict[str, Any]]]
     return samples
 
 
+def _qualified_pages(
+    queries: QualifiedQueries, request: PublicationQuery, other: str, card: PublicationQuery
+) -> list[tuple[str, QualifiedResult]]:
+    """Exercise every qualified read spelling and each exact artifact's selected target."""
+    query = CatalogQuery(repository_type="model", scope="archived")
+    inventory = RepositoryQuery()
+    pages = [
+        ("qualified_catalog_search", queries.search(query, desired_target_id="default")),
+        ("qualified_catalog_facets", queries.facets(query, "tag")),
+        ("qualified_catalog_detail", queries.detail(ingest.MODEL)),
+        ("qualified_status", queries.inventory(inventory, mode="status")),
+        ("qualified_repositories", queries.inventory(inventory, mode="repositories")),
+        ("qualified_revisions", queries.inventory(inventory, mode="revisions")),
+        ("qualified_runs", queries.list_reports()),
+        ("qualified_repository_card", queries.card(card, target_id="default")),
+        ("qualified_catalog_variants", queries.variants(ingest.MODEL, target_id="default")),
+        (
+            "qualified_report",
+            queries.read_report("2" * 32, target_id="default", verification_only=True),
+        ),
+    ]
+    for target in ("default", other):
+        files = queries.manifest_collection(request, "files", target_id=target, limit=1)
+        pages.extend(
+            (
+                ("qualified_health", queries.health(target_id=target)),
+                ("qualified_estimate", queries.estimate(target_id=target)),
+                ("qualified_report", queries.read_report("1" * 32, target_id=target)),
+                ("qualified_reference", queries.reference(ingest.MODEL, target_id=target)),
+                (
+                    "qualified_reference",
+                    queries.reference(ingest.MODEL, request.commit_sha, target_id=target),
+                ),
+                ("qualified_manifest", queries.manifest(request, target_id=target)),
+                ("qualified_files", files),
+                (
+                    "qualified_dependencies",
+                    queries.manifest_collection(request, "dependencies", target_id=target),
+                ),
+            )
+        )
+        if files.next_cursor is not None:
+            pages.append(
+                (
+                    "qualified_files",
+                    queries.manifest_collection(
+                        request, "files", target_id=target, limit=1, cursor=files.next_cursor
+                    ),
+                )
+            )
+    return pages
+
+
+def _qualified_samples(
+    root: Path,
+) -> tuple[QualifiedReadProfile, list[tuple[str, QualifiedRead]]]:
+    """Serialize both live and retained SQL observations of colliding local publications."""
+    workspace = root / "qualified-source"
+    workspace.mkdir(mode=0o700)
+    seeded = seed_archive(workspace, fixture_root=root)
+    policy = InstalledPolicy(
+        Path(seeded["archive_config"]), Path(seeded["archive_root"]), seeded["archive_id"]
+    )
+    manifest, _, _ = ingest._seed_adjuncts(policy)
+    card = PublicationQuery(
+        ingest.MODEL, CommitSha(manifest.commit_sha), PublicationId(manifest.publication_id)
+    )
+    request = PublicationQuery(ingest.MODEL, CommitSha(f"{11:040x}"), PublicationId(f"{11:032x}"))
+    with (
+        pytest.MonkeyPatch.context() as patches,
+        owned_two_sources(root, policy, patches) as sources,
+    ):
+        index, database, targets, other, _ = sources
+        queries = QualifiedQueries(IndexedQueries(index, policy.root, 100, 8 * 1024 * 1024))
+        profile = queries.profile()
+        query = CatalogQuery(repository_type="model", scope="archived", revision_scope="retained")
+        pages = []
+        managed = capture_managed(database, other, targets.policy)
+        managed_reads = LocalQueries(managed.policy.config)
+        # The colliding managed copy remains the representative after a newer
+        # publication becomes current. Its verification differs on the original.
+        _capture(managed, managed_reads, managed_reads.read_manifest(request))
+        seed_publication(managed_reads, ingest.MODEL.type, ingest.MODEL.id, 13, generation=2)
+        for target, source in (
+            ("default", database.capture()),
+            (other, managed),
+        ):
+            catalog = ingest._collect(source)
+            generation = import_catalog(index, catalog)
+            record_health(index, "available", observed_at=catalog.observed_at, target_id=target)
+            record_collector_progress(
+                index,
+                CollectorProgress("idle", last_complete_scan=catalog.observed_at),
+                target_id=target,
+            )
+            for kind, observe in (
+                ("health", collect_storage_health),
+                ("estimate", collect_verification_estimate),
+            ):
+                observation = observe(
+                    source,
+                    catalog,
+                    ingest.BOUNDS,
+                    deadline=time.monotonic() + 10,
+                    require_nfs=False,
+                )
+                record_storage_observation(
+                    index,
+                    kind,
+                    generation,
+                    observation=observation,
+                    product_witness=catalog.product_witness,
+                    managed=catalog.managed,
+                    target_id=target,
+                )
+            pages.append(("qualified_library", queries.library(query, ("tag", "format"))))
+        pages.extend(_qualified_pages(queries, request, other, card))
+        record_health(
+            index,
+            "unavailable",
+            observed_at=catalog.observed_at,
+            reason="source_unavailable",
+            target_id=other,
+        )
+        pages.append(("qualified_library", queries.library(query, ("tag", "format"))))
+        pages.append(("qualified_manifest", queries.manifest(request, target_id=other)))
+    context = ExecutionContext(RunId(examples.RUN), examples.at("2026-10-20T12:00:00Z"))
+    frames = [
+        (
+            route,
+            QualifiedRead(
+                schema_version=3,
+                request_id=examples.PLAN,
+                observation=page.observation,
+                publication=page.publication,
+                envelope=page.result.envelope(
+                    context, completed_at=examples.at("2026-10-20T12:01:00Z")
+                ),
+                next_cursor=page.next_cursor,
+            ),
+        )
+        for route, page in pages
+    ]
+    return profile, frames
+
+
 def _target_job_result(mode: str, plan: dict[str, Any]) -> ClientRead:
     """The v3 result's transport archive identifies the saved invocation's target."""
     context = ExecutionContext(RunId(examples.RUN), examples.at("2026-10-20T12:00:00Z"))
@@ -1345,28 +1508,33 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     entries: list[dict[str, Any]] = []
     serial = 0
 
-    def add(name, value):
+    def add(name, value, *, route_id=None):
         nonlocal serial
         serial += 1
+        suffix = "" if route_id is None else f"-{route_id}"
         entries.append(
             {
-                "case_id": f"source-{serial:04d}-{name}",
+                "case_id": f"source-{serial:04d}-{name}{suffix}",
                 "definition": name,
                 "value": json.loads(json.dumps(value)),
             }
         )
 
-    def model(value):
+    def model(value, *, route_id=None, represented=None):
         if isinstance(value, BaseModel):
-            add(type(value).__name__, value.model_dump(mode="json"))
+            name = type(value).__name__
+            if route_id is not None or represented is None or name not in represented:
+                add(name, value.model_dump(mode="json"), route_id=route_id)
+                if represented is not None:
+                    represented.add(name)
             for name in type(value).model_fields:
-                model(getattr(value, name))
+                model(getattr(value, name), represented=represented)
         elif isinstance(value, (list, tuple)):
             for item in value:
-                model(item)
+                model(item, represented=represented)
         elif isinstance(value, dict):
             for item in value.values():
-                model(item)
+                model(item, represented=represented)
 
     for factory in (
         examples.manifest,
@@ -1500,6 +1668,29 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
             else:
                 add(name, value)
                 model(validate_payload(name, value))
+        profile, qualified_pages = _qualified_samples(Path(temporary))
+        # Every response keeps its full independent wrapper and data. Reuse
+        # standalone named definitions already represented elsewhere in the corpus.
+        represented = {entry["definition"] for entry in entries}
+        model(profile, route_id="qualified_read_profile", represented=represented)
+        qualified_routes = {route.id: route for route in QUALIFIED_ROUTES}
+        assert set(qualified_routes) == {"qualified_read_profile", *(k for k, _ in qualified_pages)}
+        for key, frame in qualified_pages:
+            route = qualified_routes[key]
+            assert route.success is not None
+            assert frame.envelope.command in route.commands
+            data = frame.envelope.data
+            decoded = validate_payload(route.success, data)
+            validate_qualified_binding(frame, decoded)
+            if route.success not in represented and type(decoded).__name__ != route.success:
+                add(route.success, data)
+                represented.add(route.success)
+            model(decoded, represented=represented)
+            model(
+                ClientQualifiedRead.model_validate(frame.model_dump(mode="json")),
+                route_id=key,
+                represented=represented,
+            )
         for capability in READ_CAPABILITIES:
             add("ReadCapability", TypeAdapter(ReadCapability).validate_python(capability))
         projection_flag = True
@@ -1596,6 +1787,8 @@ def serialized_corpus() -> list[dict[str, Any]]:  # noqa: PLR0912,PLR0915 - expl
     covered_route_modes()
     context = ExecutionContext(RunId(examples.RUN), datetime(2026, 10, 20, 12, tzinfo=UTC))
     for route in ROUTES:
+        if route.id in qualified_routes:
+            continue
         if route.response_kind == "raw":
             assert route.success is not None
             add(route.success, first[route.success])
@@ -1736,6 +1929,24 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "indexed_files",
         "indexed_dependencies",
         "indexed_repository_card",
+        "qualified_read_profile",
+        "qualified_library",
+        "qualified_catalog_search",
+        "qualified_catalog_facets",
+        "qualified_catalog_detail",
+        "qualified_catalog_variants",
+        "qualified_status",
+        "qualified_repositories",
+        "qualified_revisions",
+        "qualified_health",
+        "qualified_estimate",
+        "qualified_runs",
+        "qualified_report",
+        "qualified_reference",
+        "qualified_manifest",
+        "qualified_files",
+        "qualified_dependencies",
+        "qualified_repository_card",
         "library_entries",
         "library_entry",
         "library_save",
@@ -1843,8 +2054,10 @@ def _original_models() -> dict[str, type[BaseModel]]:
         "hfcache.catalog_query_models",
         "hfcache.catalog_refresh_models",
         "hfcache.client_models",
+        "hfcache.client_qualified_models",
         "hfcache.read_models",
         "hfcache.indexed_wire_models",
+        "hfcache.qualified_read_models",
         "hfcache.models",
         "hfcache.manifests",
         "hfcache.reporting",
@@ -1906,6 +2119,32 @@ def _indexed_malformed_candidates(name, value):
                     "attempt_at": "2026-11-10T12:00:00.000000Z",
                 }
             }
+
+
+def _qualified_malformed_candidates(name, value):
+    """Mutate bindings independently of the contract IR (INV-026)."""
+    if not isinstance(value, dict):
+        return
+    if name in {"ClientQualifiedRead", "QualifiedReadProfile"}:
+        yield value | {"schema_version": 2}
+    if name == "QualifiedReadProfile":
+        yield value | {"capabilities": list(reversed(value["capabilities"]))}
+    if name == "PublicationLocator":
+        yield value | {"tree": "published/" + value["tree"]}
+        yield value | {"manifest": "../" + value["manifest"]}
+    if name == "PublishedExport":
+        yield value | {"subtree": "refs"}
+    if name == "QualifiedObservation":
+        original = next(target for target in value["targets"] if target["target_id"] == "default")
+        yield value | {"targets": [original, original]}
+        yield value | {"original_archive_id": _SECOND_ARCHIVE}
+    if name == "QualifiedCatalogEntry" and value["placements"]:
+        first = value["placements"][0]
+        yield value | {"placements": [first, first]}
+    if name == "QualifiedLibraryPayload" and value["rows"]:
+        yield value | {"rows": [value["rows"][0] | {"members": []}]}
+    if name == "QualifiedRun":
+        yield value | {"run_id": "d" * 32}
 
 
 def _library_malformed_candidates(name, value):
@@ -2009,6 +2248,7 @@ def _provider_malformed_candidates(name, value):
 def _malformed_candidates(name, value):
     """Independent JSON type substitutions, without consulting the exported IR."""
     yield from _indexed_malformed_candidates(name, value)
+    yield from _qualified_malformed_candidates(name, value)
     yield from _library_malformed_candidates(name, value)
     yield from _storage_malformed_candidates(name, value)
     yield from _provider_malformed_candidates(name, value)

@@ -1,6 +1,6 @@
 /** WEB012: one bounded displayed read chain; all transport and retention stay in QueryStore. */
 import { createIndexedLibraryStore } from "./indexed-library-state";
-import type { ReadObservation } from "../wire/generated";
+import type { QualifiedObservation, ReadObservation } from "../wire/generated";
 import type { IndexedAvailability } from "../state/indexed-observation";
 import type { ReadResponse, ReadOptions, ReadResult } from "../api/types";
 import type {
@@ -43,15 +43,19 @@ export type LibraryNotice =
     | "page_limit"
     | "cursor_cycle"
     | "join_unavailable"
+    | "qualified_unavailable"
     | null;
 type Page<T> = QuerySnapshot<T, EmptyPayload>;
 type Handle<T> = QueryHandle<T, EmptyPayload>;
 export type LibraryController = Pick<
     SessionController,
     "snapshot" | "subscribe" | "queries" | "apiReads"
->;
+> &
+    Partial<Pick<SessionController, "discoverQualified">>;
 export interface LibrarySnapshot {
     readonly observation: ReadObservation | null;
+    readonly qualifiedObservation?: QualifiedObservation | null;
+    readonly qualified?: boolean;
     readonly availability: IndexedAvailability | null;
     readonly generation: number;
     readonly authGeneration: number;
@@ -834,6 +838,12 @@ export function createLibraryStore(controller: LibraryController) {
         },
         setFilters(next: LibraryFilters) {
             choose();
+            if (
+                controller.snapshot().bootstrap.read_profile === null &&
+                (next.target_id !== undefined ||
+                    next.desired_target_id !== undefined)
+            )
+                throw new LibraryFilterError("invalid");
             return owner.setFilters(next);
         },
         refresh() {

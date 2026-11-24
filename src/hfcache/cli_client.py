@@ -29,7 +29,8 @@ if TYPE_CHECKING:
 
     from hfcache.cli import GlobalOptions
     from hfcache.client_indexed import ReaderResult
-    from hfcache.client_models import ClientEvents, MetadataRead, Submission
+    from hfcache.client_models import ClientEvents, Submission
+    from hfcache.client_qualified_models import MetadataRead
     from hfcache.reporting import Envelope, EnvelopeProblem
 
 _MAX_CANDIDATE_BYTES = 1048576
@@ -43,11 +44,15 @@ def check_job_options(
     submitting: bool = False,
     observing: bool = False,
     scope_read: bool = False,
+    local: bool = False,
 ) -> None:
     """Reject job flags on reads/local commands before opening settings or credentials."""
+    if local and (options.target_id is not None or options.desired_target_id is not None):
+        message = "Target selectors require a qualified remote read"
+        raise ConfigurationError.single(message, code="HFARG002")
     timeout = options.wait_timeout
-    if options.read_profile not in {None, "legacy", "indexed"}:
-        message = "--read-profile requires legacy or indexed"
+    if options.read_profile not in {None, "legacy", "indexed", "target-qualified"}:
+        message = "--read-profile requires legacy, indexed or target-qualified"
         raise ConfigurationError.single(message, code="HFARG002")
     scope = options.expected_client_scope
     if scope is not None and (
@@ -97,7 +102,11 @@ def connect(options: GlobalOptions, *, candidate: bool = False) -> ApiClient:
         api_url=options.api_url,
         api_socket=options.api_socket,
         api_token_file=options.api_token_file,
-        read_profile=cast("Literal['legacy', 'indexed'] | None", options.read_profile),
+        target_id=options.target_id,
+        desired_target_id=options.desired_target_id,
+        read_profile=cast(
+            "Literal['legacy', 'indexed', 'target-qualified'] | None", options.read_profile
+        ),
     )
     client = ApiClient(settings)
     if options.expected_client_scope is not None:
@@ -202,6 +211,8 @@ def _collect(
 
 def inventory(client: ApiClient, params: Mapping[str, Any], *, revisions: bool) -> ReaderResult:
     """Join revision pages without losing configured-but-empty or unmanaged rows."""
+    if revisions and client.config.read_profile == "target-qualified":
+        return collect(client, "/api/v1/repositories/revisions", "revisions", params)
     try:
         return _inventory(client, params, revisions=revisions)
     except KeyError, TypeError, ValueError:

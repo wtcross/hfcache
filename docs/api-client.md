@@ -45,8 +45,10 @@ Protected token loading separately checks every path component/inode as document
 by the [server credential contract](server.md#credentials-and-capabilities).
 A missing/unsafe selected credential retains HFAPI003 / exit 10.
 
-`read_profile` defaults to `"legacy"` and accepts exactly `"legacy"` or
-`"indexed"`. Select indexed metadata explicitly as described below.
+`read_profile` defaults to `"legacy"`. Select `"indexed"` to read the
+adopted archive's indexed metadata, or `"target-qualified"` to read across
+storage targets. The qualified profile accepts optional `target_id` and
+`desired_target_id` settings. [Read multiple storage targets](#read-multiple-storage-targets)
 
 | Setting | Default | Range / purpose |
 | --- | --- | --- |
@@ -863,3 +865,32 @@ from legacy `acceptance`. Legacy submit/read adapters refuse the wrong kind.
 Generated job decoders do not add a callable UI workflow or MCP tool. The audited
 wire grammar supports only the four pinned closed job enums; original JSON
 validation, rather than coercion, defines their input semantics.
+
+## Read multiple storage targets
+
+Select `--read-profile target-qualified` or set `read_profile = "target-qualified"`
+in the API client configuration. The client negotiates `/api/v3/reads/profile`
+and checks its original archive UUID against `expected_archive_id`. Use the
+global `--target-id` to select observed data. On aggregate repository and catalog
+reads, `--desired-target-id` selects entries by configured destination. An
+unfiltered qualified inventory covers the registered targets. Exact publication,
+report, variants and verification estimate reads require a named target.
+The JSON response preserves the per-target observations and publication locator.
+An explicit target selector cannot be sent to another API profile, a write, or
+a local command. A qualified request refuses an unsupported read operation.
+Complete page walks pin the selected target/archive pairs, catalog generations,
+last reconciliation times and storage observations. If a target refreshes
+between pages, start a new walk to read its current placement evidence.
+Each session checks target IDs against archive UUIDs.
+Python consumers can pass the locator from an earlier successful read as
+`expected_publication` on a subsequent exact `ApiClient.read(...)`.
+The client compares the entire locator before returning the publication.
+The legacy and indexed profiles continue to address the adopted original.
+
+For example, list observed repositories on the adopted archive, then list
+repositories whose saved destination is that archive.
+
+```bash
+hfcache --client-config /etc/hfcache/client.toml --read-profile target-qualified --target-id default --json list
+hfcache --client-config /etc/hfcache/client.toml --read-profile target-qualified --desired-target-id default --json status
+```

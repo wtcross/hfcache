@@ -14916,3 +14916,8 @@ All original evidence/stores/credentials/locks/predecessors remain preserved.
     bypass. [Decision166](../adr/decision-166.md) amends decision068 without
     changing its current post-commit rmdir rule. Contracts/invariant/schema and
     regressions accompany implementation; no new format/dependency/permission.
+
+STG-004 completed on `a7122b92` on November 24. Target-pinned jobs and retry,
+publication-specific verification and stopped-worker recovery passed on the two
+owned NFS targets. The strict repository gate passed all 28 steps. The selected
+task is STG-005, target-qualified metadata and consumer locators.

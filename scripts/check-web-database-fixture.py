@@ -38,8 +38,8 @@ _PROCESS = runpy.run_path(str(ROOT / "scripts/check-web-job-observation-fixture.
 request, owned_json = (_PROCESS[name] for name in ("request", "owned_json"))
 
 
-def wait_ready(path, child):
-    deadline = time.monotonic() + READY_SECONDS
+def wait_ready(path, child, *, seconds=READY_SECONDS):
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if child.poll() is not None:
             message = "Owned selected API exited during preparation; inspect retained api.log"
@@ -53,7 +53,7 @@ def wait_ready(path, child):
                 raise ValueError(message)
             return ready
         time.sleep(0.05)
-    message = "Owned root/service/root preparation and selected startup exceeded sixty seconds"
+    message = f"Owned root/service/root preparation and selected startup exceeded {seconds} seconds"
     raise ValueError(message)
 
 
@@ -235,26 +235,36 @@ def retain(server: Path, destination: Path) -> list[dict[str, Any]]:
     return members
 
 
-def exercise(  # noqa: PLR0913, PLR0915, PLR0917 - bounded owned lifecycle with failure evidence
+def exercise(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917 - bounded owned lifecycle with failure evidence
     workspace: Path,
     built: Path,
     env: dict[str, str],
     caddy: Path,
     prefix: str,
     helpers: dict[str, Any],
+    *,
+    qualified_reads: bool = False,
 ) -> dict[str, Any]:
-    profile = workspace / ("prefix" if prefix else "root")
+    profile_name, server_name = ("prefix", "p") if prefix else ("root", "r")
+    if qualified_reads:
+        profile_name, server_name = "qualified", "q"
+    profile = workspace / profile_name
     profile.mkdir(mode=0o700)
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     origin = f"https://127.0.0.1:{port}"
-    server = Path(env["TMPDIR"]) / ("p" if prefix else "r")
+    server = Path(env["TMPDIR"]) / server_name
     ready_path = server / "ready.json"
     api_log, proxy_log = (profile / "api.log").open("xb"), (profile / "caddy.log").open("xb")
     child = proxy = None
     ready = None
-    result: dict[str, Any] = {"prefix": prefix, "workflow_passed": False, "passed": False}
+    result: dict[str, Any] = {
+        "prefix": prefix,
+        "qualified_reads": qualified_reads,
+        "workflow_passed": False,
+        "passed": False,
+    }
     try:
         child = subprocess.Popen(  # noqa: S603 - fixed selected source constructor, fresh owned root
             [
@@ -272,6 +282,7 @@ def exercise(  # noqa: PLR0913, PLR0915, PLR0917 - bounded owned lifecycle with 
                 origin,
                 "--built-ui",
                 str(built),
+                *(["--qualified-reads"] if qualified_reads else []),
             ],
             cwd=ROOT,
             env=env,
@@ -279,7 +290,7 @@ def exercise(  # noqa: PLR0913, PLR0915, PLR0917 - bounded owned lifecycle with 
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
-        ready = wait_ready(ready_path, child)
+        ready = wait_ready(ready_path, child, seconds=120 if qualified_reads else READY_SECONDS)
         config = {
             "admin": {"disabled": True},
             "apps": {
@@ -354,6 +365,7 @@ def exercise(  # noqa: PLR0913, PLR0915, PLR0917 - bounded owned lifecycle with 
                     "workspace": str(profile),
                     "home": env["HOME"],
                     "certificate": str(workspace / "certificate.pem"),
+                    **({"phase": "qualified"} if qualified_reads else {}),
                 }
             )
         )
@@ -369,38 +381,42 @@ def exercise(  # noqa: PLR0913, PLR0915, PLR0917 - bounded owned lifecycle with 
             log=profile / "browser.log",
         )
         browser = owned_json(profile / "browser/ui-evidence.json")
-        job_id = browser["completed_job_id"]
-        cli_config = profile / "client.toml"
-        cli_config.write_text(
-            "schema_version=1\napi_url="
-            + json.dumps(origin + prefix)
-            + "\napi_token_file="
-            + json.dumps(ready["reader_token_file"])
-            + "\nca_file="
-            + json.dumps(str(workspace / "certificate.pem"))
-            + "\n"
-        )
-        cli_config.chmod(0o600)
-        for command in ("watch", "progress", "events"):
-            helpers["checked"](
-                [
-                    sys.executable,
-                    "-B",
-                    "-m",
-                    "hfcache",
-                    "--client-config",
-                    str(cli_config),
-                    "--json",
-                    *(["--wait-timeout", "10"] if command == "watch" else []),
-                    "jobs",
-                    command,
-                    job_id,
-                ],
-                cwd=ROOT,
-                env=env,
-                log=profile / ("cli-" + command + ".log"),
+        tool_names = []
+        if not qualified_reads:
+            job_id = browser["completed_job_id"]
+            cli_config = profile / "client.toml"
+            cli_config.write_text(
+                "schema_version=1\napi_url="
+                + json.dumps(origin + prefix)
+                + "\napi_token_file="
+                + json.dumps(ready["reader_token_file"])
+                + "\nca_file="
+                + json.dumps(str(workspace / "certificate.pem"))
+                + "\n"
             )
-        tool_names = mcp_tools(origin, prefix, Path(ready["mcp_token_file"]).read_text(), context)
+            cli_config.chmod(0o600)
+            for command in ("watch", "progress", "events"):
+                helpers["checked"](
+                    [
+                        sys.executable,
+                        "-B",
+                        "-m",
+                        "hfcache",
+                        "--client-config",
+                        str(cli_config),
+                        "--json",
+                        *(["--wait-timeout", "10"] if command == "watch" else []),
+                        "jobs",
+                        command,
+                        job_id,
+                    ],
+                    cwd=ROOT,
+                    env=env,
+                    log=profile / ("cli-" + command + ".log"),
+                )
+            tool_names = mcp_tools(
+                origin, prefix, Path(ready["mcp_token_file"]).read_text(), context
+            )
         for name, before in protected.items():
             path = server / name
             if (
@@ -435,7 +451,9 @@ def exercise(  # noqa: PLR0913, PLR0915, PLR0917 - bounded owned lifecycle with 
                 pass
         api_exit, caddy_exit = stop(child), stop(proxy, expected_termination=True)
         try:
-            proof = completion_proof(server, profile)
+            proof = completion_proof(
+                server, profile, reopened=qualified_reads, closed_name="ready.closed.json"
+            )
         except OSError, ValueError, TypeError, KeyError, IndexError:
             proof = {"valid": False, "error": "completion proof missing or malformed"}
         result |= {
@@ -890,6 +908,9 @@ def main() -> int:
     parser.add_argument("--certutil", required=True)
     parser.add_argument("--browser-cache", required=True)
     parser.add_argument("--runtime-parent")
+    parser.add_argument(
+        "--qualified-reads", action="store_true", help="run only the two-target reader journey"
+    )
     arguments = parser.parse_args()
     helpers = runpy.run_path(str(ROOT / "scripts/check-web-indexed-fixture.py"))
     workspace = helpers["_BASE"]["prepare_workspace"](arguments.workspace)
@@ -912,11 +933,15 @@ def main() -> int:
         )
         built = workspace / "built-ui"
         shutil.copytree(ROOT / "web/dist", built)
-        for prefix in PREFIXES:
-            initial = exercise(workspace, built, env, caddy, prefix, helpers)
-            results.append(initial)
-            results.append(exercise_reopen(workspace, built, env, caddy, initial, helpers))
-            results.append(exercise_held(workspace, built, env, caddy, prefix, helpers))
+        if not arguments.qualified_reads:
+            for prefix in PREFIXES:
+                initial = exercise(workspace, built, env, caddy, prefix, helpers)
+                results.append(initial)
+                results.append(exercise_reopen(workspace, built, env, caddy, initial, helpers))
+                results.append(exercise_held(workspace, built, env, caddy, prefix, helpers))
+        results.append(
+            exercise(workspace, built, env, caddy, "/management", helpers, qualified_reads=True)
+        )
     finally:
         following = short.lstat()
         if (following.st_dev, following.st_ino, following.st_uid) != (
@@ -926,14 +951,15 @@ def main() -> int:
         ):
             message = "Owned runtime identity changed; preserve for review"
             raise ValueError(message)
-        complete = len(results) == len(PREFIXES) * 3 and all(item["passed"] for item in results)
+        expected = 1 if arguments.qualified_reads else len(PREFIXES) * 3 + 1
+        complete = len(results) == expected and all(item["passed"] for item in results)
         if complete:
             shutil.rmtree(short)
         (workspace / "result.json").write_text(
             json.dumps(
                 {
-                    "source_acceptance": len(results) == len(PREFIXES) * 3
-                    and all(item["passed"] for item in results),
+                    "source_acceptance": complete,
+                    "qualified_reads_only": arguments.qualified_reads,
                     "installed_acceptance": False,
                     "production_acceptance": False,
                     "normal_production_build": True,

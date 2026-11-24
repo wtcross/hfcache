@@ -5,6 +5,10 @@ Installation targets 0.1.0 and 0.1.1 were not releases.
 
 ## 0.3.13 — Unreleased
 
+- Read the Library across storage targets with the target-qualified metadata
+  profile. Each repository lists its desired destination and observed copies.
+  A copy's locator identifies the target, published export and exact manifest,
+  including when another target is offline. [Read a saved copy](docs/consumers.md)
 - Submit Sync and Plan against saved Library destinations and Verify against
   an exact target, revision and publication through the v3 job resources.
   Accepted jobs and retries retain their original target and storage spec.

@@ -7,6 +7,9 @@ import { expect, test } from "vitest";
 import browserContracts from "../src/wire/contracts.json";
 import {
     decodeClientRead,
+    decodeClientQualifiedRead,
+    decodeQualifiedLibraryPayload,
+    decodeQualifiedReadProfile,
     decodeNamed,
     routeContracts,
     routeDefinitions,
@@ -14,6 +17,7 @@ import {
     decodeOriginalOperationPayload,
 } from "../src/wire/generated";
 import { parseWireJson, WireError } from "../src/wire/json";
+import { validateQualifiedRead } from "../src/wire/qualified-semantics";
 import {
     isRecord,
     wireArray,
@@ -75,8 +79,15 @@ function corpusEntry(entry: unknown) {
         value: item.value,
     };
 }
-const corpus = wireArray(sourceCorpus.originals, corpusEntry, 1, 1152);
+const corpus = wireArray(sourceCorpus.originals, corpusEntry, 1, 1280);
 const incorrect = wireArray(sourceCorpus.incorrect, corpusEntry, 1, 2048);
+const contractsByKey = new Map(Object.entries(routeContracts));
+function routeContract({ id, mode }: { id: string; mode: string }) {
+    const contract = contractsByKey.get(`${id}_${mode}`);
+    if (contract === undefined)
+        throw new Error(`Missing generated contract for ${id} (${mode}).`);
+    return contract;
+}
 test.each(corpus)(
     "original source serializer $id validates without inventing API values",
     ({ definition, value }) => {
@@ -127,8 +138,22 @@ test("observation counter originals and semantic refusals remain independently r
     }
 });
 test("route path/query schemas reconstruct explicit optional inputs and forbid extras", () => {
-    for (const contract of Object.values(routeContracts)) {
-        expect(() => contract.decodeQuery(parseWireJson("{}"))).not.toThrow();
+    for (const route of routeDefinitions) {
+        const contract = routeContract(route);
+        if (
+            route.query_parameters.some((parameter) => "required" in parameter)
+        ) {
+            expect(() => contract.decodeQuery(parseWireJson("{}"))).toThrow(
+                WireError,
+            );
+            expect(() =>
+                contract.decodeQuery(parseWireJson('{"target_id":"default"}')),
+            ).not.toThrow();
+        } else {
+            expect(() =>
+                contract.decodeQuery(parseWireJson("{}")),
+            ).not.toThrow();
+        }
         expect(() =>
             contract.decodeQuery(parseWireJson('{"unlisted":1}')),
         ).toThrow(WireError);
@@ -178,6 +203,9 @@ test("every registered route decodes its independently chosen path/query inputs 
         source: "sync-observer",
         include_deleted: false,
         expected_version: 1,
+        target_id: "default",
+        desired_target_id: "default",
+        report_type: "verification",
     };
     const input = (value: unknown) => parseWireJson(JSON.stringify(value));
     for (const [key, contract] of Object.entries(routeContracts)) {
@@ -205,7 +233,8 @@ test("every registered route decodes its independently chosen path/query inputs 
                                 route.id === "target_jobs_list") &&
                             parameter.name === "after"
                           ? "e".repeat(32)
-                          : route.id === "indexed_library" &&
+                          : (route.id === "indexed_library" ||
+                                  route.id === "qualified_library") &&
                               parameter.name === "facet"
                             ? ["tag"]
                             : queryValues[parameter.name];
@@ -245,6 +274,151 @@ test("every registered route decodes its independently chosen path/query inputs 
             if (sample === undefined)
                 throw new Error("Missing original success body.");
             expect(() => contract.decodeSuccess(sample.value)).not.toThrow();
+        }
+    }
+});
+test("every qualified route has an original response bound to its own payload authority", () => {
+    for (const route of routeDefinitions.filter(({ id }) =>
+        id.startsWith("qualified_"),
+    )) {
+        const originals = corpus.filter(({ id }) =>
+            id.endsWith(`-${route.id}`),
+        );
+        expect(originals.length, route.id).toBeGreaterThan(0);
+        const contract = routeContract(route);
+        for (const { value } of originals) {
+            if (route.response_kind === "raw") {
+                expect(() => contract.decodeSuccess(value)).not.toThrow();
+                continue;
+            }
+            const response = decodeClientQualifiedRead(value);
+            expect(route.commands, route.id).toContain(
+                response.envelope.command,
+            );
+            if (!isRecord(value) || !isRecord(value.envelope))
+                throw new Error("Missing original qualified envelope.");
+            const payload = value.envelope.data;
+            expect(
+                () => contract.decodeSuccess(payload),
+                route.id,
+            ).not.toThrow();
+        }
+    }
+});
+
+test("a retained Library representative refuses its peer target's verification", () => {
+    const frame = corpus.findLast(({ id }) =>
+        id.endsWith("-qualified_library"),
+    )?.value;
+    if (!isRecord(frame) || !isRecord(frame.envelope))
+        throw new Error("Missing qualified Library fixture.");
+    const data = decodeQualifiedLibraryPayload(frame.envelope.data);
+    const entry = data.search.entries[0];
+    const rep = entry?.representative_locator;
+    if (!entry || !rep) throw new Error("Missing representative fixture.");
+    const colliding = entry.placements.filter(
+        (p) =>
+            p.locator.commit_sha === rep.commit_sha &&
+            p.locator.publication_id === rep.publication_id,
+    );
+    const own = colliding.find((p) => p.locator.target_id === rep.target_id);
+    const peer = colliding.find((p) => p.locator.target_id !== rep.target_id);
+    if (!own || !peer) throw new Error("Missing colliding placement.");
+    expect(own.membership).toBe("retained");
+    expect(peer.verification_state).not.toBe(own.verification_state);
+    const group = data.rows[0];
+    const member = group?.members.find((m) => m.target_id === rep.target_id);
+    if (!group || !member?.representative_revision || !member.status)
+        throw new Error("Missing compact Library facts.");
+    const { representative_revision: revision, status } = member;
+    const decodeMember = (change: Partial<typeof member>) => {
+        const members = group.members.map((m) =>
+            m === member ? { ...m, ...change } : m,
+        );
+        const rows = [{ ...group, members }];
+        return decodeQualifiedLibraryPayload(
+            parseWireJson(JSON.stringify({ ...data, rows })),
+        );
+    };
+    expect(() =>
+        decodeMember({
+            representative_revision: {
+                ...revision,
+                verification_state: peer.verification_state,
+            },
+        }),
+    ).toThrow(/semantic/u);
+    expect(() => decodeMember({ current_revision: null })).not.toThrow();
+    expect(status.verification_state).not.toBe(own.verification_state);
+    expect(() =>
+        decodeMember({
+            current_revision: null,
+            status: { ...status, verification_state: own.verification_state },
+        }),
+    ).toThrow(/semantic/u);
+    expect(() =>
+        decodeMember({ current_revision: null, status: null }),
+    ).not.toThrow();
+});
+
+test("qualified file pages and reports refuse decoded evidence from another selected archive", () => {
+    const profile = decodeQualifiedReadProfile(
+        corpus.find(({ id }) => id.endsWith("-qualified_read_profile"))?.value,
+    );
+    const reportId = "1".repeat(32);
+    for (const route of ["qualified_files", "qualified_report"]) {
+        const frames = new Map(
+            corpus
+                .filter(({ id }) => id.endsWith(`-${route}`))
+                .map(({ value }) => decodeClientQualifiedRead(value))
+                .filter(
+                    (frame) =>
+                        route !== "qualified_report" ||
+                        frame.envelope.run_id === reportId,
+                )
+                .map((frame) => {
+                    const target = frame.observation.targets[0];
+                    if (target === undefined)
+                        throw new Error(
+                            "Missing qualified target observation.",
+                        );
+                    return [target.target_id, frame];
+                }),
+        );
+        expect(frames.size).toBe(2);
+        for (const [target_id, frame] of frames) {
+            const other = [...frames].find(
+                ([target]) => target !== target_id,
+            )?.[1];
+            if (other === undefined)
+                throw new Error("Missing colliding qualified response.");
+            const locator = frame.publication;
+            const context =
+                locator === null
+                    ? { runId: reportId }
+                    : {
+                          repositoryType: locator.repository_type,
+                          repositoryId: locator.repository_id,
+                          commitSha: locator.commit_sha,
+                          publicationId: locator.publication_id,
+                      };
+            expect(() => {
+                validateQualifiedRead(frame, context, profile, { target_id });
+            }).not.toThrow();
+            expect(() => {
+                validateQualifiedRead(
+                    {
+                        ...frame,
+                        envelope: {
+                            ...frame.envelope,
+                            data: other.envelope.data,
+                        },
+                    },
+                    context,
+                    profile,
+                    { target_id },
+                );
+            }).toThrow(WireError);
         }
     }
 });

@@ -16,7 +16,7 @@ from hfcache.catalog_query_models import (
 from hfcache.catalog_refresh_models import CatalogRefreshResult
 from hfcache.client_errors import ClientProtocolError
 from hfcache.client_indexed import merge_read, read_binding, reader_result
-from hfcache.client_models import ClientRead, MetadataRead, exact_version
+from hfcache.client_models import ClientRead, exact_version
 from hfcache.errors import HfcacheError
 from hfcache.models import serialize
 from hfcache.redaction import redact_text
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from hfcache.client_indexed import ReaderResult
+    from hfcache.client_qualified_models import MetadataRead
 
 type CollectionPayload = CatalogSearchPayload | CatalogFacetPayload | CatalogVariantsPayload
 

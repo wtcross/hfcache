@@ -1,8 +1,9 @@
 /** INV-024: exact indexed publication composition; no archive-backed read fallback. */
 import type { ExactPublication } from "../api/identity";
-import type { IndexedRoute } from "../api/client";
+import type { IndexedRoute, QualifiedRoute } from "../api/client";
 import { toIndexedQuery, mergeObservation } from "../state/indexed-observation";
-import type { QueryHandle } from "../state/query-state";
+import { toQualifiedQuery } from "../state/query-state";
+import type { QueryHandle, QueryResult } from "../state/query-state";
 import type { SessionController } from "../state/session-controller";
 import type {
     CatalogDetailPayload,
@@ -14,6 +15,11 @@ import type {
     IndexedReportPayload,
     IndexedStatusPayload,
     ReadObservation,
+    QualifiedObservation,
+    QualifiedReadProfile,
+    PublicationLocator,
+    QualifiedCatalogDetailPayload,
+    QualifiedRevisionsPayload,
     ReferencePayload,
     RepositoriesPayload,
     RepositoryCardRead,
@@ -21,7 +27,7 @@ import type {
     RunsPayload,
 } from "../wire/generated";
 import { routeContracts } from "../wire/generated";
-import { exactPublication, isRepositoryTab } from "./routes";
+import { exactPublication, repositoryFragment } from "./routes";
 import type {
     PublicationPair,
     RepositoryTarget,
@@ -38,7 +44,8 @@ const PAGE_SIZE = 25,
 type Controller = Pick<
     SessionController,
     "snapshot" | "subscribe" | "queries" | "apiReads"
->;
+> &
+    Partial<Pick<SessionController, "discoverQualified">>;
 type Slot<T> = { handle: QueryHandle<T, EmptyPayload>; unsubscribe(): void };
 type Panel =
     "variants" | "revisions" | "runs" | "files" | "dependencies" | "report";
@@ -58,14 +65,44 @@ const idle: RepositoryPage<never> = Object.freeze({
     reason: null,
 });
 function data<T>(value: RepositoryPage<T>): T | null {
-    return value.phase === "ready" && value.result?.kind === "indexed_success"
+    return value.phase === "ready" &&
+        (value.result?.kind === "indexed_success" ||
+            value.result?.kind === "qualified_success")
         ? value.result.payload
         : null;
 }
 function frame<T>(value: RepositoryPage<T>) {
-    return value.phase === "ready" && value.result?.kind === "indexed_success"
+    return value.phase === "ready" &&
+        (value.result?.kind === "indexed_success" ||
+            value.result?.kind === "qualified_success")
         ? value.result.response
         : null;
+}
+function projectPage<T, U>(
+    page: RepositoryPage<T>,
+    project: (payload: T) => U,
+): RepositoryPage<U> {
+    const result = page.result;
+    if (result?.kind !== "qualified_success")
+        return {
+            ...page,
+            result:
+                result?.kind === "indexed_success" || result?.kind === "success"
+                    ? { kind: "protocol_failure", reason: "schema" }
+                    : result,
+        };
+    const payload = project(result.payload);
+    return {
+        ...page,
+        result: {
+            kind: "qualified_success",
+            payload,
+            response: {
+                ...result.response,
+                envelope: { ...result.response.envelope, data: payload },
+            },
+        },
+    };
 }
 function missing<T>(value: RepositoryPage<T>) {
     return value.result?.kind === "api_problem" && value.result.status === 404;
@@ -74,6 +111,29 @@ function samePair(a: PublicationPair | null, b: PublicationPair | null) {
     return a === null || b === null
         ? a === b
         : a.commitSha === b.commitSha && a.publicationId === b.publicationId;
+}
+
+type TargetSnapshot = Pick<
+    ReadObservation,
+    | "controller_id"
+    | "archive_id"
+    | "catalog_generation"
+    | "policy_fingerprint"
+    | "curation_fingerprint"
+> & { readonly target_id: string };
+
+function sameTargetSnapshot(
+    first: TargetSnapshot,
+    next: TargetSnapshot,
+): boolean {
+    return (
+        first.target_id === next.target_id &&
+        first.controller_id === next.controller_id &&
+        first.archive_id === next.archive_id &&
+        first.catalog_generation === next.catalog_generation &&
+        first.policy_fingerprint === next.policy_fingerprint &&
+        first.curation_fingerprint === next.curation_fingerprint
+    );
 }
 
 export function createIndexedRepositoryStore(controller: Controller) {
@@ -90,6 +150,10 @@ export function createIndexedRepositoryStore(controller: Controller) {
         invalid = false,
         pending: Promise<void> | null = null;
     let observation: ReadObservation | null = null,
+        qualifiedObservation: QualifiedObservation | null = null,
+        qualifiedProfile: QualifiedReadProfile | null = null,
+        qualifiedError = false,
+        exactLocator: PublicationLocator | null = null,
         expectedOrdinal: number | null = null,
         restarted = false;
     let currentRef: Slot<ReferencePayload> | null = null,
@@ -97,10 +161,12 @@ export function createIndexedRepositoryStore(controller: Controller) {
     let header: Slot<IndexedManifestHeaderPayload> | null = null,
         inventory: Slot<RepositoriesPayload> | null = null;
     let status: Slot<IndexedStatusPayload> | null = null,
-        catalog: Slot<CatalogDetailPayload> | null = null;
+        catalog: Slot<CatalogDetailPayload> | null = null,
+        qualifiedDetailSlot: Slot<QualifiedCatalogDetailPayload> | null = null;
     let card: Slot<RepositoryCardRead> | null = null,
         variants: Slot<CatalogVariantsPayload> | null = null;
     let revisions: Slot<RevisionsPayload> | null = null,
+        qualifiedRevisions: Slot<QualifiedRevisionsPayload> | null = null,
         runs: Slot<RunsPayload> | null = null;
     let files: Slot<IndexedManifestFilesPayload> | null = null,
         dependencies: Slot<IndexedManifestDependenciesPayload> | null = null;
@@ -136,9 +202,11 @@ export function createIndexedRepositoryStore(controller: Controller) {
             inventory,
             status,
             catalog,
+            qualifiedDetailSlot,
             card,
             variants,
             revisions,
+            qualifiedRevisions,
             runs,
             files,
             dependencies,
@@ -160,9 +228,11 @@ export function createIndexedRepositoryStore(controller: Controller) {
         inventory = null;
         status = null;
         catalog = null;
+        qualifiedDetailSlot = null;
         card = null;
         variants = null;
         revisions = null;
+        qualifiedRevisions = null;
         runs = null;
         files = null;
         dependencies = null;
@@ -171,6 +241,10 @@ export function createIndexedRepositoryStore(controller: Controller) {
         reportProof = null;
         reportProofGeneration = null;
         observation = null;
+        qualifiedObservation = null;
+        qualifiedProfile = null;
+        qualifiedError = false;
+        exactLocator = null;
         expectedOrdinal = null;
         pagers = {
             variants: pager(),
@@ -213,16 +287,31 @@ export function createIndexedRepositoryStore(controller: Controller) {
     }
     function coherent<T>(value: RepositoryPage<T>): RepositoryPage<T> {
         const source = frame(value)?.observation;
-        return source === undefined ||
+        if (source === undefined) return value;
+        if ("targets" in source) {
+            if (qualifiedObservation === null) return value;
+            const first = qualifiedObservation.targets[0];
+            const next = source.targets[0];
+            // Library reads additionally bind the saved configuration version.
+            // Cross-route publication panels share the selected target generation.
+            if (
+                source.controller_id === qualifiedObservation.controller_id &&
+                source.original_archive_id ===
+                    qualifiedObservation.original_archive_id &&
+                first !== undefined &&
+                next !== undefined &&
+                source.targets.length === 1 &&
+                qualifiedObservation.targets.length === 1 &&
+                sameTargetSnapshot(first, next)
+            )
+                return value;
+        } else if (
             observation === null ||
-            (source.controller_id === observation.controller_id &&
-                source.archive_id === observation.archive_id &&
-                source.catalog_generation === observation.catalog_generation &&
-                source.policy_fingerprint === observation.policy_fingerprint &&
-                source.curation_fingerprint ===
-                    observation.curation_fingerprint)
-            ? value
-            : { ...value, phase: "failed", result: null };
+            sameTargetSnapshot(source, observation)
+        ) {
+            return value;
+        }
+        return { ...value, phase: "failed", result: null };
     }
     function agrees(item: {
         commit_sha: string;
@@ -248,13 +337,22 @@ export function createIndexedRepositoryStore(controller: Controller) {
             : { ...compatible, phase: "failed", result: null };
     }
     function panel(name: Panel): Slot<unknown> | null {
-        return { variants, revisions, runs, files, dependencies, report }[name];
+        return {
+            variants,
+            revisions: qualifiedRevisions ?? revisions,
+            runs,
+            files,
+            dependencies,
+            report,
+        }[name];
     }
     function resetPanel(name: Panel) {
         if (name !== "report" || report !== reportProof) forget(panel(name));
         if (name === "variants") variants = null;
-        else if (name === "revisions") revisions = null;
-        else if (name === "runs") runs = null;
+        else if (name === "revisions") {
+            revisions = null;
+            qualifiedRevisions = null;
+        } else if (name === "runs") runs = null;
         else if (name === "files") files = null;
         else if (name === "dependencies") dependencies = null;
         else report = null;
@@ -274,11 +372,17 @@ export function createIndexedRepositoryStore(controller: Controller) {
         const retained =
             selected === null
                 ? null
-                : proof === undefined
-                  ? missing(page(selectedRef))
-                      ? false
-                      : null
-                  : agrees(proof);
+                : view.targetId !== undefined
+                  ? authoritative !== null
+                      ? true
+                      : missing(page(header))
+                        ? false
+                        : null
+                  : proof === undefined
+                    ? missing(page(selectedRef))
+                        ? false
+                        : null
+                    : agrees(proof);
         const validFiles = exactPage(
             page(files),
             (value) =>
@@ -295,8 +399,16 @@ export function createIndexedRepositoryStore(controller: Controller) {
                 JSON.stringify(value.manifest) ===
                     JSON.stringify(authoritative.manifest),
         );
+        const qualifiedDetail = data(coherent(page(qualifiedDetailSlot)));
         const validCatalog = exactPage(
-            page(catalog),
+            view.targetId !== undefined
+                ? projectPage(page(qualifiedDetailSlot), (payload) => ({
+                      ...payload,
+                      observations: payload.observations.map(
+                          (item) => item.observation,
+                      ),
+                  }))
+                : page(catalog),
             (value) => selected === null || value.observations.every(agrees),
         );
         const validCard = exactPage(
@@ -308,8 +420,14 @@ export function createIndexedRepositoryStore(controller: Controller) {
         const validVariants = exactPage(page(variants), (value) =>
             value.entries.every(agrees),
         );
-        const revisionsPage = coherent(page(revisions)),
-            runsPage = coherent(page(runs));
+        const qualifiedRevisionPage = coherent(page(qualifiedRevisions));
+        const revisionsPage =
+            view.targetId === undefined
+                ? coherent(page(revisions))
+                : projectPage(qualifiedRevisionPage, (payload) => ({
+                      revisions: payload.revisions.map((row) => row.revision),
+                  }));
+        const runsPage = coherent(page(runs));
         // The first page remains charged to QueryStore while later pages replace the view.
         // Comparing its decoded immutable header avoids an uncharged copy of report diagnostics.
         const originalReport =
@@ -341,7 +459,7 @@ export function createIndexedRepositoryStore(controller: Controller) {
         const base =
             selected === null
                 ? current
-                : retained === true
+                : retained === true || view.targetId !== undefined
                   ? manifestHeader
                   : selectedReference;
         let phase: RepositorySnapshot["phase"] = invalid
@@ -362,6 +480,7 @@ export function createIndexedRepositoryStore(controller: Controller) {
                         : "idle";
         if (!invalid && connected && selected === null && missing(current))
             phase = "unpublished";
+        if (qualifiedError) phase = "failed";
         if (selected !== null && (retained === false || missing(page(header))))
             phase = "unavailable";
         const scopeMismatch = [
@@ -371,9 +490,11 @@ export function createIndexedRepositoryStore(controller: Controller) {
             page(files),
             page(dependencies),
             page(catalog),
+            page(qualifiedDetailSlot),
             page(card),
             page(variants),
             page(revisions),
+            page(qualifiedRevisions),
             page(runs),
             page(report),
             page(inventory),
@@ -426,6 +547,7 @@ export function createIndexedRepositoryStore(controller: Controller) {
             report: position("report"),
         };
         const failure = base.result;
+
         const availability =
             failure?.kind === "api_problem" && failure.status === 503
                 ? failure.problem.code === "HFAPI024"
@@ -435,6 +557,19 @@ export function createIndexedRepositoryStore(controller: Controller) {
         cached = Object.freeze({
             indexed: true,
             observation,
+            qualifiedObservation,
+            qualifiedRevisions: data(qualifiedRevisionPage)?.revisions ?? [],
+            locator:
+                authoritative === null ||
+                manifestHeader.result?.kind !== "qualified_success"
+                    ? null
+                    : manifestHeader.result.response.publication,
+            ...(qualifiedDetail === null
+                ? {}
+                : {
+                      desiredTargetId: qualifiedDetail.entry.desired_target_id,
+                      placements: qualifiedDetail.entry.placements,
+                  }),
             availability,
             generation,
             authGeneration,
@@ -449,7 +584,7 @@ export function createIndexedRepositoryStore(controller: Controller) {
             refreshing: pending !== null,
             notice: scopeMismatch
                 ? "generation_changed"
-                : mixed
+                : mixed || qualifiedError
                   ? "join_unavailable"
                   : (notice ?? (changed ? "publication_changed" : null)),
             current,
@@ -524,13 +659,258 @@ export function createIndexedRepositoryStore(controller: Controller) {
         );
         return { handle, unsubscribe: handle.subscribe(emit) };
     }
+    function qualifiedSlot<
+        K extends QualifiedRoute,
+        T = ReturnType<(typeof routeContracts)[K]["decodeSuccess"]>,
+    >(
+        routeId: K,
+        path: ReturnType<(typeof routeContracts)[K]["decodePath"]>,
+        query: ReturnType<(typeof routeContracts)[K]["decodeQuery"]>,
+        project: (
+            payload: ReturnType<(typeof routeContracts)[K]["decodeSuccess"]>,
+        ) => T,
+        publication?: ExactPublication,
+        expectedPublication?: PublicationLocator,
+    ): Slot<T> {
+        const profile = qualifiedProfile;
+        if (profile === null || view.targetId === undefined)
+            throw new Error(
+                "Storage target read requires the discovered profile and target",
+            );
+        const port = api;
+        const handle = controller.queries.query<T, EmptyPayload>(
+            {
+                routeId,
+                path,
+                predicates: query,
+                readProfile: profile,
+                ...(publication === undefined ? {} : { publication }),
+            },
+            async (options): Promise<QueryResult<T, EmptyPayload>> => {
+                const result = await toQualifiedQuery(
+                    port.readQualified(
+                        routeId,
+                        path,
+                        query,
+                        profile,
+                        expectedPublication === undefined
+                            ? options
+                            : { ...options, expectedPublication },
+                    ),
+                );
+                if (result.kind !== "qualified_success") return result;
+                const payload = project(result.payload);
+                return {
+                    ...result,
+                    payload,
+                    response: {
+                        ...result.response,
+                        envelope: {
+                            ...result.response.envelope,
+                            data: payload,
+                        },
+                    },
+                };
+            },
+        );
+        return { handle, unsubscribe: handle.subscribe(emit) };
+    }
+    function exactPath() {
+        return selected === null
+            ? null
+            : {
+                  ...paths(),
+                  commit_sha: selected.commitSha,
+                  publication_id: selected.publicationId,
+              };
+    }
+    function ensureQualifiedCommon() {
+        if (target === null || view.targetId === undefined) return;
+        const path = paths(),
+            targetId = view.targetId;
+        const query = {
+            selector: [target.repositoryType + ":" + target.repositoryId],
+            limit: 1,
+            target_id: targetId,
+        };
+        currentRef ??= qualifiedSlot(
+            "qualified_reference_default",
+            { ...path, revision: "current" },
+            { target_id: targetId },
+            (body) => body,
+        );
+        inventory ??= qualifiedSlot(
+            "qualified_repositories_default",
+            {},
+            query,
+            (body) => ({
+                repositories: body.repositories.flatMap((row) =>
+                    row.members.map((member) => member.inventory),
+                ),
+            }),
+        );
+        status ??= qualifiedSlot(
+            "qualified_status_default",
+            {},
+            query,
+            (body) => {
+                const archive = body.archives.find(
+                    (item) => item.target_id === targetId,
+                )?.archive;
+                if (archive === undefined)
+                    throw new Error("Selected archive status is missing");
+                return {
+                    archive,
+                    repositories: body.repositories.flatMap((row) =>
+                        row.members.map((member) => member.status),
+                    ),
+                };
+            },
+        );
+        const exact = exactPath();
+        if (selected !== null && exact !== null)
+            header ??= qualifiedSlot(
+                "qualified_manifest_default",
+                exact,
+                { target_id: targetId },
+                (body) => body,
+                selected,
+            );
+    }
+    function ensureQualifiedPanel(
+        name: Panel,
+        query: object,
+        path: ReturnType<typeof exactPath>,
+    ) {
+        if (view.targetId === undefined) return;
+        const locator = exactLocator ?? undefined;
+        const scoped = { ...query, target_id: view.targetId };
+        if (name === "files" && selected !== null && path !== null)
+            files ??= qualifiedSlot(
+                "qualified_files_default",
+                path,
+                scoped,
+                (body) => body,
+                selected,
+                locator,
+            );
+        else if (name === "dependencies" && selected !== null && path !== null)
+            dependencies ??= qualifiedSlot(
+                "qualified_dependencies_default",
+                path,
+                scoped,
+                (body) => body,
+                selected,
+                locator,
+            );
+        else if (
+            name === "variants" &&
+            selected !== null &&
+            target?.repositoryType === "model"
+        )
+            variants ??= qualifiedSlot(
+                "qualified_catalog_variants_default",
+                paths(),
+                {
+                    ...scoped,
+                    commit_sha: selected.commitSha,
+                    publication_id: selected.publicationId,
+                },
+                (body) => body,
+                selected,
+                locator,
+            );
+        else if (name === "revisions" && target !== null)
+            qualifiedRevisions ??= qualifiedSlot(
+                "qualified_revisions_default",
+                {},
+                {
+                    ...scoped,
+                    selector: [
+                        target.repositoryType + ":" + target.repositoryId,
+                    ],
+                },
+                (body) => body,
+            );
+        else if (name === "runs")
+            runs ??= qualifiedSlot(
+                "qualified_runs_default",
+                {},
+                scoped,
+                (body) => ({
+                    runs: body.runs.map((item) => item.run_id),
+                }),
+            );
+        else if (name === "report" && reportRunId !== null)
+            report ??= qualifiedSlot(
+                "qualified_report_default",
+                { run_id: reportRunId },
+                scoped,
+                (body) => body,
+            );
+    }
+    async function loadQualified(started: number) {
+        await read(header);
+        if (!current(started) || view.targetId === undefined) return;
+        const source = coherent(page(header)).result;
+        exactLocator =
+            source?.kind === "qualified_success"
+                ? source.response.publication
+                : null;
+        expectedOrdinal = exactLocator?.publication_generation ?? null;
+        await Promise.all([read(inventory), read(status)]);
+        if (!current(started) || (selected !== null && exactLocator === null))
+            return;
+        if (view.tab === "overview" || view.tab === "details") {
+            const path = exactPath();
+            const query = {
+                target_id: view.targetId,
+                ...(path === null
+                    ? {}
+                    : {
+                          commit_sha: path.commit_sha,
+                          publication_id: path.publication_id,
+                      }),
+            };
+            const locator = exactLocator ?? undefined;
+            qualifiedDetailSlot ??= qualifiedSlot(
+                "qualified_catalog_detail_default",
+                paths(),
+                query,
+                (body) => body,
+                selected ?? undefined,
+                locator,
+            );
+            if (view.tab === "overview" && selected !== null && path !== null)
+                card ??= qualifiedSlot(
+                    "qualified_repository_card_default",
+                    path,
+                    { target_id: view.targetId },
+                    (body) => body,
+                    selected,
+                    locator,
+                );
+            await Promise.all([read(qualifiedDetailSlot), read(card)]);
+            if (!current(started) || selected === null) return;
+            await loadPanel(
+                view.tab === "overview" ? "dependencies" : "variants",
+            );
+        } else if (view.tab === "files") await loadPanel("files");
+        else if (view.tab === "revisions" || view.tab === "integrity")
+            await loadPanel("revisions");
+        else await loadPanel("runs");
+    }
     async function read<T>(value: Slot<T> | null, force = false) {
         if (value === null) return;
+        const started = generation;
         if (force || value.handle.snapshot().phase !== "ready")
             await value.handle.refresh();
+        if (started !== generation) return;
         const result = frame(page(value));
         if (result !== null) {
-            if (observation === null) observation = result.observation;
+            if ("targets" in result.observation) {
+                qualifiedObservation ??= result.observation;
+            } else if (observation === null) observation = result.observation;
             else
                 observation =
                     mergeObservation(observation, result.observation) ??
@@ -540,6 +920,10 @@ export function createIndexedRepositoryStore(controller: Controller) {
     }
     function ensureCommon() {
         if (target === null) return;
+        if (qualifiedProfile !== null) {
+            ensureQualifiedCommon();
+            return;
+        }
         const path = paths(),
             query = {
                 selector: [target.repositoryType + ":" + target.repositoryId],
@@ -588,6 +972,10 @@ export function createIndexedRepositoryStore(controller: Controller) {
                       commit_sha: selected.commitSha,
                       publication_id: selected.publicationId,
                   };
+        if (qualifiedProfile !== null) {
+            ensureQualifiedPanel(name, query, exactPath);
+            return;
+        }
         if (name === "files" && selected !== null && exactPath !== null)
             files ??= indexedSlot(
                 "indexed_files_default",
@@ -676,6 +1064,15 @@ export function createIndexedRepositoryStore(controller: Controller) {
         if (target === null || !connected || disposed || !pageActive || invalid)
             return;
         const started = generation;
+        if (view.targetId !== undefined && qualifiedProfile === null) {
+            const discovery = await controller.discoverQualified?.();
+            if (!current(started) || discovery?.kind === "aborted") return;
+            if (discovery?.kind !== "selected") {
+                qualifiedError = true;
+                return;
+            }
+            qualifiedProfile = discovery.profile;
+        }
         ensureCommon();
         await read(currentRef);
         if (!current(started)) return;
@@ -693,6 +1090,10 @@ export function createIndexedRepositoryStore(controller: Controller) {
                 },
             };
             ensureCommon();
+        }
+        if (qualifiedProfile !== null) {
+            await loadQualified(started);
+            return;
         }
         await read(selectedRef, true);
         if (!current(started)) return;
@@ -774,7 +1175,7 @@ export function createIndexedRepositoryStore(controller: Controller) {
         sessionChanged();
         let checked: ExactPublication;
         try {
-            if (!isRepositoryTab(nextView.tab)) throw new Error("Invalid tab");
+            repositoryFragment(nextView);
             checked = exactPublication(
                 nextTarget,
                 nextView.pair ?? {
@@ -793,6 +1194,7 @@ export function createIndexedRepositoryStore(controller: Controller) {
             return Promise.resolve();
         }
         const sameTarget =
+            view.targetId === nextView.targetId &&
             target?.repositoryType === checked.repositoryType &&
             target.repositoryId === checked.repositoryId;
         if (
@@ -817,7 +1219,7 @@ export function createIndexedRepositoryStore(controller: Controller) {
             repositoryType: checked.repositoryType,
             repositoryId: checked.repositoryId,
         };
-        view = { tab: nextView.tab, pair: nextView.pair };
+        view = { ...nextView };
         invalid = false;
         notice = null;
         for (const name of [

@@ -18,15 +18,35 @@ import type {
     IndexedQueryResult,
     IndexedQuerySuccess,
 } from "./indexed-observation";
-import type { ReadProfile } from "../wire/generated";
-import { decodeReadProfile } from "../wire/generated";
+import type { ReadProfile, QualifiedReadProfile } from "../wire/generated";
+import type { QualifiedReadResponse, QualifiedReadResult } from "../api/client";
+import {
+    decodeReadProfile,
+    decodeQualifiedReadProfile,
+} from "../wire/generated";
 
-export type QueryResult<S, F> = ReadResult<S, F> | IndexedQuerySuccess<S>;
+type SelectedReadProfile = ReadProfile | QualifiedReadProfile;
+export interface QualifiedQuerySuccess<T> {
+    readonly kind: "qualified_success";
+    readonly response: QualifiedReadResponse<T>;
+    readonly payload: T;
+}
+export async function toQualifiedQuery<T>(
+    pending: Promise<QualifiedReadResult<T>>,
+) {
+    const result = await pending;
+    return result.kind === "success"
+        ? Object.freeze({ ...result, kind: "qualified_success" as const })
+        : result;
+}
+export type QueryResult<S, F> =
+    ReadResult<S, F> | IndexedQuerySuccess<S> | QualifiedQuerySuccess<S>;
 
 export function legacyQueryResult<S, F>(
     result: QueryResult<S, F> | null,
 ): ReadResult<S, F> | null {
-    return result?.kind === "indexed_success"
+    return result?.kind === "indexed_success" ||
+        result?.kind === "qualified_success"
         ? { kind: "protocol_failure", reason: "semantic" }
         : result;
 }
@@ -38,7 +58,7 @@ export interface QueryDescriptor {
     readonly path?: Readonly<Record<string, string>>;
     readonly predicates?: Readonly<Record<string, unknown>>;
     readonly publication?: ExactPublication;
-    readonly readProfile?: ReadProfile;
+    readonly readProfile?: SelectedReadProfile;
 }
 export interface QuerySnapshot<S, F> {
     readonly key: string;
@@ -74,14 +94,15 @@ function queryParts(descriptor: QueryDescriptor): {
     route: string;
     predicates: readonly (readonly [string, string])[];
     publication: ExactPublication | undefined;
-    readProfile: ReadProfile | undefined;
+    readProfile: SelectedReadProfile | undefined;
 } {
     const contract = routeContracts[descriptor.routeId];
     if (
         contract.method !== "GET" ||
         (contract.responseKind !== "read" &&
             contract.responseKind !== "operation_result" &&
-            contract.responseKind !== "indexed_read")
+            contract.responseKind !== "indexed_read" &&
+            contract.responseKind !== "qualified_read")
     )
         throw new WireError("schema");
     const path = contract.decodePath(
@@ -92,11 +113,16 @@ function queryParts(descriptor: QueryDescriptor): {
         parseWireJson(serializeRequestJson(descriptor.predicates ?? {})),
     );
     const predicates: (readonly [string, string])[] = [];
-    let readProfile: ReadProfile | undefined;
-    if (contract.responseKind === "indexed_read") {
-        readProfile = decodeReadProfile(
-            parseWireJson(serializeRequestJson(descriptor.readProfile)),
-        );
+    let readProfile: SelectedReadProfile | undefined;
+    if (
+        contract.responseKind === "indexed_read" ||
+        contract.responseKind === "qualified_read"
+    ) {
+        const raw = parseWireJson(serializeRequestJson(descriptor.readProfile));
+        readProfile =
+            contract.responseKind === "indexed_read"
+                ? decodeReadProfile(raw)
+                : decodeQualifiedReadProfile(raw);
         predicates.push(["read_profile", serializeRequestJson(readProfile)]);
     } else if (descriptor.readProfile !== undefined) {
         throw new WireError("semantic");
@@ -143,7 +169,8 @@ export function retainedReadBytes<S, F>(result: QueryResult<S, F>): number {
     return encodedBytes(
         result.kind === "success" ||
             result.kind === "domain_failure" ||
-            result.kind === "indexed_success"
+            result.kind === "indexed_success" ||
+            result.kind === "qualified_success"
             ? { kind: result.kind, response: result.response }
             : result,
     );
@@ -225,7 +252,11 @@ export function createQueryStore(options: QueryStoreOptions) {
             descriptor: QueryDescriptor,
             load: (
                 options: ReadOptions,
-            ) => Promise<ReadResult<S, F> | IndexedQueryResult<S>>,
+            ) => Promise<
+                | ReadResult<S, F>
+                | IndexedQueryResult<S>
+                | QualifiedQuerySuccess<S>
+            >,
         ): QueryHandle<S, F> {
             if (disposed) throw new StateCapacityError();
             const normalized = queryParts(descriptor);
@@ -387,7 +418,7 @@ export function createQueryStore(options: QueryStoreOptions) {
                                     result.kind === "domain_failure") &&
                                     profile !== undefined) ||
                                 (result.kind === "indexed_success" &&
-                                    (profile === undefined ||
+                                    (profile?.schema_version !== 2 ||
                                         result.response.observation
                                             .controller_id !==
                                             profile.controller_id ||
@@ -398,7 +429,20 @@ export function createQueryStore(options: QueryStoreOptions) {
                                             null &&
                                             result.response.observation
                                                 .archive_id !==
-                                                ownedSession.scope.archiveId)))
+                                                ownedSession.scope
+                                                    .archiveId))) ||
+                                (result.kind === "qualified_success" &&
+                                    (profile?.schema_version !== 3 ||
+                                        result.response.observation
+                                            .controller_id !==
+                                            profile.controller_id ||
+                                        result.response.observation
+                                            .original_archive_id !==
+                                            profile.original_archive_id ||
+                                        (ownedSession.scope.archiveId !==
+                                            null &&
+                                            ownedSession.scope.archiveId !==
+                                                profile.original_archive_id)))
                             )
                                 result = {
                                     kind: "protocol_failure",
@@ -429,7 +473,8 @@ export function createQueryStore(options: QueryStoreOptions) {
                             } else
                                 publish(
                                     result.kind === "success" ||
-                                        result.kind === "indexed_success"
+                                        result.kind === "indexed_success" ||
+                                        result.kind === "qualified_success"
                                         ? "ready"
                                         : result.kind === "transport_failure" ||
                                             (result.kind === "api_problem" &&

@@ -27,6 +27,7 @@ from hfcache.job_process import observed_process_identity
 from hfcache.job_protocol import ProcessIdentity
 from tests.fixtures import authority_runtime_server as accepted
 from tests.fixtures.database_admin_process import TRANSITION, invoke
+from tests.fixtures.database_ui_qualified import QualifiedFixture
 
 ROOT = Path(__file__).resolve().parents[2]
 FAILED_ATTEMPTS = 3
@@ -72,7 +73,11 @@ def web_configuration(text: str, origin: str, built: Path) -> str:
 
 
 class DatabaseUIFixture(accepted.RuntimeFixture):
-    def __init__(self, options):
+    qualified: QualifiedFixture | None = None
+
+    def __init__(self, options, *, qualified: QualifiedFixture | None = None):
+        self.qualified = qualified
+        self.qualified_read = None
         self.public_origin, self.built = options.public_origin, options.built_ui
         self.paused = options.paused
         self.worker_names = []
@@ -133,7 +138,12 @@ class DatabaseUIFixture(accepted.RuntimeFixture):
                 allowed = method == ("GET" if command == "status" else "POST")
                 if (
                     not self.path.startswith("/control/")
-                    or command not in COMMANDS
+                    or (
+                        command not in COMMANDS
+                        and not (
+                            command == "managed-source-unavailable" and owner.qualified is not None
+                        )
+                    )
                     or not allowed
                     or self.headers.get("Authorization") != "Bearer " + owner.control_token
                     or self.headers.get("Content-Length", "0") != "0"
@@ -200,6 +210,8 @@ class DatabaseUIFixture(accepted.RuntimeFixture):
 
         def configured_workflow(data: dict, members=()):
             text = web_configuration(self.server_path.read_text(), self.public_origin, self.built)
+            if self.qualified is not None:
+                text = self.qualified.configure(text)
             if self.paused:
                 text = text.replace('execution_mode="running"', 'execution_mode="paused"')
             accepted.write(
@@ -221,6 +233,9 @@ class DatabaseUIFixture(accepted.RuntimeFixture):
         preliminary = self.ready_path
         self.ready_path = final_ready
         self.control_thread.start()
+        if self.qualified is not None:
+            self.qualified_read = self.qualified.seed(self.app)
+            ready["qualified_read"] = self.qualified_read
         ready |= {
             "upstream": f"127.0.0.1:{self.settings.listener.tcp_port}",
             "username": "administrator",
@@ -335,6 +350,12 @@ class DatabaseUIFixture(accepted.RuntimeFixture):
             self.control_error = type(error).__name__
 
     def control(self, command):
+        if (
+            command == "managed-source-unavailable"
+            and self.qualified is not None
+            and self.qualified_read is not None
+        ):
+            return self.qualified.fail(self.app, self.qualified_read["target_id"])
         if command not in COMMANDS:
             accepted._refuse("unknown private UI fixture command")
         if command.startswith("start-"):
@@ -514,6 +535,7 @@ def main(argv=None):
     parser.add_argument("--built-ui", type=Path)
     parser.add_argument("--reopen", action="store_true")
     parser.add_argument("--paused", action="store_true")
+    parser.add_argument("--qualified-reads", action="store_true")
     parser.add_argument("--maintenance", choices=("backup", "restore"))
     options = parser.parse_args(argv)
     if options.maintenance is not None:
@@ -525,17 +547,21 @@ def main(argv=None):
         parser.error("a generated loopback TLS origin is required")
     if not options.built_ui.is_absolute() or options.built_ui.is_symlink():
         parser.error("an ordinary absolute copied production build is required")
-    fixture = DatabaseUIFixture(options)
-    for name in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(name, lambda *_: fixture.stop.set())
-    try:
-        fixture.start()
-        deadline = time.monotonic() + 240
-        while not fixture.stop.wait(0.05):
-            if time.monotonic() >= deadline or not fixture.api_thread.is_alive():
-                accepted._refuse("owned UI fixture deadline or API owner ended")
-    finally:
-        fixture.close()
+    selected = (
+        QualifiedFixture(options.directory) if options.qualified_reads else contextlib.nullcontext()
+    )
+    with selected as qualified:
+        fixture = DatabaseUIFixture(options, qualified=qualified)
+        for name in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(name, lambda *_: fixture.stop.set())
+        try:
+            fixture.start()
+            deadline = time.monotonic() + 240
+            while not fixture.stop.wait(0.05):
+                if time.monotonic() >= deadline or not fixture.api_thread.is_alive():
+                    accepted._refuse("owned UI fixture deadline or API owner ended")
+        finally:
+            fixture.close()
     return 0
 
 

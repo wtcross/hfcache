@@ -33,9 +33,20 @@ unknown or repeated fields, malformed identifiers and a half-specified pair
 refuse visibly. Shell query strings are not supported. The address cannot select
 a server, arbitrary file or API endpoint.
 
+A link from a target-qualified Library placement adds `target_id` to the
+fragment. For example, append `&target_id=research-nfs` to inspect the pair
+on that target. The browser keeps the target when switching tabs, selecting
+another publication from **Revisions**, or explicitly selecting current.
+**Publication locator** shows the target, archive UUID, paths relative to
+the published export, and immutable publication and manifest identity.
+Bookmarks without a target continue to read the adopted original archive.
+An explicit target link needs a server that offers target-qualified reads.
+
 Use **Revisions** to select an exact retained publication. The selected full SHA,
 publication ID and generation identify the evidence shown by publication panels.
-A selected retained pair must still agree with its full-SHA reference. An older
+The original-target read profile validates a selected retained pair against
+its full-SHA reference. The target-qualified profile validates the exact pair
+and target against the published manifest header and locator. An older
 manifest/tree can remain preserved after repair; its existence alone does not
 restore retained membership or authorize a new selected-publication view.
 A repair can create a new publication at the same SHA. A newer current reference
@@ -179,10 +190,11 @@ projection. It remains available independently of README capture. It identifies
 the original source artifact, without hashing HTTP or browser-reformatted JSON.
 Card provenance retains its separate source-copy and presentation identities.
 
-Follow [copy and verify](../consumers.md#2-the-contract-in-one-paragraph) for actual
-payload consumption. The copy helper selects current only, reading its own reference once per copy
-attempt; it cannot copy an arbitrary retained selection. It verifies the complete copied path set, sizes and SHA256 digests.
-Copying a browser locator neither transfers files nor replaces that verification.
+To copy the selected publication, save the complete target-qualified locator
+and use the provisioned published mount for its archive UUID. The copy helper
+checks the manifest digest and verifies every path, file size and SHA-256.
+You can also select a repository's current revision by name.
+See [Copy an exact placement](../consumers.md#copy-an-exact-placement).
 
 ## Interpret integrity and history conservatively
 

@@ -1682,6 +1682,16 @@ observer paths retain `/api/v1`; selected Library/Jobs and indexed metadata use
 the same effective prefix with `/api/v2`. A visibility change that would alter strict bootstrap identity
 refuses the response. [Indexed read profile](api.md#indexed-read-profile).
 
+A matched browser serving a database-authoritative Library can also discover
+read schema 3 at `/api/v3/reads/profile` using the same authenticated origin.
+Its controller and original archive must agree with bootstrap. Each qualified
+read carries `schema_version`, `request_id`, `observation`, `envelope`,
+`next_cursor` and `publication`. The observation lists selected targets
+with separate generation, coverage and freshness. An exact publication
+includes its stable target, archive UUID, published subtree, paths and manifest
+digest. Aggregate pages carry a null `publication` and group placements
+under their repository identity. [Wire contract](api.md#target-qualified-indexed-metadata)
+
 `user` has exactly `subject`, `display_name` (equal to stable subject),
 `authentication_method`=`basic`, `credential_class`=`rest-writer`,
 `rest_capabilities`=`["read","write"]`, and `admin_permissions`. The latter

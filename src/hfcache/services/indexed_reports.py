@@ -69,7 +69,7 @@ def _reports_complete(scope: IndexedScope) -> bool:
 
 
 def _report_absent(scope: IndexedScope) -> RequestError:
-    if scope.health.observation.state != "current_as_observed" or not _reports_complete(scope):
+    if not scope.can_establish_absence or not _reports_complete(scope):
         return _unavailable("Report evidence is unavailable in the selected index")
     return _absent("Requested report is absent from the selected index")
 
@@ -234,7 +234,9 @@ def _verification_summary(scope: IndexedScope) -> dict[str, Any]:
 
 def archive_health(scope: IndexedScope) -> dict[str, Any]:
     """Provide the archive block for status using cached and qualified observations."""
-    storage = read_storage_observation(scope.snapshot, "health", scope.health, scope.config)
+    storage = read_storage_observation(
+        scope.snapshot, "health", scope.health, scope.config, now=scope.observation_time
+    )
     payload = storage.payload if storage is not None else None
     provenance = _storage_provenance(storage)
     if payload is not None and not scope.visibility.json_visible(_json(payload)):
@@ -276,7 +278,9 @@ def health(scope: IndexedScope) -> IndexedSlice:
 
 
 def estimate(scope: IndexedScope) -> IndexedSlice:
-    view = read_storage_observation(scope.snapshot, "estimate", scope.health, scope.config)
+    view = read_storage_observation(
+        scope.snapshot, "estimate", scope.health, scope.config, now=scope.observation_time
+    )
     if view is None or view.payload is None:
         message = "Verification estimate has not been observed"
         raise _unavailable(message)

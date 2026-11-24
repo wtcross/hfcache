@@ -9,7 +9,11 @@ import {
 import type { ReactNode } from "react";
 import { Notice, Panel } from "../primitives";
 import { ReadmeCard } from "../readme/ReadmeCard";
-import { IndexedObservation } from "./IndexedObservation";
+import { PublicationLocator } from "./PublicationLocator";
+import {
+    IndexedObservation,
+    QualifiedObservationDetails,
+} from "./IndexedObservation";
 import { RepositoryIndexedReport } from "./RepositoryIndexedReport";
 import { VirtualManifestFiles } from "./VirtualManifestFiles";
 import {
@@ -42,7 +46,8 @@ import type {
 function payload<T>(page: RepositoryPage<T>): T | null {
     return page.phase === "ready" &&
         (page.result?.kind === "success" ||
-            page.result?.kind === "indexed_success")
+            page.result?.kind === "indexed_success" ||
+            page.result?.kind === "qualified_success")
         ? page.result.payload
         : null;
 }
@@ -737,19 +742,23 @@ export function RepositoryDetail({
     const identity =
         selected === null
             ? target.repositoryType + ":" + target.repositoryId
-            : `${String(state.authGeneration)}:${selected.repositoryType}:${selected.repositoryId}:${selected.commitSha}:${selected.publicationId}`;
+            : `${String(state.authGeneration)}:${state.view.targetId ?? "original"}:${selected.repositoryType}:${selected.repositoryId}:${selected.commitSha}:${selected.publicationId}`;
     const view = sameTarget
         ? state.view
         : { pair: null, tab: "overview" as const };
     const tab = view.tab;
+    const locator = qualified ? (state.locator ?? null) : null;
     const archiveTree = manifest?.tree ?? null;
     const publishedTree =
-        reference !== null && archiveTree === "published/" + reference.tree
+        locator?.tree ??
+        (reference !== null && archiveTree === "published/" + reference.tree
             ? reference.tree
-            : null;
+            : null);
     const manifestPath =
-        card?.manifest_path ??
-        (reference === null ? null : "published/" + reference.manifest);
+        locator === null
+            ? (card?.manifest_path ??
+              (reference === null ? null : "published/" + reference.manifest))
+            : "published/" + locator.manifest;
     const observations = catalog?.observations ?? [];
     const selectedReport = qualified ? payload(state.report) : null;
     const indexedReport = qualified ? payload(state.indexedReport) : null;
@@ -887,6 +896,7 @@ export function RepositoryDetail({
             const requested = parseRepositoryFragment(window.location.hash);
             if (
                 requested.tab !== state.view.tab ||
+                requested.targetId !== state.view.targetId ||
                 (requested.pair !== null &&
                     (requested.pair.commitSha !== selected.commitSha ||
                         requested.pair.publicationId !==
@@ -903,6 +913,9 @@ export function RepositoryDetail({
                 publicationId: selected.publicationId,
             },
             tab: state.view.tab,
+            ...(state.view.targetId === undefined
+                ? {}
+                : { targetId: state.view.targetId }),
         };
         const path =
             repositoryPath(stableTarget, basePath) + repositoryFragment(next);
@@ -913,6 +926,7 @@ export function RepositoryDetail({
         selected,
         state.retained,
         state.view.tab,
+        state.view.targetId,
         stableTarget,
         basePath,
         addressError,
@@ -949,24 +963,23 @@ export function RepositoryDetail({
                       commitSha: selected.commitSha,
                       publicationId: selected.publicationId,
                   };
-        writeAddress({ pair, tab: nextTab });
-        request(() =>
-            sameTarget ? store.setTab(nextTab) : open({ pair, tab: nextTab }),
-        );
+        const next = { ...view, pair, tab: nextTab };
+        writeAddress(next);
+        request(() => (sameTarget ? store.setTab(nextTab) : open(next)));
     }
     function choosePublication(pair: PublicationPair) {
         pendingTabFocus.current = null;
-        writeAddress({ pair, tab });
+        const next = { ...view, pair };
+        writeAddress(next);
         request(() =>
-            sameTarget ? store.selectPublication(pair) : open({ pair, tab }),
+            sameTarget ? store.selectPublication(pair) : open(next),
         );
     }
     function chooseCurrent() {
         pendingTabFocus.current = null;
-        writeAddress({ pair: null, tab });
-        request(() =>
-            sameTarget ? store.selectCurrent() : open({ pair: null, tab }),
-        );
+        const next = { ...view, pair: null };
+        writeAddress(next);
+        request(() => (sameTarget ? store.selectCurrent() : open(next)));
     }
     async function copy(value: string, name: string) {
         try {
@@ -1503,6 +1516,44 @@ export function RepositoryDetail({
                                                             View publication{" "}
                                                             {row.publication_id}
                                                         </button>
+                                                        {state.qualifiedRevisions?.find(
+                                                            ({ locator }) =>
+                                                                locator.commit_sha ===
+                                                                    row.commit_sha &&
+                                                                locator.publication_id ===
+                                                                    row.publication_id,
+                                                        ) && (
+                                                            <details>
+                                                                <summary>
+                                                                    Publication
+                                                                    locator
+                                                                </summary>
+                                                                {state.qualifiedRevisions
+                                                                    .filter(
+                                                                        ({
+                                                                            locator,
+                                                                        }) =>
+                                                                            locator.commit_sha ===
+                                                                                row.commit_sha &&
+                                                                            locator.publication_id ===
+                                                                                row.publication_id,
+                                                                    )
+                                                                    .map(
+                                                                        ({
+                                                                            locator,
+                                                                        }) => (
+                                                                            <PublicationLocator
+                                                                                key={
+                                                                                    locator.publication_id
+                                                                                }
+                                                                                locator={
+                                                                                    locator
+                                                                                }
+                                                                            />
+                                                                        ),
+                                                                    )}
+                                                            </details>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -1734,6 +1785,31 @@ export function RepositoryDetail({
                     Open on Hugging Face ↗
                 </a>
             </div>
+            {ownerValidated && sameTarget && state.qualifiedObservation && (
+                <QualifiedObservationDetails
+                    observation={state.qualifiedObservation}
+                />
+            )}
+            {ownerValidated &&
+                sameTarget &&
+                state.view.targetId !== undefined && (
+                    <p>
+                        Viewing target <strong>{state.view.targetId}</strong>
+                        {state.desiredTargetId !== undefined && (
+                            <>
+                                {" "}
+                                · Desired target{" "}
+                                {state.desiredTargetId ?? "None"}
+                            </>
+                        )}
+                    </p>
+                )}
+            {locator !== null && (
+                <details>
+                    <summary>Publication locator</summary>
+                    <PublicationLocator locator={locator} />
+                </details>
+            )}
             {sameTarget && state.indexed && (
                 <IndexedObservation
                     observation={state.observation}

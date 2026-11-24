@@ -169,7 +169,12 @@ def test_library_shares_one_match_plan_and_facets_count_distinct_repositories(
         assert len(statements) == 1
         sql, parameters = statements[0]
         plan = original("EXPLAIN QUERY PLAN " + sql, parameters)
-        assert sum("MATERIALIZE matched" in detail for _, _, _, detail in plan) == 1
+        # With no text or technical filters the scoped relation is the match set.
+        assert sum(detail == "MATERIALIZE scoped" for _, _, _, detail in plan) == 1
+        assert not any(
+            detail in {"MATERIALIZE matched", "MATERIALIZE text_matches"}
+            for _, _, _, detail in plan
+        )
         assert any(detail == "MATERIALIZE publication_states" for _, _, _, detail in plan)
         assert sum(detail == "MATERIALIZE visible_formats" for _, _, _, detail in plan) == 1
         variants_plan = next(

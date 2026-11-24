@@ -46,6 +46,15 @@ def _entry(entry: dict[str, Any]) -> list[str]:
             f"archived={entry['archived']}  tags [{entry['tag_origin']}]: {labels}"
         )
     ]
+    if "placements" in entry:
+        rows.append(_text(f"  desired target {entry['desired_target_id'] or '-'}"))
+        rows.extend(
+            _text(
+                f"  {item['locator']['target_id']}  {item['locator']['commit_sha']}  "
+                f"{item['locator']['publication_id']}  {item['membership']}  {item['availability']}"
+            )
+            for item in entry["placements"]
+        )
     if entry["tag_observed_at"] is not None:
         rows.append(_text(f"  tags observed at {entry['tag_observed_at']}"))
     if entry["repository_type"] == "model":
@@ -83,7 +92,10 @@ def catalog_rows(
             rows.extend(_entry(item))
     else:
         rows.extend(_entry(data["entry"]))
-        for observation in data["observations"]:
+        for item in data["observations"]:
+            observation = item.get("observation", item)
+            if "locator" in item:
+                rows.append(_text(f"target {item['locator']['target_id']}"))
             rows.append(
                 _text(
                     f"observation  {observation['commit_sha']}  {observation['publication_id']}  "

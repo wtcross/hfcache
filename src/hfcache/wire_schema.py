@@ -531,7 +531,10 @@ class Exporter:
                 "extra": "forbid",
                 "semantic_ids": [],
             }
-        if kind == "dict" and path == "IndexedLibraryPayload.facets":
+        if kind == "dict" and path in {
+            "IndexedLibraryPayload.facets",
+            "QualifiedLibraryPayload.facets",
+        }:
             expected = {"tag", "format", "quantization_method", "quantization"}
             keys = schema["keys_schema"]
             if keys.get("type") != "literal" or set(keys.get("expected", ())) != expected:
@@ -616,6 +619,8 @@ def build_contracts() -> dict[str, Any]:
             for name in re.findall(r"\{([^{}]+)\}", route.path)
         ]
         row["query_parameters"] = _queries(query)
+        if route.response_kind == "qualified_read":
+            row["query_parameters"].extend(_target_selectors(route.id.removeprefix("qualified_")))
         routes.append(row)
     for name in (
         "wire_models",
@@ -759,6 +764,25 @@ def _audit_sources(exporter: Exporter) -> None:
             "hfcache.services.indexed_reports",
             "hfcache.services.indexed_catalog",
         ),
+        "qualified.profile": (
+            "hfcache.qualified_read_models",
+            "hfcache.read_models",
+            "hfcache.api.qualified_reads",
+            "hfcache.services.qualified_queries",
+        ),
+        "qualified.response": (
+            "hfcache.qualified_read_models",
+            "hfcache.client_qualified_models",
+            "hfcache.client_qualified",
+            "hfcache.target_identity",
+            "hfcache.qualified_selection",
+            "hfcache.api.qualified_reads",
+            "hfcache.services.qualified_queries",
+            "hfcache.services.qualified_scope",
+            "hfcache.services.qualified_catalog",
+            "hfcache.services.qualified_repository",
+            "hfcache.paths",
+        ),
     }
     for identifier, names in contexts.items():
         digest = hashlib.sha256(
@@ -868,6 +892,41 @@ def _schedule_query(name: str, node: Node) -> Node:
     if name == "expected_version":
         node["maximum"] = "9007199254740991"
     return node
+
+
+def _target_selectors(operation: str) -> list[Node]:
+    target = {
+        "kind": "string",
+        "min_codepoints": 1,
+        "max_codepoints": 64,
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "semantic_ids": [],
+    }
+    aggregate = operation in {
+        "library",
+        "catalog_search",
+        "catalog_facets",
+        "catalog_detail",
+        "status",
+        "repositories",
+        "revisions",
+        "runs",
+    }
+    selector: Node = {"name": "target_id", "node": target, "repeated": False}
+    if not aggregate:
+        selector["required"] = True
+    queries = [selector]
+    if aggregate and operation != "runs":
+        queries.append({"name": "desired_target_id", "node": target, "repeated": False})
+    if operation == "report":
+        queries.append(
+            {
+                "name": "report_type",
+                "node": {"kind": "literal", "value": "verification", "semantic_ids": []},
+                "repeated": False,
+            }
+        )
+    return queries
 
 
 def _queries(group: str) -> list[Node]:

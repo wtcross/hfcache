@@ -173,6 +173,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
         "app",
         "catalog",
         "indexed_reads",
+        "qualified_reads",
         "commands",
         "maintenance",
         "catalog_refresh",
@@ -186,7 +187,11 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
         "intent_routes",
     ):
         tree = ast.parse(Path(f"src/hfcache/api/{module}.py").read_text())
-        prefix = {"catalog": "/api/v1/catalog", "indexed_reads": "/api/v2"}.get(module, "/api/v1")
+        prefix = {
+            "catalog": "/api/v1/catalog",
+            "indexed_reads": "/api/v2",
+            "qualified_reads": "/api/v3/reads",
+        }.get(module, "/api/v1")
 
         def spelling(node, prefix=prefix, module=module):
             if isinstance(node, ast.Constant):
@@ -215,7 +220,7 @@ def test_every_actual_json_route_and_original_job_result_is_registered():
                 "TARGET_VERIFY": "/api/v3/jobs/verifications",
                 "TARGET_CANCEL": "/api/v3/jobs/cancellations",
                 "TARGET_RETRY": "/api/v3/jobs/retries",
-                "publication_path": "/api/v2/repositories/{repository_type}/{namespace}/{name}",
+                "publication_path": prefix + "/repositories/{repository_type}/{namespace}/{name}",
                 "ROUTE": prefix + "/catalog/refreshes",
                 "_APPLICATIONS": "/api/v1/config/applications",
                 "_OBSERVER": "/api/v1/host/sync-observer",

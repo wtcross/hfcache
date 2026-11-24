@@ -1,6 +1,6 @@
-/** Generated from source digest 8407747a63ab4007df4262ad12590d3f00474a94bea3be0da20e6b4dea219216. Run generate:wire; do not edit. */
+/** Generated from source digest 4aaf8234e7704ab0769c79466ae0172870350bb2de3578fbafd5a3a3e303850b. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "8407747a63ab4007df4262ad12590d3f00474a94bea3be0da20e6b4dea219216";
+    "4aaf8234e7704ab0769c79466ae0172870350bb2de3578fbafd5a3a3e303850b";
 import {
     wireObject,
     wireRequestObject,
@@ -241,6 +241,14 @@ export type ClientProblem = {
     readonly ["code"]: string;
     readonly ["message"]: string;
     readonly ["exit_code"]: number;
+};
+export type ClientQualifiedRead = {
+    readonly ["schema_version"]: 3;
+    readonly ["request_id"]: string;
+    readonly ["observation"]: QualifiedObservation;
+    readonly ["envelope"]: Envelope;
+    readonly ["next_cursor"]: string | null;
+    readonly ["publication"]: PublicationLocator | null;
 };
 export type ClientRead = {
     readonly ["schema_version"]: number;
@@ -1214,6 +1222,10 @@ export type LibraryVersion = {
     readonly ["version"]: number;
     readonly ["repository"]: RepositoryConfig;
 };
+export type LocatedObservation = {
+    readonly ["locator"]: PublicationLocator;
+    readonly ["observation"]: ObservationSummary;
+};
 export type ManagedAssessment = {
     readonly ["schema_version"]: 1;
     readonly ["archive_id"]: string;
@@ -1460,6 +1472,18 @@ export type PublicIntentDisposition = {
         | null;
     readonly ["review_sha256"]: string | null;
 };
+export type PublicationLocator = {
+    readonly ["target_id"]: string;
+    readonly ["export"]: PublishedExport;
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["commit_sha"]: string;
+    readonly ["publication_id"]: string;
+    readonly ["publication_generation"]: number;
+    readonly ["manifest_digest"]: string;
+    readonly ["tree"]: string;
+    readonly ["manifest"]: string;
+};
 export type PublicationRefresh = {
     readonly ["commit_sha"]: string;
     readonly ["publication_id"]: string;
@@ -1470,6 +1494,10 @@ export type PublicationRefresh = {
     readonly ["observed_at"]: string | null;
     readonly ["manifest_digest"]: string | null;
     readonly ["error_code"]: string | null;
+};
+export type PublishedExport = {
+    readonly ["archive_id"]: string;
+    readonly ["subtree"]: "published";
 };
 export type PurgePayload = {
     readonly ["plans"]: readonly PurgePlan[];
@@ -1486,6 +1514,150 @@ export type PurgePlan = {
     readonly ["repository_type"]: "model" | "dataset";
     readonly ["revisions"]: readonly PruneSelection[];
     readonly ["unique_bytes_released_estimate"]: number;
+};
+export type QualifiedArchive = {
+    readonly ["target_id"]: string;
+    readonly ["archive"]: IndexedArchiveObserved | IndexedArchiveUnobserved;
+};
+export type QualifiedCatalogDetailPayload = {
+    readonly ["schema_version"]: 1;
+    readonly ["catalog_identity"]: string;
+    readonly ["coverage"]: CatalogCoverage;
+    readonly ["entry"]: QualifiedCatalogEntry;
+    readonly ["observations"]: readonly LocatedObservation[];
+};
+export type QualifiedCatalogEntry = {
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["tags"]: readonly string[];
+    readonly ["tag_origin"]: "configured" | "last_observed" | "unknown";
+    readonly ["tag_observed_at"]: string | null;
+    readonly ["curation_fingerprint"]: string | null;
+    readonly ["configured"]: boolean;
+    readonly ["enabled"]: boolean | null;
+    readonly ["archived"]: boolean;
+    readonly ["matching_variant_count"]: number;
+    readonly ["representative_variant"]: QualifiedVariant | null;
+    readonly ["dataset_formats"]: readonly string[];
+    readonly ["desired_target_id"]: string | null;
+    readonly ["placements"]: readonly QualifiedPlacement[];
+    readonly ["representative_locator"]: PublicationLocator | null;
+};
+export type QualifiedCatalogSearchPayload = {
+    readonly ["schema_version"]: 1;
+    readonly ["catalog_identity"]: string;
+    readonly ["coverage"]: CatalogCoverage;
+    readonly ["total_matches"]: number;
+    readonly ["entries"]: readonly QualifiedCatalogEntry[];
+};
+export type QualifiedInventoryMember = {
+    readonly ["target_id"]: string;
+    readonly ["inventory"]: RepositoryPayload;
+};
+export type QualifiedInventoryRow = {
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["desired_target_id"]: string | null;
+    readonly ["members"]: readonly QualifiedInventoryMember[];
+};
+export type QualifiedLibraryMember = {
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["inventory"]: RepositoryPayload | null;
+    readonly ["status"]: IndexedLibraryStatus | null;
+    readonly ["current_revision"]: RevisionPayload | null;
+    readonly ["representative_revision"]: RevisionPayload | null;
+    readonly ["target_id"]: string;
+};
+export type QualifiedLibraryPayload = {
+    readonly ["search"]: QualifiedCatalogSearchPayload;
+    readonly ["facets"]: {
+        readonly ["format"]?: CatalogFacetPayload;
+        readonly ["quantization"]?: CatalogFacetPayload;
+        readonly ["quantization_method"]?: CatalogFacetPayload;
+        readonly ["tag"]?: CatalogFacetPayload;
+    };
+    readonly ["rows"]: readonly QualifiedLibraryRow[];
+};
+export type QualifiedLibraryRow = {
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["desired_target_id"]: string | null;
+    readonly ["placements"]: readonly QualifiedPlacement[];
+    readonly ["members"]: readonly QualifiedLibraryMember[];
+};
+export type QualifiedObservation = {
+    readonly ["controller_id"]: string;
+    readonly ["original_archive_id"]: string;
+    readonly ["catalog_identity"]: string;
+    readonly ["targets"]: readonly QualifiedTargetObservation[];
+};
+export type QualifiedPlacement = {
+    readonly ["locator"]: PublicationLocator;
+    readonly ["membership"]: "current" | "retained" | "repair_grace";
+    readonly ["verification_state"]: "verified" | "unverified" | "failed";
+    readonly ["observed_at"]: string | null;
+    readonly ["availability"]: "unknown" | "last_observed" | "unavailable";
+};
+export type QualifiedReadProfile = {
+    readonly ["schema_version"]: 3;
+    readonly ["profile"]: "target-qualified";
+    readonly ["read_schema_version"]: 3;
+    readonly ["controller_id"]: string;
+    readonly ["original_archive_id"]: string;
+    readonly ["original_target_id"]: "default";
+    readonly ["capabilities"]: readonly ReadCapability[];
+};
+export type QualifiedRepositoriesPayload = {
+    readonly ["repositories"]: readonly QualifiedInventoryRow[];
+};
+export type QualifiedRevision = {
+    readonly ["locator"]: PublicationLocator;
+    readonly ["revision"]: RevisionPayload;
+    readonly ["membership"]: "current" | "retained";
+};
+export type QualifiedRevisionsPayload = {
+    readonly ["revisions"]: readonly QualifiedRevision[];
+};
+export type QualifiedRun = {
+    readonly ["target_id"]: string;
+    readonly ["run_id"]: string;
+    readonly ["source_name"]: string;
+};
+export type QualifiedRunsPayload = {
+    readonly ["runs"]: readonly QualifiedRun[];
+};
+export type QualifiedStatusMember = {
+    readonly ["target_id"]: string;
+    readonly ["status"]: RepositoryStatusPayload;
+};
+export type QualifiedStatusPayload = {
+    readonly ["archives"]: readonly QualifiedArchive[];
+    readonly ["repositories"]: readonly QualifiedStatusRow[];
+};
+export type QualifiedStatusRow = {
+    readonly ["repository_type"]: "model" | "dataset";
+    readonly ["repository_id"]: string;
+    readonly ["desired_target_id"]: string | null;
+    readonly ["members"]: readonly QualifiedStatusMember[];
+};
+export type QualifiedTargetObservation = {
+    readonly ["controller_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["target_id"]: string;
+    readonly ["catalog_generation"]: number | null;
+    readonly ["policy_fingerprint"]: string | null;
+    readonly ["curation_fingerprint"]: string | null;
+    readonly ["state"]:
+        | "initializing"
+        | "current_as_observed"
+        | "refresh_pending"
+        | "stale"
+        | "unavailable";
+    readonly ["coverage"]: "complete" | "incomplete";
+    readonly ["last_complete_reconciliation"]: string | null;
+    readonly ["observed_at"]: ObservationTimes;
+    readonly ["storage_observation"]: IndexedStorageObservation;
 };
 export type QualifiedVariant = {
     readonly ["commit_sha"]: string;
@@ -3690,6 +3862,54 @@ export function decodeClientProblem(value: unknown): ClientProblem {
             ["exit_code"]: wireInteger(object["exit_code"], null, null),
         });
     })(value);
+}
+export function decodeClientQualifiedRead(value: unknown): ClientQualifiedRead {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "request_id",
+                "observation",
+                "envelope",
+                "next_cursor",
+                "publication",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 3),
+                    ["hfcache.qualified_read_models._three"],
+                ),
+                ["request_id"]: checked(
+                    wireString(object["request_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["observation"]: decodeQualifiedObservation(
+                    object["observation"],
+                ),
+                ["envelope"]: decodeEnvelope(object["envelope"]),
+                ["next_cursor"]: wireUnion<string | null>(
+                    object["next_cursor"],
+                    [
+                        (member: unknown) =>
+                            wireString(member, 1, 256, "^[!-~]+$"),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["publication"]: wireUnion<PublicationLocator | null>(
+                    object["publication"],
+                    [
+                        (member: unknown) => decodePublicationLocator(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.client_qualified_models.ClientQualifiedRead.required_envelope_version",
+            "hfcache.qualified_read_models.QualifiedRead.usable_scope",
+            "hfcache.client_qualified_models.ClientQualifiedRead.coherent_envelope",
+        ],
+    );
 }
 export function decodeClientRead(value: unknown): ClientRead {
     return checked(
@@ -8363,6 +8583,22 @@ export function decodeLibraryVersion(value: unknown): LibraryVersion {
         });
     })(value);
 }
+export function decodeLocatedObservation(value: unknown): LocatedObservation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, ["locator", "observation"]);
+            return Object.freeze({
+                ["locator"]: decodePublicationLocator(object["locator"]),
+                ["observation"]: decodeObservationSummary(
+                    object["observation"],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.qualified_read_models.LocatedObservation.publication_identity",
+        ],
+    );
+}
 export function decodeManagedAssessment(value: unknown): ManagedAssessment {
     return checked(
         ((input: unknown) => {
@@ -9588,6 +9824,64 @@ export function decodePublicIntentDisposition(
         });
     })(value);
 }
+export function decodePublicationLocator(value: unknown): PublicationLocator {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "target_id",
+                "export",
+                "repository_type",
+                "repository_id",
+                "commit_sha",
+                "publication_id",
+                "publication_generation",
+                "manifest_digest",
+                "tree",
+                "manifest",
+            ]);
+            return Object.freeze({
+                ["target_id"]: wireString(
+                    object["target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+                ["export"]: decodePublishedExport(object["export"]),
+                ["repository_type"]: checked(
+                    wireUnion<"model" | "dataset">(object["repository_type"], [
+                        (member: unknown) => wireLiteral(member, "model"),
+                        (member: unknown) => wireLiteral(member, "dataset"),
+                    ]),
+                    ["hfcache.identity.parse_repository_type"],
+                ),
+                ["repository_id"]: checked(
+                    wireString(object["repository_id"], null, null, null),
+                    ["hfcache.identity.parse_repository_id"],
+                ),
+                ["commit_sha"]: checked(
+                    wireString(object["commit_sha"], null, null, null),
+                    ["hfcache.identity.parse_commit_sha"],
+                ),
+                ["publication_id"]: checked(
+                    wireString(object["publication_id"], null, null, null),
+                    ["hfcache.identity.parse_publication_id"],
+                ),
+                ["publication_generation"]: wireInteger(
+                    object["publication_generation"],
+                    "1",
+                    null,
+                ),
+                ["manifest_digest"]: checked(
+                    wireString(object["manifest_digest"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["tree"]: wireString(object["tree"], null, null, null),
+                ["manifest"]: wireString(object["manifest"], null, null, null),
+            });
+        })(value),
+        ["hfcache.qualified_read_models.PublicationLocator.published_paths"],
+    );
+}
 export function decodePublicationRefresh(value: unknown): PublicationRefresh {
     return checked(
         ((input: unknown) => {
@@ -9667,6 +9961,18 @@ export function decodePublicationRefresh(value: unknown): PublicationRefresh {
         })(value),
         ["hfcache.catalog_refresh_models.PublicationRefresh._coherent"],
     );
+}
+export function decodePublishedExport(value: unknown): PublishedExport {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["archive_id", "subtree"]);
+        return Object.freeze({
+            ["archive_id"]: checked(
+                wireString(object["archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["subtree"]: wireLiteral(object["subtree"], "published"),
+        });
+    })(value);
 }
 export function decodePurgePayload(value: unknown): PurgePayload {
     return ((input: unknown) => {
@@ -9758,6 +10064,882 @@ export function decodePurgePlan(value: unknown): PurgePlan {
             "hfcache.models.VersionedModel._check_schema_version",
             "hfcache.models.PurgePlan._check",
         ],
+    );
+}
+export function decodeQualifiedArchive(value: unknown): QualifiedArchive {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, ["target_id", "archive"]);
+            return Object.freeze({
+                ["target_id"]: wireString(
+                    object["target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+                ["archive"]: wireUnion<
+                    IndexedArchiveObserved | IndexedArchiveUnobserved
+                >(object["archive"], [
+                    (member: unknown) => decodeIndexedArchiveObserved(member),
+                    (member: unknown) => decodeIndexedArchiveUnobserved(member),
+                ]),
+            });
+        })(value),
+        ["hfcache.qualified_read_models.QualifiedArchive.hidden_archive_root"],
+    );
+}
+export function decodeQualifiedCatalogDetailPayload(
+    value: unknown,
+): QualifiedCatalogDetailPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "catalog_identity",
+                "coverage",
+                "entry",
+                "observations",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.catalog_query_models.CatalogPayload._version"],
+                ),
+                ["catalog_identity"]: checked(
+                    wireString(object["catalog_identity"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["coverage"]: decodeCatalogCoverage(object["coverage"]),
+                ["entry"]: decodeQualifiedCatalogEntry(object["entry"]),
+                ["observations"]: wireArray(
+                    object["observations"],
+                    (member: unknown) => decodeLocatedObservation(member),
+                    null,
+                    64,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.qualified_read_models.QualifiedCatalogDetailPayload.distinct_observations",
+        ],
+    );
+}
+export function decodeQualifiedCatalogEntry(
+    value: unknown,
+): QualifiedCatalogEntry {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "repository_type",
+                "repository_id",
+                "tags",
+                "tag_origin",
+                "tag_observed_at",
+                "curation_fingerprint",
+                "configured",
+                "enabled",
+                "archived",
+                "matching_variant_count",
+                "representative_variant",
+                "dataset_formats",
+                "desired_target_id",
+                "placements",
+                "representative_locator",
+            ]);
+            return Object.freeze({
+                ["repository_type"]: checked(
+                    wireUnion<"model" | "dataset">(object["repository_type"], [
+                        (member: unknown) => wireLiteral(member, "model"),
+                        (member: unknown) => wireLiteral(member, "dataset"),
+                    ]),
+                    ["hfcache.identity.parse_repository_type"],
+                ),
+                ["repository_id"]: checked(
+                    wireString(object["repository_id"], null, null, null),
+                    ["hfcache.identity.parse_repository_id"],
+                ),
+                ["tags"]: checked(
+                    wireArray(
+                        object["tags"],
+                        (member: unknown) =>
+                            wireString(member, null, null, null),
+                        null,
+                        64,
+                    ),
+                    ["hfcache.catalog_query_models._canonical_tags"],
+                ),
+                ["tag_origin"]: wireUnion<
+                    "configured" | "last_observed" | "unknown"
+                >(object["tag_origin"], [
+                    (member: unknown) => wireLiteral(member, "configured"),
+                    (member: unknown) => wireLiteral(member, "last_observed"),
+                    (member: unknown) => wireLiteral(member, "unknown"),
+                ]),
+                ["tag_observed_at"]: wireUnion<string | null>(
+                    object["tag_observed_at"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["curation_fingerprint"]: wireUnion<string | null>(
+                    object["curation_fingerprint"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_sha256",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["configured"]: wireBoolean(object["configured"]),
+                ["enabled"]: wireUnion<boolean | null>(object["enabled"], [
+                    (member: unknown) => wireBoolean(member),
+                    (member: unknown) => wireNull(member),
+                ]),
+                ["archived"]: wireBoolean(object["archived"]),
+                ["matching_variant_count"]: wireInteger(
+                    object["matching_variant_count"],
+                    "0",
+                    "9223372036854775807",
+                ),
+                ["representative_variant"]: wireUnion<QualifiedVariant | null>(
+                    object["representative_variant"],
+                    [
+                        (member: unknown) => decodeQualifiedVariant(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["dataset_formats"]: wireArray(
+                    object["dataset_formats"],
+                    (member: unknown) =>
+                        checked(wireString(member, null, null, null), [
+                            "hfcache.catalog_models._identifier",
+                        ]),
+                    null,
+                    64,
+                ),
+                ["desired_target_id"]: wireUnion<string | null>(
+                    object["desired_target_id"],
+                    [
+                        (member: unknown) =>
+                            wireString(
+                                member,
+                                null,
+                                null,
+                                "^[a-z0-9][a-z0-9-]{0,63}$",
+                            ),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["placements"]: wireArray(
+                    object["placements"],
+                    (member: unknown) => decodeQualifiedPlacement(member),
+                    null,
+                    1024,
+                ),
+                ["representative_locator"]:
+                    wireUnion<PublicationLocator | null>(
+                        object["representative_locator"],
+                        [
+                            (member: unknown) =>
+                                decodePublicationLocator(member),
+                            (member: unknown) => wireNull(member),
+                        ],
+                    ),
+            });
+        })(value),
+        [
+            "hfcache.catalog_query_models.CatalogEntry._coherent",
+            "hfcache.qualified_read_models.QualifiedCatalogEntry.observed_members",
+        ],
+    );
+}
+export function decodeQualifiedCatalogSearchPayload(
+    value: unknown,
+): QualifiedCatalogSearchPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "schema_version",
+                "catalog_identity",
+                "coverage",
+                "total_matches",
+                "entries",
+            ]);
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 1),
+                    ["hfcache.catalog_query_models.CatalogPayload._version"],
+                ),
+                ["catalog_identity"]: checked(
+                    wireString(object["catalog_identity"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["coverage"]: decodeCatalogCoverage(object["coverage"]),
+                ["total_matches"]: wireInteger(
+                    object["total_matches"],
+                    "0",
+                    "9223372036854775807",
+                ),
+                ["entries"]: wireArray(
+                    object["entries"],
+                    (member: unknown) => decodeQualifiedCatalogEntry(member),
+                    null,
+                    100,
+                ),
+            });
+        })(value),
+        [
+            "hfcache.catalog_query_models.CatalogSearchPayload._coherent",
+            "hfcache.qualified_read_models.QualifiedCatalogSearchPayload.bounded_placements",
+        ],
+    );
+}
+export function decodeQualifiedInventoryMember(
+    value: unknown,
+): QualifiedInventoryMember {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["target_id", "inventory"]);
+        return Object.freeze({
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["inventory"]: decodeRepositoryPayload(object["inventory"]),
+        });
+    })(value);
+}
+export function decodeQualifiedInventoryRow(
+    value: unknown,
+): QualifiedInventoryRow {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "repository_type",
+            "repository_id",
+            "desired_target_id",
+            "members",
+        ]);
+        return Object.freeze({
+            ["repository_type"]: checked(
+                wireUnion<"model" | "dataset">(object["repository_type"], [
+                    (member: unknown) => wireLiteral(member, "model"),
+                    (member: unknown) => wireLiteral(member, "dataset"),
+                ]),
+                ["hfcache.identity.parse_repository_type"],
+            ),
+            ["repository_id"]: checked(
+                wireString(object["repository_id"], null, null, null),
+                ["hfcache.identity.parse_repository_id"],
+            ),
+            ["desired_target_id"]: wireUnion<string | null>(
+                object["desired_target_id"],
+                [
+                    (member: unknown) =>
+                        wireString(
+                            member,
+                            null,
+                            null,
+                            "^[a-z0-9][a-z0-9-]{0,63}$",
+                        ),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["members"]: wireArray(
+                object["members"],
+                (member: unknown) => decodeQualifiedInventoryMember(member),
+                null,
+                256,
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedLibraryMember(
+    value: unknown,
+): QualifiedLibraryMember {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "repository_type",
+                "repository_id",
+                "inventory",
+                "status",
+                "current_revision",
+                "representative_revision",
+                "target_id",
+            ]);
+            return Object.freeze({
+                ["repository_type"]: checked(
+                    wireUnion<"model" | "dataset">(object["repository_type"], [
+                        (member: unknown) => wireLiteral(member, "model"),
+                        (member: unknown) => wireLiteral(member, "dataset"),
+                    ]),
+                    ["hfcache.identity.parse_repository_type"],
+                ),
+                ["repository_id"]: checked(
+                    wireString(object["repository_id"], null, null, null),
+                    ["hfcache.identity.parse_repository_id"],
+                ),
+                ["inventory"]: wireUnion<RepositoryPayload | null>(
+                    object["inventory"],
+                    [
+                        (member: unknown) => decodeRepositoryPayload(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["status"]: wireUnion<IndexedLibraryStatus | null>(
+                    object["status"],
+                    [
+                        (member: unknown) => decodeIndexedLibraryStatus(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["current_revision"]: wireUnion<RevisionPayload | null>(
+                    object["current_revision"],
+                    [
+                        (member: unknown) => decodeRevisionPayload(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["representative_revision"]: wireUnion<RevisionPayload | null>(
+                    object["representative_revision"],
+                    [
+                        (member: unknown) => decodeRevisionPayload(member),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["target_id"]: wireString(
+                    object["target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+            });
+        })(value),
+        ["hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity"],
+    );
+}
+export function decodeQualifiedLibraryPayload(
+    value: unknown,
+): QualifiedLibraryPayload {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, ["search", "facets", "rows"]);
+            return Object.freeze({
+                ["search"]: decodeQualifiedCatalogSearchPayload(
+                    object["search"],
+                ),
+                ["facets"]: ((input: unknown) => {
+                    const object = wireRequestObject(
+                        input,
+                        [],
+                        [
+                            "format",
+                            "quantization",
+                            "quantization_method",
+                            "tag",
+                        ],
+                    );
+                    return Object.freeze({
+                        ...(Object.hasOwn(object, "format")
+                            ? {
+                                  ["format"]: decodeCatalogFacetPayload(
+                                      object["format"],
+                                  ),
+                              }
+                            : {}),
+                        ...(Object.hasOwn(object, "quantization")
+                            ? {
+                                  ["quantization"]: decodeCatalogFacetPayload(
+                                      object["quantization"],
+                                  ),
+                              }
+                            : {}),
+                        ...(Object.hasOwn(object, "quantization_method")
+                            ? {
+                                  ["quantization_method"]:
+                                      decodeCatalogFacetPayload(
+                                          object["quantization_method"],
+                                      ),
+                              }
+                            : {}),
+                        ...(Object.hasOwn(object, "tag")
+                            ? {
+                                  ["tag"]: decodeCatalogFacetPayload(
+                                      object["tag"],
+                                  ),
+                              }
+                            : {}),
+                    });
+                })(object["facets"]),
+                ["rows"]: wireArray(
+                    object["rows"],
+                    (member: unknown) => decodeQualifiedLibraryRow(member),
+                    null,
+                    100,
+                ),
+            });
+        })(value),
+        ["hfcache.qualified_read_models.QualifiedLibraryPayload.same_page"],
+    );
+}
+export function decodeQualifiedLibraryRow(value: unknown): QualifiedLibraryRow {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "repository_type",
+            "repository_id",
+            "desired_target_id",
+            "placements",
+            "members",
+        ]);
+        return Object.freeze({
+            ["repository_type"]: checked(
+                wireUnion<"model" | "dataset">(object["repository_type"], [
+                    (member: unknown) => wireLiteral(member, "model"),
+                    (member: unknown) => wireLiteral(member, "dataset"),
+                ]),
+                ["hfcache.identity.parse_repository_type"],
+            ),
+            ["repository_id"]: checked(
+                wireString(object["repository_id"], null, null, null),
+                ["hfcache.identity.parse_repository_id"],
+            ),
+            ["desired_target_id"]: wireUnion<string | null>(
+                object["desired_target_id"],
+                [
+                    (member: unknown) =>
+                        wireString(
+                            member,
+                            null,
+                            null,
+                            "^[a-z0-9][a-z0-9-]{0,63}$",
+                        ),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["placements"]: wireArray(
+                object["placements"],
+                (member: unknown) => decodeQualifiedPlacement(member),
+                null,
+                1024,
+            ),
+            ["members"]: wireArray(
+                object["members"],
+                (member: unknown) => decodeQualifiedLibraryMember(member),
+                null,
+                256,
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedObservation(
+    value: unknown,
+): QualifiedObservation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "controller_id",
+                "original_archive_id",
+                "catalog_identity",
+                "targets",
+            ]);
+            return Object.freeze({
+                ["controller_id"]: checked(
+                    wireString(object["controller_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["original_archive_id"]: checked(
+                    wireString(object["original_archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["catalog_identity"]: checked(
+                    wireString(object["catalog_identity"], null, null, null),
+                    ["hfcache.models._parse_sha256"],
+                ),
+                ["targets"]: wireArray(
+                    object["targets"],
+                    (member: unknown) =>
+                        decodeQualifiedTargetObservation(member),
+                    1,
+                    256,
+                ),
+            });
+        })(value),
+        ["hfcache.qualified_read_models.QualifiedObservation.selected_targets"],
+    );
+}
+export function decodeQualifiedPlacement(value: unknown): QualifiedPlacement {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "locator",
+            "membership",
+            "verification_state",
+            "observed_at",
+            "availability",
+        ]);
+        return Object.freeze({
+            ["locator"]: decodePublicationLocator(object["locator"]),
+            ["membership"]: wireUnion<"current" | "retained" | "repair_grace">(
+                object["membership"],
+                [
+                    (member: unknown) => wireLiteral(member, "current"),
+                    (member: unknown) => wireLiteral(member, "retained"),
+                    (member: unknown) => wireLiteral(member, "repair_grace"),
+                ],
+            ),
+            ["verification_state"]: wireUnion<
+                "verified" | "unverified" | "failed"
+            >(object["verification_state"], [
+                (member: unknown) => wireLiteral(member, "verified"),
+                (member: unknown) => wireLiteral(member, "unverified"),
+                (member: unknown) => wireLiteral(member, "failed"),
+            ]),
+            ["observed_at"]: wireUnion<string | null>(object["observed_at"], [
+                (member: unknown) =>
+                    checked(wireString(member, null, null, null), [
+                        "timestamp.serialized",
+                    ]),
+                (member: unknown) => wireNull(member),
+            ]),
+            ["availability"]: wireUnion<
+                "unknown" | "last_observed" | "unavailable"
+            >(object["availability"], [
+                (member: unknown) => wireLiteral(member, "unknown"),
+                (member: unknown) => wireLiteral(member, "last_observed"),
+                (member: unknown) => wireLiteral(member, "unavailable"),
+            ]),
+        });
+    })(value);
+}
+export function decodeQualifiedReadProfile(
+    value: unknown,
+): QualifiedReadProfile {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "schema_version",
+            "profile",
+            "read_schema_version",
+            "controller_id",
+            "original_archive_id",
+            "original_target_id",
+            "capabilities",
+        ]);
+        return Object.freeze({
+            ["schema_version"]: checked(
+                wireLiteral(object["schema_version"], 3),
+                ["hfcache.qualified_read_models._three"],
+            ),
+            ["profile"]: wireLiteral(object["profile"], "target-qualified"),
+            ["read_schema_version"]: checked(
+                wireLiteral(object["read_schema_version"], 3),
+                ["hfcache.qualified_read_models._three"],
+            ),
+            ["controller_id"]: checked(
+                wireString(object["controller_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["original_archive_id"]: checked(
+                wireString(object["original_archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["original_target_id"]: wireLiteral(
+                object["original_target_id"],
+                "default",
+            ),
+            ["capabilities"]: checked(
+                wireArray(
+                    object["capabilities"],
+                    (member: unknown) => decodeReadCapability(member),
+                    7,
+                    7,
+                ),
+                [
+                    "hfcache.qualified_read_models.QualifiedReadProfile.exact_capabilities",
+                ],
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedRepositoriesPayload(
+    value: unknown,
+): QualifiedRepositoriesPayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["repositories"]);
+        return Object.freeze({
+            ["repositories"]: wireArray(
+                object["repositories"],
+                (member: unknown) => decodeQualifiedInventoryRow(member),
+                null,
+                100,
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedRevision(value: unknown): QualifiedRevision {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "locator",
+                "revision",
+                "membership",
+            ]);
+            return Object.freeze({
+                ["locator"]: decodePublicationLocator(object["locator"]),
+                ["revision"]: decodeRevisionPayload(object["revision"]),
+                ["membership"]: wireUnion<"current" | "retained">(
+                    object["membership"],
+                    [
+                        (member: unknown) => wireLiteral(member, "current"),
+                        (member: unknown) => wireLiteral(member, "retained"),
+                    ],
+                ),
+            });
+        })(value),
+        ["hfcache.qualified_read_models.QualifiedRevision.exact_revision"],
+    );
+}
+export function decodeQualifiedRevisionsPayload(
+    value: unknown,
+): QualifiedRevisionsPayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["revisions"]);
+        return Object.freeze({
+            ["revisions"]: wireArray(
+                object["revisions"],
+                (member: unknown) => decodeQualifiedRevision(member),
+                null,
+                10000,
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedRun(value: unknown): QualifiedRun {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "target_id",
+                "run_id",
+                "source_name",
+            ]);
+            return Object.freeze({
+                ["target_id"]: wireString(
+                    object["target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+                ["run_id"]: checked(
+                    wireString(object["run_id"], null, null, null),
+                    ["hfcache.identity.parse_run_id"],
+                ),
+                ["source_name"]: wireString(
+                    object["source_name"],
+                    null,
+                    null,
+                    "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\\.json$",
+                ),
+            });
+        })(value),
+        ["hfcache.qualified_read_models.QualifiedRun.report_identity"],
+    );
+}
+export function decodeQualifiedRunsPayload(
+    value: unknown,
+): QualifiedRunsPayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["runs"]);
+        return Object.freeze({
+            ["runs"]: wireArray(
+                object["runs"],
+                (member: unknown) => decodeQualifiedRun(member),
+                null,
+                10000,
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedStatusMember(
+    value: unknown,
+): QualifiedStatusMember {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["target_id", "status"]);
+        return Object.freeze({
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["status"]: decodeRepositoryStatusPayload(object["status"]),
+        });
+    })(value);
+}
+export function decodeQualifiedStatusPayload(
+    value: unknown,
+): QualifiedStatusPayload {
+    return ((input: unknown) => {
+        const object = wireObject(input, ["archives", "repositories"]);
+        return Object.freeze({
+            ["archives"]: wireArray(
+                object["archives"],
+                (member: unknown) => decodeQualifiedArchive(member),
+                null,
+                256,
+            ),
+            ["repositories"]: wireArray(
+                object["repositories"],
+                (member: unknown) => decodeQualifiedStatusRow(member),
+                null,
+                100,
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedStatusRow(value: unknown): QualifiedStatusRow {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "repository_type",
+            "repository_id",
+            "desired_target_id",
+            "members",
+        ]);
+        return Object.freeze({
+            ["repository_type"]: checked(
+                wireUnion<"model" | "dataset">(object["repository_type"], [
+                    (member: unknown) => wireLiteral(member, "model"),
+                    (member: unknown) => wireLiteral(member, "dataset"),
+                ]),
+                ["hfcache.identity.parse_repository_type"],
+            ),
+            ["repository_id"]: checked(
+                wireString(object["repository_id"], null, null, null),
+                ["hfcache.identity.parse_repository_id"],
+            ),
+            ["desired_target_id"]: wireUnion<string | null>(
+                object["desired_target_id"],
+                [
+                    (member: unknown) =>
+                        wireString(
+                            member,
+                            null,
+                            null,
+                            "^[a-z0-9][a-z0-9-]{0,63}$",
+                        ),
+                    (member: unknown) => wireNull(member),
+                ],
+            ),
+            ["members"]: wireArray(
+                object["members"],
+                (member: unknown) => decodeQualifiedStatusMember(member),
+                null,
+                256,
+            ),
+        });
+    })(value);
+}
+export function decodeQualifiedTargetObservation(
+    value: unknown,
+): QualifiedTargetObservation {
+    return checked(
+        ((input: unknown) => {
+            const object = wireObject(input, [
+                "controller_id",
+                "archive_id",
+                "target_id",
+                "catalog_generation",
+                "policy_fingerprint",
+                "curation_fingerprint",
+                "state",
+                "coverage",
+                "last_complete_reconciliation",
+                "observed_at",
+                "storage_observation",
+            ]);
+            return Object.freeze({
+                ["controller_id"]: checked(
+                    wireString(object["controller_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["archive_id"]: checked(
+                    wireString(object["archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["target_id"]: wireString(
+                    object["target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+                ["catalog_generation"]: wireUnion<number | null>(
+                    object["catalog_generation"],
+                    [
+                        (member: unknown) => wireInteger(member, "1", null),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["policy_fingerprint"]: wireUnion<string | null>(
+                    object["policy_fingerprint"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_sha256",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["curation_fingerprint"]: wireUnion<string | null>(
+                    object["curation_fingerprint"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "hfcache.models._parse_sha256",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["state"]: wireUnion<
+                    | "initializing"
+                    | "current_as_observed"
+                    | "refresh_pending"
+                    | "stale"
+                    | "unavailable"
+                >(object["state"], [
+                    (member: unknown) => wireLiteral(member, "initializing"),
+                    (member: unknown) =>
+                        wireLiteral(member, "current_as_observed"),
+                    (member: unknown) => wireLiteral(member, "refresh_pending"),
+                    (member: unknown) => wireLiteral(member, "stale"),
+                    (member: unknown) => wireLiteral(member, "unavailable"),
+                ]),
+                ["coverage"]: wireUnion<"complete" | "incomplete">(
+                    object["coverage"],
+                    [
+                        (member: unknown) => wireLiteral(member, "complete"),
+                        (member: unknown) => wireLiteral(member, "incomplete"),
+                    ],
+                ),
+                ["last_complete_reconciliation"]: wireUnion<string | null>(
+                    object["last_complete_reconciliation"],
+                    [
+                        (member: unknown) =>
+                            checked(wireString(member, null, null, null), [
+                                "timestamp.serialized",
+                            ]),
+                        (member: unknown) => wireNull(member),
+                    ],
+                ),
+                ["observed_at"]: decodeObservationTimes(object["observed_at"]),
+                ["storage_observation"]: decodeIndexedStorageObservation(
+                    object["storage_observation"],
+                ),
+            });
+        })(value),
+        ["hfcache.read_models.ReadObservation.consistent"],
     );
 }
 export function decodeQualifiedVariant(value: unknown): QualifiedVariant {
@@ -16085,6 +17267,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeClientOperation(value);
         case "ClientProblem":
             return decodeClientProblem(value);
+        case "ClientQualifiedRead":
+            return decodeClientQualifiedRead(value);
         case "ClientRead":
             return decodeClientRead(value);
         case "ConfigApplicationOutcome":
@@ -16279,6 +17463,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeLibraryPage(value);
         case "LibraryVersion":
             return decodeLibraryVersion(value);
+        case "LocatedObservation":
+            return decodeLocatedObservation(value);
         case "ManagedAssessment":
             return decodeManagedAssessment(value);
         case "ManagedValidation":
@@ -16339,12 +17525,58 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodePrunedRevisionRecord(value);
         case "PublicIntentDisposition":
             return decodePublicIntentDisposition(value);
+        case "PublicationLocator":
+            return decodePublicationLocator(value);
         case "PublicationRefresh":
             return decodePublicationRefresh(value);
+        case "PublishedExport":
+            return decodePublishedExport(value);
         case "PurgePayload":
             return decodePurgePayload(value);
         case "PurgePlan":
             return decodePurgePlan(value);
+        case "QualifiedArchive":
+            return decodeQualifiedArchive(value);
+        case "QualifiedCatalogDetailPayload":
+            return decodeQualifiedCatalogDetailPayload(value);
+        case "QualifiedCatalogEntry":
+            return decodeQualifiedCatalogEntry(value);
+        case "QualifiedCatalogSearchPayload":
+            return decodeQualifiedCatalogSearchPayload(value);
+        case "QualifiedInventoryMember":
+            return decodeQualifiedInventoryMember(value);
+        case "QualifiedInventoryRow":
+            return decodeQualifiedInventoryRow(value);
+        case "QualifiedLibraryMember":
+            return decodeQualifiedLibraryMember(value);
+        case "QualifiedLibraryPayload":
+            return decodeQualifiedLibraryPayload(value);
+        case "QualifiedLibraryRow":
+            return decodeQualifiedLibraryRow(value);
+        case "QualifiedObservation":
+            return decodeQualifiedObservation(value);
+        case "QualifiedPlacement":
+            return decodeQualifiedPlacement(value);
+        case "QualifiedReadProfile":
+            return decodeQualifiedReadProfile(value);
+        case "QualifiedRepositoriesPayload":
+            return decodeQualifiedRepositoriesPayload(value);
+        case "QualifiedRevision":
+            return decodeQualifiedRevision(value);
+        case "QualifiedRevisionsPayload":
+            return decodeQualifiedRevisionsPayload(value);
+        case "QualifiedRun":
+            return decodeQualifiedRun(value);
+        case "QualifiedRunsPayload":
+            return decodeQualifiedRunsPayload(value);
+        case "QualifiedStatusMember":
+            return decodeQualifiedStatusMember(value);
+        case "QualifiedStatusPayload":
+            return decodeQualifiedStatusPayload(value);
+        case "QualifiedStatusRow":
+            return decodeQualifiedStatusRow(value);
+        case "QualifiedTargetObservation":
+            return decodeQualifiedTargetObservation(value);
         case "QualifiedVariant":
             return decodeQualifiedVariant(value);
         case "QuarantineAppliedPayload":
@@ -20074,6 +21306,1967 @@ export const routeContracts = {
             ((input: unknown) => {
                 wireObject(input, []);
                 return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeRepositoryCardRead,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_read_profile_default: {
+        method: "GET",
+        path: "/api/v3/reads/profile",
+        commands: [],
+        bindingIds: ["qualified.profile"],
+        responseKind: "raw",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeQualifiedReadProfile,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_library_default: {
+        method: "GET",
+        path: "/api/v3/reads/library",
+        commands: ["catalog.library"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["q"]?: string;
+            readonly ["tag_all"]?: readonly string[];
+            readonly ["tag_any"]?: readonly string[];
+            readonly ["tag_source"]?:
+                "current_or_last_observed" | "current_only";
+            readonly ["scope"]?: "archived" | "configured" | "all";
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["format"]?: string;
+            readonly ["quantization"]?: string;
+            readonly ["quantization_method"]?: string;
+            readonly ["bits"]?: number;
+            readonly ["max_variant_bytes"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["facet"]?: readonly (
+                "tag" | "format" | "quantization_method" | "quantization"
+            )[];
+            readonly ["target_id"]?: string;
+            readonly ["desired_target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "type",
+                        "q",
+                        "tag_all",
+                        "tag_any",
+                        "tag_source",
+                        "scope",
+                        "revision_scope",
+                        "format",
+                        "quantization",
+                        "quantization_method",
+                        "bits",
+                        "max_variant_bytes",
+                        "limit",
+                        "cursor",
+                        "facet",
+                        "target_id",
+                        "desired_target_id",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "q")
+                        ? { ["q"]: wireString(object["q"], 0, 256, null) }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_all")
+                        ? {
+                              ["tag_all"]: wireArray(
+                                  object["tag_all"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_any")
+                        ? {
+                              ["tag_any"]: wireArray(
+                                  object["tag_any"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_source")
+                        ? {
+                              ["tag_source"]: wireUnion<
+                                  "current_or_last_observed" | "current_only"
+                              >(object["tag_source"], [
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "current_or_last_observed",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current_only"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "scope")
+                        ? {
+                              ["scope"]: wireUnion<
+                                  "archived" | "configured" | "all"
+                              >(object["scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "archived"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "configured"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "all"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "format")
+                        ? {
+                              ["format"]: wireString(
+                                  object["format"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization")
+                        ? {
+                              ["quantization"]: wireString(
+                                  object["quantization"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization_method")
+                        ? {
+                              ["quantization_method"]: wireString(
+                                  object["quantization_method"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "bits")
+                        ? { ["bits"]: wireInteger(object["bits"], "1", "64") }
+                        : {}),
+                    ...(Object.hasOwn(object, "max_variant_bytes")
+                        ? {
+                              ["max_variant_bytes"]: wireInteger(
+                                  object["max_variant_bytes"],
+                                  "0",
+                                  "9223372036854775807",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "facet")
+                        ? {
+                              ["facet"]: wireArray(
+                                  object["facet"],
+                                  (member: unknown) =>
+                                      wireUnion<
+                                          | "tag"
+                                          | "format"
+                                          | "quantization_method"
+                                          | "quantization"
+                                      >(member, [
+                                          (member: unknown) =>
+                                              wireLiteral(member, "tag"),
+                                          (member: unknown) =>
+                                              wireLiteral(member, "format"),
+                                          (member: unknown) =>
+                                              wireLiteral(
+                                                  member,
+                                                  "quantization_method",
+                                              ),
+                                          (member: unknown) =>
+                                              wireLiteral(
+                                                  member,
+                                                  "quantization",
+                                              ),
+                                      ]),
+                                  null,
+                                  4,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "desired_target_id")
+                        ? {
+                              ["desired_target_id"]: wireString(
+                                  object["desired_target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["tag_all", "tag_any", "facet"],
+        decodeSuccess: decodeQualifiedLibraryPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_catalog_search_default: {
+        method: "GET",
+        path: "/api/v3/reads/catalog/search",
+        commands: ["catalog.search"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["q"]?: string;
+            readonly ["tag_all"]?: readonly string[];
+            readonly ["tag_any"]?: readonly string[];
+            readonly ["tag_source"]?:
+                "current_or_last_observed" | "current_only";
+            readonly ["scope"]?: "archived" | "configured" | "all";
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["format"]?: string;
+            readonly ["quantization"]?: string;
+            readonly ["quantization_method"]?: string;
+            readonly ["bits"]?: number;
+            readonly ["max_variant_bytes"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["target_id"]?: string;
+            readonly ["desired_target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "type",
+                        "q",
+                        "tag_all",
+                        "tag_any",
+                        "tag_source",
+                        "scope",
+                        "revision_scope",
+                        "format",
+                        "quantization",
+                        "quantization_method",
+                        "bits",
+                        "max_variant_bytes",
+                        "limit",
+                        "cursor",
+                        "target_id",
+                        "desired_target_id",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "q")
+                        ? { ["q"]: wireString(object["q"], 0, 256, null) }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_all")
+                        ? {
+                              ["tag_all"]: wireArray(
+                                  object["tag_all"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_any")
+                        ? {
+                              ["tag_any"]: wireArray(
+                                  object["tag_any"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_source")
+                        ? {
+                              ["tag_source"]: wireUnion<
+                                  "current_or_last_observed" | "current_only"
+                              >(object["tag_source"], [
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "current_or_last_observed",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current_only"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "scope")
+                        ? {
+                              ["scope"]: wireUnion<
+                                  "archived" | "configured" | "all"
+                              >(object["scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "archived"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "configured"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "all"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "format")
+                        ? {
+                              ["format"]: wireString(
+                                  object["format"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization")
+                        ? {
+                              ["quantization"]: wireString(
+                                  object["quantization"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization_method")
+                        ? {
+                              ["quantization_method"]: wireString(
+                                  object["quantization_method"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "bits")
+                        ? { ["bits"]: wireInteger(object["bits"], "1", "64") }
+                        : {}),
+                    ...(Object.hasOwn(object, "max_variant_bytes")
+                        ? {
+                              ["max_variant_bytes"]: wireInteger(
+                                  object["max_variant_bytes"],
+                                  "0",
+                                  "9223372036854775807",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "desired_target_id")
+                        ? {
+                              ["desired_target_id"]: wireString(
+                                  object["desired_target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["tag_all", "tag_any"],
+        decodeSuccess: decodeQualifiedCatalogSearchPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_catalog_facets_default: {
+        method: "GET",
+        path: "/api/v3/reads/catalog/facets",
+        commands: ["catalog.facets"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["q"]?: string;
+            readonly ["tag_all"]?: readonly string[];
+            readonly ["tag_any"]?: readonly string[];
+            readonly ["tag_source"]?:
+                "current_or_last_observed" | "current_only";
+            readonly ["scope"]?: "archived" | "configured" | "all";
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["format"]?: string;
+            readonly ["quantization"]?: string;
+            readonly ["quantization_method"]?: string;
+            readonly ["bits"]?: number;
+            readonly ["max_variant_bytes"]?: number;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["facet"]?:
+                "tag" | "format" | "quantization_method" | "quantization";
+            readonly ["target_id"]?: string;
+            readonly ["desired_target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "type",
+                        "q",
+                        "tag_all",
+                        "tag_any",
+                        "tag_source",
+                        "scope",
+                        "revision_scope",
+                        "format",
+                        "quantization",
+                        "quantization_method",
+                        "bits",
+                        "max_variant_bytes",
+                        "limit",
+                        "cursor",
+                        "facet",
+                        "target_id",
+                        "desired_target_id",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "q")
+                        ? { ["q"]: wireString(object["q"], 0, 256, null) }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_all")
+                        ? {
+                              ["tag_all"]: wireArray(
+                                  object["tag_all"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_any")
+                        ? {
+                              ["tag_any"]: wireArray(
+                                  object["tag_any"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 128, null),
+                                  null,
+                                  64,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "tag_source")
+                        ? {
+                              ["tag_source"]: wireUnion<
+                                  "current_or_last_observed" | "current_only"
+                              >(object["tag_source"], [
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "current_or_last_observed",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current_only"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "scope")
+                        ? {
+                              ["scope"]: wireUnion<
+                                  "archived" | "configured" | "all"
+                              >(object["scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "archived"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "configured"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "all"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "format")
+                        ? {
+                              ["format"]: wireString(
+                                  object["format"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization")
+                        ? {
+                              ["quantization"]: wireString(
+                                  object["quantization"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "quantization_method")
+                        ? {
+                              ["quantization_method"]: wireString(
+                                  object["quantization_method"],
+                                  0,
+                                  64,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "bits")
+                        ? { ["bits"]: wireInteger(object["bits"], "1", "64") }
+                        : {}),
+                    ...(Object.hasOwn(object, "max_variant_bytes")
+                        ? {
+                              ["max_variant_bytes"]: wireInteger(
+                                  object["max_variant_bytes"],
+                                  "0",
+                                  "9223372036854775807",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "facet")
+                        ? {
+                              ["facet"]: wireUnion<
+                                  | "tag"
+                                  | "format"
+                                  | "quantization_method"
+                                  | "quantization"
+                              >(object["facet"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "tag"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "format"),
+                                  (member: unknown) =>
+                                      wireLiteral(
+                                          member,
+                                          "quantization_method",
+                                      ),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "quantization"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "desired_target_id")
+                        ? {
+                              ["desired_target_id"]: wireString(
+                                  object["desired_target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["tag_all", "tag_any"],
+        decodeSuccess: decodeCatalogFacetPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_catalog_detail_default: {
+        method: "GET",
+        path: "/api/v3/reads/catalog/repositories/{repository_type}/{namespace}/{name}",
+        commands: ["catalog.detail"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["commit_sha"]?: string;
+            readonly ["publication_id"]?: string;
+            readonly ["target_id"]?: string;
+            readonly ["desired_target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "revision_scope",
+                        "commit_sha",
+                        "publication_id",
+                        "target_id",
+                        "desired_target_id",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "commit_sha")
+                        ? {
+                              ["commit_sha"]: checked(
+                                  wireString(object["commit_sha"], 0, 64, null),
+                                  ["hfcache.identity.parse_commit_sha"],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "publication_id")
+                        ? {
+                              ["publication_id"]: checked(
+                                  wireString(
+                                      object["publication_id"],
+                                      0,
+                                      64,
+                                      null,
+                                  ),
+                                  ["hfcache.identity.parse_publication_id"],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "desired_target_id")
+                        ? {
+                              ["desired_target_id"]: wireString(
+                                  object["desired_target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeQualifiedCatalogDetailPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_catalog_variants_default: {
+        method: "GET",
+        path: "/api/v3/reads/catalog/repositories/{repository_type}/{namespace}/{name}/variants",
+        commands: ["catalog.variants"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["revision_scope"]?: "current" | "retained";
+            readonly ["commit_sha"]?: string;
+            readonly ["publication_id"]?: string;
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["target_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    ["target_id"],
+                    [
+                        "revision_scope",
+                        "commit_sha",
+                        "publication_id",
+                        "limit",
+                        "cursor",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "revision_scope")
+                        ? {
+                              ["revision_scope"]: wireUnion<
+                                  "current" | "retained"
+                              >(object["revision_scope"], [
+                                  (member: unknown) =>
+                                      wireLiteral(member, "current"),
+                                  (member: unknown) =>
+                                      wireLiteral(member, "retained"),
+                              ]),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "commit_sha")
+                        ? {
+                              ["commit_sha"]: checked(
+                                  wireString(object["commit_sha"], 0, 64, null),
+                                  ["hfcache.identity.parse_commit_sha"],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "publication_id")
+                        ? {
+                              ["publication_id"]: checked(
+                                  wireString(
+                                      object["publication_id"],
+                                      0,
+                                      64,
+                                      null,
+                                  ),
+                                  ["hfcache.identity.parse_publication_id"],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeCatalogVariantsPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_status_default: {
+        method: "GET",
+        path: "/api/v3/reads/status",
+        commands: ["status"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["selector"]?: readonly string[];
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["target_id"]?: string;
+            readonly ["desired_target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "limit",
+                        "cursor",
+                        "selector",
+                        "type",
+                        "target_id",
+                        "desired_target_id",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "selector")
+                        ? {
+                              ["selector"]: wireArray(
+                                  object["selector"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 256, null),
+                                  null,
+                                  100,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "desired_target_id")
+                        ? {
+                              ["desired_target_id"]: wireString(
+                                  object["desired_target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["selector"],
+        decodeSuccess: decodeQualifiedStatusPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_repositories_default: {
+        method: "GET",
+        path: "/api/v3/reads/repositories",
+        commands: ["list"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["selector"]?: readonly string[];
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["target_id"]?: string;
+            readonly ["desired_target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "limit",
+                        "cursor",
+                        "selector",
+                        "type",
+                        "target_id",
+                        "desired_target_id",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "selector")
+                        ? {
+                              ["selector"]: wireArray(
+                                  object["selector"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 256, null),
+                                  null,
+                                  100,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "desired_target_id")
+                        ? {
+                              ["desired_target_id"]: wireString(
+                                  object["desired_target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["selector"],
+        decodeSuccess: decodeQualifiedRepositoriesPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_revisions_default: {
+        method: "GET",
+        path: "/api/v3/reads/repositories/revisions",
+        commands: ["list"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["selector"]?: readonly string[];
+            readonly ["type"]?: "model" | "dataset";
+            readonly ["target_id"]?: string;
+            readonly ["desired_target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    [
+                        "limit",
+                        "cursor",
+                        "selector",
+                        "type",
+                        "target_id",
+                        "desired_target_id",
+                    ],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "selector")
+                        ? {
+                              ["selector"]: wireArray(
+                                  object["selector"],
+                                  (member: unknown) =>
+                                      wireString(member, 0, 256, null),
+                                  null,
+                                  100,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "type")
+                        ? {
+                              ["type"]: wireUnion<"model" | "dataset">(
+                                  object["type"],
+                                  [
+                                      (member: unknown) =>
+                                          wireLiteral(member, "model"),
+                                      (member: unknown) =>
+                                          wireLiteral(member, "dataset"),
+                                  ],
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "desired_target_id")
+                        ? {
+                              ["desired_target_id"]: wireString(
+                                  object["desired_target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: ["selector"],
+        decodeSuccess: decodeQualifiedRevisionsPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_health_default: {
+        method: "GET",
+        path: "/api/v3/reads/health",
+        commands: ["health"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedHealthPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_estimate_default: {
+        method: "GET",
+        path: "/api/v3/reads/verification/estimate",
+        commands: ["verify --estimate"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "none",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedEstimatePayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_runs_default: {
+        method: "GET",
+        path: "/api/v3/reads/runs",
+        commands: ["runs"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["target_id"]?: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    [],
+                    ["limit", "cursor", "target_id"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "target_id")
+                        ? {
+                              ["target_id"]: wireString(
+                                  object["target_id"],
+                                  1,
+                                  64,
+                                  "^[a-z0-9][a-z0-9-]{0,63}$",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeQualifiedRunsPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_report_default: {
+        method: "GET",
+        path: "/api/v3/reads/runs/{run_id}",
+        commands: ["runs read"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (value: unknown): { readonly ["run_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["run_id"]);
+                return Object.freeze({
+                    ["run_id"]: checked(
+                        wireString(object["run_id"], 1, 256, null),
+                        ["hfcache.identity.parse_run_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["target_id"]: string;
+            readonly ["report_type"]?: "verification";
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    ["target_id"],
+                    ["limit", "cursor", "report_type"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                    ...(Object.hasOwn(object, "report_type")
+                        ? {
+                              ["report_type"]: wireLiteral(
+                                  object["report_type"],
+                                  "verification",
+                              ),
+                          }
+                        : {}),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedReportPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_reference_default: {
+        method: "GET",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/references/{revision}",
+        commands: ["reference read"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["revision"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "revision",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["revision"]: wireUnion<string>(object["revision"], [
+                        (member: unknown) => wireLiteral(member, "current"),
+                        (member: unknown) =>
+                            checked(wireString(member, 1, 256, null), [
+                                "hfcache.identity.parse_commit_sha",
+                            ]),
+                    ]),
+                });
+            })(value),
+        decodeQuery: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeReferencePayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_manifest_default: {
+        method: "GET",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/manifests/{commit_sha}/{publication_id}",
+        commands: ["manifest read"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedManifestHeaderPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_files_default: {
+        method: "GET",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/files",
+        commands: ["manifest read"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["target_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    ["target_id"],
+                    ["limit", "cursor"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedManifestFilesPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_dependencies_default: {
+        method: "GET",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/dependencies",
+        commands: ["manifest read"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "opaque",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (
+            value: unknown,
+        ): {
+            readonly ["limit"]?: number;
+            readonly ["cursor"]?: string;
+            readonly ["target_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireRequestObject(
+                    input,
+                    ["target_id"],
+                    ["limit", "cursor"],
+                );
+                return Object.freeze({
+                    ...(Object.hasOwn(object, "limit")
+                        ? {
+                              ["limit"]: wireInteger(
+                                  object["limit"],
+                                  "1",
+                                  "10000",
+                              ),
+                          }
+                        : {}),
+                    ...(Object.hasOwn(object, "cursor")
+                        ? {
+                              ["cursor"]: wireString(
+                                  object["cursor"],
+                                  0,
+                                  256,
+                                  null,
+                              ),
+                          }
+                        : {}),
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeIndexedManifestDependenciesPayload,
+        decodeFailure: (_value: unknown): never => {
+            void _value;
+            throw new WireError("schema");
+        },
+        decodeBody: wireNull,
+    },
+    qualified_repository_card_default: {
+        method: "GET",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/card",
+        commands: ["card read"],
+        bindingIds: ["qualified.response"],
+        responseKind: "qualified_read",
+        cursor: "none",
+        decodePath: (
+            value: unknown,
+        ): {
+            readonly ["repository_type"]: string;
+            readonly ["namespace"]: string;
+            readonly ["name"]: string;
+            readonly ["commit_sha"]: string;
+            readonly ["publication_id"]: string;
+        } =>
+            ((input: unknown) => {
+                const object = wireObject(input, [
+                    "repository_type",
+                    "namespace",
+                    "name",
+                    "commit_sha",
+                    "publication_id",
+                ]);
+                return Object.freeze({
+                    ["repository_type"]: checked(
+                        wireString(object["repository_type"], 1, 256, null),
+                        ["hfcache.identity.parse_repository_type"],
+                    ),
+                    ["namespace"]: wireString(
+                        object["namespace"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["name"]: wireString(
+                        object["name"],
+                        1,
+                        96,
+                        "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    ),
+                    ["commit_sha"]: checked(
+                        wireString(object["commit_sha"], 1, 256, null),
+                        ["hfcache.identity.parse_commit_sha"],
+                    ),
+                    ["publication_id"]: checked(
+                        wireString(object["publication_id"], 1, 256, null),
+                        ["hfcache.identity.parse_publication_id"],
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        64,
+                        "^[a-z0-9][a-z0-9-]{0,63}$",
+                    ),
+                });
             })(value),
         repeated: [],
         decodeSuccess: decodeRepositoryCardRead,
@@ -26368,6 +29561,1849 @@ export const routeDefinitions = [
         query_parameters: [],
         request_body: null,
         response_kind: "indexed_read",
+        success: "RepositoryCardRead",
+    },
+    {
+        binding_ids: ["qualified.profile"],
+        commands: [],
+        cursor: "none",
+        failure: [],
+        id: "qualified_read_profile",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/profile",
+        path_parameters: [],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "raw",
+        success: "QualifiedReadProfile",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["catalog.library"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_library",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/library",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "q",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "tag_all",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_any",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_source",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_or_last_observed",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_only",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "scope",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "archived",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "configured",
+                        },
+                        { kind: "literal", semantic_ids: [], value: "all" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "format",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization_method",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "bits",
+                node: {
+                    kind: "integer",
+                    maximum: "64",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "max_variant_bytes",
+                node: {
+                    kind: "integer",
+                    maximum: "9223372036854775807",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "facet",
+                node: {
+                    items: {
+                        choices: [
+                            { kind: "literal", semantic_ids: [], value: "tag" },
+                            {
+                                kind: "literal",
+                                semantic_ids: [],
+                                value: "format",
+                            },
+                            {
+                                kind: "literal",
+                                semantic_ids: [],
+                                value: "quantization_method",
+                            },
+                            {
+                                kind: "literal",
+                                semantic_ids: [],
+                                value: "quantization",
+                            },
+                        ],
+                        kind: "union",
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 4,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "desired_target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "QualifiedLibraryPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["catalog.search"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_catalog_search",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/catalog/search",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "q",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "tag_all",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_any",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_source",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_or_last_observed",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_only",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "scope",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "archived",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "configured",
+                        },
+                        { kind: "literal", semantic_ids: [], value: "all" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "format",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization_method",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "bits",
+                node: {
+                    kind: "integer",
+                    maximum: "64",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "max_variant_bytes",
+                node: {
+                    kind: "integer",
+                    maximum: "9223372036854775807",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "desired_target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "QualifiedCatalogSearchPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["catalog.facets"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_catalog_facets",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/catalog/facets",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "q",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "tag_all",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_any",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 128,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 64,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "tag_source",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_or_last_observed",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "current_only",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "scope",
+                node: {
+                    choices: [
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "archived",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "configured",
+                        },
+                        { kind: "literal", semantic_ids: [], value: "all" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "format",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "quantization_method",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "bits",
+                node: {
+                    kind: "integer",
+                    maximum: "64",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "max_variant_bytes",
+                node: {
+                    kind: "integer",
+                    maximum: "9223372036854775807",
+                    minimum: "0",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "facet",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "tag" },
+                        { kind: "literal", semantic_ids: [], value: "format" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "quantization_method",
+                        },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "quantization",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "desired_target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "CatalogFacetPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["catalog.detail"],
+        cursor: "none",
+        failure: [],
+        id: "qualified_catalog_detail",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/catalog/repositories/{repository_type}/{namespace}/{name}",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+                repeated: false,
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "desired_target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "QualifiedCatalogDetailPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["catalog.variants"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_catalog_variants",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/catalog/repositories/{repository_type}/{namespace}/{name}/variants",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "revision_scope",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "literal",
+                            semantic_ids: [],
+                            value: "retained",
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+                repeated: false,
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+                repeated: false,
+            },
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "CatalogVariantsPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["status"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_status",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/status",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "selector",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 256,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 100,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "desired_target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "QualifiedStatusPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["list"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_repositories",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/repositories",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "selector",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 256,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 100,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "desired_target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "QualifiedRepositoriesPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["list"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_revisions",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/repositories/revisions",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "selector",
+                node: {
+                    items: {
+                        kind: "string",
+                        max_codepoints: 256,
+                        min_codepoints: 0,
+                        pattern: null,
+                        semantic_ids: [],
+                    },
+                    kind: "array",
+                    max_items: 100,
+                    min_items: null,
+                    semantic_ids: [],
+                },
+                repeated: true,
+            },
+            {
+                name: "type",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "model" },
+                        { kind: "literal", semantic_ids: [], value: "dataset" },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "desired_target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "QualifiedRevisionsPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["health"],
+        cursor: "none",
+        failure: [],
+        id: "qualified_health",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/health",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "IndexedHealthPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["verify --estimate"],
+        cursor: "none",
+        failure: [],
+        id: "qualified_estimate",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/verification/estimate",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "IndexedEstimatePayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["runs"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_runs",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/runs",
+        path_parameters: [],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "QualifiedRunsPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["runs read"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_report",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/runs/{run_id}",
+        path_parameters: [
+            {
+                name: "run_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_run_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+            {
+                name: "report_type",
+                node: {
+                    kind: "literal",
+                    semantic_ids: [],
+                    value: "verification",
+                },
+                repeated: false,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "IndexedReportPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["reference read"],
+        cursor: "none",
+        failure: [],
+        id: "qualified_reference",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/references/{revision}",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "revision",
+                node: {
+                    choices: [
+                        { kind: "literal", semantic_ids: [], value: "current" },
+                        {
+                            kind: "string",
+                            max_codepoints: 256,
+                            min_codepoints: 1,
+                            pattern: null,
+                            semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                        },
+                    ],
+                    kind: "union",
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "ReferencePayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["manifest read"],
+        cursor: "none",
+        failure: [],
+        id: "qualified_manifest",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/manifests/{commit_sha}/{publication_id}",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "IndexedManifestHeaderPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["manifest read"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_files",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/files",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "IndexedManifestFilesPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["manifest read"],
+        cursor: "opaque",
+        failure: [],
+        id: "qualified_dependencies",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/dependencies",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "limit",
+                node: {
+                    kind: "integer",
+                    maximum: "10000",
+                    minimum: "1",
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "cursor",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 0,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+                repeated: false,
+            },
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
+        success: "IndexedManifestDependenciesPayload",
+    },
+    {
+        binding_ids: ["qualified.response"],
+        commands: ["card read"],
+        cursor: "none",
+        failure: [],
+        id: "qualified_repository_card",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/reads/repositories/{repository_type}/{namespace}/{name}/publications/{commit_sha}/{publication_id}/card",
+        path_parameters: [
+            {
+                name: "repository_type",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_repository_type"],
+                },
+            },
+            {
+                name: "namespace",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "name",
+                node: {
+                    kind: "string",
+                    max_codepoints: 96,
+                    min_codepoints: 1,
+                    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                    semantic_ids: [],
+                },
+            },
+            {
+                name: "commit_sha",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_commit_sha"],
+                },
+            },
+            {
+                name: "publication_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: ["hfcache.identity.parse_publication_id"],
+                },
+            },
+        ],
+        query_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 64,
+                    min_codepoints: 1,
+                    pattern: "^[a-z0-9][a-z0-9-]{0,63}$",
+                    semantic_ids: [],
+                },
+                repeated: false,
+                required: true,
+            },
+        ],
+        request_body: null,
+        response_kind: "qualified_read",
         success: "RepositoryCardRead",
     },
     {

@@ -1,6 +1,40 @@
 /** Reviewed Python semantic source pins. Deliberately NOT rewritten by code generation. */
 export const semanticSourceHashes: Readonly<Record<string, string>> =
     Object.freeze({
+        "hfcache.qualified_read_models._three":
+            "0274cac256a40b4938ab6ed819a5dfca988271944d48e3f3fb74db1bafeb50d2",
+        "hfcache.qualified_read_models.QualifiedReadProfile.exact_capabilities":
+            "3f7cf126cec56bc173c52fee5a508d33e6fcbc995ea22c15736219126c57c59f",
+        "hfcache.qualified_read_models.QualifiedObservation.selected_targets":
+            "59c226a7a033f50d32430ca78af8bc7039451e7b3bfd7a2a9005f9b999b47a79",
+        "hfcache.qualified_read_models.PublicationLocator.published_paths":
+            "d2399525882cb48679d4f25ea19828de45db841f5f691277320c8e954d5819b8",
+        "hfcache.qualified_read_models.QualifiedRead.usable_scope":
+            "303da8488443ec3f7f7b821325116ed9c860d978ffb8f75d3e96cbd8a0a1e257",
+        "hfcache.qualified_read_models.QualifiedCatalogEntry.observed_members":
+            "487c91512c041db162433065b0206e637b03337fed1cd42175be4c95ef32291b",
+        "hfcache.qualified_read_models.QualifiedCatalogSearchPayload.bounded_placements":
+            "9b215a1aa69cdbd63203400ebfc5334a6940548251b14ca6a0f13efe6c60e9d3",
+        "hfcache.qualified_read_models.LocatedObservation.publication_identity":
+            "6cc1f2e88c40253a59d9a34cd95780d97fc7fd7c878bf16a0a3c41da802c8766",
+        "hfcache.qualified_read_models.QualifiedCatalogDetailPayload.distinct_observations":
+            "44e09d3c20250225e524d2806036b6a5df551ee9e5be7941335a86a685f26513",
+        "hfcache.qualified_read_models.QualifiedLibraryPayload.same_page":
+            "2242015f9e6639d63b50671a6102faf67b85b1cc4d2a3f73b72b5ab69316ac64",
+        "hfcache.qualified_read_models.QualifiedArchive.hidden_archive_root":
+            "65a4beb2524df5eb92fca5d7bacca6cedbedfdfabe3b8f0c005f242209bd70a3",
+        "hfcache.qualified_read_models.QualifiedRevision.exact_revision":
+            "12b3eab6e7116fad1b7f9dd8d2a86a252ccadd65723502e34c34aec896bb55ef",
+        "hfcache.qualified_read_models.QualifiedRun.report_identity":
+            "c8b276d607392862ba8f13b61bc4fb7f8e40794b40a7a1b3ccb5045358a6cf27",
+        "hfcache.client_qualified_models.ClientQualifiedRead.required_envelope_version":
+            "7ab9f142ad2189a94a90f2e26c29dbfdab91ff46e275543349fd5b93f75bcfac",
+        "hfcache.client_qualified_models.ClientQualifiedRead.coherent_envelope":
+            "1f431f1da70f65495774d4c7ba7295a43ffd8fd5fcf7286d9efd756dde700b69",
+        "qualified.profile":
+            "4dba0aa7fdf18ffeb46824f436df9743d4f396c77928528578f92a7d726a5dbf",
+        "qualified.response":
+            "00258f3d078360f07b8be1fa95c06c168601e58475e2cbae1cd8cbc638baee3b",
         "hfcache.storage_provider_contract._confirmed":
             "4f38341b55434ab5ff3ddd6028245e458c3e3f7052aaa9be3b29f9a37da1709a",
         "hfcache.storage_provider_contract.StorageInitializationConfirmation.new_target":
@@ -103,9 +137,9 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.indexed_wire_models.IndexedLibraryRow.coherent_identity":
             "7ece53533f3dc58cb6dbb21aa1b5e99f0a94302a5cf93fe05d4d8c98c448db45",
         "indexed.response":
-            "b28f249ae5432679e9f716c4198a8c7c8274df7f54fa5913f196e3664e57e9c5",
+            "f77231a134e6a87ced6c070079193599df89207e3b11f4e0fdd6800c21ba8faf",
         "indexed.profile":
-            "d93a09126d990e32a90022afe7845820f7ecfb3a2bc8096c510e8f2463944b82",
+            "99891e717442bf13319740f75bf5dafe3fffe658afc47e46aa05cae03de82ea7",
         "hfcache.indexed_wire_models.IndexedCollector.coherent_progress":
             "18817b4aeb5a82d6fea5fa47261c6bc676ac1221df093e276b9428ddb5752d1f",
         "hfcache.indexed_wire_models.IndexedArchiveObserved.coherent_reachability":
@@ -258,29 +292,29 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.ui_models.UiAdminPermission._permission":
             "a7120e9d18e2d04e4c902a4b4264b9be90327769397e99d8825a40b1259120dd",
         "api.problem.classification":
-            "aa64d0c71524feb14f236c76437cb5431142c50be064e4601fab81a78df876ca",
+            "900c616fe4c451225aafa751846014bccd30900bac635a0929ba7ee758a1d318",
         "catalog.facet":
-            "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5",
+            "2204736d50eb3e29a2ea7db068854e5896835a23aa44f2d3ec2d1a18c853b12e",
         "catalog.publication":
-            "a67a1c2ae0c2ee79a794373e57aba00099ffa3c3aba6a9f5a749222ba7ac61d1",
+            "4b6204bcf044b48d455c2923bdd242e2122e3c934929afe597b7b61d936f8dfb",
         "catalog.response":
-            "5792aed4b65aa92c5ac668ff470e73f45a31236439b7068323b1b2bb1b60dea5",
+            "2204736d50eb3e29a2ea7db068854e5896835a23aa44f2d3ec2d1a18c853b12e",
         "operation.events":
-            "224040da9171251abf2c0451f98b970dacc174a9ab2a9ad69261b8a0eb9baa75",
+            "1977077676856289a674a06bdcaec0b2a106b3a8219cffbf95d8951a82277f71",
         "operation.identity":
-            "224040da9171251abf2c0451f98b970dacc174a9ab2a9ad69261b8a0eb9baa75",
+            "1977077676856289a674a06bdcaec0b2a106b3a8219cffbf95d8951a82277f71",
         "operation.result":
-            "224040da9171251abf2c0451f98b970dacc174a9ab2a9ad69261b8a0eb9baa75",
+            "1977077676856289a674a06bdcaec0b2a106b3a8219cffbf95d8951a82277f71",
         // WEB009 adds a separate card namespace; existing manifest/reference
         // path construction and public validation behavior are unchanged.
         "publication.manifest":
             "6bdf0f476fb7047211bd0f147c5df79e3b9c50a99d51ee20c61713ff7501ad39",
         "publication.card":
-            "4b136b027d42f90dc9214719ba1e8b6edf0e8af27f7d8bed6b86df48fa43b830",
+            "cfd603f4bdb6778dcabfbb28dd00adeb2c17cc4a7d1b215e8fb2d1a81efd7bdf",
         "publication.reference":
             "217f940bf4a5e067372a49632c127608ac117a542543335dda12278ad939e09a",
         "run.report":
-            "bb73c9e40e7579c1bd762f65eeff764151cc68ece3948e91ff75cb71dee8f32a",
+            "36dcb9de7e04dc10744442227bedfa7159d3b73110185b3fabda13e5065f2630",
         "hfcache.api.command_models.CatalogRefreshSubmission.canonical":
             "8267cec4ab3f2c8106415d0ccb3855dbe4e556c7b97ba282ee44ef644025e91e",
         "hfcache.api.command_models.PlanSubmission.explicit_candidate":

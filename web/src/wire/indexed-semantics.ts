@@ -449,59 +449,7 @@ export function validateIndexedRead(
                 text(observation.target_id) === text(context.profile.target_id),
         );
     }
-    if (context.limit !== undefined) {
-        for (const name of ["entries", "repositories", "revisions", "runs"])
-            if (Array.isArray(payload[name]))
-                check(payload[name].length <= context.limit);
-        if (isRecord(payload.search))
-            check(array(payload.search.entries).length <= context.limit);
-        if (isRecord(payload.facets))
-            for (const panel of Object.values(payload.facets))
-                check(array(object(panel).entries).length <= context.limit);
-    }
-    if (isRecord(payload.archive))
-        check(payload.archive.archive_id === observation.archive_id);
-    if (isRecord(payload.reference)) {
-        const ref = payload.reference,
-            plural = ref.repository_type === "model" ? "models" : "datasets";
-        const tree = `repos/${plural}/${text(ref.repository_id)}/revisions/${text(ref.commit_sha)}/${text(ref.publication_id)}`;
-        check(
-            ref.repository_type === context.repositoryType &&
-                ref.repository_id === context.repositoryId &&
-                (context.revision === "current" ||
-                    ref.commit_sha === context.revision) &&
-                ref.tree === tree &&
-                ref.manifest ===
-                    `manifests/${plural}/${text(ref.repository_id)}/${text(ref.commit_sha)}/${text(ref.publication_id)}.json`,
-        );
-    }
-    if (isRecord(payload.manifest)) {
-        const header = payload.manifest;
-        check(
-            header.repository_type === context.repositoryType &&
-                header.repository_id === context.repositoryId &&
-                header.commit_sha === context.commitSha &&
-                header.publication_id === context.publicationId &&
-                header.tree === manifestTree(header),
-        );
-    }
-    if (isRecord(payload.report)) {
-        check(
-            payload.report.run_id === context.runId &&
-                payload.report.archive_id === observation.archive_id &&
-                response.envelope.run_id === context.runId,
-        );
-    }
-    if (response.envelope.command === "card read") {
-        check(
-            payload.archive_id === observation.archive_id &&
-                payload.repository_type === context.repositoryType &&
-                payload.repository_id === context.repositoryId &&
-                payload.commit_sha === context.commitSha &&
-                payload.publication_id === context.publicationId &&
-                response.next_cursor === null,
-        );
-    }
+    validateIndexedArtifacts(response, context, observation.archive_id);
     const legacyContext = {
         ...response,
         archive_id: observation.archive_id,
@@ -551,5 +499,67 @@ export function validateIndexedRead(
                 },
                 { command: "catalog.facets", facet },
             );
+    }
+}
+
+/** Shared bindings for original and target-scoped artifacts after their separate frame decoders. */
+export function validateIndexedArtifacts(
+    response: Pick<ClientIndexedRead, "envelope" | "next_cursor">,
+    context: IndexedBinding,
+    archiveId: string | undefined,
+): void {
+    const payload = object(response.envelope.data);
+    if (context.limit !== undefined) {
+        for (const name of ["entries", "repositories", "revisions", "runs"])
+            if (Array.isArray(payload[name]))
+                check(payload[name].length <= context.limit);
+        if (isRecord(payload.search))
+            check(array(payload.search.entries).length <= context.limit);
+        if (isRecord(payload.facets))
+            for (const panel of Object.values(payload.facets))
+                check(array(object(panel).entries).length <= context.limit);
+    }
+    if (isRecord(payload.archive))
+        check(payload.archive.archive_id === archiveId);
+    if (isRecord(payload.reference)) {
+        const ref = payload.reference,
+            plural = ref.repository_type === "model" ? "models" : "datasets";
+        const tree = `repos/${plural}/${text(ref.repository_id)}/revisions/${text(ref.commit_sha)}/${text(ref.publication_id)}`;
+        check(
+            ref.repository_type === context.repositoryType &&
+                ref.repository_id === context.repositoryId &&
+                (context.revision === "current" ||
+                    ref.commit_sha === context.revision) &&
+                ref.tree === tree &&
+                ref.manifest ===
+                    `manifests/${plural}/${text(ref.repository_id)}/${text(ref.commit_sha)}/${text(ref.publication_id)}.json`,
+        );
+    }
+    if (isRecord(payload.manifest)) {
+        const header = payload.manifest;
+        check(
+            header.repository_type === context.repositoryType &&
+                header.repository_id === context.repositoryId &&
+                header.commit_sha === context.commitSha &&
+                header.publication_id === context.publicationId &&
+                header.tree === manifestTree(header),
+        );
+    }
+    if (isRecord(payload.report)) {
+        check(
+            payload.report.run_id === context.runId &&
+                payload.report.archive_id === archiveId &&
+                response.envelope.run_id === context.runId,
+        );
+    }
+    if (response.envelope.command === "card read") {
+        check(
+            payload.archive_id === archiveId &&
+                payload.repository_type === context.repositoryType &&
+                payload.repository_id === context.repositoryId &&
+                payload.commit_sha === context.commitSha &&
+                payload.publication_id === context.publicationId &&
+                response.next_cursor === null,
+        );
     }
 }

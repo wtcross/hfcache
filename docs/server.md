@@ -1056,6 +1056,18 @@ Configuration files, JSON operation stores, command/recovery algorithms, existin
 archive locking and consumer artifact guarantees remain authoritative. This design
 does not enable new shares, database-owned jobs or concurrent archive workflows.
 
+When both the database authority and storage target profiles are selected,
+the same API can serve target-qualified reads. The collector visits the
+adopted archive and eligible managed targets using one source slot. To
+collect a managed archive it needs a Ready provider observation, a matching
+spec and an authenticated NFS view of the registered root in its own runtime.
+Collection reads private metadata through the held root. Each target selects
+its own completed inventory in SQLite. Clients can still read a target's
+previous selected catalog if its mount goes away. The target observation
+records the failure and the time of its last complete scan. A deployment
+with access only to the adopted archive can continue serving existing
+managed observations. [Read qualification and filters](api.md#target-qualified-indexed-metadata)
+
 ### Read-index settings
 
 `[read_index]` is restart-only. Legacy mode opens no database. Indexed mode requires

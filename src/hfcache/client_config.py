@@ -16,6 +16,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 
 from hfcache.api.auth import read_protected_token
 from hfcache.errors import ConfigurationError
+from hfcache.target_identity import TargetId  # noqa: TC001 - Pydantic fields
 
 DEFAULT_CLIENT_CONFIG = Path("/etc/hfcache/client.toml")
 DEFAULT_API_SOCKET = Path("/run/hfcache/api.sock")
@@ -98,7 +99,9 @@ class ClientConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
     schema_version: Annotated[int, BeforeValidator(_version)]
-    read_profile: Literal["legacy", "indexed"] = "legacy"
+    read_profile: Literal["legacy", "indexed", "target-qualified"] = "legacy"
+    target_id: TargetId | None = None
+    desired_target_id: TargetId | None = None
     api_url: str | None = None
     api_socket: AbsolutePath | None = None
     api_token_file: AbsolutePath | None = None
@@ -115,6 +118,11 @@ class ClientConfig(BaseModel):
 
     @model_validator(mode="after")
     def boundary(self) -> Self:
+        if self.read_profile != "target-qualified" and (
+            self.target_id is not None or self.desired_target_id is not None
+        ):
+            message = "Target selectors require the target-qualified read profile"
+            raise ValueError(message)
         if self.api_url is not None and self.api_socket is not None:
             msg = "API URL and socket are mutually exclusive"
             raise ValueError(msg)
@@ -195,13 +203,15 @@ def _read_config(path: Path) -> dict[str, object]:
             os.close(descriptor)
 
 
-def resolve_client_config(
+def resolve_client_config(  # noqa: PLR0913 - explicit protected client overrides
     path: Path | None = None,
     *,
     api_url: str | None = None,
     api_socket: Path | None = None,
     api_token_file: Path | None = None,
-    read_profile: Literal["legacy", "indexed"] | None = None,
+    read_profile: Literal["legacy", "indexed", "target-qualified"] | None = None,
+    target_id: str | None = None,
+    desired_target_id: str | None = None,
 ) -> ClientConfig:
     """Explicit endpoint choices replace the entire configured endpoint group."""
     if api_url is not None and api_socket is not None:
@@ -226,6 +236,10 @@ def resolve_client_config(
             values["api_token_file"] = api_token_file
         if read_profile is not None:
             values["read_profile"] = read_profile
+        if target_id is not None:
+            values["target_id"] = target_id
+        if desired_target_id is not None:
+            values["desired_target_id"] = desired_target_id
         config = ClientConfig.model_validate(values)
         if config.api_url is None and config.api_socket is None:
             config = config.model_copy(update={"api_socket": DEFAULT_API_SOCKET})

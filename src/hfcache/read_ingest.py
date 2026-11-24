@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Literal
 from hfcache.models import format_timestamp
 from hfcache.read_database import MAX_BATCH_BYTES, MAX_STATEMENTS, ReadIndexError, Statement
 from hfcache.read_projection import decimal_bytes, repository_values
+from hfcache.read_target import SELECTED
 from hfcache.reporting import RecoveryReport, RunReport
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ _REPOSITORY_KEY = (
     "(SELECT repository_key FROM repositories WHERE repository_type=?1 AND repository_id=?2)"
 )
 _PUBLICATION_KEY = (
-    f"(SELECT publication_key FROM publication_evidence WHERE target_id='default' "
+    f"(SELECT publication_key FROM publication_evidence WHERE target_id=?6 "
     f"AND repository_key={_REPOSITORY_KEY} AND commit_sha=?3 AND publication_id=?4 "
     "AND manifest_digest=?5)"
 )
@@ -86,6 +87,7 @@ def _fingerprint(catalog: CollectedCatalog, check: Callable[[], None]) -> str:
 
 @dataclass(frozen=True, slots=True)
 class _Stage:
+    target_id: str
     generation: int
     previous: int
     observed_at: str
@@ -159,25 +161,27 @@ def _start_stage(
     config = catalog.policy.config
     result = _execute(
         index,
+        *catalog.witnesses(),
+        _selection_guard(catalog.target_id, previous),
         Statement(
             "INSERT INTO catalog_generations(target_id,state,policy_fingerprint,"
             "curation_fingerprint,coverage,created_at,policy_at) "
             "SELECT target_id,'staging',?,?,?,?,? FROM targets "
-            "WHERE enabled=1 AND archive_id=? RETURNING catalog_generation",
+            "WHERE target_id=? AND archive_id=? RETURNING catalog_generation",
             (
                 catalog.policy.fingerprint,
                 config.curation_fingerprint(),
                 "complete" if _complete(catalog) else "incomplete",
                 observed_at,
                 observed_at,
+                catalog.target_id,
                 config.storage.archive_id,
             ),
+            require_rows=True,
         ),
         deadline=deadline,
     )
-    if len(result) != 1:
-        raise _invalid()
-    return _Stage(result[0][0], previous, observed_at)
+    return _Stage(catalog.target_id, result[-1][0], previous, observed_at)
 
 
 def _complete(catalog: CollectedCatalog) -> bool:
@@ -314,7 +318,7 @@ def _repository_statements(  # noqa: PLR0913 - one repository and its source sna
     config = configured[1] if configured else None
     status = _status(identity, config, publications, last_run)
     yield Statement(
-        f"INSERT INTO placements VALUES(?3,'default',{_REPOSITORY_KEY},?4,"
+        f"INSERT INTO placements VALUES(?3,?8,{_REPOSITORY_KEY},?4,"
         "CASE WHEN ?5=1 THEN ?6 ELSE json_set(?6,'$.last_run_status',"
         "(SELECT json_extract(status_json,'$.last_run_status') FROM placements "
         f"WHERE catalog_generation=?7 AND repository_key={_REPOSITORY_KEY})) END)",
@@ -327,6 +331,7 @@ def _repository_statements(  # noqa: PLR0913 - one repository and its source sna
             int(catalog.reports_complete),
             status,
             stage.previous,
+            stage.target_id,
         ),
     )
     if configured is not None:
@@ -358,11 +363,11 @@ def _publication_statements(stage: _Stage, item: CollectedPublication) -> Iterat
     parts = item.manifest
     manifest = parts.manifest
     identity = (manifest.repository_type, manifest.repository_id)
-    key = (*identity, manifest.commit_sha, manifest.publication_id, parts.digest)
+    key = (*identity, manifest.commit_sha, manifest.publication_id, parts.digest, stage.target_id)
     endpoint = manifest.hub_endpoint
     upstream = (
         f"(SELECT upstream_key FROM upstream_repositories WHERE repository_key={_REPOSITORY_KEY} "
-        "AND endpoint=?6)"
+        "AND endpoint=?7)"
     )
     yield Statement(
         f"INSERT INTO upstream_repositories(repository_key,endpoint) VALUES({_REPOSITORY_KEY},?3) "
@@ -380,8 +385,8 @@ def _publication_statements(stage: _Stage, item: CollectedPublication) -> Iterat
         "INSERT INTO publication_evidence(target_id,repository_key,revision_key,commit_sha,"
         "publication_id,publication_generation,manifest_digest,manifest_path,tree,total_bytes,"
         "file_count,dependency_count,manifest_header_json) "
-        f"VALUES('default',{_REPOSITORY_KEY},(SELECT revision_key FROM revisions WHERE "
-        f"upstream_key={upstream} AND commit_sha=?3),?3,?4,?7,?5,?8,?9,?10,?11,?12,?13) "
+        f"VALUES(?6,{_REPOSITORY_KEY},(SELECT revision_key FROM revisions WHERE "
+        f"upstream_key={upstream} AND commit_sha=?3),?3,?4,?8,?5,?9,?10,?11,?12,?13,?14) "
         "ON CONFLICT(target_id,repository_key,commit_sha,publication_id) DO NOTHING",
         (
             *key,
@@ -396,8 +401,8 @@ def _publication_statements(stage: _Stage, item: CollectedPublication) -> Iterat
         ),
     )
     yield Statement(
-        f"INSERT INTO catalog_publications VALUES(?6,{_PUBLICATION_KEY},'default',"
-        f"{_REPOSITORY_KEY},?3,?7,?8,?9,?10,?11)",
+        f"INSERT INTO catalog_publications VALUES(?7,{_PUBLICATION_KEY},?6,"
+        f"{_REPOSITORY_KEY},?3,?8,?9,?10,?11,?12)",
         (
             *key,
             stage.generation,
@@ -410,13 +415,13 @@ def _publication_statements(stage: _Stage, item: CollectedPublication) -> Iterat
     )
     for values in parts.file_values():
         yield Statement(
-            f"INSERT INTO manifest_files VALUES({_PUBLICATION_KEY},?6,?7,?8,?9) "
+            f"INSERT INTO manifest_files VALUES({_PUBLICATION_KEY},?7,?8,?9,?10) "
             "ON CONFLICT(publication_key,path) DO NOTHING",
             (*key, *values),
         )
     for values in parts.dependency_values():
         yield Statement(
-            f"INSERT INTO manifest_dependencies VALUES({_PUBLICATION_KEY},?6,?7) "
+            f"INSERT INTO manifest_dependencies VALUES({_PUBLICATION_KEY},?7,?8) "
             "ON CONFLICT(publication_key,ordinal) DO NOTHING",
             (*key, *values),
         )
@@ -428,7 +433,7 @@ def _observation_statements(
     observation = item.observation
     if item.observation_failed:
         yield Statement(
-            f"INSERT INTO publication_source_failures VALUES(?6,{_PUBLICATION_KEY},'technical')",
+            f"INSERT INTO publication_source_failures VALUES(?7,{_PUBLICATION_KEY},'technical')",
             (*key, stage.generation),
         )
         for table, columns in (
@@ -449,12 +454,12 @@ def _observation_statements(
             ("dataset_formats", "format"),
         ):
             yield Statement(
-                f"INSERT INTO {table} SELECT ?6,publication_key,{columns} FROM {table} "
-                f"WHERE catalog_generation=?7 AND publication_key={_PUBLICATION_KEY}",
+                f"INSERT INTO {table} SELECT ?7,publication_key,{columns} FROM {table} "
+                f"WHERE catalog_generation=?8 AND publication_key={_PUBLICATION_KEY}",
                 (*key, stage.generation, stage.previous),
             )
     yield Statement(
-        f"INSERT INTO publication_observations VALUES(?6,{_PUBLICATION_KEY},?5,?7,?8,?9,?10,?11) "
+        f"INSERT INTO publication_observations VALUES(?7,{_PUBLICATION_KEY},?5,?8,?9,?10,?11,?12) "
         "ON CONFLICT(catalog_generation,publication_key) DO NOTHING",
         (
             *key,
@@ -472,13 +477,13 @@ def _observation_statements(
         return
     for variant in observation.variant_values():
         yield Statement(
-            f"INSERT INTO variants VALUES(?6,{_PUBLICATION_KEY},?7,?8,?9,?10,?11,?12,?13,?14)",
+            f"INSERT INTO variants VALUES(?7,{_PUBLICATION_KEY},?8,?9,?10,?11,?12,?13,?14,?15)",
             (*key, stage.generation, *variant),
         )
     if observation.coverage in {"usable", "partial"}:
         for format_name in observation.observation.dataset_formats:
             yield Statement(
-                f"INSERT INTO dataset_formats VALUES(?6,{_PUBLICATION_KEY},?7)",
+                f"INSERT INTO dataset_formats VALUES(?7,{_PUBLICATION_KEY},?8)",
                 (*key, stage.generation, format_name),
             )
 
@@ -489,18 +494,18 @@ def _card_statements(
     card = item.card
     if item.card_failed:
         yield Statement(
-            f"INSERT INTO publication_source_failures VALUES(?6,{_PUBLICATION_KEY},'card')",
+            f"INSERT INTO publication_source_failures VALUES(?7,{_PUBLICATION_KEY},'card')",
             (*key, stage.generation),
         )
         yield Statement(
-            "INSERT INTO card_observations SELECT ?6,publication_key,source_digest "
-            "FROM card_observations WHERE catalog_generation=?7 "
+            "INSERT INTO card_observations SELECT ?7,publication_key,source_digest "
+            "FROM card_observations WHERE catalog_generation=?8 "
             f"AND publication_key={_PUBLICATION_KEY}",
             (*key, stage.generation, stage.previous),
         )
     if card is not None:
         yield Statement(
-            f"INSERT INTO card_evidence VALUES({_PUBLICATION_KEY},?5,?6,?7,?8,?9) "
+            f"INSERT INTO card_evidence VALUES({_PUBLICATION_KEY},?5,?7,?8,?9,?10) "
             "ON CONFLICT(publication_key,source_digest) DO NOTHING",
             (
                 *key,
@@ -511,7 +516,7 @@ def _card_statements(
             ),
         )
     yield Statement(
-        f"INSERT INTO card_observations VALUES(?6,{_PUBLICATION_KEY},?7) "
+        f"INSERT INTO card_observations VALUES(?7,{_PUBLICATION_KEY},?8) "
         "ON CONFLICT(catalog_generation,publication_key) DO NOTHING",
         (*key, stage.generation, card.digest if card else None),
     )
@@ -525,15 +530,15 @@ def _verification_statements(
 ) -> Iterator[Statement]:
     if not catalog.verification_complete:
         yield Statement(
-            "INSERT INTO publication_verification SELECT ?6,publication_key,source_digest "
-            "FROM publication_verification WHERE catalog_generation=?7 "
+            "INSERT INTO publication_verification SELECT ?7,publication_key,source_digest "
+            "FROM publication_verification WHERE catalog_generation=?8 "
             f"AND publication_key={_PUBLICATION_KEY}",
             (*key, stage.generation, stage.previous),
         )
     elif revision is not None and catalog.verification_digest is not None:
         digest = catalog.verification_digest
         yield Statement(
-            f"INSERT INTO verification_evidence VALUES({_PUBLICATION_KEY},?6,?7,?8) "
+            f"INSERT INTO verification_evidence VALUES({_PUBLICATION_KEY},?7,?8,?9) "
             "ON CONFLICT(publication_key,source_digest) DO NOTHING",
             (
                 *key,
@@ -543,7 +548,7 @@ def _verification_statements(
             ),
         )
         yield Statement(
-            f"INSERT INTO publication_verification VALUES(?6,{_PUBLICATION_KEY},?7)",
+            f"INSERT INTO publication_verification VALUES(?7,{_PUBLICATION_KEY},?8)",
             (*key, stage.generation, digest),
         )
 
@@ -557,9 +562,10 @@ def _report_statements(stage: _Stage, item: ReportParts) -> Iterator[Statement]:
     else:
         count = len(report.findings)
     yield Statement(
-        "INSERT INTO report_evidence VALUES('default',?,?,?,?,?,?,?,?) "
+        "INSERT INTO report_evidence VALUES(?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(target_id,run_id) DO NOTHING",
         (
+            stage.target_id,
             report.run_id,
             item.kind,
             item.source_name,
@@ -571,16 +577,16 @@ def _report_statements(stage: _Stage, item: ReportParts) -> Iterator[Statement]:
         ),
     )
     yield Statement(
-        "INSERT INTO catalog_reports VALUES(?1,'default',?2,"
+        "INSERT INTO catalog_reports VALUES(?1,?5,?2,"
         "(SELECT source_name FROM report_evidence "
-        "WHERE target_id='default' AND run_id=?2 AND source_digest=?3 AND source_name=?4))",
-        (stage.generation, report.run_id, item.digest, item.source_name),
+        "WHERE target_id=?5 AND run_id=?2 AND source_digest=?3 AND source_name=?4))",
+        (stage.generation, report.run_id, item.digest, item.source_name, stage.target_id),
     )
     for ordinal, entry in item.entry_values():
         yield Statement(
-            "INSERT INTO report_entries VALUES('default',?,?,?) "
+            "INSERT INTO report_entries VALUES(?,?,?,?) "
             "ON CONFLICT(target_id,run_id,ordinal) DO NOTHING",
-            (report.run_id, ordinal, entry),
+            (stage.target_id, report.run_id, ordinal, entry),
         )
 
 
@@ -611,7 +617,7 @@ def _stage_statements(
         for item in repository.publications:
             manifest = item.manifest.manifest
             exact = (identity.type, identity.id, manifest.commit_sha, manifest.publication_id)
-            key = (*exact, item.manifest.digest)
+            key = (*exact, item.manifest.digest, stage.target_id)
             yield from _publication_statements(stage, item)
             yield from _observation_statements(stage, key, item)
             yield from _card_statements(stage, key, item)
@@ -662,53 +668,77 @@ _DERIVED_TABLES = (
 )
 
 
+_UNSELECTED = (
+    "catalog_generation NOT IN (SELECT projection_generation FROM controller "
+    "UNION ALL SELECT catalog_generation FROM storage_selected_catalogs)"
+)
+
+
+def _selection_guard(target_id: str, previous: int) -> Statement:
+    return Statement("SELECT 1 WHERE " + SELECTED + "=?2", (target_id, previous), require_rows=True)
+
+
 def _clean_unselected(
-    index: ReadIndex, previous: int, check: Callable[[], None], deadline: float | None
+    index: ReadIndex,
+    previous: int,
+    check: Callable[[], None],
+    deadline: float | None,
+    *,
+    target_id: str = "default",
 ) -> None:
+    guard = _selection_guard(target_id, previous)
     while True:
         check()
         with index.snapshot() as snapshot:
             ((selected, generation),) = snapshot.query(
-                "SELECT c.projection_generation,"
-                "(SELECT catalog_generation FROM catalog_generations "
-                "WHERE target_id='default' AND catalog_generation<>c.projection_generation "
-                "ORDER BY catalog_generation LIMIT 1) FROM controller c WHERE singleton=1",
+                "SELECT " + SELECTED + ",(SELECT catalog_generation FROM catalog_generations "
+                "WHERE target_id=?1 AND " + _UNSELECTED + " ORDER BY catalog_generation LIMIT 1)",
+                (target_id,),
             )
         if selected != previous:
             raise _invalid()
         if generation is None:
             return
-        marked = _execute(
+        _execute(
             index,
+            guard,
             Statement(
-                "UPDATE catalog_generations SET state='failed' WHERE catalog_generation=? "
-                "AND (SELECT projection_generation FROM controller)=? RETURNING catalog_generation",
-                (generation, previous),
+                "UPDATE catalog_generations SET state='failed' WHERE catalog_generation=? AND "
+                + _UNSELECTED
+                + " RETURNING catalog_generation",
+                (generation,),
+                require_rows=True,
             ),
             deadline=deadline,
         )
-        if marked != ((generation,),):
-            raise _invalid()
         for table, key in _DERIVED_TABLES:
             while True:
                 check()
                 predicate = f"({key})" if "," in key else key
                 deleted = _execute(
                     index,
+                    guard,
                     Statement(
                         f"DELETE FROM {table} WHERE catalog_generation=?1 AND {predicate} IN "
                         f"(SELECT {key} FROM {table} WHERE catalog_generation=?1 LIMIT ?2) "
-                        "AND catalog_generation<>(SELECT projection_generation FROM controller)",
+                        "AND " + _UNSELECTED,
                         (generation, _CLEANUP_ROWS),
                     ),
                     Statement("SELECT changes()"),
                     deadline=deadline,
                 )
-                if deleted[0][0] < _CLEANUP_ROWS:
+                if deleted[-1][0] < _CLEANUP_ROWS:
                     break
         _execute(
             index,
-            Statement("DELETE FROM catalog_generations WHERE catalog_generation=?", (generation,)),
+            guard,
+            Statement(
+                "DELETE FROM catalog_generations WHERE catalog_generation=? AND "
+                + _UNSELECTED
+                + " RETURNING catalog_generation",
+                (generation,),
+                require_rows=True,
+            ),
             deadline=deadline,
         )
 
@@ -717,27 +747,27 @@ def _refresh_times(
     index: ReadIndex, catalog: CollectedCatalog, stage: _Stage, deadline: float | None
 ) -> None:
     observed = stage.observed_at
-    refreshed = _execute(
+    _execute(
         index,
-        *((catalog.product_witness.statement(),) if catalog.product_witness else ()),
+        *catalog.witnesses(),
+        _selection_guard(stage.target_id, stage.previous),
         Statement(
             "UPDATE catalog_generations SET reconciled_at=?1,inventory_at=?1,policy_at=?1,"
             "metadata_at=CASE WHEN ?2=1 THEN ?1 ELSE metadata_at END,"
             "reports_at=CASE WHEN ?3=1 THEN ?1 ELSE reports_at END WHERE catalog_generation=?4 "
-            "AND catalog_generation=(SELECT projection_generation FROM controller) "
+            "AND target_id=?5 "
             "RETURNING catalog_generation",
             (
                 observed,
                 int(catalog.metadata_complete),
                 int(catalog.reports_complete),
                 stage.generation,
+                stage.target_id,
             ),
+            require_rows=True,
         ),
         deadline=deadline,
     )
-    expected = (((1,),) if catalog.product_witness else ()) + ((stage.generation,),)
-    if refreshed != expected:
-        raise _invalid()
 
 
 def _promote(
@@ -751,7 +781,8 @@ def _promote(
     observed = stage.observed_at
     _execute(
         index,
-        *((catalog.product_witness.statement(),) if catalog.product_witness else ()),
+        *catalog.witnesses(),
+        _selection_guard(stage.target_id, stage.previous),
         Statement(
             "UPDATE catalog_generations SET state='ready',reconciled_at=?1,inventory_at=?1,"
             "metadata_at=CASE WHEN ?2=1 THEN ?1 ELSE (SELECT metadata_at FROM catalog_generations "
@@ -770,7 +801,7 @@ def _promote(
             "AND NOT EXISTS(SELECT 1 FROM catalog_reports cr JOIN report_evidence r "
             "USING(target_id,run_id) WHERE cr.catalog_generation=?5 "
             "AND r.entry_count<>(SELECT COUNT(*) FROM report_entries e "
-            "WHERE e.target_id=r.target_id AND e.run_id=r.run_id))",
+            "WHERE e.target_id=r.target_id AND e.run_id=r.run_id)) RETURNING catalog_generation",
             (
                 observed,
                 int(catalog.metadata_complete),
@@ -780,12 +811,23 @@ def _promote(
                 len(repositories),
                 expected_publications,
             ),
+            require_rows=True,
         ),
-        # The trigger refuses an unready generation, rolling back both statements.
+        # The target-qualified ready trigger rolls back the entire unit on refusal.
         Statement(
-            "UPDATE controller SET projection_generation="
-            "CASE WHEN projection_generation=? THEN ? ELSE NULL END WHERE singleton=1",
-            (stage.previous, stage.generation),
+            "UPDATE controller SET projection_generation=? WHERE singleton=1 "
+            "AND projection_generation=? "
+            "RETURNING projection_generation",
+            (stage.generation, stage.previous),
+            require_rows=True,
+        )
+        if stage.target_id == "default"
+        else Statement(
+            "INSERT INTO storage_selected_catalogs(target_id,catalog_generation) VALUES(?,?) "
+            "ON CONFLICT(target_id) DO UPDATE SET catalog_generation=excluded.catalog_generation "
+            "WHERE storage_selected_catalogs.catalog_generation=? RETURNING catalog_generation",
+            (stage.target_id, stage.generation, stage.previous),
+            require_rows=True,
         ),
         deadline=deadline,
     )
@@ -821,19 +863,26 @@ def import_catalog(  # noqa: PLR0913 - separate interruption, clock and test che
     fingerprint = _fingerprint(catalog, check)
     repositories = _repositories(catalog)
     with index.snapshot() as snapshot:
-        ((previous, existing, archive_id),) = snapshot.query(
-            "SELECT c.projection_generation,i.source_fingerprint,c.archive_id FROM controller c "
-            "LEFT JOIN catalog_imports i ON i.catalog_generation=c.projection_generation "
-            "WHERE singleton=1"
+        rows = snapshot.query(
+            "SELECT " + SELECTED + ",i.source_fingerprint,t.archive_id FROM storage_targets t "
+            "LEFT JOIN catalog_imports i ON i.catalog_generation="
+            + SELECTED
+            + " WHERE t.target_id=?1",
+            (catalog.target_id,),
         )
-    if archive_id != catalog.policy.config.storage.archive_id:
+    if len(rows) != 1:
         raise _invalid()
-    _clean_unselected(index, previous, check, deadline)
+    previous, existing, archive_id = rows[0]
+    if archive_id != catalog.policy.config.storage.archive_id or (
+        catalog.managed is not None and catalog.managed.previous != previous
+    ):
+        raise _invalid()
+    _clean_unselected(index, previous, check, deadline, target_id=catalog.target_id)
     if existing == fingerprint:
         _refresh_times(
             index,
             catalog,
-            _Stage(previous, previous, format_timestamp(catalog.observed_at)),
+            _Stage(catalog.target_id, previous, previous, format_timestamp(catalog.observed_at)),
             deadline,
         )
         return previous
@@ -859,15 +908,16 @@ def record_health(
     *,
     observed_at: datetime,
     reason: str | None = None,
+    target_id: str = "default",
 ) -> None:
     """Publish the last collection outcome without changing catalog visibility."""
     _execute(
         index,
         Statement(
-            "INSERT INTO target_health VALUES('default',1,?,?,?,NULL) "
+            "INSERT INTO target_health VALUES(?,1,?,?,?,NULL) "
             "ON CONFLICT(target_id) DO UPDATE SET health_generation=health_generation+1,"
             "observed_at=excluded.observed_at,state=excluded.state,"
             "status_json=json_patch(target_health.status_json,excluded.status_json)",
-            (format_timestamp(observed_at), state, _json({"collection_reason": reason})),
+            (target_id, format_timestamp(observed_at), state, _json({"collection_reason": reason})),
         ),
     )

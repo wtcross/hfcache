@@ -759,3 +759,33 @@ publication ID; it does not inherit prior verification. See the
 boundaries. See [the exact API contract](api.md#indexed-read-profile),
 [server ownership](server.md#indexed-read-profile) and
 [design rationale](adr/decision-167.md).
+
+## Target-qualified discovery
+
+On a database-backed server, select read schema 3 to search all registered
+targets. Each repository appears once. Its desired target comes from its
+current Library version. Each observed placement identifies its own target,
+archive UUID, exact publication, manifest digest and verification state. A
+configured repository may have an empty placement list. A retained publication
+can remain on a target after its desired destination changes.
+
+Use `target_id` to scope observations and `desired_target_id` to filter current
+Library intent. With an observed-target filter, a configured-only repository
+has no observed placement on that target. An aggregate search without that
+filter includes configured-only repositories when the scope is configured or
+all. Technical filters must match the same eligible variant. Facets count a
+repository once even when several targets hold matching variants.
+
+The response lists each selected target's observation age, coverage and storage
+status. Interrupted collection preserves the target's last selected catalog.
+A registered target awaiting its first successful inventory has incomplete
+coverage. Other observed targets remain readable. An exact lookup on stale or
+incomplete evidence cannot establish absence. Paging binds the selected
+generations and current Library membership within a single controller. The
+original schema-2 profile continues to select the adopted archive.
+
+For a copy, use the locator's export archive UUID and the stated published
+subtree. The returned tree and manifest paths are relative to that subtree and
+identify the same repository, SHA and publication instance. The mount and its
+read-only access must be provisioned independently. See [consumer
+verification](consumers.md).

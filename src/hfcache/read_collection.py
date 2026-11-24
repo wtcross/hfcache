@@ -7,7 +7,7 @@ import re
 import stat
 import time
 import tomllib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,6 +35,7 @@ from hfcache.read_projection import (
     ReportParts,
     _load_source,
 )
+from hfcache.read_target import ManagedDatabasePolicy, ManagedReadTarget, hold_managed_root
 from hfcache.reporting import VerificationCatalog
 from hfcache.server_config import InstalledPolicy, PolicySnapshot
 from hfcache.storage import MountEntry, parse_mount_table
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from hfcache.metadata import MetadataEntry
+    from hfcache.read_database import Statement
 
 
 _CONFIG_BYTES = 4 * 1024 * 1024
@@ -88,6 +90,16 @@ class CollectedCatalog:
     reports_complete: bool
     verification_complete: bool
     product_witness: ProductWitness | None = None
+    managed: ManagedReadTarget | None = None
+
+    @property
+    def target_id(self) -> str:
+        return self.managed.spec.target_id if self.managed else "default"
+
+    def witnesses(self) -> tuple[Statement, ...]:
+        return tuple(
+            value.statement() for value in (self.product_witness, self.managed) if value is not None
+        )
 
 
 class CollectionUnavailableError(SafetyError):
@@ -658,47 +670,54 @@ def _observe_source(
     ):
         message = "archive collection requires finite filesystem bounds"
         raise ValueError(message)
-    source = reader_class(installed.root, bounds, deadline)
-    config_source = None
-    initial_config = None
-    try:
-        if isinstance(installed, FrozenDatabasePolicy):
-            policy = installed.policy
-        else:
-            config_source = _Witness(
-                installed.path.parent, QueryBounds(16, _CONFIG_BYTES, 2 * _CONFIG_BYTES), deadline
-            )
-            initial_config, policy = _config(config_source, installed)
-        layout = ArchiveLayout(installed.root)
-        mount_identity = source.mount_identity()
-        source.device = mount_identity[0]
-        mount = _mount(layout.root, source, mount_identity[2]) if require_nfs else None
-        source.require_directory(layout.root)
-        sentinel_raw = source.raw(layout.sentinel, _SENTINEL_BYTES, optional=True)
-        if sentinel_raw is None:
-            raise _unavailable()
-        sentinel = _load_source(ArchiveSentinel, sentinel_raw)
-        if sentinel.archive_id != installed.archive_id:
-            raise _unavailable()
-        yield source, layout, policy
-        source.verify()
-        if (
-            source.mount_identity() != mount_identity
-            or (require_nfs and _mount(layout.root, source, mount_identity[2]) != mount)
-            or (
-                config_source is not None
-                and isinstance(installed, InstalledPolicy)
-                and config_source.required_raw(installed.path, _CONFIG_BYTES) != initial_config
-            )
-        ):
-            raise _incomplete()
-        if config_source is not None:
-            config_source.verify()
-        source.check_time()
-    except OSError:
-        raise _unavailable() from None
-    except ValueError:
-        raise _incomplete() from None
+    managed = installed.managed if isinstance(installed, ManagedDatabasePolicy) else None
+    original_nfs = require_nfs and managed is None
+    custody = hold_managed_root(managed, installed.root) if managed else nullcontext(None)
+    with custody as root_fd:
+        source = reader_class(installed.root, bounds, deadline)
+        source._root_fd = root_fd  # noqa: SLF001 - the managed guard owns this pinned FD
+        config_source = None
+        initial_config = None
+        try:
+            if isinstance(installed, FrozenDatabasePolicy):
+                policy = installed.policy
+            else:
+                config_source = _Witness(
+                    installed.path.parent,
+                    QueryBounds(16, _CONFIG_BYTES, 2 * _CONFIG_BYTES),
+                    deadline,
+                )
+                initial_config, policy = _config(config_source, installed)
+            layout = ArchiveLayout(installed.root)
+            mount_identity = source.mount_identity()
+            source.device = mount_identity[0]
+            mount = _mount(layout.root, source, mount_identity[2]) if original_nfs else None
+            source.require_directory(layout.root)
+            sentinel_raw = source.raw(layout.sentinel, _SENTINEL_BYTES, optional=True)
+            if sentinel_raw is None:
+                raise _unavailable()
+            sentinel = _load_source(ArchiveSentinel, sentinel_raw)
+            if sentinel.archive_id != installed.archive_id:
+                raise _unavailable()
+            yield source, layout, policy
+            source.verify()
+            if (
+                source.mount_identity() != mount_identity
+                or (original_nfs and _mount(layout.root, source, mount_identity[2]) != mount)
+                or (
+                    config_source is not None
+                    and isinstance(installed, InstalledPolicy)
+                    and config_source.required_raw(installed.path, _CONFIG_BYTES) != initial_config
+                )
+            ):
+                raise _incomplete()
+            if config_source is not None:
+                config_source.verify()
+            source.check_time()
+        except OSError:
+            raise _unavailable() from None
+        except ValueError:
+            raise _incomplete() from None
 
 
 def _collect(source: _Witness, layout: ArchiveLayout, policy: PolicySnapshot) -> CollectedCatalog:
@@ -753,7 +772,11 @@ def collect_archive(
     ):
         catalog = _collect(source, layout, snapshot)
         return (
-            replace(catalog, product_witness=policy.product_witness)
+            replace(
+                catalog,
+                product_witness=policy.product_witness,
+                managed=policy.managed if isinstance(policy, ManagedDatabasePolicy) else None,
+            )
             if isinstance(policy, FrozenDatabasePolicy)
             else catalog
         )

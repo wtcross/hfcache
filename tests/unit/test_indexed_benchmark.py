@@ -749,6 +749,8 @@ def test_real_boundaries_keep_declared_mixed_counts_in_both_source_phases(
             phase: benchmark.service_load(fixture, denied=phase == "source_blocked", **options)
             for phase in ("baseline", "source_blocked")
         }
+    # Preserve both completed phases before a single failed assertion ends the process.
+    benchmark._write_artifact(tmp_path, {boundary: results})
     for phase in ("baseline", "source_blocked"):
         for name, count in counts.items():
             row = results[phase][name]
@@ -757,7 +759,7 @@ def test_real_boundaries_keep_declared_mixed_counts_in_both_source_phases(
             assert sorted(item["ordinal"] for item in row["records"].snapshot()) == list(
                 range(count)
             )
-            assert row["error_count"] == 0
+            assert row["error_count"] == 0, (phase, name, row["errors"], tmp_path / "results.json")
             if boundary == "http":
                 assert row["server_latency"]["count"] == count
                 assert row["driver_source_denial"]["attempts"] == []

@@ -23,6 +23,7 @@ from hfcache.api.lifecycle import unavailable
 from hfcache.errors import AuthenticationError, RequestError, SafetyError
 from hfcache.logging import emit
 from hfcache.mcp_catalog_tools import install_catalog_tools
+from hfcache.mcp_qualified_tools import install_qualified_tools
 from hfcache.mcp_tools import TOOL_NAMES, install_read_tools
 from hfcache.redaction import redact_text, sanitize
 
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 
     from hfcache.api.auth import CredentialRegistry
     from hfcache.mcp_catalog_tools import CatalogReadPort
+    from hfcache.mcp_qualified_tools import ExecuteQualified
     from hfcache.mcp_tools import MetadataReadPort
     from hfcache.services.catalog_queries import CatalogQueries
     from hfcache.services.mcp_queries import MetadataRead, MetadataReadQueries, QueryPage
@@ -132,9 +134,18 @@ class OpaqueTokenVerifier(TokenVerifier):
 class BoundedMCPTransport:
     """Bound finite stateless responses before headers, without retained sessions."""
 
-    def __init__(self, app: ASGIApp, *, capacity: int, maximum: int, indexed: bool = False) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        capacity: int,
+        maximum: int,
+        indexed: bool = False,
+        qualified: ASGIApp | None = None,
+    ) -> None:
         self.app, self.capacity, self.maximum = app, capacity, maximum
         self.indexed = indexed
+        self.qualified = qualified
         self.inflight = 0
 
     def acquire(self) -> None:
@@ -145,6 +156,15 @@ class BoundedMCPTransport:
 
     def release(self) -> None:
         self.inflight -= 1
+
+    def _selected_app(self, scope: Scope) -> ASGIApp:
+        selectors = [v for k, v in scope.get("headers", []) if k.lower() == b"hfcache-read-schema"]
+        application = self.app
+        if selectors:
+            if selectors != [b"3"] or self.qualified is None:
+                raise RequestError
+            application = self.qualified
+        return application
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         owned = scope.get("state", {}).get("mcp_transport_lease") is not self
@@ -166,7 +186,7 @@ class BoundedMCPTransport:
                     body.extend(part)
 
         try:
-            await self.app(scope, receive, bounded_send)
+            await self._selected_app(scope)(scope, receive, bounded_send)
             if overflow:
                 # SDK catches exceptions from send as protocol failures. Refuse
                 # outside its handler to preserve the classified 413 response.
@@ -232,13 +252,14 @@ def _protocol_error(value: object) -> dict[str, object]:
     }
 
 
-def create_mcp_app(
+def create_mcp_app(  # noqa: PLR0913 - bounded read profile selection
     registry: Callable[[], CredentialRegistry | None],
     reads: MetadataReadPort | None = None,
     *,
     max_page_size: int = 1000,
     catalog_reads: CatalogReadPort | None = None,
     indexed: bool = False,
+    qualified: ExecuteQualified | None = None,
 ) -> StarletteWithLifespan:
     """Create an inert optional app; its public lifespan is composed by REST."""
     server = FastMCP(
@@ -258,28 +279,37 @@ def create_mcp_app(
         client_log_level="error",
         experimental_capabilities={},
     )
-    if reads is None:
-        from hfcache.api.mcp_reads import MetadataReadAdapter  # noqa: PLC0415 - optional fallback
+    if qualified is not None:
+        install_qualified_tools(server, qualified, max_page_size=max_page_size)
+    else:
+        if reads is None:
+            from hfcache.api.mcp_reads import (  # noqa: PLC0415 - optional fallback
+                MetadataReadAdapter,
+            )
 
-        async def unavailable_read(_: Callable[[MetadataReadQueries], QueryPage]) -> MetadataRead:
-            raise unavailable()
+            async def unavailable_read(
+                _: Callable[[MetadataReadQueries], QueryPage],
+            ) -> MetadataRead:
+                raise unavailable()
 
-        reads = MetadataReadAdapter(unavailable_read)
-    from hfcache.read_models import IndexedRead  # noqa: PLC0415 - selected output contract
-    from hfcache.services.mcp_queries import MetadataRead  # noqa: PLC0415 - selected legacy model
+            reads = MetadataReadAdapter(unavailable_read)
+        from hfcache.read_models import IndexedRead  # noqa: PLC0415 - selected output contract
+        from hfcache.services.mcp_queries import (  # noqa: PLC0415 - output contract
+            MetadataRead,
+        )
 
-    output_model = IndexedRead if indexed else MetadataRead
-    install_read_tools(server, reads, max_page_size=max_page_size, output_model=output_model)
-    if catalog_reads is None:
-        from hfcache.api.catalog_mcp_reads import CatalogReadAdapter  # noqa: PLC0415 - fallback
+        output_model = IndexedRead if indexed else MetadataRead
+        install_read_tools(server, reads, max_page_size=max_page_size, output_model=output_model)
+        if catalog_reads is None:
+            from hfcache.api.catalog_mcp_reads import CatalogReadAdapter  # noqa: PLC0415 - fallback
 
-        async def unavailable_catalog(_: Callable[[CatalogQueries], QueryPage]) -> MetadataRead:
-            raise unavailable()
+            async def unavailable_catalog(_: Callable[[CatalogQueries], QueryPage]) -> MetadataRead:
+                raise unavailable()
 
-        catalog_reads = CatalogReadAdapter(unavailable_catalog)
-    install_catalog_tools(
-        server, catalog_reads, max_page_size=max_page_size, output_model=output_model
-    )
+            catalog_reads = CatalogReadAdapter(unavailable_catalog)
+        install_catalog_tools(
+            server, catalog_reads, max_page_size=max_page_size, output_model=output_model
+        )
     application = server.http_app(
         path="/",
         transport="streamable-http",

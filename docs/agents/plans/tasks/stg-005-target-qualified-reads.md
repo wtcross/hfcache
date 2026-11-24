@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | pending |
+| Status | active |
 | Plan | [Stage 3: Multiple storage targets](../2026-11-10-plan-multiple-storage-targets.md) |
 | Depends on | [STG-004](stg-004-target-aware-execution.md) |
-| Owner | Unassigned until authorized activation |
+| Owner | Stage 3 implementation |
 
 ## Outcome
 
@@ -78,10 +78,11 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 
 ## Execution notes and interruption handoff
 
-Not started. This task is part of a draft plan. On authorized activation, confirm its
-dependencies, inspect the actual working tree and record implementation choices,
-owned files, substantive checkpoints, blockers and the next concrete action here.
-Keep ephemeral coordination in the execution system and canonical task status here.
+STG-004 completed on `a7122b92`. The qualified profile will select the
+original and managed catalog generations inside the same SQLite snapshot.
+Collection retains the single source slot. Public locators bind the stable
+target, archive UUID, publication ID and export-relative paths. The original
+unqualified reader remains pinned to its adopted archive.
 
 ## Completion evidence
 

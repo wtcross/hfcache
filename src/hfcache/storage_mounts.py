@@ -319,13 +319,21 @@ def _managed_path(value: str | PurePosixPath) -> PurePosixPath:
     return _path(text, "invalid-mountpoint")
 
 
-def _profile(record: MountRecord, requested: tuple[str, ...]) -> None:
+def _profile(
+    record: MountRecord, requested: tuple[str, ...], *, metadata_view: bool = False
+) -> None:
     effective = set(record.options) | set(record.super_options)
     keys = {option.partition("=")[0] for option in effective}
-    _need(not keys & _FORBIDDEN and set(record.options) >= _VFS_REQUIRED, "mount-options")
+    if metadata_view and "ro" in record.options:
+        _need(set(record.options) >= (_VFS_REQUIRED - {"rw"}) | {"ro"}, "mount-options")
+        _need("rw" not in record.options and not keys & (_FORBIDDEN - {"ro"}), "mount-options")
+        _need(len({"ro", "rw"}.intersection(record.super_options)) == 1, "mount-options")
+    else:
+        _need(not keys & _FORBIDDEN and set(record.options) >= _VFS_REQUIRED, "mount-options")
+        _need("rw" in record.super_options, "mount-options")
     # Linux reports hard in NFS mountinfo. An omitted value is not independent
     # evidence that this deployed kernel retained the required hard profile.
-    _need("rw" in record.super_options and "hard" in effective, "mount-options")
+    _need("hard" in effective, "mount-options")
     values: dict[str, set[str]] = {}
     for option in effective:
         key, separator, value = option.partition("=")
@@ -413,6 +421,33 @@ def verify_nfs_mount(  # noqa: PLR0913 - exact expected binding and separate pro
     Symlink-free ancestry and source DNS/IP identity are deliberately not claimed
     by this pure function.
     """
+    return _verify_nfs_mount(
+        records,
+        expected,
+        mountpoint,
+        expected_root=expected_root,
+        other_mountpoints=other_mountpoints,
+        allow_autofs_stack=allow_autofs_stack,
+    )
+
+
+def verify_metadata_nfs_mount(
+    records: tuple[MountRecord, ...], expected: NfsBindingLike, mountpoint: str | PurePosixPath
+) -> NfsMountProof:
+    """Validate the actual RW or locally RO managed leaf for read-only metadata collection."""
+    return _verify_nfs_mount(records, expected, mountpoint, metadata_view=True)
+
+
+def _verify_nfs_mount(  # noqa: PLR0913 - exact expected binding and separate protected profile checks
+    records: tuple[MountRecord, ...],
+    expected: NfsBindingLike,
+    mountpoint: str | PurePosixPath,
+    *,
+    expected_root: str | PurePosixPath = "/",
+    other_mountpoints: tuple[str | PurePosixPath, ...] = (),
+    allow_autofs_stack: bool = False,
+    metadata_view: bool = False,
+) -> NfsMountProof:
     _need(
         type(records) is tuple
         and 0 < len(records) <= MAX_MOUNTINFO_ROWS
@@ -437,7 +472,7 @@ def verify_nfs_mount(  # noqa: PLR0913 - exact expected binding and separate pro
     _need(record.filesystem_type in {"nfs", "nfs4"}, "mount-type")
     _need(record.source == source, "mount-source")
     _need(record.root == root, "mount-root")
-    _profile(record, requested)
+    _profile(record, requested, metadata_view=metadata_view)
     lineage = _parent_chain(record, records)
     for other in records:
         if other is record:

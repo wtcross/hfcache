@@ -27,9 +27,16 @@ import httpx2
 from hfcache.api.auth import read_protected_token
 from hfcache.client_config import ClientConfig
 from hfcache.client_models import ClientIndexedRead, ClientRead, exact_version
+from hfcache.client_qualified_models import ClientQualifiedRead
 from hfcache.identity import RepositoryIdentity
+from hfcache.indexed_wire_models import (
+    IndexedManifestDependenciesPayload,
+    IndexedManifestFilesPayload,
+)
 from hfcache.models import Reference, format_timestamp
+from hfcache.qualified_read_models import PublicationLocator, QualifiedRepositoriesPayload
 from hfcache.redaction import redact_text, register_secret
+from hfcache.wire_models import ReferencePayload
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -43,7 +50,7 @@ MAXIMUM_COUNT = 10000
 MAXIMUM_SECONDS = 300
 MAXIMUM_LENGTH_DIGITS = 10
 FAILURE = "MCP discovery failed; check the protected credential, endpoint, policy and limits."
-type ClientMetadataRead = ClientRead | ClientIndexedRead
+type ClientMetadataRead = ClientRead | ClientIndexedRead | ClientQualifiedRead
 
 
 class ExampleError(Exception):
@@ -63,7 +70,8 @@ class Settings:
     max_pages: int = 1000
     timeout_seconds: float = 30.0
     mode: Literal["auto", "legacy"] = "auto"
-    read_profile: Literal["legacy", "indexed"] = "legacy"
+    read_profile: Literal["legacy", "indexed", "target-qualified"] = "legacy"
+    target_id: str | None = None
     repository_type: Literal["model", "dataset"] | None = None
     repository_id: str | None = None
 
@@ -74,6 +82,8 @@ class Settings:
             policy = ClientConfig(
                 schema_version=1,
                 api_url=self.endpoint,
+                read_profile=self.read_profile,
+                target_id=self.target_id,
                 api_token_file=self.token_file,
                 ca_file=self.ca_file,
                 expected_archive_id=self.expected_archive_id,
@@ -89,7 +99,11 @@ class Settings:
                 or not math.isfinite(self.timeout_seconds)
                 or not 0 < self.timeout_seconds <= MAXIMUM_SECONDS
                 or self.mode not in {"auto", "legacy"}
-                or self.read_profile not in {"legacy", "indexed"}
+                or (
+                    self.read_profile == "target-qualified"
+                    and self.repository_id is not None
+                    and self.target_id is None
+                )
                 or (self.repository_type is None) != (self.repository_id is None)
             ):
                 raise ExampleError  # noqa: TRY301 - one fixed example boundary
@@ -190,7 +204,9 @@ def _make_client(settings: Settings, token: str) -> Client[StreamableHttpTranspo
         # never combine it with **kwargs or delegate a bearer across a redirect.
         del follow_redirects, timeout
         return httpx2.AsyncClient(
-            headers=(headers or {}) | {"Accept-Encoding": "identity"},
+            headers=(headers or {})
+            | {"Accept-Encoding": "identity"}
+            | ({"Hfcache-Read-Schema": "3"} if settings.read_profile == "target-qualified" else {}),
             auth=auth,
             verify=context,
             trust_env=False,
@@ -265,6 +281,62 @@ async def run(
         raise ExampleError from None
 
 
+def _qualified_page(
+    settings: Settings,
+    name: str,
+    arguments: dict[str, object],
+    frame: ClientQualifiedRead,
+    pinned_publication: PublicationLocator | None,
+) -> tuple[tuple[object, ...], PublicationLocator | None]:
+    from hfcache.qualified_read_models import validate_qualified_binding  # noqa: PLC0415
+
+    subjects = frame.observation.targets
+    if settings.target_id is not None and [s.target_id for s in subjects] != [settings.target_id]:
+        raise ExampleError
+    current = (
+        frame.archive_id,
+        frame.observation.controller_id,
+        tuple(
+            (
+                s.target_id,
+                s.archive_id,
+                s.catalog_generation,
+                s.policy_fingerprint,
+                s.curation_fingerprint,
+            )
+            for s in subjects
+        ),
+    )
+    if name == "list_repositories":
+        validate_qualified_binding(
+            frame, QualifiedRepositoriesPayload.model_validate(frame.envelope.data)
+        )
+        if frame.publication is not None:
+            raise ExampleError
+    else:
+        located = frame.publication
+        if (
+            located is None
+            or located.target_id != settings.target_id
+            or located.repository_id != settings.repository_id
+            or located.repository_type != settings.repository_type
+        ):
+            raise ExampleError
+        if name == "get_current_reference":
+            validate_qualified_binding(frame, ReferencePayload.model_validate(frame.envelope.data))
+            pinned_publication = located
+        else:
+            model = (
+                IndexedManifestFilesPayload
+                if arguments["collection"] == "files"
+                else IndexedManifestDependenciesPayload
+            )
+            validate_qualified_binding(frame, model.model_validate(frame.envelope.data))
+            if located != pinned_publication:
+                raise ExampleError
+    return current, pinned_publication
+
+
 async def _walk(  # noqa: PLR0915 - one bounded demonstration, not a client framework
     client: ToolClient,
     settings: Settings,
@@ -277,16 +349,27 @@ async def _walk(  # noqa: PLR0915 - one bounded demonstration, not a client fram
     last_reconciliation: str | None = None
     catalog_generation: int | None = None
 
+    pinned_publication = None
+
     async def read(name: str, arguments: dict[str, object]) -> ClientMetadataRead:
-        nonlocal identity, pages, observation_state, observation_incomplete
+        nonlocal identity, pages, observation_state, observation_incomplete, pinned_publication
         nonlocal last_reconciliation, catalog_generation
         pages += 1
         if pages > settings.max_pages:
             raise ExampleError
+        if settings.target_id is not None:
+            arguments = arguments | {"target_id": settings.target_id}
         result = await client.call_tool(name, arguments, raise_on_error=False)
         if result.is_error or result.structured_content is None:
             raise ExampleError
-        if settings.read_profile == "indexed":
+        if settings.read_profile == "target-qualified":
+            frame = ClientQualifiedRead.model_validate(result.structured_content)
+            current, pinned_publication = _qualified_page(
+                settings, name, arguments, frame, pinned_publication
+            )
+            subjects = frame.observation.targets
+            observation_incomplete |= any(s.coverage == "incomplete" for s in subjects)
+        elif settings.read_profile == "indexed":
             frame = ClientIndexedRead.model_validate(result.structured_content)
             observed = frame.observation
             current = (
@@ -341,8 +424,16 @@ async def _walk(  # noqa: PLR0915 - one bounded demonstration, not a client fram
         cursor: str | None = None
         header: dict[str, object] | None = None
         previous_row: tuple[str, ...] | None = None
+        catalog_identity = None
         while True:
             frame = await read(name, arguments | {"limit": settings.page_size, "cursor": cursor})
+            if isinstance(frame, ClientQualifiedRead):
+                if (
+                    catalog_identity is not None
+                    and frame.observation.catalog_identity != catalog_identity
+                ):
+                    raise ExampleError
+                catalog_identity = frame.observation.catalog_identity
             data = frame.envelope.data
             entries = data.get(field)
             if not isinstance(entries, list) or len(entries) > settings.page_size:
@@ -456,6 +547,17 @@ async def _walk(  # noqa: PLR0915 - one bounded demonstration, not a client fram
             "coverage": "incomplete" if observation_incomplete else "complete",
             "last_complete_reconciliation": last_reconciliation,
         }
+    if settings.read_profile == "target-qualified":
+        summary |= {
+            "read_profile": "target-qualified",
+            "read_schema_version": 3,
+            "coverage": "incomplete" if observation_incomplete else "complete",
+        }
+        if settings.target_id is not None:
+            summary["target_id"] = settings.target_id
+        if pinned_publication is not None:
+            summary["published_archive_id"] = pinned_publication.export.archive_id
+            summary["manifest_digest"] = pinned_publication.manifest_digest
     return summary
 
 
@@ -503,10 +605,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--read-profile",
-        choices=("legacy", "indexed"),
+        choices=("legacy", "indexed", "target-qualified"),
         default="legacy",
         help="Application metadata schema to require (default: legacy).",
     )
+    parser.add_argument("--target-id", help="Observed storage target for qualified reads.")
     parser.add_argument(
         "--type",
         choices=("model", "dataset"),

@@ -145,3 +145,49 @@ def test_vanished_instance_retry_rereads_one_new_reference(publication, monkeypa
     assert result["publication_generation"] == 7
     assert calls[0] != calls[1]
     assert (destination / "model.bin").is_file()
+
+
+@pytest.mark.parametrize("fault", [None, "export", "path", "digest", "generation", "missing"])
+def test_saved_locator_copies_only_its_exact_instance(publication, tmp_path, capsys, fault):
+    helper, arguments, _, original_manifest, current, destination = publication
+    ref = json.loads(current.read_bytes())
+    data = json.loads(original_manifest.read_bytes())
+    archive_id = "d92a43a9-c6d5-43fc-9f80-abf249d1ebf9"
+    mounted_export = {"archive_id": archive_id, "subtree": "published"}
+    manifest_path = f"manifests/models/org/model/{ref['commit_sha']}/{ref['publication_id']}.json"
+    data.update(repository_type="model", repository_id="org/model", publication_generation=7)
+    locator: dict[str, object] = {
+        **ref,
+        "repository_type": "model",
+        "repository_id": "org/model",
+        "target_id": "backup",
+        "export": mounted_export,
+        "manifest": manifest_path,
+    }
+    exact = Path(arguments[1]) / manifest_path
+    exact.parent.mkdir(parents=True)
+    raw = json.dumps(data).encode()
+    exact.write_bytes(raw)
+    locator["manifest_digest"] = hashlib.sha256(raw).hexdigest()
+    if fault == "export":
+        mounted_export["archive_id"] = "bdd34ebe-bf3e-496d-a6ab-113cbb496165"
+    elif fault == "path":
+        locator["tree"] = ref["tree"] + "/."
+    elif fault == "digest":
+        exact.write_bytes(raw + b" ")
+    elif fault == "generation":
+        locator["publication_generation"] = data["publication_generation"] + 1
+    elif fault == "missing":
+        exact.unlink()
+    else:
+        current.unlink()
+    saved = tmp_path / "locator.json"
+    saved.write_text(json.dumps(locator))
+    result = helper["main"]([*arguments, "--locator", str(saved), "--archive-id", archive_id])
+    if fault is None:
+        assert result == 0
+        assert json.loads(capsys.readouterr().out)["archive_id"] == archive_id
+        assert (destination / "model.bin").read_bytes() == b"fixture model\n"
+    else:
+        assert result == (1 if fault == "missing" else 2)
+        assert not destination.exists()

@@ -7,14 +7,19 @@ import { wireRequestObject } from "../wire/runtime";
 
 export const MAX_LIBRARY_FRAGMENT_BYTES = 8192;
 export const MAX_LIBRARY_PAGE_SIZE = 100;
-export type LibraryFilters = CatalogQuery & {
+type StorageFilters = Pick<
+    ReturnType<typeof routeContracts.qualified_library_default.decodeQuery>,
+    "target_id" | "desired_target_id"
+>;
+type LibraryQuery = CatalogQuery & StorageFilters;
+export type LibraryFilters = LibraryQuery & {
     readonly scope: "all" | "configured" | "archived";
     readonly revision_scope: "current" | "retained";
     readonly tag_source: "current_or_last_observed" | "current_only";
     readonly limit: number;
 };
 export type LibraryFilterPatch = {
-    readonly [K in keyof CatalogQuery]?: CatalogQuery[K] | undefined;
+    readonly [K in keyof LibraryQuery]?: LibraryQuery[K] | undefined;
 };
 export interface LibraryFilterChange {
     readonly filters: LibraryFilters;
@@ -41,6 +46,8 @@ const KEYS = [
     "max_variant_bytes",
     "limit",
     "cursor",
+    "target_id",
+    "desired_target_id",
 ] as const;
 const MODEL_ONLY = [
     "quantization",
@@ -66,7 +73,7 @@ function safeText(value: unknown): string {
     return value;
 }
 function queryParameters(
-    query: CatalogQuery,
+    query: LibraryQuery,
     bookmark: boolean,
 ): URLSearchParams {
     const parameters = new URLSearchParams();
@@ -108,7 +115,9 @@ export function normalizeLibraryFilters(input: unknown): LibraryFilters {
                         name === "cursor" ||
                         name === "format" ||
                         name === "quantization" ||
-                        name === "quantization_method") &&
+                        name === "quantization_method" ||
+                        name === "target_id" ||
+                        name === "desired_target_id") &&
                     text === ""
                 )
                     continue;
@@ -150,12 +159,14 @@ export function normalizeLibraryFilters(input: unknown): LibraryFilters {
             values.type = "model";
         }
         // Integer source lexemes and Unicode are checked by the same wire decoder as ApiClient.
-        const query = routeContracts.catalog_search_default.decodeQuery(
+        const query = routeContracts.qualified_library_default.decodeQuery(
             parseWireJson(JSON.stringify(values)),
         );
-        bounded(queryParameters(query, false).toString());
+        const { facet: _facet, ...filters } = query;
+        void _facet;
+        bounded(queryParameters(filters, false).toString());
         return Object.freeze({
-            ...query,
+            ...filters,
             scope: query.scope ?? "all",
             revision_scope: query.revision_scope ?? "current",
             tag_source: query.tag_source ?? "current_or_last_observed",
@@ -212,7 +223,7 @@ export function parseLibraryFragment(fragment: string): LibraryFilters {
     }
 }
 
-export function libraryFragment(filters: CatalogQuery): string {
+export function libraryFragment(filters: LibraryQuery): string {
     const encoded = queryParameters(
         normalizeLibraryFilters(filters),
         true,
@@ -222,7 +233,7 @@ export function libraryFragment(filters: CatalogQuery): string {
 }
 
 export function updateLibraryFilters(
-    current: CatalogQuery,
+    current: LibraryQuery,
     patch: LibraryFilterPatch,
 ): LibraryFilterChange {
     const before = normalizeLibraryFilters(current);
@@ -256,7 +267,7 @@ export function updateLibraryFilters(
 }
 
 export function setLibraryType(
-    current: CatalogQuery,
+    current: LibraryQuery,
     type: "model" | "dataset" | undefined,
 ): LibraryFilterChange {
     return updateLibraryFilters(current, { type });

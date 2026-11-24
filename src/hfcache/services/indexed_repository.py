@@ -50,7 +50,7 @@ _REVISION_VISIBLE = (
     " AND index_visible(json_extract(e.manifest_header_json,'$.published_at'))"
 )
 _VISIBLE_MEMBERSHIP = (
-    "NOT EXISTS(SELECT 1 FROM catalog_publications m"
+    "NOT EXISTS(SELECT 1 FROM catalog_publications m INDEXED BY retained_sha"
     " JOIN publication_evidence ev ON ev.publication_key=m.publication_key"
     " WHERE m.catalog_generation=p.catalog_generation AND m.repository_key=p.repository_key"
     " AND m.target_id=p.target_id AND m.retained=1"
@@ -63,7 +63,7 @@ _SELECTED_IDENTITIES = (
 _REFERENCE_LOCATION = (
     " FROM repositories r JOIN catalog_publications cp USING(repository_key)"
     " WHERE r.repository_type=? AND r.repository_id=? AND cp.catalog_generation=?"
-    " AND cp.target_id='default'"
+    " AND cp.target_id=?"
 )
 
 
@@ -72,7 +72,7 @@ def _unavailable(message: str) -> ReadIndexError:
 
 
 def _missing(scope: IndexedScope) -> RequestError:
-    if scope.health.observation.state != "current_as_observed":
+    if not scope.can_establish_absence:
         message = "Selected archive observation cannot establish publication absence"
         raise _unavailable(message)
     return RequestError(
@@ -301,7 +301,12 @@ def reference(
     scope: IndexedScope, identity: RepositoryIdentity, commit_sha: str | None = None
 ) -> IndexedSlice:
     """Read the selected current or retained reference with its own observed timestamp."""
-    parameters: tuple[SQLValue, ...] = (identity.type, identity.id, scope.generation)
+    parameters: tuple[SQLValue, ...] = (
+        identity.type,
+        identity.id,
+        scope.generation,
+        scope.health.observation.target_id,
+    )
     if commit_sha is None:
         statement = (
             "SELECT cp.current_reference_json" + _REFERENCE_LOCATION + " AND cp.is_current=1"
@@ -350,12 +355,13 @@ def _publication(
         " e.manifest_header_json,e.file_count,e.dependency_count"
         " FROM repositories r JOIN publication_evidence e USING(repository_key)"
         " JOIN catalog_publications cp USING(publication_key,target_id,repository_key)"
-        " WHERE r.repository_type=? AND r.repository_id=? AND e.target_id='default'"
+        " WHERE r.repository_type=? AND r.repository_id=? AND e.target_id=?"
         " AND e.commit_sha=? AND e.publication_id=? AND cp.catalog_generation=?"
         " AND (?=0 OR cp.retained=1)",
         (
             identity.type,
             identity.id,
+            scope.health.observation.target_id,
             request.commit_sha,
             request.publication_id,
             scope.generation,

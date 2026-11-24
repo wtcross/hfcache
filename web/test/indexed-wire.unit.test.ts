@@ -515,3 +515,169 @@ test("compact Library rows bind current identity, confidence and repeated exact 
             wire.decodeIndexedLibraryRow(decode({ ...row, ...changed })),
         ).toThrow();
 });
+
+const qualifiedProfile = wire.decodeQualifiedReadProfile(
+    decode({
+        schema_version: 3,
+        profile: "target-qualified",
+        read_schema_version: 3,
+        controller_id: profile.controller_id,
+        original_archive_id: ARCHIVE_ID,
+        original_target_id: "default",
+        capabilities: profile.capabilities,
+    }),
+);
+const otherArchive = "fb935a04-457a-4f17-a8fe-6289d1dd1078";
+const locator = wire.decodePublicationLocator(
+    decode({
+        target_id: "secondary",
+        export: { archive_id: otherArchive, subtree: "published" },
+        repository_type: header.repository_type,
+        repository_id: header.repository_id,
+        commit_sha: header.commit_sha,
+        publication_id: header.publication_id,
+        publication_generation: header.publication_generation,
+        manifest_digest: headerPage.source_digest,
+        tree: header.tree.slice("published/".length),
+        manifest: `manifests/models/${header.repository_id}/${header.commit_sha}/${header.publication_id}.json`,
+    }),
+);
+function qualifiedManifest(target: string, archive: string) {
+    const original = frame("manifest read", headerPage);
+    return {
+        ...original,
+        schema_version: 3,
+        publication: {
+            ...locator,
+            target_id: target,
+            export: { archive_id: archive, subtree: "published" },
+        },
+        observation: {
+            controller_id: profile.controller_id,
+            original_archive_id: ARCHIVE_ID,
+            catalog_identity: "e".repeat(64),
+            targets: [
+                {
+                    ...observation,
+                    target_id: target,
+                    archive_id: archive,
+                    storage_observation: {
+                        state: "unavailable",
+                        reason: "source_unavailable",
+                        observed_at: null,
+                        attempt_at: at,
+                        catalog_generation: null,
+                    },
+                },
+            ],
+        },
+    };
+}
+
+test.each(["", "/archive"])(
+    "qualified manifest pins the exact target, export and digest under %s",
+    async (prefix) => {
+        const value = qualifiedManifest("secondary", otherArchive);
+        const { api, fetcher } = client(value, prefix);
+        const selected = { target_id: "secondary" };
+        expect(
+            await api.readQualified(
+                "qualified_manifest_default",
+                exact,
+                selected,
+                qualifiedProfile,
+                {
+                    expectedPublication: locator,
+                },
+            ),
+        ).toMatchObject({
+            kind: "success",
+            response: { publication: locator },
+        });
+        const url = fetcher.mock.calls[0]?.[0];
+        expect(url instanceof URL ? url.href : null).toBe(
+            `https://archive.invalid${prefix}/api/v3/reads/repositories/model/organization/model-name/manifests/${header.commit_sha}/${header.publication_id}?target_id=secondary`,
+        );
+        for (const change of [
+            { manifest_digest: "f".repeat(64) },
+            { publication_generation: 2 },
+            {
+                export: {
+                    ...locator.export,
+                    archive_id: "d0187c1d-639a-4038-8e61-a838f7152e9a",
+                },
+            },
+        ]) {
+            expect(
+                await api.readQualified(
+                    "qualified_manifest_default",
+                    exact,
+                    selected,
+                    qualifiedProfile,
+                    {
+                        expectedPublication: { ...locator, ...change },
+                    },
+                ),
+            ).toMatchObject({ kind: "protocol_failure" });
+        }
+        const swapped = qualifiedManifest("third", otherArchive);
+        fetcher.mockResolvedValueOnce(jsonResponse(swapped));
+        expect(
+            await api.readQualified(
+                "qualified_manifest_default",
+                exact,
+                { target_id: "third" },
+                qualifiedProfile,
+            ),
+        ).toMatchObject({ kind: "protocol_failure" });
+        const other = qualifiedManifest(
+            "secondary",
+            "d0187c1d-639a-4038-8e61-a838f7152e9a",
+        );
+        fetcher.mockResolvedValueOnce(jsonResponse(other));
+        expect(
+            await api.readQualified(
+                "qualified_manifest_default",
+                exact,
+                selected,
+                qualifiedProfile,
+            ),
+        ).toMatchObject({ kind: "protocol_failure" });
+    },
+);
+
+test("only a classified missing qualified profile permits initial discovery fallback", async () => {
+    const { api, fetcher } = client(qualifiedProfile);
+    const problem = {
+        request_id: "1".repeat(32),
+        code: "HFAPI007",
+        message: "Not found",
+        exit_code: 10,
+    };
+    fetcher.mockResolvedValueOnce(jsonResponse(problem, 404));
+    expect(await api.readQualifiedProfile()).toEqual({ kind: "route_absent" });
+    fetcher.mockResolvedValueOnce(jsonResponse({ detail: "Not Found" }, 404));
+    expect(await api.readQualifiedProfile()).toMatchObject({
+        kind: "unavailable",
+        reason: "protocol",
+    });
+    fetcher.mockResolvedValueOnce(
+        jsonResponse({ ...problem, code: "HFARG004" }, 404),
+    );
+    expect(await api.readQualifiedProfile()).toMatchObject({
+        kind: "api_problem",
+        status: 404,
+    });
+    expect(await api.readQualifiedProfile()).toMatchObject({ kind: "success" });
+    fetcher.mockResolvedValueOnce(jsonResponse(problem, 404));
+    expect(await api.readQualifiedProfile()).toMatchObject({
+        kind: "api_problem",
+        status: 404,
+    });
+    fetcher.mockResolvedValueOnce(
+        jsonResponse({ ...qualifiedProfile, controller_id: otherArchive }),
+    );
+    expect(await api.readQualifiedProfile()).toMatchObject({
+        kind: "protocol_failure",
+    });
+});
