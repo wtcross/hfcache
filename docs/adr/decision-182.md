@@ -131,6 +131,9 @@ SELinux checks the `ioctl` permission when the publisher or broker receives
 an `O_PATH` description through `SCM_RIGHTS`. The stock policy grants it on
 the dedicated lock file, registration directory and registration socket
 types and restricts the extended ioctl permission to `FIONREAD` (0x541b).
+On the stock writer, `/run` is a tmpfs. To verify the read-only mount
+flag on each projected descriptor, the broker calls `fstatvfs`. SELinux
+checks `getattr` on the `tmpfs_t` filesystem for that call.
 
 A receiver can report a refusal after it closes intake and proves it never
 attempted a qualified send. The manager originally transferred four

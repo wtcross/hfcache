@@ -194,6 +194,8 @@
 (allowx hfcache_storage_provider_manager_t hfcache_storage_provider_registration_sock_t (ioctl sock_file (0x541b)))
 (allow hfcache_storage_provider_broker_t hfcache_storage_provider_registration_sock_t (sock_file (ioctl)))
 (allowx hfcache_storage_provider_broker_t hfcache_storage_provider_registration_sock_t (ioctl sock_file (0x541b)))
+; The broker checks ST_RDONLY with fstatvfs on both projected /run descriptors.
+(allow hfcache_storage_provider_broker_t tmpfs_t (filesystem (getattr)))
 (allow hfcache_host_helper_t hfcache_storage_provider_registration_dir_t (dir (getattr search)))
 ; The indexed companion walks the selected API's overlay to its dedicated
 ; registration directory using fixed, no-follow O_PATH components.

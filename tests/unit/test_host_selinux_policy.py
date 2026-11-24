@@ -488,6 +488,15 @@ def test_stock_publisher_readiness_send_is_scoped_to_pid1_socket_labels(monkeypa
     }
 
 
+def test_stock_broker_can_read_tmpfs_mount_flags_on_projected_descriptors(monkeypatch):
+    monkeypatch.setitem(globals(), "POLICY", POLICY.with_name("hfcache-stock-rootless.cil"))
+    assert {
+        (source, target, cls, rights)
+        for source, target, cls, rights in access_rules("allow")
+        if target == "tmpfs_t" or (source == PROVIDER_BROKER and cls == "filesystem")
+    } == {(PROVIDER_BROKER, "tmpfs_t", "filesystem", frozenset({"getattr"}))}
+
+
 def test_stock_registration_path_pins_limit_ioctl_and_proc_openers(monkeypatch):
     monkeypatch.setitem(globals(), "POLICY", POLICY.with_name("hfcache-stock-rootless.cil"))
     publisher = "hfcache_storage_provider_manager_t"

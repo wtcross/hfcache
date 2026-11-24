@@ -280,6 +280,10 @@ processes, locks and policy on ambiguous custody. An uncertain enrollment
 is a reconciliation condition. Avoid service restart or policy replacement
 as a recovery shortcut.
 
+On the stock tmpfs-backed `/run`, the receiver requires the SELinux permission
+`hfcache_storage_provider_broker_t tmpfs_t:filesystem getattr` to verify the
+read-only mount flag on the projected directory and socket descriptors.
+
 The helper authenticates the API within the request and grant deadlines.
 Once the helper lends the API pidfd, the receiver and API have at most two
 seconds to transfer and verify the locks. If the receiver closes intake
