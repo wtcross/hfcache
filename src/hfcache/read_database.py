@@ -15,6 +15,7 @@ import sqlite3
 import stat
 import threading
 import time
+from collections import deque
 from concurrent.futures import Future
 from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -50,13 +51,14 @@ from hfcache.storage_sql import (
     PHYSICAL_ID_VERSION,
     TARGET_JOB_SCHEMA_VERSION,
 )
+from hfcache.target_identity import MAX_STORAGE_TARGETS
 from hfcache.target_job_schema import (
     TARGET_JOB_SCHEMA,
     target_job_schema_current,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Iterable
     from contextlib import AbstractContextManager
     from pathlib import Path
 
@@ -99,6 +101,65 @@ _HEALTH_SQL = (
     "LEFT JOIN storage_observations s ON s.target_id='default' AND s.kind='health' "
     "WHERE c.singleton=1"
 )
+# SQLite can reprepare a query with a bound LIMIT on every execution. This
+# registry ceiling is constant, so keep it in the prepared statement.
+_QUALIFIED_HEALTH_FIELDS = """t.target_id,c.archive_id,c.controller_id,t.archive_id,
+    coalesce(CASE WHEN t.original THEN c.projection_generation ELSE sel.catalog_generation END,0),
+    g.state,g.policy_fingerprint,g.curation_fingerprint,g.coverage,g.reconciled_at,
+    g.inventory_at,g.metadata_at,g.reports_at,g.policy_at,s.observed_at,
+    coalesce(h.state,'initializing'),json_extract(h.status_json,'$.collection_reason'),
+    h.observed_at,coalesce(h.health_generation,0),coalesce(p.phase,'idle'),
+    coalesce(p.heartbeat_generation,0),p.heartbeat_at,coalesce(p.pending_domains_json,'[]'),
+    p.pending_repository_count,coalesce(p.failed_attempts,0),coalesce(p.writer_queue_depth,0),
+    p.last_attempt_at,p.last_complete_scan,
+    s.state,s.attempt_at,s.reason,s.observed_at,s.catalog_generation,
+    CASE WHEN s.payload_json IS NOT NULL THEN '{}' END,
+    CASE WHEN ?2 THEN (SELECT count(*) FROM configuration_audit) END,
+    ?3 IS NULL OR EXISTS(SELECT 1 FROM storage_targets WHERE target_id=?3),
+    (SELECT o.status FROM storage_target_observations o JOIN storage_target_heads head
+        ON head.target_id=o.target_id AND head.spec_version=o.spec_version
+        WHERE o.target_id=t.target_id ORDER BY o.observation_number DESC LIMIT 1),
+    s.payload_json"""
+_QUALIFIED_HEALTH_FROM = """FROM controller c JOIN storage_targets t
+LEFT JOIN storage_selected_catalogs sel USING(target_id)
+LEFT JOIN catalog_generations g ON g.target_id=t.target_id AND g.catalog_generation=
+    CASE WHEN t.original THEN c.projection_generation ELSE sel.catalog_generation END
+LEFT JOIN target_health h ON h.target_id=t.target_id
+LEFT JOIN collector_progress p ON p.target_id=t.target_id
+LEFT JOIN storage_observations s ON s.target_id=t.target_id AND s.kind='health'"""
+_QUALIFIED_HEALTH_SQL = f"""SELECT {_QUALIFIED_HEALTH_FIELDS} {_QUALIFIED_HEALTH_FROM}
+WHERE c.singleton=1 AND (?1 IS NULL OR t.target_id=?1)
+ORDER BY t.target_id LIMIT {MAX_STORAGE_TARGETS + 1}
+"""
+LOCATOR_FIELDS = """cp.target_id,r.repository_type,r.repository_id,e.commit_sha,e.publication_id,
+    e.publication_generation,e.manifest_digest,e.tree,e.manifest_path"""
+_EXACT_LOCATOR_SQL = f"""
+SELECT {LOCATOR_FIELDS}
+FROM catalog_publications cp
+JOIN publication_evidence e USING(publication_key,target_id,repository_key)
+JOIN repositories r USING(repository_key)
+WHERE cp.catalog_generation=?1 AND cp.target_id=?2 AND r.repository_type=?3
+    AND r.repository_id=?4 AND e.commit_sha=?5 AND e.publication_id=?6
+    AND (?7 IS NULL OR (?7='current' AND cp.is_current=1) OR (?7='retained' AND cp.retained=1))
+"""  # noqa: S608 - fixed columns and bound values
+# The two sides of the outer join retain separate row and byte charges. A missing
+# selected membership leaves every locator column NULL, including evidence from
+# a different target or an earlier generation of the same target.
+_LOCATOR_WIDTH = 9
+_QUALIFIED_EXACT_SQL = f"""SELECT {_QUALIFIED_HEALTH_FIELDS}, {LOCATOR_FIELDS}
+{_QUALIFIED_HEALTH_FROM}
+LEFT JOIN catalog_publications cp ON cp.catalog_generation=
+    CASE WHEN t.original THEN c.projection_generation ELSE sel.catalog_generation END
+    AND cp.target_id=t.target_id AND (NOT ?8 OR cp.retained=1) AND cp.publication_key=(
+        SELECT ev.publication_key FROM repositories repo JOIN publication_evidence ev
+            ON ev.repository_key=repo.repository_key
+        WHERE repo.repository_type=?4 AND repo.repository_id=?5 AND ev.target_id=?1
+            AND ev.commit_sha=?6 AND ev.publication_id=?7)
+LEFT JOIN publication_evidence e ON e.publication_key=cp.publication_key
+    AND e.target_id=cp.target_id AND e.repository_key=cp.repository_key
+LEFT JOIN repositories r ON r.repository_key=e.repository_key
+WHERE c.singleton=1 AND t.target_id=?1
+"""  # noqa: S608 - fixed columns and bound values
 # Fatal ownership uncertainty must outlive failed constructors and garbage collection.
 _UNCLOSED_OWNERS: dict[int, ReadIndex] = {}
 _UNCLOSED_OWNERS_LOCK = threading.Lock()
@@ -695,6 +756,21 @@ class _ReaderControl:
         self.qualified = True
 
 
+def _check_reader_deadline(deadline: float) -> None:
+    if time.monotonic() >= deadline:
+        raise _failure(budget=True)
+
+
+def _visible_health_row(row: SQLRow, visibility: ReadVisibility) -> SQLRow:
+    # Match the old index_json_visible SQLite predicate, including its generic
+    # error classification. Only the bit contributes to the lease's row budget.
+    try:
+        visible = int(visibility.json_visible(row[-1]))
+    except Exception:  # noqa: BLE001 - match SQLite callback error masking for private data
+        raise _failure() from None
+    return (*row[:-1], visible)
+
+
 class ReadSnapshot:
     """Finite query capability, intentionally without writer/connection access."""
 
@@ -750,10 +826,96 @@ class ReadSnapshot:
         return connection
 
     def _health_query(self) -> tuple[SQLRow, ...]:
-        """Only the fixed fresh health SELECT has no visibility SQL functions."""
+        """Read current original health through a fixed SELECT with no visibility UDFs."""
         try:
             connection = self._checked_connection()
             return self._fetch(connection, _HEALTH_SQL, ())
+        except BaseException:
+            self._failed = True
+            raise
+
+    def _qualified_health_query(
+        self, *, target_id: str | None, desired_target_id: str | None, library_intent: bool
+    ) -> tuple[SQLRow, ...]:
+        """Return scope evidence with only the visibility bit for private storage JSON."""
+        try:
+            connection = self._checked_connection()
+            visibility = self._visibility
+            if visibility is None:
+                raise _failure()  # noqa: TRY301 - poison the unsupported lease
+            parameters = (target_id, library_intent, desired_target_id)
+            with closing(connection.execute(_QUALIFIED_HEALTH_SQL, parameters)) as cursor:
+                return self._bounded_rows(_visible_health_row(row, visibility) for row in cursor)
+        except BaseException:
+            self._failed = True
+            raise
+
+    def _qualified_exact_query(  # noqa: PLR0913 - named target and complete immutable identity
+        self,
+        *,
+        target_id: str,
+        desired_target_id: str | None,
+        library_intent: bool,
+        repository_type: str,
+        repository_id: str,
+        commit_sha: str,
+        publication_id: str,
+        require_retained: bool = False,
+    ) -> tuple[tuple[SQLRow, ...], tuple[SQLRow, ...]]:
+        """Read one target and its optional selected publication in one fixed statement."""
+        try:
+            connection = self._checked_connection()
+            visibility = self._visibility
+            if visibility is None:
+                raise _failure()  # noqa: TRY301 - require the request's visibility cohort
+            parameters = (
+                target_id,
+                library_intent,
+                desired_target_id,
+                repository_type,
+                repository_id,
+                commit_sha,
+                publication_id,
+                require_retained,
+            )
+            with closing(connection.execute(_QUALIFIED_EXACT_SQL, parameters)) as cursor:
+                # The target primary key and complete unique publication key yield at most one row.
+                row = cursor.fetchone()
+            if row is None:
+                return (), ()
+            health = self._bounded_rows((_visible_health_row(row[:-_LOCATOR_WIDTH], visibility),))
+            locator = row[-_LOCATOR_WIDTH:]
+            return health, self._bounded_rows((locator,)) if locator[0] is not None else ()
+        except BaseException:
+            self._failed = True
+            raise
+
+    def _exact_locator_query(  # noqa: PLR0913 - complete immutable identity and membership
+        self,
+        *,
+        generation: int,
+        target_id: str,
+        repository_type: str,
+        repository_id: str,
+        commit_sha: str,
+        publication_id: str,
+        reference_membership: str | None,
+    ) -> tuple[SQLRow, ...]:
+        """Read one locator for the service's typed visibility check on this lease."""
+        try:
+            connection = self._checked_connection()
+            if self._visibility is None:
+                raise _failure()  # noqa: TRY301 - require a captured cohort for the locator check
+            parameters = (
+                generation,
+                target_id,
+                repository_type,
+                repository_id,
+                commit_sha,
+                publication_id,
+                reference_membership,
+            )
+            return self._fetch(connection, _EXACT_LOCATOR_SQL, parameters)
         except BaseException:
             self._failed = True
             raise
@@ -784,8 +946,12 @@ class ReadSnapshot:
     def _fetch(
         self, connection: sqlite3.Connection, sql: str, parameters: tuple[SQLValue, ...]
     ) -> tuple[SQLRow, ...]:
+        with closing(connection.execute(sql, parameters)) as cursor:
+            return self._bounded_rows(cursor)
+
+    def _bounded_rows(self, rows: Iterable[SQLRow]) -> tuple[SQLRow, ...]:
         found = []
-        for row in connection.execute(sql, parameters):
+        for row in rows:
             self.rows += 1
             self.bytes += sum(
                 len(value) if isinstance(value, bytes) else len(str(value).encode())
@@ -866,6 +1032,8 @@ class ReadIndex:
         self._mutex = threading.Lock()
         self._close_mutex = threading.Lock()
         self._readers = threading.BoundedSemaphore(config.readers)
+        self._reader_waiters: deque[threading.Condition] = deque()
+        self._reader_initializing = False
         self._idle_readers: list[sqlite3.Connection] = []
         self._reader_controls: dict[sqlite3.Connection, _ReaderControl] = {}
         self._writer_connection: sqlite3.Connection | None = None
@@ -1130,7 +1298,7 @@ class ReadIndex:
 
     def _hold_uncertain_owner(self) -> None:
         with self._mutex:
-            self._closed = True
+            self._stop_admission()
         with _UNCLOSED_OWNERS_LOCK:
             _UNCLOSED_OWNERS[id(self)] = self
 
@@ -1384,7 +1552,7 @@ class ReadIndex:
             if current_future is not None and not current_future.done():
                 current_future.set_exception(failure)
             with self._mutex:
-                self._closed = True
+                self._stop_admission()
             while True:
                 try:
                     unit = self._queue.get_nowait()
@@ -1584,50 +1752,65 @@ class ReadIndex:
                 raise _failure(unavailable=True)
             self._active_readers += 1
             self._reader_started[token] = started
-            connection = self._idle_readers.pop() if self._idle_readers else None
+            waiter = None
+            connection = None
+            if self._idle_readers and not self._reader_waiters:
+                connection = self._idle_readers.pop()
+            else:
+                waiter = threading.Condition(self._mutex)
+                self._reader_waiters.append(waiter)
         reader = None
         reusable = False
         try:
-            self._validate_files()
-            fresh = connection is None
-            if connection is None:
-                connection = self._new_reader()
-            if (
-                connection.autocommit is not True
-                or connection.in_transaction
-                or connection.isolation_level is not None
-                or connection.row_factory is not None
-                or connection.text_factory is not str
-                or connection.getconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE) is not True
-            ):
-                raise _failure()
             deadline = started + self.config.query_timeout_ms / 1000
-            connection.set_progress_handler(
-                lambda until=deadline: int(time.monotonic() >= until), 1000
+            checkout = (
+                self._cold_reader_setup(waiter, deadline)
+                if waiter is not None
+                else nullcontext(connection)
             )
-            if fresh:
-                control = _ReaderControl(connection)
-                with self._mutex:
-                    self._reader_controls[connection] = control
-                control.qualify(deadline)
-            else:
-                with self._mutex:
-                    control = self._reader_controls.get(connection)
+            with checkout as checked_out:
+                connection = checked_out
+                self._validate_files()
+                self._check_reader_admission(deadline)
+                fresh = connection is None
+                if connection is None:
+                    connection = self._new_reader()
                 if (
-                    control is None
-                    or not control.qualified
-                    or control.failed
-                    or control.visibility_installed
+                    connection.autocommit is not True
+                    or connection.in_transaction
+                    or connection.isolation_level is not None
+                    or connection.row_factory is not None
+                    or connection.text_factory is not str
+                    or connection.getconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE) is not True
                 ):
                     raise _failure()
-            control.transaction("BEGIN")
+                connection.set_progress_handler(
+                    lambda until=deadline: int(time.monotonic() >= until), 1000
+                )
+                if fresh:
+                    control = _ReaderControl(connection)
+                    with self._mutex:
+                        self._reader_controls[connection] = control
+                    control.qualify(deadline)
+                else:
+                    with self._mutex:
+                        control = self._reader_controls.get(connection)
+                    if (
+                        control is None
+                        or not control.qualified
+                        or control.failed
+                        or control.visibility_installed
+                    ):
+                        raise _failure()
+                _check_reader_deadline(deadline)
+                control.transaction("BEGIN")
             reader = ReadSnapshot(
                 connection, self.config, deadline=deadline, control=control, visibility=visibility
             )
+            self._check_reader_admission(deadline)
             yield reader
             reader._expire()  # noqa: SLF001 - expire authority before native cleanup callbacks
-            if time.monotonic() >= deadline:
-                raise _failure(budget=True)
+            _check_reader_deadline(deadline)
             if not reader._failed:  # noqa: SLF001 - this owner returns the private lease
                 self._clean_reader(connection)
                 reusable = not reader._failed  # noqa: SLF001 - cleanup can refuse reentry
@@ -1647,6 +1830,57 @@ class ReadIndex:
                     self._active_readers -= 1
                     self._reader_started.pop(token)
                 self._readers.release()
+
+    def _check_reader_admission(self, deadline: float) -> None:
+        with self._mutex:
+            if self._closed:
+                raise _failure(unavailable=True)
+            _check_reader_deadline(deadline)
+
+    def _stop_admission(self) -> None:
+        # The owner holds _mutex. Failed native ownership and ordinary close both
+        # refuse queued callers immediately; active transactions retain their drain.
+        self._closed = True
+        for waiter in self._reader_waiters:
+            waiter.notify()
+
+    def _wake_reader(self) -> None:
+        # Only the oldest admitted waiter can claim a returned handle or initialize one.
+        if self._reader_waiters and (self._idle_readers or not self._reader_initializing):
+            self._reader_waiters[0].notify()
+
+    @contextmanager
+    def _cold_reader_setup(
+        self, waiter: threading.Condition, deadline: float
+    ) -> Generator[sqlite3.Connection | None]:
+        with self._mutex:
+            try:
+                while True:
+                    if self._closed:
+                        raise _failure(unavailable=True)
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise _failure(budget=True)
+                    if self._reader_waiters[0] is waiter:
+                        if self._idle_readers:
+                            connection = self._idle_readers.pop()
+                            break
+                        if not self._reader_initializing:
+                            self._reader_initializing = True
+                            connection = None
+                            break
+                    if not waiter.wait(remaining):
+                        raise _failure(budget=True)
+            finally:
+                self._reader_waiters.remove(waiter)
+                self._wake_reader()
+        try:
+            yield connection
+        finally:
+            if connection is None:
+                with self._mutex:
+                    self._reader_initializing = False
+                    self._wake_reader()
 
     def _new_reader(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
@@ -1683,6 +1917,7 @@ class ReadIndex:
         with self._mutex:
             if reusable and not self._closed:
                 self._idle_readers.append(connection)
+                self._wake_reader()
                 return
         try:
             connection.close()
@@ -1690,7 +1925,7 @@ class ReadIndex:
             # A failed close cannot surrender ownership over an unexplained
             # native handle. Stop admission and retain it for close() to retry.
             with self._mutex:
-                self._closed = True
+                self._stop_admission()
                 self._idle_readers.append(connection)
             if isinstance(error, sqlite3.Error):
                 raise _sql_failure(error) from None
@@ -1726,7 +1961,7 @@ class ReadIndex:
     def _close_owned(self) -> None:
         with self._close_mutex:
             with self._mutex:
-                self._closed = True
+                self._stop_admission()
             if self._thread is not None and self._thread.is_alive():
                 self._queue.put(None)
                 self._thread.join()

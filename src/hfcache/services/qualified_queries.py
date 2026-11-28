@@ -3,7 +3,7 @@
 # Both read profiles use the same bounded page and signed-cursor implementation.
 # ruff: noqa: SLF001
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 from pydantic import TypeAdapter, ValidationError
@@ -30,6 +30,7 @@ from hfcache.services.qualified_scope import (
     QualifiedScope,
     absent,
     inconsistent,
+    locator,
     select_scope,
     unavailable,
 )
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
 
     from hfcache.catalog_query_models import CatalogQuery, Facet
     from hfcache.identity import RepositoryIdentity
+    from hfcache.read_database import SQLRow
+    from hfcache.redaction import RedactionSnapshot
     from hfcache.services.indexed_repository import InventoryMode, ManifestCollection
     from hfcache.services.indexed_support import PageWindow
     from hfcache.services.queries import RepositoryQuery
@@ -49,6 +52,7 @@ _TARGET = TypeAdapter(TargetId)
 _GROUPS = {"library", "search", "detail", "repositories", "status"}
 _LIBRARY_INTENT = _GROUPS | {"revisions", "facets", "variants"}
 _CACHED_CATALOG_ROUTES = {"library", "search", "facets"}
+_CACHED_EXACT_ROUTES = {"files", "detail"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +64,9 @@ class QualifiedResult:
     sql_statements: int
     sql_rows: int
     sql_bytes: int
+    payload_ascii_bytes: int | None = None
+    payload_redaction: RedactionSnapshot | None = field(default=None, repr=False)
+    payload_json: bytes | None = field(default=None, repr=False)
 
 
 def _target(value: str | None, *, required: bool = False) -> str | None:
@@ -119,8 +126,9 @@ class QualifiedQueries:
         if intent.route in _GROUPS and limit > qualified_repository.MAX_GROUPS:
             raise RequestError
         visibility = ReadVisibility.capture()
+        pinned = exact if intent.route in _CACHED_EXACT_ROUTES else None
         with self.indexed.index.snapshot(visibility=visibility) as snapshot:
-            scope = select_scope(
+            scope, locator_rows = select_scope(
                 snapshot,
                 visibility,
                 self.indexed.index.config,
@@ -129,6 +137,8 @@ class QualifiedQueries:
                 target_id=target_id,
                 desired_target_id=desired_target_id,
                 library_intent=intent.route in _LIBRARY_INTENT,
+                pinned=pinned,
+                require_retained=intent.route == "detail",
             )
             binding = self.indexed._digest(
                 (scope.observation.catalog_identity, intent.route, intent.filters, limit)
@@ -139,7 +149,7 @@ class QualifiedQueries:
             cache_key = None
             cached = None
             cache_epoch = cache.epoch
-            if intent.route in _CACHED_CATALOG_ROUTES:
+            if intent.route in _CACHED_CATALOG_ROUTES or pinned is not None:
                 # The cursor may survive a refresh that preserves membership.
                 # Placement times and availability in a cached page may not.
                 cache_key = self.indexed._digest(
@@ -152,8 +162,12 @@ class QualifiedQueries:
                         [(key, item.health.source_state) for key, item in scope.targets.items()],
                     )
                 )
-                cached = cache.get_with_size(cache_key)
-            page = operation(scope, window) if cached is None else cached[0]
+                cached = cache.get_with_proof(cache_key, include_json=True)
+            if cached is None:
+                page = operation(scope, window)
+                payload_bytes, payload_redaction, payload_json = None, None, None
+            else:
+                page, payload_bytes, payload_redaction, payload_json = cached
             membership = None
             if reference is not None:
                 selected = page.result.data["reference"]
@@ -166,11 +180,7 @@ class QualifiedQueries:
                     CommitSha(selected["commit_sha"]),
                     PublicationId(selected["publication_id"]),
                 )
-            publication = (
-                qualified_repository.exact_locator(scope, exact, reference_membership=membership)
-                if exact is not None
-                else None
-            )
+            publication = _publication(scope, exact, membership, locator_rows)
             if reference is not None and publication is not None:
                 selected = page.result.data["reference"]
                 if any(
@@ -202,13 +212,27 @@ class QualifiedQueries:
                 tuple(problem.as_envelope_entry() for problem in result.warnings),
                 tuple(problem.as_envelope_entry() for problem in result.errors),
             ),
-            additional_bytes=cached[1] - 4 if cached is not None else 0,
+            additional_bytes=payload_bytes - 4 if payload_bytes is not None else 0,
         )
         if not visibility.current():
             raise unavailable()
         if cache_key is not None and cached is None:
-            cache.put(cache_key, IndexedSlice(result, page.next_position), epoch=cache_epoch)
-        return QualifiedResult(result, scope.observation, publication, cursor, *statistics)
+            cache.put(
+                cache_key,
+                IndexedSlice(result, page.next_position),
+                epoch=cache_epoch,
+                retain_json=intent.route == "library" or pinned is not None,
+            )
+        return QualifiedResult(
+            result,
+            scope.observation,
+            publication,
+            cursor,
+            *statistics,
+            payload_bytes,
+            payload_redaction,
+            payload_json,
+        )
 
     def search(
         self,
@@ -421,6 +445,21 @@ class QualifiedQueries:
             lambda scope, _: indexed_reports.estimate(scope.common),
             required=True,
         )
+
+
+def _publication(
+    scope: QualifiedScope,
+    exact: PublicationQuery | None,
+    membership: str | None,
+    locator_rows: tuple[SQLRow, ...] | None,
+) -> PublicationLocator | None:
+    if exact is None:
+        return None
+    if locator_rows is None:
+        return qualified_repository.exact_locator(scope, exact, reference_membership=membership)
+    if not locator_rows:
+        raise scope.missing()
+    return locator(scope, locator_rows[0])
 
 
 def _key(request: PublicationQuery) -> tuple[str, str, str]:

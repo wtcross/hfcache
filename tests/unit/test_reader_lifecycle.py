@@ -88,9 +88,91 @@ def test_fresh_health_keeps_preparation_and_never_installs_a_visibility_callback
         assert not connection.in_transaction
 
 
-def test_only_the_fixed_private_health_entry_avoids_installing_the_captured_cohort(
-    tmp_path, monkeypatch
-):
+_EXACT_FILES_PARAMETERS = {
+    "target_id": "default",
+    "desired_target_id": None,
+    "library_intent": False,
+    "repository_type": "model",
+    "repository_id": "org/model",
+    "commit_sha": "a" * 40,
+    "publication_id": "b" * 32,
+}
+
+
+def test_qualified_health_reuses_preparation_and_rechecks_private_storage(tmp_path, monkeypatch):
+    readers = tracked_readers(monkeypatch)
+    payload = '{"host":"case-marker","padding":"' + "p" * 2048 + '"}'
+    with _open(tmp_path) as index:
+        index.submit(
+            (
+                Statement(
+                    "INSERT INTO storage_observations VALUES"
+                    "('default','health','now','available',NULL,'now',1,?)",
+                    (payload,),
+                ),
+            )
+        ).result(5)
+        preparations = []
+        for desired, literals, expected in (
+            ("default", (), (True, True)),
+            ("unknown", ("case-marker",), (False, False)),
+            (None, (), (True, True)),
+        ):
+            with index.snapshot(visibility=ReadVisibility(literals)) as view:
+                connection = readers[-1]
+                before = len(connection.authorizations)
+                (row,) = view._qualified_health_query(
+                    target_id=None, desired_target_id=desired, library_intent=True
+                )
+                preparations.append(len(connection.authorizations) - before)
+                assert (row[-3], row[-1]) == expected
+                assert type(row[-4]) is int
+                assert "case-marker" not in str(row)
+                assert (view.statements, view.rows) == (1, 1)
+                assert 0 < view.bytes < 1024 < len(payload.encode())
+        assert len(readers) == 1
+        assert preparations[0] > 0
+        assert preparations[1:] == [0, 0]
+        assert connection.functions == []
+        with index.snapshot(visibility=ReadVisibility(())) as view:
+            assert not view._qualified_health_query(
+                target_id="unknown", desired_target_id=None, library_intent=False
+            )
+            (original,) = view._qualified_health_query(
+                target_id="default", desired_target_id=None, library_intent=False
+            )
+            assert original[-4] is None
+
+
+def test_qualified_locator_and_health_reuse_preparation_on_a_fresh_lease(tmp_path, monkeypatch):
+    readers = tracked_readers(monkeypatch)
+    preparations = []
+    with _open(tmp_path) as index:
+        for membership in (None, "current", "retained"):
+            with index.snapshot(visibility=ReadVisibility.capture()) as view:
+                connection = readers[-1]
+                before = len(connection.authorizations)
+                assert view._qualified_health_query(
+                    target_id="default", desired_target_id=None, library_intent=False
+                )
+                assert not view._exact_locator_query(
+                    generation=1,
+                    target_id="default",
+                    repository_type="model",
+                    repository_id="test/missing",
+                    commit_sha="0" * 40,
+                    publication_id="1" * 32,
+                    reference_membership=membership,
+                )
+                preparations.append(len(connection.authorizations) - before)
+                assert (view.statements, view.rows) == (2, 1)
+        assert len(readers) == 1
+        assert preparations[0] > 0
+        assert preparations[1:] == [0, 0]
+        assert connection.functions == []
+
+
+def test_general_query_after_fixed_health_installs_the_captured_cohort(tmp_path, monkeypatch):
     class TrackedVisibility(ReadVisibility):
         pass
 
@@ -165,7 +247,9 @@ def test_schema_reprepare_keeps_the_strict_read_policy(tmp_path, monkeypatch):
                 view.query("COMMIT")
 
 
-@pytest.mark.parametrize("entry", ["query", "_health_query"])
+@pytest.mark.parametrize(
+    "entry", ["query", "_health_query", "_qualified_health_query", "_qualified_exact_query"]
+)
 def test_cross_thread_and_expired_views_cannot_install_native_callbacks(tmp_path, entry):
     installations = []
 
@@ -178,11 +262,18 @@ def test_cross_thread_and_expired_views_cannot_install_native_callbacks(tmp_path
         with index.snapshot(visibility=Visible.capture()) as view:
             function = getattr(view, entry)
             arguments = ("SELECT 1",) if entry == "query" else ()
+            keywords = (
+                {"target_id": None, "desired_target_id": None, "library_intent": False}
+                if entry == "_qualified_health_query"
+                else {}
+            )
+            if entry == "_qualified_exact_query":
+                keywords = _EXACT_FILES_PARAMETERS
             with ThreadPoolExecutor(max_workers=1) as pool, pytest.raises(ReadIndexError):
-                pool.submit(function, *arguments).result(5)
+                pool.submit(function, *arguments, **keywords).result(5)
             assert view.statements == 0
         with pytest.raises(ReadIndexError):
-            function(*arguments)
+            function(*arguments, **keywords)
         assert installations == []
         assert view._visibility is None
         assert view._control is None
@@ -252,7 +343,9 @@ def test_partial_or_reentrant_install_never_leaves_an_idle_native_cohort(tmp_pat
             retained[0].execute("SELECT 1")
 
 
-@pytest.mark.parametrize("next_entry", ["query", "_health_query"])
+@pytest.mark.parametrize(
+    "next_entry", ["query", "_health_query", "_qualified_health_query", "_qualified_exact_query"]
+)
 def test_caught_partial_install_cannot_be_followed_by_any_query(tmp_path, next_entry):
     class Partial(ReadVisibility):
         def install(self, connection):
@@ -266,6 +359,12 @@ def test_caught_partial_install_cannot_be_followed_by_any_query(tmp_path, next_e
                 view.query("SELECT 1")
 
             def refused_query():
+                if next_entry == "_qualified_exact_query":
+                    return view._qualified_exact_query(**_EXACT_FILES_PARAMETERS)
+                if next_entry == "_qualified_health_query":
+                    return view._qualified_health_query(
+                        target_id=None, desired_target_id=None, library_intent=False
+                    )
                 return view.query("SELECT 2") if next_entry == "query" else view._health_query()
 
             with pytest.raises(ReadIndexError):

@@ -205,8 +205,8 @@ that size with the fresh wrapper, including Unicode escaping. Include cold misse
 and hit rates when interpreting warm timings. Evaluate uncached SQL deadlines and
 latency separately.
 
-REST reuses that exact data-size proof after copying admitted immutable JSON data
-into its owned response. It preflights fresh wrapper metadata and checks the native
+For ordinary sized hits, REST reuses that exact data-size proof after copying
+admitted immutable JSON data into its owned response. It preflights fresh wrapper metadata and checks the native
 encoder's final length against the combined proof. Cache misses use a complete
 response preflight. Both paths check the credential registry through delivery.
 
@@ -229,6 +229,12 @@ relation materialized once within that SQL statement. Its publication joins,
 visibility and global coverage must stay intact; it introduces no persistent
 cache or new freshness rule.
 
+For a target-qualified catalog detail or model variants request, inspect the
+archived placement and current Library lookups. The placement seek should use
+the selected generation, archived state and repository key together. The
+Library head should use the same repository key, including for a configured
+repository with no observed copy.
+
 Connection-local predicate reuse and generation-keyed catalog reuse have different
 lifetimes. Scalar/JSON visibility decisions expire with their read lease. Predicate
 reuse keeps raw-text and structured-JSON checks separate and lazy. An eligibility
@@ -237,7 +243,13 @@ parsing that its original fast path would skip. The ASCII JSON memo retains its
 existing 64-entry/two-MiB key bound and snapshot lifetime.
 
 Successful read-only connections can retain setup/prepared state within the configured reader
-ceiling, with a fresh transaction and visibility functions for each lease.
+ceiling, with a fresh transaction and visibility cohort for each lease. A cold
+checkout waits within its existing lease deadline. The oldest waiter may borrow
+a returned reader while one other thread opens and qualifies a new connection.
+New callers queue behind earlier waiters. Granted queries run independently. A warm
+storage-qualified Library page reads its selected health, destination and intent
+witness in one prepared statement. Each storage visibility decision uses the
+current request's cohort.
 Reusable slices retain immutable facts while each new observation can report stale
 or unavailable storage. A changed visibility cohort or catalog generation changes
 the result key. A newly registered raw credential also invalidates in-flight REST
@@ -288,9 +300,22 @@ file. The collector rechecks the complete mount record, including those groups. 
 volume must match the held NFS superblock's device, endpoint and full registered
 filesystem ID. A missing match leaves the managed source unavailable.
 
-Library, search and facet pages share the indexed reader's bounded in-memory
-cache. Each request first reads current Library and target observations from
-SQLite. A saved page can be reused only for the same reader visibility, filters,
-page position, Library version history and target observations. A collection
+Library, search, facets, manifest file pages and publication-pinned catalog
+detail share the indexed reader's bounded in-memory cache. Each request first
+reads its target observations and any applicable Library version history from
+SQLite. Exact file and detail hits also resolve the publication locator on the
+selected target in that transaction. Named Files and publication-pinned Detail read target health and exact membership
+in one indexed statement. Detail requires the requested publication to be retained. Missing membership preserves the
+target observation. Each projected health row and each present locator is charged
+separately against the row and byte budgets. The fixed locator SQL can reuse native
+preparation alongside the health SELECT. Each lookup still checks the full
+locator against the request's captured visibility cohort. A saved page can be reused only for the
+same reader visibility, request, page position and selected observations. A collection
 that advances the observation time or a provider outage requires a fresh page
-even when publication membership is unchanged.
+even when publication membership is unchanged. Qualified REST responses use the
+same data-size and sanitization checks described above. The fresh metadata check
+includes the selected targets and any publication locator. The cache can also
+retain encoded Library, exact Files or publication-pinned Detail data if both cache limits leave room
+for the additional bytes. A qualified REST hit can then seal the fresh wrapper
+with those bytes. Each exact response includes its fresh, visibility-checked locator. Its
+sanitization proof must still be current. MCP continues to receive typed data.

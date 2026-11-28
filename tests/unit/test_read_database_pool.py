@@ -166,6 +166,153 @@ def test_pool_remains_within_existing_reader_ceiling_and_exclusive_under_load(
         assert index.metrics()["active_readers"] == 0
 
 
+def test_returned_reader_serves_oldest_waiter_while_a_new_reader_is_opening(tmp_path, monkeypatch):
+    with _open(tmp_path, readers=4, query_timeout_ms=10000) as index:
+        with index.snapshot() as first:
+            warm = _connection(first)
+        opening, finish_open = threading.Event(), threading.Event()
+        registered = {name: threading.Event() for name in ("older", "younger")}
+        allow_older = threading.Event()
+        received = []
+        worker = threading.local()
+        native = index._new_reader
+        checkout = index._cold_reader_setup
+
+        def pause_open():
+            opening.set()
+            assert finish_open.wait(5)
+            return native()
+
+        def observe_turn(waiter, deadline):
+            role = worker.role
+            if role in registered:
+                registered[role].set()
+                if role == "older":
+                    assert allow_older.wait(5)
+            return checkout(waiter, deadline)
+
+        def read(role):
+            worker.role = role
+            with index.snapshot() as view:
+                assert view.query("SELECT 1") == ((1,),)
+                if role != "creator":
+                    assert _connection(view) is warm
+                    received.append(role)
+
+        monkeypatch.setattr(index, "_new_reader", pause_open)
+        monkeypatch.setattr(index, "_cold_reader_setup", observe_turn)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            try:
+                with index.snapshot():
+                    creator = pool.submit(read, "creator")
+                    assert opening.wait(5)
+                    older = pool.submit(read, "older")
+                    assert registered["older"].wait(5)
+                # An idle handle and an older admitted caller now coexist. A new
+                # caller must queue; neither borrower needs the creator to finish.
+                younger = pool.submit(read, "younger")
+                assert registered["younger"].wait(5)
+                allow_older.set()
+                older.result(timeout=5)
+                younger.result(timeout=5)
+                assert received == ["older", "younger"]
+                assert not creator.done()
+            finally:
+                finish_open.set()
+                allow_older.set()
+            creator.result(timeout=5)
+        assert index.metrics()["active_readers"] == 0
+        assert len(index._idle_readers) == 2
+
+
+def test_waiting_for_native_setup_consumes_original_lease_budget(tmp_path, monkeypatch):
+    with _open(tmp_path, query_timeout_ms=50) as index:
+        opened = _tracked(index, monkeypatch)
+        monkeypatch.setattr(index, "_reader_initializing", True)
+        with pytest.raises(ReadIndexError) as held, index.snapshot():
+            pytest.fail("expired cold checkout entered a transaction")
+        assert held.value.problems[0].code == "HFAPI005"
+        assert opened == []
+        assert not index._reader_waiters
+        assert index.metrics()["active_readers"] == 0
+
+
+def test_shutdown_refuses_waiter_behind_native_setup_before_its_deadline(tmp_path, monkeypatch):
+    with _open(tmp_path, readers=2, query_timeout_ms=10000) as index:
+        waiting = threading.Event()
+        checkout = index._cold_reader_setup
+
+        def wait_for_handle(waiter, deadline):
+            native_wait = waiter.wait
+
+            def mark_wait(timeout):
+                # Called with _mutex held: close cannot signal until wait releases it.
+                waiting.set()
+                return native_wait(timeout)
+
+            monkeypatch.setattr(waiter, "wait", mark_wait)
+            return checkout(waiter, deadline)
+
+        def read():
+            with index.snapshot():
+                pytest.fail("closing index granted a queued checkout")
+
+        with index.snapshot() as active, ThreadPoolExecutor(max_workers=1) as pool:
+            monkeypatch.setattr(index, "_reader_initializing", True)
+            monkeypatch.setattr(index, "_cold_reader_setup", wait_for_handle)
+            pending = pool.submit(read)
+            assert waiting.wait(5)
+            with pytest.raises(ReadIndexError):
+                index.close()
+            with pytest.raises(ReadIndexError) as held:
+                pending.result(timeout=5)
+            assert held.value.problems[0].code == "HFAPI009"
+            assert not index._reader_waiters
+            assert active.query("SELECT 1") == ((1,),)
+
+
+@pytest.mark.parametrize("stage", ["files", "qualification", "begin"])
+def test_native_setup_deadline_is_checked_before_open_begin_and_grant(tmp_path, monkeypatch, stage):
+    clock = [100.0]
+    grants = []
+    with _open(tmp_path, query_timeout_ms=100) as index:
+        opened = _tracked(index, monkeypatch)
+        validate = index._validate_files
+        qualify = database._ReaderControl.qualify
+        transact = database._ReaderControl.transaction
+
+        def checked_files():
+            names = validate()
+            if stage == "files":
+                clock[0] = 100.11
+            return names
+
+        def checked_qualification(control, deadline):
+            qualify(control, deadline)
+            if stage == "qualification":
+                clock[0] = 100.11
+
+        def checked_transaction(control, operation):
+            transact(control, operation)
+            if control.qualified and operation == "BEGIN":
+                grants.append(operation)
+                if stage == "begin":
+                    clock[0] = 100.11
+
+        monkeypatch.setattr(database, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(index, "_validate_files", checked_files)
+        monkeypatch.setattr(database._ReaderControl, "qualify", checked_qualification)
+        monkeypatch.setattr(database._ReaderControl, "transaction", checked_transaction)
+        with pytest.raises(ReadIndexError) as expired, index.snapshot():
+            pytest.fail("expired native setup granted a reader")
+        assert expired.value.problems[0].code == "HFAPI005"
+        assert len(opened) == (0 if stage == "files" else 1)
+        assert grants == (["BEGIN"] if stage == "begin" else [])
+        assert index.metrics()["active_readers"] == 0
+        assert not index._idle_readers
+        assert not index._reader_controls
+
+
 @pytest.mark.parametrize("failure", ["sql", "rows", "cancel", "generation", "body"])
 def test_caught_query_errors_and_failed_bodies_never_return_a_connection_idle(tmp_path, failure):
     with _open(tmp_path, max_result_rows=2) as index:

@@ -1111,8 +1111,10 @@ Read-only leases retain a strict authorizer and use qualified uncached deferred
 `BEGIN`/`ROLLBACK` controls and qualification's empty `COMMIT`. First-handle
 qualification consumes the original `query_timeout_ms` budget. Each lease still
 validates files/owner and starts a fresh transaction. Indexed requests retain
-current health and visibility checks. A fixed private health SELECT uses the same
-row/byte/statement/deadline checks without registering unused UDFs. General queries
+current health and visibility checks. Fixed original and storage-qualified health
+SELECTs use the same row, byte, statement and deadline checks. The qualified row
+projection applies the captured visibility predicate to its storage JSON before
+returning the decision bit, so it can omit SQL visibility callbacks. General queries
 on a cohort-bearing lease install that exact cohort first. Installed callbacks
 are removed before reuse, and expired views/healthy idle handles retain no cohort.
 Partial/reentrant installation fails the lease. See the

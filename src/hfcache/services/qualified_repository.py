@@ -11,14 +11,11 @@ from typing import TYPE_CHECKING, Any
 from hfcache.errors import ConfigurationError, RequestError
 from hfcache.identity import parse_selector
 from hfcache.qualified_read_models import PublicationLocator, QualifiedPlacement
+from hfcache.read_database import LOCATOR_FIELDS
 from hfcache.services import indexed_reports, indexed_repository
 from hfcache.services.context import ServiceResult
 from hfcache.services.indexed_support import IndexedSlice
-from hfcache.services.qualified_scope import (
-    LOCATOR_FIELDS,
-    QualifiedScope,
-    locator,
-)
+from hfcache.services.qualified_scope import QualifiedScope, locator
 
 if TYPE_CHECKING:
     from hfcache.read_database import SQLRow
@@ -31,17 +28,17 @@ MAX_PLACEMENTS = 1024
 
 # Shared by catalog matching and inventory. Only an archived observation establishes
 # membership on a named target. A removed Library version contributes no desired intent.
-REPOSITORY_CTES = """
+_REPOSITORY_CTES = """
 , observed AS MATERIALIZED (
     SELECT g.catalog_generation,p.repository_key,g.target_id
     FROM intent i JOIN json_each(i.selected) cut
     JOIN catalog_generations g ON g.catalog_generation=cut.value
     CROSS JOIN placements p INDEXED BY placement_scope
-      ON p.catalog_generation=g.catalog_generation AND p.archive_state='archived'
+      ON p.catalog_generation=g.catalog_generation AND p.archive_state='archived'{observed_key}
 ), desired AS MATERIALIZED (
     SELECT v.repository_key,v.enabled,v.version,d.target_id,v.desired_revision
     FROM library_heads h CROSS JOIN library_versions v ON v.repository_key=h.repository_key
-        AND v.version=h.current_version AND v.removed=0
+        AND v.version=h.current_version AND v.removed=0{desired_key}
     JOIN library_destinations d ON d.repository_key=v.repository_key AND d.library_version=v.version
 ), repo_keys AS (
     SELECT repository_key,max(archived) AS archived FROM (
@@ -57,6 +54,17 @@ REPOSITORY_CTES = """
     WHERE (i.desired IS NULL OR d.target_id=i.desired) AND index_visible(r.repository_id)
 )
 """
+REPOSITORY_CTES = _REPOSITORY_CTES.format(observed_key="", desired_key="")
+# A catalog detail or variants request binds the type and ID in ?2 and ?3. Restrict both
+# membership sources before materializing them, including configured-only
+# entries that have no observed placement in the selected generations.
+_IDENTITY_KEY = (
+    "(SELECT repository_key FROM repositories WHERE repository_type=?2 AND repository_id=?3)"
+)
+SINGLE_REPOSITORY_CTES = _REPOSITORY_CTES.format(
+    observed_key=f" AND p.repository_key={_IDENTITY_KEY}",
+    desired_key=f" AND h.repository_key={_IDENTITY_KEY}",
+)
 _PUBLICATION_JOINS = (
     """
  JOIN publication_evidence e
@@ -138,24 +146,14 @@ def exact_locator(
     scope: QualifiedScope, request: PublicationQuery, *, reference_membership: str | None = None
 ) -> PublicationLocator:
     selected = scope.common
-    membership = {"current": " AND cp.is_current=1", "retained": " AND cp.retained=1", None: ""}[
-        reference_membership
-    ]
-    rows = selected.snapshot.query(
-        "SELECT "
-        + LOCATOR_FIELDS
-        + " FROM catalog_publications cp"
-        + _PUBLICATION_JOINS
-        + " WHERE cp.catalog_generation=? AND cp.target_id=? AND r.repository_type=?"
-        " AND r.repository_id=? AND e.commit_sha=? AND e.publication_id=?" + membership,
-        (
-            selected.generation,
-            selected.health.observation.target_id,
-            request.identity.type,
-            request.identity.id,
-            request.commit_sha,
-            request.publication_id,
-        ),
+    rows = selected.snapshot._exact_locator_query(
+        generation=selected.generation,
+        target_id=selected.health.observation.target_id,
+        repository_type=request.identity.type,
+        repository_id=request.identity.id,
+        commit_sha=request.commit_sha,
+        publication_id=request.publication_id,
+        reference_membership=reference_membership,
     )
     if not rows:
         raise scope.missing()

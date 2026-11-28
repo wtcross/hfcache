@@ -814,19 +814,19 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.services.qualified_queries",
-            "bc254eea1dd448056464dc1ac50504ee9f516100dfe1492cbff0fce29df71266",
+            "90e8f77522ab06baf678571c311eea3d362e1c983d42802a9d778612a9cc8c79",
         ),
         (
             "hfcache.services.qualified_scope",
-            "0001c8f7c843c7d39e307724d9ac614e75bea163c0e23a2b662918dfeb8f5408",
+            "ab1c13f898b3430ff0e1cadf2d5df34858f39303cdbad9cdf206dbfc1b49c880",
         ),
         (
             "hfcache.services.qualified_catalog",
-            "2df077b70080a9c8ac1f0e89f709445c0491fe8f40535e9a29ea35fc5e11ca16",
+            "fc523f281b9d0555c77f0db6047fa442468834019f36e982e04018ca69245fc5",
         ),
         (
             "hfcache.services.qualified_repository",
-            "e7813c19e250ffca6d9126df8328cf73038ba7815eeb294073943040496779ea",
+            "40d4d5aa9bf3dac33d58a515109e4dcfa6eb8b00d16d6dc85f682ad684c192cd",
         ),
         (
             "hfcache.qualified_read_models",
@@ -905,7 +905,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.services.indexed_queries",
-            "6598f8acd969dc8f3e889f18f88cf9d8270f5d007979f824d43129c2f1e3a21e",
+            "1579759d204093d6ef022f301572eab0106e123893dae1b98d45a8f942086d0d",
         ),
         (
             "hfcache.api.indexed_reads",
@@ -975,7 +975,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.ui_models", "f2ffbaf14d89e3cb7701490ab337a7f20c812b3f20d5523f52b9b76127ca8d0e"),
         (
             "hfcache.api.app",
-            "e50d9655eba138990ac72948a671817b4e5a9b389689dcf87b4cd68b12dd1a96",
+            "f997a732a7eee69fa251f512834ac9f82e62085accb88c8bb2665a42457b6f10",
         ),
         (
             "hfcache.api.catalog",

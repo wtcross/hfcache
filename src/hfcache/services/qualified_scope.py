@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from hfcache.read_database import ReadSnapshot, SQLRow
     from hfcache.read_visibility import ReadVisibility
     from hfcache.server_config import ReadIndexConfig
+    from hfcache.services.queries import PublicationQuery
 
 
 def unavailable() -> ReadIndexError:
@@ -63,33 +64,6 @@ class QualifiedScope:
         return absent()
 
 
-_HEALTH_ROWS = """
-SELECT t.target_id,c.archive_id,c.controller_id,t.archive_id,
-    coalesce(CASE WHEN t.original THEN c.projection_generation ELSE sel.catalog_generation END,0),
-    g.state,g.policy_fingerprint,g.curation_fingerprint,g.coverage,g.reconciled_at,
-    g.inventory_at,g.metadata_at,g.reports_at,g.policy_at,s.observed_at,
-    coalesce(h.state,'initializing'),json_extract(h.status_json,'$.collection_reason'),
-    h.observed_at,coalesce(h.health_generation,0),coalesce(p.phase,'idle'),
-    coalesce(p.heartbeat_generation,0),p.heartbeat_at,coalesce(p.pending_domains_json,'[]'),
-    p.pending_repository_count,coalesce(p.failed_attempts,0),coalesce(p.writer_queue_depth,0),
-    p.last_attempt_at,p.last_complete_scan,
-    s.state,s.attempt_at,s.reason,s.observed_at,s.catalog_generation,
-    CASE WHEN s.payload_json IS NOT NULL THEN '{}' END,
-    index_json_visible(s.payload_json),
-    (SELECT o.status FROM storage_target_observations o JOIN storage_target_heads head
-        ON head.target_id=o.target_id AND head.spec_version=o.spec_version
-        WHERE o.target_id=t.target_id ORDER BY o.observation_number DESC LIMIT 1)
-FROM controller c JOIN storage_targets t LEFT JOIN storage_selected_catalogs sel USING(target_id)
-LEFT JOIN catalog_generations g ON g.target_id=t.target_id AND g.catalog_generation=
-    CASE WHEN t.original THEN c.projection_generation ELSE sel.catalog_generation END
-LEFT JOIN target_health h ON h.target_id=t.target_id
-LEFT JOIN collector_progress p ON p.target_id=t.target_id
-LEFT JOIN storage_observations s ON s.target_id=t.target_id AND s.kind='health'
-WHERE c.singleton=1 AND (?1 IS NULL OR t.target_id=?1)
-ORDER BY t.target_id LIMIT ?2
-"""
-
-
 def select_scope(  # noqa: PLR0913 - one transaction, visibility and selected intent
     snapshot: ReadSnapshot,
     visibility: ReadVisibility,
@@ -100,21 +74,34 @@ def select_scope(  # noqa: PLR0913 - one transaction, visibility and selected in
     target_id: str | None,
     desired_target_id: str | None,
     library_intent: bool,
-) -> QualifiedScope:
-    rows = snapshot.query(_HEALTH_ROWS, (target_id, MAX_STORAGE_TARGETS + 1))
+    pinned: PublicationQuery | None,
+    require_retained: bool,
+) -> tuple[QualifiedScope, tuple[SQLRow, ...] | None]:
+    locator_rows = None
+    if pinned is not None and target_id is not None:
+        rows, locator_rows = snapshot._qualified_exact_query(  # noqa: SLF001
+            target_id=target_id,
+            desired_target_id=desired_target_id,
+            library_intent=library_intent,
+            repository_type=pinned.identity.type,
+            repository_id=pinned.identity.id,
+            commit_sha=pinned.commit_sha,
+            publication_id=pinned.publication_id,
+            require_retained=require_retained,
+        )
+    else:
+        rows = snapshot._qualified_health_query(  # noqa: SLF001 - fixed lease-owned projection
+            target_id=target_id, desired_target_id=desired_target_id, library_intent=library_intent
+        )
     if not rows:
         raise absent()
     if len(rows) > MAX_STORAGE_TARGETS:
         raise inconsistent()
-    if desired_target_id is not None and not snapshot.query(
-        "SELECT 1 FROM storage_targets WHERE target_id=?", (desired_target_id,)
-    ):
+    if not rows[0][-3]:
         raise absent()
     now = datetime.now(UTC)
     vector = [(row[0], row[3], row[4]) for row in rows]
-    witness = (
-        snapshot.query("SELECT count(*) FROM configuration_audit")[0][0] if library_intent else None
-    )
+    witness = rows[0][-4]
     cohort = digest(("visibility", authority, visibility.literals))
     catalog = digest(
         ("qualified", rows[0][2], vector, witness, target_id, desired_target_id, cohort)
@@ -133,7 +120,7 @@ def select_scope(  # noqa: PLR0913 - one transaction, visibility and selected in
             for name in ("policy_fingerprint", "curation_fingerprint")
             if (value := getattr(obs, name)) is not None
         }
-        if row[-1] == "unavailable":
+        if row[-2] == "unavailable":
             unreachable.add(target)
             updates |= {
                 "coverage": "incomplete",
@@ -144,7 +131,7 @@ def select_scope(  # noqa: PLR0913 - one transaction, visibility and selected in
             storage_from_row(row[28:34], "health", health, config, now=now) if row[28] else None
         )
         provenance = _storage_provenance(storage)
-        if not row[-2]:
+        if not row[-1]:
             provenance |= {"state": "unavailable", "reason": "withheld"}
         observations.append(
             QualifiedTargetObservation.model_validate(
@@ -168,7 +155,7 @@ def select_scope(  # noqa: PLR0913 - one transaction, visibility and selected in
     if not visibility.json_visible(observation.model_dump_json()):
         raise unavailable()
     generations = json.dumps([scope.generation for scope in targets.values() if scope.generation])
-    return QualifiedScope(
+    scope = QualifiedScope(
         observation,
         targets,
         frozenset(unreachable),
@@ -176,10 +163,7 @@ def select_scope(  # noqa: PLR0913 - one transaction, visibility and selected in
         target_id is not None,
         desired_target_id,
     )
-
-
-LOCATOR_FIELDS = """cp.target_id,r.repository_type,r.repository_id,e.commit_sha,e.publication_id,
-    e.publication_generation,e.manifest_digest,e.tree,e.manifest_path"""
+    return scope, locator_rows
 
 
 def locator(scope: QualifiedScope, row: SQLRow) -> PublicationLocator:

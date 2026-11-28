@@ -106,8 +106,13 @@ The controller may reuse successful read-only connections within its existing
 reader ceiling. Each lease validates local file/owner identities and starts a
 fresh transaction and deadline. Indexed requests capture fresh visibility cohorts;
 any general query on a cohort-bearing lease installs that exact cohort before
-native SQL. Only the fixed private fresh-health SELECT can avoid registering
-unused visibility functions. Returning a connection
+native SQL. The fixed original and storage-qualified health SELECTs omit unused
+SQLite callbacks. An exact publication lookup also uses a fixed parameter-bound
+SELECT and checks the complete typed locator against the current cohort. The qualified
+health SELECT reads selected health, requested destination
+existence and the applicable Library audit count together. Inside the lease its
+private row projection applies the captured JSON visibility predicate to each
+storage payload and returns only the decision bit. Returning a connection
 ends the transaction, removes any installed functions and their request-local
 memos, and clears the deadline handler. Healthy idle handles retain no sensitive
 cohort. Failed or interrupted leases discard their connection; failed native close
@@ -301,6 +306,15 @@ continuation, warning and error metadata retain their per-request checks. Its
 private snapshot reference is retained within the existing entry ceiling and
 Python object-overhead accounting.
 
+A qualified Library, exact Files or publication-pinned Detail entry may retain a
+compact ASCII encoding of the admitted data when its positive sanitization proof covers that data. Charge every retained
+byte against the existing per-entry and total limits. If that copy does not fit,
+keep the normal slice admission. A qualified REST hit with a current proof
+encodes the fresh typed wrapper and inserts the exact bytes at its envelope data
+field. Check the complete projected size and the final encoded length. The outer
+registry checks and delivery fence apply. An absent or expired proof uses the
+normal full presentation. MCP and other typed readers receive complete models.
+
 ## Database authority profile amendment (2026-11-11)
 
 [Decision 168](decision-168.md) defines explicit database-owned product intent
@@ -351,6 +365,10 @@ Target and desired-placement filters select observed copies and Library
 intent respectively. Queries bind their cursor to the authenticated visibility
 cohort, selected generations and relevant Library membership. Each exact read
 has one target. Its immutable locator pins the consumer's export and manifest.
+Qualified manifest file pages and publication-pinned catalog detail can reuse a
+successful data slice in the existing bounded cache. The key includes the exact
+request, selected target and observation. Every hit independently resolves and
+checks the publication locator in the new SQL snapshot before returning the page.
 
 Use the existing collector slot for all sources. Before promoting a managed
 scan, the collector verifies the provider-approved source from its own view

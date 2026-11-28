@@ -35,6 +35,12 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
 
 ## Multiple storage targets (2026-11-14)
 
+- [x] STG-007 Validate multi-target isolation and migration safety
+  (2026-11-28 UTC, this local commit — [task](plans/tasks/stg-007-target-safety-drills.md)).
+  The task records the consumer EROFS observation, installed SQLite adoption and
+  rollback checks, and the qualified workload with the managed collector blocked.
+  STG-008 is active for the final installed workflow, operator guides and stage gate.
+
 - [x] STG-001 Define stable target identity, lifecycle and compatibility
   (2026-11-14, `0336a90` — [task](plans/tasks/stg-001-target-contracts.md)).
   Reconciles accepted Stage2 `ca22614`, actual schema/worker/backup boundaries
@@ -14927,3 +14933,10 @@ two owned NFS targets passed independent consumer verification. The shipped
 reader wheel and built browser returned their recorded locators. All 28
 strict gate steps passed. STG-006 is active for browser share management,
 Library destination selection and installed provider and job acceptance.
+
+STG-006 completed on `8e5bbea6` on 2026-11-28 UTC. All 28 strict steps passed.
+The browser submitted six jobs to the installed workers, and all six succeeded.
+An independent consumer verified four copies on the two NFS targets. Ordinary withdrawal preserved the original
+reader, the managed catalog and all four locators. All seven locks were released.
+The [task record](plans/tasks/stg-006-storage-ui.md) retains the earlier
+indeterminate request and the separate successful case. STG-007 is active.

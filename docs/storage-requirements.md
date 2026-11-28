@@ -100,6 +100,11 @@ reserve preflight enforces on every run (`docs/configuration.md` §4). Quotas
 and capacity alerts on the server are the operator's backstop
 (see [data protection](#data-protection)).
 
+When two approved exports draw from the same pool, give them the same
+capacity domain. Count the pool's available space once when estimating the
+next transfer. Each target still has its own archive identity and must pass
+its own writable and publication checks. See [storage targets](storage-targets.md).
+
 ## TrueNAS settings
 
 Use a dedicated child dataset, such as `<pool>/huggingface-archive`; do not

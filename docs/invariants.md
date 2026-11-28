@@ -1670,8 +1670,15 @@ Contract enforcement:
 
 [Read-role control separation](adr/decision-170.md#read-role-amendment-2026-11-13)
 retains fresh file checks, transactions and budgets. Indexed requests retain
-current health and capture fresh visibility cohorts. Only a fixed no-argument
-health SELECT avoids unused UDF registration; any general query on a cohort-bearing
+current health and capture fresh visibility cohorts. The fixed original health
+SELECT and fixed parameter-bound qualified health SELECT omit unused SQLite
+callbacks. The qualified read applies the captured cohort to each private storage
+payload before returning its visibility bit. A fixed exact locator SELECT binds
+the target, selected generation, immutable identity and reference membership.
+Named Files and publication-pinned Detail can read target health and exact membership in
+one fixed statement. Its logical health and locator rows are charged separately.
+The caller checks the constructed locator against that cohort in the same lease.
+Every general query on a cohort-bearing
 lease installs that exact cohort first. Partial/reentrant installation remains
 failed for the lease. Expired views retain no usable native/control/cohort
 reference; healthy idle handles retain no previous lease cohort, memo, transaction

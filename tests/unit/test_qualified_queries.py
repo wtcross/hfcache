@@ -1,11 +1,13 @@
 """INV-026 qualified reads keep observation, Library intent and immutable copies distinct."""
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
+from hfcache import read_database
 from hfcache.catalog_query_models import CatalogQuery
 from hfcache.client import ApiClient
 from hfcache.client_config import ClientConfig
@@ -27,10 +29,11 @@ from hfcache.qualified_read_models import (
     QualifiedStatusPayload,
     validate_qualified_binding,
 )
-from hfcache.read_database import ReadIndexError, ReadSnapshot
+from hfcache.read_database import ReadIndexError, ReadSnapshot, Statement
 from hfcache.read_health import CollectorProgress, record_collector_progress
 from hfcache.read_ingest import import_catalog, record_health
 from hfcache.read_target import capture_managed
+from hfcache.read_visibility import ReadVisibility
 from hfcache.services.context import ExecutionContext
 from hfcache.services.indexed_queries import IndexedQueries
 from hfcache.services.qualified_queries import QualifiedQueries
@@ -131,6 +134,35 @@ def test_catalog_coverage_reads_only_scoped_publications_and_formats(
         "SEARCH t USING PRIMARY KEY (catalog_generation=? AND repository_key=?)" in d
         for d in details
     )
+
+
+def test_catalog_detail_seeks_one_repository_in_both_membership_sources(qualified, monkeypatch):
+    service, request, _, _ = qualified
+    query = ReadSnapshot.query
+    plans = []
+
+    def record(snapshot, sql, parameters=()):
+        if "MATERIALIZED" in sql and "dataset_formats d" in sql:
+            plans.append(query(snapshot, "EXPLAIN QUERY PLAN " + sql, parameters))
+        return query(snapshot, sql, parameters)
+
+    monkeypatch.setattr(ReadSnapshot, "query", record)
+    result = service.detail(
+        MODEL,
+        target_id="default",
+        commit_sha=request.commit_sha,
+        publication_id=request.publication_id,
+    )
+    assert result.publication is not None
+    assert len(plans) == 2  # Search/coverage and observation summaries use the same selection.
+    for plan in plans:
+        steps = [description for _, _, _, description in plan]
+        assert any(
+            "placement_scope (catalog_generation=? AND archive_state=? AND repository_key=?)"
+            in step
+            for step in steps
+        )
+        assert any("SEARCH h USING INTEGER PRIMARY KEY (rowid=?)" in step for step in steps)
 
 
 def test_missing_target_keeps_healthy_library_and_pins_original(qualified):
@@ -255,6 +287,219 @@ def test_qualified_library_cache_rechecks_placement_health_and_reconciliation(qu
     assert new["availability"] == "last_observed"
 
 
+def test_joined_exact_lookup_preserves_both_projections_and_their_budgets(qualified):
+    service, request, _, _ = qualified
+    index = service.indexed.index
+    kwargs = {
+        "target_id": "default",
+        "repository_type": request.identity.type,
+        "repository_id": request.identity.id,
+        "commit_sha": request.commit_sha,
+        "publication_id": request.publication_id,
+    }
+    with index.snapshot(visibility=ReadVisibility.capture()) as view:
+        health = view._qualified_health_query(
+            target_id="default", desired_target_id=None, library_intent=False
+        )
+        locator = view._exact_locator_query(
+            generation=health[0][4], reference_membership=None, **kwargs
+        )
+        assert locator
+        charge = view.bytes
+        assert view.rows == 2
+        assert view._qualified_exact_query(
+            desired_target_id=None, library_intent=False, **kwargs
+        ) == (health, locator)
+        assert (view.statements, view.rows, view.bytes) == (3, 4, charge * 2)
+        kwargs["publication_id"] = "f" * 32
+        assert view._qualified_exact_query(
+            desired_target_id=None, library_intent=False, **kwargs
+        ) == (health, ())
+        kwargs["target_id"] = "unknown"
+        assert view._qualified_exact_query(
+            desired_target_id=None, library_intent=False, **kwargs
+        ) == ((), ())
+        assert view.rows == 5
+        plan = view.query(
+            "EXPLAIN QUERY PLAN " + read_database._QUALIFIED_EXACT_SQL,
+            (
+                "default",
+                False,
+                None,
+                request.identity.type,
+                request.identity.id,
+                request.commit_sha,
+                request.publication_id,
+                False,
+            ),
+        )
+        steps = [step for _, _, _, step in plan]
+        for point in (
+            "SEARCH t USING PRIMARY KEY (target_id=?)",
+            "SEARCH cp USING PRIMARY KEY (catalog_generation=? AND publication_key=?)",
+            "(repository_type=? AND repository_id=?)",
+            "(target_id=? AND repository_key=? AND commit_sha=? AND publication_id=?)",
+        ):
+            assert any(point in step for step in steps)
+    kwargs.update(target_id="default", publication_id=request.publication_id)
+    for field, limit, cost in (
+        ("rows", index.config.max_result_rows, 2),
+        ("bytes", index.config.max_result_bytes, charge),
+    ):
+        with index.snapshot(visibility=ReadVisibility.capture()) as view:
+            # Leave one row or byte less than the two separately charged projections.
+            setattr(view, field, limit - cost + 1)
+            with pytest.raises(ReadIndexError) as refused:
+                view._qualified_exact_query(desired_target_id=None, library_intent=False, **kwargs)
+            assert refused.value.problems[0].code == "HFAPI005"
+
+
+@pytest.mark.parametrize("outage", [False, True])
+def test_warm_files_requires_current_membership_even_with_immutable_evidence(qualified, outage):
+    service, request, catalog, _ = qualified
+    index = service.indexed.index
+    if outage:
+        record_health(
+            index, "unavailable", observed_at=catalog.observed_at, reason="source_unavailable"
+        )
+
+    def files():
+        return service.manifest_collection(request, "files", target_id="default")
+
+    cold = files()
+    assert files().payload_ascii_bytes is not None
+    assert cold.publication.publication_id == request.publication_id
+    generation = cold.observation.targets[0].catalog_generation
+    index.submit(
+        (Statement("DELETE FROM catalog_publications WHERE catalog_generation=?", (generation,)),)
+    ).result(5)
+    with index.snapshot() as view:
+        assert view.query(
+            "SELECT 1 FROM publication_evidence WHERE target_id=? AND publication_id=?",
+            ("default", request.publication_id),
+        ) == ((1,),)
+    if outage:
+        with pytest.raises(ReadIndexError) as stale:
+            files()
+        assert stale.value.problems[0].code == "HFAPI009"
+    else:
+        with pytest.raises(RequestError) as missing:
+            files()
+        assert missing.value.problems[0].code == "HFAPI007"
+        assert missing.value.status_code == 404
+
+
+@pytest.mark.parametrize("outage", [False, True])
+def test_pinned_detail_requires_retention_while_files_still_serves_repair_grace(qualified, outage):
+    service, request, catalog, _ = qualified
+    index = service.indexed.index
+    if outage:
+        record_health(
+            index, "unavailable", observed_at=catalog.observed_at, reason="source_unavailable"
+        )
+
+    def detail(revision_scope):
+        return service.detail(
+            MODEL,
+            revision_scope=revision_scope,
+            target_id="default",
+            commit_sha=request.commit_sha,
+            publication_id=request.publication_id,
+        )
+
+    def files():
+        return service.manifest_collection(request, "files", target_id="default")
+
+    # Both explicit revision scopes accept the pinned retained publication even
+    # after it ceases to be current. Capture their separate admitted cache keys.
+    first = files()
+    generation = first.observation.targets[0].catalog_generation
+    index.submit(
+        (
+            Statement(
+                "UPDATE catalog_publications SET is_current=0,current_reference_json=NULL "
+                "WHERE catalog_generation=?",
+                (generation,),
+            ),
+        )
+    ).result(5)
+    for revision_scope in ("current", "retained"):
+        cold = detail(revision_scope)
+        assert cold.publication == first.publication
+        warm = detail(revision_scope)
+        assert warm.payload_json is not None
+        assert (warm.sql_statements, warm.sql_rows) == (1, 2)
+    index.submit(
+        (
+            Statement(
+                "UPDATE catalog_publications SET retained=0,reference_json=NULL "
+                "WHERE catalog_generation=?",
+                (generation,),
+            ),
+        )
+    ).result(5)
+    assert files().publication == first.publication
+    for revision_scope in ("current", "retained"):
+        if outage:
+            with pytest.raises(ReadIndexError) as stale:
+                detail(revision_scope)
+            assert stale.value.problems[0].code == "HFAPI009"
+        else:
+            with pytest.raises(RequestError) as missing:
+                detail(revision_scope)
+            assert missing.value.status_code == 404
+            assert missing.value.problems[0].code == "HFAPI007"
+
+
+@pytest.mark.parametrize("route", ["files", "detail"])
+def test_pinned_page_hit_checks_fresh_locator_health_and_response_budget(qualified, route):
+    service, request, catalog, _ = qualified
+
+    def read(reader):
+        if route == "files":
+            return reader.manifest_collection(request, "files", target_id="default")
+        return reader.detail(
+            MODEL,
+            target_id="default",
+            commit_sha=request.commit_sha,
+            publication_id=request.publication_id,
+        )
+
+    cold = read(service)
+    warm = read(service)
+    assert cold.payload_ascii_bytes is None
+    assert warm.payload_ascii_bytes is not None
+    assert warm.result.data == cold.result.data
+    assert cold.payload_json is None
+    assert warm.payload_json == json.dumps(cold.result.data, separators=(",", ":")).encode("ascii")
+    assert warm.sql_statements == 1
+    assert warm.sql_rows == 2  # Health and the independently selected locator are both charged.
+    assert warm.publication == cold.publication
+    assert warm.publication is not None
+    assert warm.publication.target_id == "default"
+    assert read(service.for_authority("another-reader")).payload_ascii_bytes is None
+    with pytest.raises(ReadIndexError) as bounded:
+        read(QualifiedQueries(replace(service.indexed, max_response_bytes=1024)))
+    assert bounded.value.problems[0].code == "HFAPI005"
+
+    record_health(
+        service.indexed.index,
+        "unavailable",
+        observed_at=catalog.observed_at,
+        reason="source_unavailable",
+    )
+    stale = read(service)
+    assert stale.observation.targets[0].state == "stale"
+    assert stale.publication == cold.publication
+    assert stale.payload_ascii_bytes is None
+    if route == "detail":
+        assert cold.result.data["entry"]["placements"][0]["availability"] == "last_observed"
+        assert stale.result.data["entry"]["placements"][0]["availability"] == "unavailable"
+    else:
+        assert stale.result.data == cold.result.data
+    assert read(service).payload_ascii_bytes is not None
+
+
 def _paged_run_ids(service, tmp_path):
     token = tmp_path / "reader-token"
     token.write_text("fixture-reader-" + "R" * 40)
@@ -338,6 +583,10 @@ def _assert_exact_collisions(service, request, placements, other):
             _frame(reference), ReferencePayload.model_validate(reference.result.data)
         )
         files = service.manifest_collection(request, "files", target_id=target)
+        warm = service.manifest_collection(request, "files", target_id=target)
+        assert (warm.sql_statements, warm.sql_rows) == (1, 2)
+        assert warm.publication == files.publication
+        assert warm.result.data == files.result.data
         exact[target] = IndexedManifestFilesPayload.model_validate(files.result.data)
         validate_qualified_binding(_frame(files), exact[target])
         assert files.publication == placements[target].locator

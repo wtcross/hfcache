@@ -260,6 +260,9 @@ No recovery workflow initializes an existing archive.
 | HFAPI002 / 403 | Valid REST credential with insufficient capability; provision the required class |
 | Invalid policy | Validate installed policy or an explicit candidate; candidate syntax and installed-authority compatibility are separate |
 | HFAPI005 / response/page/scan bound | Fail incomplete collection; review source size/server limits rather than silently dropping rows |
+| HFMNT002 / missing mount | Inspect the approved target's mount in the provider and executor views. Leave the exposed local directory empty. |
+| HFMNT007 / archive identity | Compare the approved target and expected UUID with the sentinel on that exact mount. Keep the archive and original provider operation for review. |
+| HFMNT017 / conflicting storage identities | Compare the two registered archive UUIDs and server filesystem IDs. A second name or nested path can still identify the same storage. Resolve the binding before retrying. |
 | HFMNT010 / lock wait | Identify real executor/operation; never unlink a lock or infer completion from its availability |
 | HFTXN001–004 | Preserve journals/filesystem evidence; use the refusal table in recovery |
 

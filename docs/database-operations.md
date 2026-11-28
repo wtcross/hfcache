@@ -184,10 +184,11 @@ evidence; source qualification grants no installed rollout or authority transiti
 
 Record the problem code, exact installed runtime and configured read limits.
 Every indexed request reads fresh health in a new transaction, including a
-catalog-cache hit. The fixed health query omits unused visibility callbacks;
-general queries on a cohort-bearing lease still install the exact cohort and
-retain the same budgets/currentness checks. It does not retain a health result
-or relax read permissions.
+catalog-cache hit. Fixed health queries omit unused SQLite callbacks. The
+storage-qualified query reads the Library intent witness and requested target
+existence alongside the selected health rows, applying the request's visibility
+predicate to private storage metadata before returning its visibility bit.
+General queries install the exact cohort within the same lease and budgets.
 
 A failed or interrupted lease retires its native reader. When native close
 succeeds, later requests can obtain a fresh reader within the original pool

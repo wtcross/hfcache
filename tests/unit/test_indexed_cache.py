@@ -100,6 +100,34 @@ def test_warnings_and_nested_problem_context_are_frozen_before_caching():
     assert cache.stats()["encoded_bytes"] == encoded_charge(identifier, item)
 
 
+def test_optional_wire_bytes_are_charged_without_preventing_normal_slice_admission():
+    identifier = key("qualified-library")
+    item = value({"rows": ["é", "quoted string", "ordinary"]})
+    wire = json.dumps(item.result.data, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    base = encoded_charge(identifier, item)
+    for extra in (0, len(wire) - 1, len(wire)):
+        cache = IndexedCache(max_entry_bytes=base + extra)
+        cache.put(identifier, item, retain_json=True)
+        found = cache.get_with_proof(identifier, include_json=True)
+        assert found is not None
+        page, size, proof, encoded = found
+        assert page is item
+        assert size == len(wire)
+        assert proof is not None
+        assert proof.current()
+        assert encoded == (wire if extra == size else None)
+        assert cache.stats()["encoded_bytes"] == base + (size if encoded else 0)
+    other = key("ordinary-page")
+    cache = IndexedCache(max_bytes=base * 2)
+    cache.put(other, item)
+    cache.put(identifier, item, retain_json=True)
+    assert cache.get(other) is item
+    found = cache.get_with_proof(identifier, include_json=True)
+    assert found is not None
+    assert found[-1] is None
+    assert cache.stats()["encoded_bytes"] == base * 2
+
+
 def test_lru_refreshes_on_get_and_replacement_does_not_duplicate_charge():
     cache = IndexedCache(max_entries=2)
     a, b, c = key("a"), key("b"), key("c")

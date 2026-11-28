@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | pending |
+| Status | active |
 | Plan | [Stage 3: Multiple storage targets](../2026-11-10-plan-multiple-storage-targets.md) |
 | Depends on | [STG-007](stg-007-target-safety-drills.md) |
-| Owner | Unassigned until authorized activation |
+| Owner | Stage 3 implementation |
 
 ## Outcome
 
@@ -78,10 +78,14 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 
 ## Execution notes and interruption handoff
 
-Not started. This task is part of a draft plan. On authorized activation, confirm its
-dependencies, inspect the actual working tree and record implementation choices,
-owned files, substantive checkpoints, blockers and the next concrete action here.
-Keep ephemeral coordination in the execution system and canonical task status here.
+Activated after [STG-007](stg-007-target-safety-drills.md) in this local commit.
+STG-006 at `8e5bbea6` records six successful installed jobs and four independently
+verified copies on the two approved NFS targets. Use the final Stage 7 wheel and
+matching browser to exercise qualified Cancel/Retry and original-key recovery,
+then verify the retained model and dataset locators. Record the actual installed
+outcome, ordinary drain, focused checks and documentation review before preparing
+the final strict gate. Keep the global job lock and the reviewed stock rootless
+profile intact.
 
 ## Completion evidence
 

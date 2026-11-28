@@ -103,8 +103,13 @@ class IndexedQueries:
             raise RequestError
         return replace(self, authority=authority)
 
+    def _mac(self, message: bytes) -> bytes:
+        # The streaming SHA-256 HMAC avoids releasing the interpreter lock for
+        # short read bindings and cursors on CPython's OpenSSL path.
+        return hmac.new(self._cursor_key, message, "sha256").digest()
+
     def _digest(self, value: object) -> str:
-        return hmac.digest(self._cursor_key, _canonical(value), "sha256").hex()
+        return self._mac(_canonical(value)).hex()
 
     def _page_limit(self, requested: int | None) -> int:
         ceiling = min(_MAX_PAGE_SIZE, self.max_page_size)
@@ -142,7 +147,7 @@ class IndexedQueries:
                 raise ValueError  # noqa: TRY301 - fixed cursor refusal
         except ValueError, TypeError, RecursionError:
             raise RequestError from None
-        expected = hmac.digest(self._cursor_key, body, "sha256")[:_CURSOR_MAC_BYTES]
+        expected = self._mac(body)[:_CURSOR_MAC_BYTES]
         if not hmac.compare_digest(signature, expected) or not hmac.compare_digest(held, identity):
             raise _stale_cursor()
         return PageWindow(limit, position)
@@ -156,7 +161,7 @@ class IndexedQueries:
             message = "indexed continuation position is unavailable"
             raise ReadIndexError.single(message, code="HFAPI009")
         body = _canonical((_CURSOR_FORMAT, identity, position))
-        mac = hmac.digest(self._cursor_key, body, "sha256")[:_CURSOR_MAC_BYTES]
+        mac = self._mac(body)[:_CURSOR_MAC_BYTES]
         # INV-002/024: random MAC bytes must not create a credential-shaped hf_ token.
         # Both complete alphabets decode canonically; mixed aliases never do.
         token = base64.urlsafe_b64encode(body + mac).decode("ascii").rstrip("=").replace("_", ".")

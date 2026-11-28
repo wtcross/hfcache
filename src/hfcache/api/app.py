@@ -13,7 +13,7 @@ import logging
 import math
 import re
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 from urllib.parse import urlsplit
@@ -158,6 +158,35 @@ def _indexed_body_bytes(body: dict[str, Any], *, payload_bytes: int | None, limi
     )
     if len(encoded) != metadata_bytes + payload_bytes - 4:
         message = "Indexed payload changed while encoding"
+        raise ValueError(message)
+    return encoded
+
+
+def _qualified_body_bytes(body: dict[str, Any], payload_json: bytes, *, limit: int) -> bytes:
+    """Fill the envelope's data field structurally from an admitted immutable encoding."""
+    metadata = bounded_json_size(body, limit=max(0, limit - len(payload_json) + 4))
+
+    def object_parts(
+        value: dict[str, Any], slot: str, replacement: Iterator[bytes]
+    ) -> Iterator[bytes]:
+        yield b"{"
+        for position, (key, item) in enumerate(value.items()):
+            if position:
+                yield b","
+            yield json.encoder.encode_basestring_ascii(key).encode("ascii")
+            yield b":"
+            if key == slot:
+                yield from replacement
+            else:
+                yield json.dumps(
+                    item, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+                ).encode("ascii")
+        yield b"}"
+
+    envelope = object_parts(body["envelope"], "data", iter((payload_json,)))
+    encoded = b"".join(object_parts(body, "envelope", envelope))
+    if len(encoded) != metadata + len(payload_json) - len("null"):
+        message = "Qualified payload changed while encoding"
         raise ValueError(message)
     return encoded
 
@@ -1483,6 +1512,53 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             max_response_bytes=limits.max_response_bytes,
         )
 
+    def prepare_read[T: (IndexedRead, QualifiedRead)](
+        payload: T,
+        page: IndexedResult | QualifiedResult,
+        redaction: RedactionSnapshot,
+        message: str,
+        *,
+        payload_json: bytes | None = None,
+    ) -> _PreparedRead[T]:
+        if payload_json is not None:
+            if page.payload_redaction is None or not page.payload_redaction.current():
+                raise SafetyError.single(message, code="HFAPI009")
+            body = payload.model_dump(mode="json")
+            body["envelope"]["data"] = None
+        elif page.payload_ascii_bytes is None:
+            body = payload.model_dump(mode="json")
+        else:
+            # Reuse this worker's fresh admitted JSON tree while metadata
+            # takes the normal typed serializer path.
+            envelope = payload.envelope.model_copy(update={"data": {}})
+            body = payload.model_copy(update={"envelope": envelope}).model_dump(mode="json")
+            body["envelope"]["data"] = payload.envelope.data
+        presentation = body
+        if (
+            payload_json is None
+            and page.payload_redaction is not None
+            and page.payload_redaction.current()
+        ):
+            presentation = {**body, "envelope": {**body["envelope"], "data": None}}
+        if not is_sanitized_json(presentation):
+            raise SafetyError.single(message, code="HFAPI009")
+        try:
+            if payload_json is None:
+                encoded = _indexed_body_bytes(
+                    body,
+                    payload_bytes=page.payload_ascii_bytes,
+                    limit=server.limits.max_response_bytes,
+                )
+            else:
+                encoded = _qualified_body_bytes(
+                    body, payload_json, limit=server.limits.max_response_bytes
+                )
+        except JsonLimitError:
+            raise RequestError(status_code=413) from None
+        if not redaction.current():
+            raise SafetyError.single(message, code="HFAPI009")
+        return _PreparedRead(payload, encoded, redaction)
+
     async def indexed_payload(
         request: Request, read: Callable[[IndexedQueries], IndexedResult]
     ) -> _PreparedRead[IndexedRead]:
@@ -1497,6 +1573,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             f"{principal.subject}"
         )
         context = request.state.execution_context
+        presentation_error = "Indexed presentation became unavailable"
 
         def work() -> _PreparedRead[IndexedRead]:
             redaction = RedactionSnapshot.capture()
@@ -1507,39 +1584,13 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                 envelope=page.result.envelope(context),
                 next_cursor=page.next_cursor,
             )
-            if page.payload_ascii_bytes is None:
-                body = payload.model_dump(mode="json")
-            else:
-                # Reuse this worker's fresh admitted JSON tree while metadata
-                # takes the normal typed serializer path.
-                envelope = payload.envelope.model_copy(update={"data": {}})
-                body = payload.model_copy(update={"envelope": envelope}).model_dump(mode="json")
-                body["envelope"]["data"] = payload.envelope.data
-            presentation = body
-            if page.payload_redaction is not None and page.payload_redaction.current():
-                presentation = {**body, "envelope": {**body["envelope"], "data": None}}
-            if not is_sanitized_json(presentation):
-                message = "Indexed presentation became unavailable"
-                raise SafetyError.single(message, code="HFAPI009")
-            try:
-                encoded = _indexed_body_bytes(
-                    body,
-                    payload_bytes=page.payload_ascii_bytes,
-                    limit=server.limits.max_response_bytes,
-                )
-            except JsonLimitError:
-                raise RequestError(status_code=413) from None
-            if not redaction.current():
-                message = "Indexed presentation became unavailable"
-                raise SafetyError.single(message, code="HFAPI009")
-            return _PreparedRead(payload, encoded, redaction)
+            return prepare_read(payload, page, redaction, presentation_error)
 
         lease = pool.submit(work)
         request.state.metadata_leases.append(lease)
         prepared = await lease.future
         if not prepared.redaction.current():
-            message = "Indexed presentation became unavailable"
-            raise SafetyError.single(message, code="HFAPI009")
+            raise SafetyError.single(presentation_error, code="HFAPI009")
         return prepared
 
     async def execute_indexed(
@@ -1549,8 +1600,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
         return Response(prepared.body, media_type="application/json")
 
     async def qualified_payload(
-        request: Request, read: Callable[[QualifiedQueries], QualifiedResult]
-    ) -> _PreparedRead[QualifiedRead]:
+        request: Request,
+        read: Callable[[QualifiedQueries], QualifiedResult],
+        *,
+        wire_only: bool = False,
+    ) -> _PreparedRead[QualifiedRead | None]:
         pool = getattr(app.state, "pool", None)
         queries = getattr(app.state, "qualified_queries", None)
         if pool is None or pool.closed or queries is None:
@@ -1562,40 +1616,44 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             f"{principal.subject}"
         )
         context = request.state.execution_context
+        presentation_error = "Qualified presentation became unavailable"
 
-        def work() -> _PreparedRead[QualifiedRead]:
+        def work() -> _PreparedRead[QualifiedRead | None]:
             redaction = RedactionSnapshot.capture()
             page = read(queries.for_authority(authority))
+            payload_json = (
+                page.payload_json
+                if wire_only
+                and page.payload_redaction is not None
+                and page.payload_redaction.current()
+                else None
+            )
+            result = page.result if payload_json is None else replace(page.result, payload={})
             payload = QualifiedRead(
                 schema_version=3,
                 request_id=context.request_id or "",
                 observation=page.observation,
                 publication=page.publication,
-                envelope=page.result.envelope(context),
+                envelope=result.envelope(context),
                 next_cursor=page.next_cursor,
             )
-            body = payload.model_dump(mode="json")
-            if not is_sanitized_json(body):
-                message = "Qualified presentation became unavailable"
-                raise SafetyError.single(message, code="HFAPI009")
-            try:
-                encoded = bounded_json_bytes(body, limit=server.limits.max_response_bytes)
-            except JsonLimitError:
-                raise RequestError(status_code=413) from None
-            return _PreparedRead(payload, encoded, redaction)
+            sealed = prepare_read(
+                payload, page, redaction, presentation_error, payload_json=payload_json
+            )
+            # The metadata-only DTO never leaves its renderer.
+            return _PreparedRead(None, sealed.body, redaction) if wire_only else sealed
 
         lease = pool.submit(work)
         request.state.metadata_leases.append(lease)
         prepared = await lease.future
         if not prepared.redaction.current():
-            message = "Qualified presentation became unavailable"
-            raise SafetyError.single(message, code="HFAPI009")
+            raise SafetyError.single(presentation_error, code="HFAPI009")
         return prepared
 
     async def execute_qualified(
         request: Request, read: Callable[[QualifiedQueries], QualifiedResult]
     ) -> Response:
-        prepared = await qualified_payload(request, read)
+        prepared = await qualified_payload(request, read, wire_only=True)
         return Response(prepared.body, media_type="application/json")
 
     def profile_response(profile: ReadProfile | QualifiedReadProfile | None) -> Response:
@@ -1724,7 +1782,11 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
         async def execute_mcp_qualified(
             read: Callable[[QualifiedQueries], QualifiedResult],
         ) -> QualifiedRead:
-            return (await qualified_payload(get_http_request(), read)).payload
+            frame = (await qualified_payload(get_http_request(), read)).payload
+            if frame is None:
+                message = "Qualified presentation became unavailable"
+                raise SafetyError.single(message, code="HFAPI009")
+            return frame
 
         indexed = server.read_index.profile == "indexed"
         app.state.mcp_app = create_mcp_app(

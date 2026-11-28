@@ -20,6 +20,7 @@ NFS export; neither API serves model downloads.
 | --- | --- |
 | Organize and discover models/datasets | [Tags and local discovery](docs/discovery.md) |
 | Inspect an existing archive through its API | [Reader quickstart](docs/quickstart.md) |
+| Register a storage target and choose where to sync a repository | [Storage targets](docs/storage-targets.md) |
 | Administer a writer | [Operations](docs/operations.md), [deployment](docs/deployment-centos-stream-10.md) |
 | Connect an MCP client | [MCP connection and tools](docs/mcp.md) |
 | Copy and verify a model or dataset | [Independent consumers](docs/consumers.md) |

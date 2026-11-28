@@ -117,7 +117,11 @@ class Selection(catalog._Selection):
             predicate = "cp.retained=1"
         return (
             _INTENT
-            + repository.REPOSITORY_CTES
+            + (
+                repository.REPOSITORY_CTES
+                if self.identity is None
+                else repository.SINGLE_REPOSITORY_CTES
+            )
             + _CATALOG.format(
                 scope={"archived": "r.archived", "configured": "r.enabled IS NOT NULL", "all": "1"}[
                     self.query.scope

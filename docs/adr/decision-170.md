@@ -123,7 +123,14 @@ owner command's transaction permission.
 
 Before granting a handle's first snapshot lease, qualify its exact owner scripts
 under that lease's original deadline and 1000-instruction progress handler. Require
-each later owner call to observe authorization. Reused handles retain fresh file/
+each later owner call to observe authorization. When an admitted checkout
+must wait, the oldest waiter has first claim on a returned reader or the single
+pooled native setup slot. A reader can be returned and borrowed while another
+connection is being opened and qualified. Waiting uses the original lease
+deadline and reader slot. Closing admission wakes all waiters. The owner checks
+its deadline after validating files, before native BEGIN and immediately before
+granting the transaction. An idle reader with no older waiter can be borrowed
+directly. Reused handles retain fresh file/
 owner validation, an exclusive checkout, a new read transaction and the original
 statement, aggregate row/byte and time limits. Handles may move between worker
 threads; each active view retains its own thread restriction.
@@ -136,6 +143,29 @@ visibility/currentness and late-delivery checks. There is no health-result cache
 SQL-name heuristic or general bypass option. Supplying that same SQL through the
 general query API on a cohort-bearing lease still installs that exact cohort
 first.
+
+The private fixed storage-qualified health SELECT binds the target, desired
+destination and Library intent. Its private row projection uses the same captured
+JSON visibility predicate for each storage payload before counting or returning
+the row. Only the visibility bit leaves that projection. Its statement, row,
+byte and time accounting and failure retirement use the same lease as other
+reads. The fixed SQL retains preparation across warm checkouts. General SQL
+continues to install the full captured cohort.
+
+An exact publication lookup binds the selected generation, target, repository
+type and ID, SHA, publication ID and requested reference membership in a fixed
+SELECT. The selected generation and immutable publication keys identify at most
+one row. The service constructs the locator with the selected archive identity
+and checks its complete JSON against the captured cohort inside the lease.
+The SQL requires no visibility callbacks and uses the same strict authorizer,
+failure retirement and statement, row, byte and time limits.
+
+Named Files and publication-pinned Detail may select current target health and
+the exact locator with one fixed SQL statement. Exact Detail requires retained
+membership. Files also accepts an immutable member in repair grace. The target row is preserved when the membership lookup
+finds no matching publication in the selected generation. Charge each projected
+health row and each present locator separately. The service retains its typed
+locator visibility check and derives absence or uncertainty from that observation.
 
 When a lease carries a visibility cohort, install its exact functions and bounded
 memos once before its first general query. Check capability, thread and deadline

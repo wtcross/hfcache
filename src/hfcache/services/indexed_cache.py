@@ -7,7 +7,7 @@ The encoded budget measures a compact JSON representation of retained fields and
 keys plus the stored ASCII payload-size integer; it is not a bound on Python heap
 allocation. A positive sanitization proof covers only the immutable payload under
 its captured raw credential registry. Callers must test proof.current() and guard
-fresh metadata separately. No serialized copy is retained.
+fresh metadata separately. An optional compact ASCII data copy is charged at its exact length.
 """
 
 import json
@@ -18,7 +18,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from threading import RLock
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, overload
 
 from hfcache.redaction import RedactionSnapshot, is_sanitized_json
 
@@ -156,6 +156,7 @@ class _Entry:
     encoded_bytes: int
     payload_ascii_bytes: int
     _proof: RedactionSnapshot | None = field(repr=False)
+    payload_json: bytes | None = field(default=None, repr=False)
 
 
 class IndexedCache:
@@ -211,7 +212,23 @@ class IndexedCache:
         entry = self.get_with_proof(key)
         return None if entry is None else (entry[0], entry[1])
 
-    def get_with_proof(self, key: str) -> tuple[IndexedSlice, int, RedactionSnapshot | None] | None:
+    @overload
+    def get_with_proof(
+        self, key: str, *, include_json: Literal[False] = False
+    ) -> tuple[IndexedSlice, int, RedactionSnapshot | None] | None: ...
+
+    @overload
+    def get_with_proof(
+        self, key: str, *, include_json: Literal[True]
+    ) -> tuple[IndexedSlice, int, RedactionSnapshot | None, bytes | None] | None: ...
+
+    def get_with_proof(
+        self, key: str, *, include_json: bool = False
+    ) -> (
+        tuple[IndexedSlice, int, RedactionSnapshot | None]
+        | tuple[IndexedSlice, int, RedactionSnapshot | None, bytes | None]
+        | None
+    ):
         """Return immutable data, exact ASCII size and a data-only proof with one touch.
 
         An absent or no-longer-current proof requires the full visibility guard.
@@ -226,9 +243,12 @@ class IndexedCache:
             self._entries.move_to_end(key)
             self._hits += 1
             # The owner exposes an opaque proof, never its private registry values.
-            return entry.value, entry.payload_ascii_bytes, entry._proof  # noqa: SLF001
+            found = (entry.value, entry.payload_ascii_bytes, entry._proof)  # noqa: SLF001
+            return (*found, entry.payload_json) if include_json else found
 
-    def put(self, key: str, value: IndexedSlice, *, epoch: int | None = None) -> None:
+    def put(
+        self, key: str, value: IndexedSlice, *, epoch: int | None = None, retain_json: bool = False
+    ) -> None:
         """Admit a successful frozen catalog slice; bypass failures and large values."""
         _key(key)
         if epoch is not None and (type(epoch) is not int or epoch < 0):
@@ -241,6 +261,7 @@ class IndexedCache:
                 return
         admission = None
         proof = None
+        payload_json = None
         if (
             not value.result.exit_code
             and not value.result.errors
@@ -249,8 +270,16 @@ class IndexedCache:
             with suppress(ValueError, TypeError, UnicodeError, OverflowError):
                 admission = _charge(key, value, self._max_entry_bytes)
                 captured_registry = RedactionSnapshot.capture()
-                if is_sanitized_json(value.result.data) and captured_registry.current():
+                data = value.result.data
+                if is_sanitized_json(data) and captured_registry.current():
                     proof = captured_registry
+                    size, ascii_bytes = admission
+                    if retain_json and size + ascii_bytes <= self._max_entry_bytes:
+                        encoded = json.dumps(
+                            data, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+                        ).encode("ascii")
+                        if len(encoded) == ascii_bytes:
+                            payload_json = encoded
         with self._lock:
             if captured != self._epoch:
                 self._bypasses += 1
@@ -268,7 +297,14 @@ class IndexedCache:
                 _, discarded = self._entries.popitem(last=False)
                 self._bytes -= discarded.encoded_bytes
                 self._evictions += 1
-            self._entries[key] = _Entry(value, size, payload_ascii_bytes, proof)
+            # Optional wire bytes never displace an entry to make room for themselves.
+            if (
+                payload_json is not None
+                and self._bytes + size + len(payload_json) > self._max_bytes
+            ):
+                payload_json = None
+            size += len(payload_json or b"")
+            self._entries[key] = _Entry(value, size, payload_ascii_bytes, proof, payload_json)
             self._bytes += size
 
     def stats(self) -> dict[str, int]:

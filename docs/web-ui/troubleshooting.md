@@ -71,6 +71,21 @@ and inspect metadata in the intended service namespace; do not copy plaintext,
 widen permissions, change groups or disable confinement to make startup pass.
 An ordinary file with another readable group remains invalid.
 
+## When a storage target is unavailable
+
+In **Administration → Storage targets**, select the affected target and read
+its latest provider operation. **Unchecked** means the share has been
+registered. **Test/Adopt** checks its approved binding and existing archive
+identity. If a submitted operation still shows **Running** or **Outcome
+uncertain**, retain its operation ID and observe that same request. The
+operator can use the ID to check the provider's effect and executor.
+
+Open **Library** to inspect or edit a saved destination while that check is
+pending. Each existing copy keeps its own target, publication and manifest.
+A stale copy can have a valid locator while its export is unreachable.
+For independent copies, select the one on the available target and use its
+exact locator. See [copy an exact placement](../consumers.md#copy-an-exact-placement).
+
 ## Administration observations
 
 Selected database Administration shows protected host status and deployment

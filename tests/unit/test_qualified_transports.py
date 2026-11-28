@@ -4,6 +4,7 @@ import asyncio
 import json
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -11,6 +12,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
+from hfcache.api import app as api_app
 from hfcache.client import ApiClient
 from hfcache.client_config import ClientConfig
 from hfcache.client_errors import ClientProtocolError
@@ -20,6 +22,8 @@ from hfcache.library_state import LibraryState
 from hfcache.mcp_tools import TOOL_NAMES
 from hfcache.qualified_read_models import validate_qualified_binding
 from hfcache.read_database import ReadIndex
+from hfcache.read_reconcile import ReadReconciler
+from hfcache.redaction import register_secret
 from hfcache.server_config import StorageTargetsConfig
 from hfcache.storage_state import TargetState
 from hfcache.wire_registry import validate_payload
@@ -27,7 +31,7 @@ from tests.fixtures import storage_examples
 from tests.intent_fixtures import create_app
 from tests.unit import test_read_ingest as ingest
 from tests.unit.test_durable_jobs_api import _tcp
-from tests.unit.test_indexed_api import AUTH, MCP, prepared_archive
+from tests.unit.test_indexed_api import AUTH, MCP, READER, prepared_archive
 from tests.unit.test_library_state import ADMIN
 from tests.unit.test_server_bootstrap import isolate_logging  # noqa: F401 - autouse fixture
 from tests.unit.test_storage_state import choose, create
@@ -36,7 +40,8 @@ PREFIX = "/api/v3/reads"
 SCHEMA = {"Hfcache-Read-Schema": "3"}
 
 
-def test_qualified_reads_over_authenticated_rest_cli_and_mcp(tmp_path, monkeypatch):  # noqa: PLR0915
+@contextmanager
+def _qualified_app(tmp_path, monkeypatch):
     archive = prepared_archive(tmp_path, monkeypatch)
     server = archive.server.model_copy(
         update={"storage_targets": StorageTargetsConfig(profile="database")}
@@ -57,6 +62,12 @@ def test_qualified_reads_over_authenticated_rest_cli_and_mcp(tmp_path, monkeypat
             _storage_provider_policy=policy,
             instance_lock_path=tmp_path / "daemon.lock",
         )
+
+        yield archive, server, app, destination
+
+
+def test_qualified_reads_over_authenticated_rest_cli_and_mcp(tmp_path, monkeypatch):  # noqa: PLR0915
+    with _qualified_app(tmp_path, monkeypatch) as (archive, server, app, destination):
 
         async def journey(address):
             async with httpx.AsyncClient(base_url=address, headers=AUTH, trust_env=False) as http:
@@ -201,6 +212,128 @@ def test_qualified_reads_over_authenticated_rest_cli_and_mcp(tmp_path, monkeypat
                     )
                     assert refused.status_code == 422
                 await asyncio.to_thread(_cli_and_client, address, archive)
+
+        asyncio.run(_tcp(server, app, journey))
+
+
+def test_qualified_library_rechecks_fresh_metadata_and_expired_data_proofs(tmp_path, monkeypatch):
+    # Hold the imported target observations stable across consecutive requests.
+    monkeypatch.setattr(ReadReconciler, "_run", lambda _self: None)
+    checked = []
+    sanitize = api_app.is_sanitized_json
+    encode = api_app._indexed_body_bytes
+    packed = api_app._qualified_body_bytes
+    fragments = []
+
+    def observe(body):
+        checked.append(body)
+        return sanitize(body)
+
+    with _qualified_app(tmp_path, monkeypatch) as (archive, server, app, _):
+
+        async def journey(address):
+            async with httpx.AsyncClient(base_url=address, headers=AUTH, trust_env=False) as http:
+                path = PREFIX + "/library?scope=all&facet=format"
+                monkeypatch.setattr(api_app, "is_sanitized_json", observe)
+
+                def capture_fragment(body, fragment, *, limit):
+                    fragments.append(fragment)
+                    return packed(body, fragment, limit=limit)
+
+                monkeypatch.setattr(api_app, "_qualified_body_bytes", capture_fragment)
+                cold = await http.get(path)
+                warm = await http.get(path)
+                assert cold.status_code == warm.status_code == 200
+                first, second = cold.json(), warm.json()
+                assert first["request_id"] != second["request_id"]
+                assert first["envelope"]["data"] == second["envelope"]["data"]
+                assert checked[0] == first
+                assert checked[1] == {**second, "envelope": {**second["envelope"], "data": None}}
+
+                assert fragments == [
+                    json.dumps(first["envelope"]["data"], separators=(",", ":")).encode("ascii")
+                ]
+                register_secret(READER.swapcase())
+                expired = await http.get(path)
+                assert expired.status_code == 200
+                assert checked[2] == expired.json()
+                assert len(fragments) == 1
+                assert expired.json()["envelope"]["data"] == first["envelope"]["data"]
+
+                async with Client(
+                    StreamableHttpTransport(address + "/mcp/", auth=MCP, headers=SCHEMA)
+                ) as mcp:
+                    for _ in range(2):
+                        reply = await mcp.call_tool("get_catalog_facets", {"facet": "tag"})
+                        frame = ClientQualifiedRead.model_validate(reply.structured_content)
+                        assert frame.envelope.data["facet"] == "tag"
+                    assert checked[-1]["envelope"]["data"] is None
+
+                def register_after_encoding(body, *, payload_bytes, limit):
+                    encoded = encode(body, payload_bytes=payload_bytes, limit=limit)
+                    assert payload_bytes is not None
+                    register_secret(archive.policy.archive_id)
+                    return encoded
+
+                monkeypatch.setattr(api_app, "_indexed_body_bytes", register_after_encoding)
+                refused = await http.get(path)
+                assert refused.status_code == 503
+                assert refused.json()["code"] == "HFAPI009"
+                assert archive.policy.archive_id not in refused.text
+
+        asyncio.run(_tcp(server, app, journey))
+
+
+@pytest.mark.parametrize("route", ["library", "files", "detail"])
+def test_qualified_read_refuses_registry_change_during_encoded_data_delivery(
+    tmp_path, monkeypatch, route
+):
+    monkeypatch.setattr(ReadReconciler, "_run", lambda _self: None)
+    with _qualified_app(tmp_path, monkeypatch) as (archive, server, app, _):
+
+        async def journey(address):
+            async with httpx.AsyncClient(base_url=address, headers=AUTH, trust_env=False) as http:
+                manifest = archive.manifest
+                path = (
+                    PREFIX + "/library?scope=all&facet=format"
+                    if route == "library"
+                    else PREFIX
+                    + "/repositories/model/"
+                    + ingest.MODEL.id
+                    + "/publications/"
+                    + manifest.commit_sha
+                    + "/"
+                    + manifest.publication_id
+                    + "/files?target_id=default"
+                )
+                if route == "detail":
+                    path = (
+                        PREFIX
+                        + "/catalog/repositories/model/"
+                        + ingest.MODEL.id
+                        + "?target_id=default&commit_sha="
+                        + manifest.commit_sha
+                        + "&publication_id="
+                        + manifest.publication_id
+                    )
+                first = await http.get(path)
+                assert first.status_code == 200
+                encode = api_app._qualified_body_bytes
+
+                def register_after_encoding(body, fragment, *, limit):
+                    previous = first.json()
+                    assert json.loads(fragment) == previous["envelope"]["data"]
+                    assert body["publication"] == previous["publication"]
+                    assert body["request_id"] != previous["request_id"]
+                    encoded = encode(body, fragment, limit=limit)
+                    register_secret(archive.policy.archive_id)
+                    return encoded
+
+                monkeypatch.setattr(api_app, "_qualified_body_bytes", register_after_encoding)
+                refused = await http.get(path)
+                assert refused.status_code == 503
+                assert refused.json()["code"] == "HFAPI009"
+                assert archive.policy.archive_id not in refused.text
 
         asyncio.run(_tcp(server, app, journey))
 

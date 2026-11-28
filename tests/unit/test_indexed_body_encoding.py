@@ -117,6 +117,18 @@ def test_generated_admitted_payloads_match_native_bytes_after_every_copy(value):
         _indexed_body_bytes(body, payload_bytes=proof, limit=len(expected) - 1)
 
 
+def test_qualified_wire_data_is_inserted_at_its_structural_slot_and_exact_byte_limit():
+    data = {"data": None, "misleading": '","envelope":{"data":null}', "path": "m/é\u2028😀"}
+    envelope = {"command": "catalog.library", "data": data, "warnings": [{"data": None}]}
+    body = {"before": {"envelope": {"data": None}}, "envelope": envelope, "after": None}
+    metadata = {**body, "envelope": {**envelope, "data": None}}
+    expected = _native(body)
+    encoded = _native(data)
+    assert api_app._qualified_body_bytes(metadata, encoded, limit=len(expected)) == expected
+    with pytest.raises(JsonLimitError):
+        api_app._qualified_body_bytes(metadata, encoded, limit=len(expected) - 1)
+
+
 def test_every_closed_typed_fixture_retains_exact_ascii_payload_size(tmp_path, monkeypatch):
     monkeypatch.setattr(
         web_wire_corpus, "TemporaryDirectory", partial(TemporaryDirectory, dir=tmp_path)
