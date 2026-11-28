@@ -31,6 +31,7 @@ from hfcache.job_models import (
     FrozenLibraryIntent,
     FrozenVerificationIntent,
     GuardedJobSubmission,
+    GuardedTargetJobSubmission,
     JobDetail,
     JobEvent,
     JobHeader,
@@ -365,6 +366,8 @@ class JobState:
                 and isinstance(request, TargetVerificationSubmission)
                 else JobVerificationSubmission.model_validate_json(request.model_dump_json())
                 if command is JobCommand.VERIFY
+                else GuardedTargetJobSubmission.model_validate_json(request.model_dump_json())
+                if isinstance(request, GuardedTargetJobSubmission)
                 else TargetJobSubmission.model_validate_json(request.model_dump_json())
                 if isinstance(request, TargetJobSubmission)
                 else GuardedJobSubmission.model_validate_json(request.model_dump_json())
@@ -549,6 +552,20 @@ class JobState:
         capture = self.library.capture(request.selectors, maximum=MAX_JOB_ITEMS, target_aware=True)
         target = library_job_target(self.index, capture.entries)
         scope = capture_job_storage_scope(self.index, target_id=target, require_bound=True)
+        if isinstance(request, GuardedTargetJobSubmission):
+            versions = {entry.repository.selector: entry.version for entry in capture.entries}
+            if (target, scope.archive_id, scope.spec_version, scope.snapshot_digest) != (
+                request.expected_target_id,
+                request.expected_archive_id,
+                request.expected_spec_version,
+                request.expected_spec_digest,
+            ) or any(
+                versions.get(entry.selector) != entry.version for entry in request.expected_entries
+            ):
+                raise _snapshot_conflict()
+            request = TargetJobSubmission(
+                schema_version=2, namespace="jobs-v2", selectors=request.selectors
+            )
         return TargetLibraryIntent(
             schema_version=2,
             namespace="jobs-v2",

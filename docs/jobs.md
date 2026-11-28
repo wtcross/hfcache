@@ -373,8 +373,15 @@ complete metadata cannot fit the execution bound, retain the queued job and refu
 that claim truthfully; no partial catalog rewrite or execution begins.
 
 Controller restart reconnects exact active attempts and accepts their pending
-acknowledgements. Socket loss and expired heartbeat/lease are suspicion, not stop
-proof. They cannot release the active slot. Controller-validated kernel/process and
+acknowledgements. If the connection drops between an acknowledged report and
+the following cancellation check, the original worker can repeat that
+read-only check within its existing retry budget. Each attempt validates the
+protected socket, peer, original execution scope and capability. The next
+checkpoint waits for a valid reply. A peer may also close the connection
+without sending a refusal. An empty reply grants no authority to proceed. An
+invalid frame or exhausted retry budget stops work under the existing
+uncertainty procedure. Socket loss and an expired heartbeat or lease leave
+process lifetime uncertain. They cannot release the active slot. Controller-validated kernel/process and
 descendant evidence, plus required artifact reconciliation, precedes any replacement.
 Workers retain the archive lock and independent companion lease through joined
 execution. Drain stops new claims while preserving active reports and ownership.

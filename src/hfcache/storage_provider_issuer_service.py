@@ -263,6 +263,19 @@ class ProtectedNativeIssuerService:
             raise ProviderIssuerServiceError
         self.require_artifact_execution(artifact)
 
+    def manager_epoch_current(self) -> bool:
+        """Check the originally enrolled manager without waiting on another actor's bus loan."""
+        bus = self._bus
+        if os.getpid() != self._pid or not bus._mutex.acquire(blocking=False):
+            return False
+        try:
+            bus.validate()
+        except (OSError, ValueError):
+            return False
+        finally:
+            bus._mutex.release()
+        return True
+
     def _observe(self) -> _NativeServiceFacts:
         _need(os.getpid() == self._pid)
         expected = self._peer.expected

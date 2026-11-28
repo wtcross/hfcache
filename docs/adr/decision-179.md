@@ -23,6 +23,9 @@ owner/job observation before dispatch and correlate the exact returned job path.
 Lost connection, owner change, invalid callback or exhausted observation bounds
 holds recovery; reconnection cannot revive the old capability. A client deadline
 retains unresolved request/reference custody and never retries creation.
+Every native fresh-admission readiness probe samples this same enrolled
+manager connection. An occupied connection withholds the observation; a
+lost epoch continues to hold its original references and work.
 
 The Root-only implementation uses standard-library `ctypes` with the existing
 host `libsystemd` ABI and libc bounded string reads. This records the additional

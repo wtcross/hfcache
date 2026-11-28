@@ -4,15 +4,22 @@ import {
     MAX_PENDING_JOB_REQUESTS,
 } from "../src/operations/durable-jobs-state";
 import type { DurableJobsPort } from "../src/operations/durable-jobs-state";
+import { ApiClient } from "../src/api/client";
+import type {
+    JobStorageScopeView,
+    TargetJobDetail,
+} from "../src/wire/generated";
 import {
     CHILD_ID,
     JOB_ID,
+    jobDetail,
     jobHeader,
     jobOutcome,
     jobsHarness,
     success,
 } from "./durable-jobs-fixtures";
-import { deferred } from "./state-fixtures";
+import { deferred, scope } from "./state-fixtures";
+import { ARCHIVE_ID } from "./read-fixtures";
 const disposals: (() => void)[] = [];
 afterEach(() => {
     for (const dispose of disposals.splice(0)) dispose();
@@ -76,6 +83,151 @@ test("pins Save-to-Sync version and preserves the original key through lost ACK 
     ]);
     expect(port.submitGuardedDurableSync).toHaveBeenCalledTimes(1);
     expect(store.snapshot().pending).toEqual([]);
+});
+
+test("target Sync observes its original key, sealed spec and saved version before following", async () => {
+    const fixture = jobsHarness();
+    const client = new ApiClient({ scope, authenticationMethod: "basic" });
+    const storage: JobStorageScopeView = {
+        job_id: JOB_ID,
+        target_id: "managed",
+        archive_id: "f1a7c239-97ed-4fa7-9890-f5f974c03793",
+        spec_version: 3,
+        snapshot_digest: "e".repeat(64),
+        bound: true,
+        binding_id: "managed",
+        provider_policy_version: 1,
+        capacity_domain: "owned",
+        capacity_policy_version: 1,
+        provenance: "admitted",
+        recorded_at: jobHeader().created_at,
+    };
+    const oldDetail = jobDetail();
+    const targetDetail: TargetJobDetail = {
+        ...oldDetail,
+        intent: {
+            ...oldDetail.intent,
+            command: "sync",
+            schema_version: 2,
+            namespace: "jobs-v2",
+            target_id: storage.target_id,
+            archive_id: storage.archive_id,
+            storage_spec_version: storage.spec_version,
+            storage_snapshot_digest: storage.snapshot_digest,
+            request: {
+                schema_version: 2,
+                namespace: "jobs-v2",
+                selectors: ["model:owned/model"],
+            },
+            managed_repositories: ["owned/model"],
+        },
+    };
+    const targetJobs = {
+        ...client.targetJobs,
+        submitTargetLibraryJob: vi
+            .fn<typeof client.targetJobs.submitTargetLibraryJob>()
+            .mockResolvedValue({ ...uncertain, route: "/api/v3/jobs/syncs" }),
+        listJobs: vi
+            .fn<typeof client.targetJobs.listJobs>()
+            .mockResolvedValue(success({ jobs: [], next_cursor: null })),
+        readJobKey: vi
+            .fn<typeof client.targetJobs.readJobKey>()
+            .mockResolvedValue(success({ job: jobHeader() })),
+        readJobStorage: vi
+            .fn<typeof client.targetJobs.readJobStorage>()
+            .mockResolvedValue(success(storage)),
+        readJob: vi
+            .fn<typeof client.targetJobs.readJob>()
+            .mockResolvedValueOnce(
+                success({
+                    ...targetDetail,
+                    intent: { ...targetDetail.intent, storage_spec_version: 4 },
+                }),
+            )
+            .mockResolvedValue(success(targetDetail)),
+    };
+    const storageTargets = {
+        readStorageSpecIdentity: vi.fn(() =>
+            Promise.resolve(
+                success({
+                    target_id: storage.target_id,
+                    archive_id: storage.archive_id,
+                    version: 5,
+                    spec_version: storage.spec_version,
+                    spec_digest: storage.snapshot_digest,
+                }),
+            ),
+        ),
+    };
+    const controller_id = fixture.port.snapshot().authority.controller_id;
+    if (controller_id === null) throw new Error("No controller.");
+    fixture.setSession({
+        storageTargetsSelected: true,
+        storageProfile: {
+            kind: "available",
+            profile: {
+                schema_version: 1,
+                profile: "storage-targets-v1",
+                original_archive_id: ARCHIVE_ID,
+                controller_id,
+                original_target_id: "default",
+                registration_available: true,
+                library_destinations_available: true,
+                provider_operations_available: true,
+                target_aware_execution_available: true,
+                provider_policy_version: 1,
+            },
+        },
+    });
+    const store = createDurableJobsStore(
+        { ...fixture.port, targetJobs, storageTargets },
+        { makeKey: () => uncertain.idempotencyKey },
+    );
+    disposals.push(store.dispose);
+    expect(
+        await store.submitSync({
+            ...entry,
+            desiredTargetId: storage.target_id,
+        }),
+    ).toEqual({ kind: "checking" });
+    expect(
+        targetJobs.submitTargetLibraryJob.mock.calls[0]?.slice(0, 2),
+    ).toEqual([
+        "sync",
+        {
+            schema_version: 2,
+            namespace: "jobs-v2",
+            selectors: ["model:owned/model"],
+            expected_entries: [{ selector: "model:owned/model", version: 2 }],
+            expected_target_id: storage.target_id,
+            expected_archive_id: storage.archive_id,
+            expected_spec_version: storage.spec_version,
+            expected_spec_digest: storage.snapshot_digest,
+        },
+    ]);
+    expect(await store.checkServerState()).toEqual({ kind: "checking" });
+    expect(await store.checkServerState()).toEqual({
+        kind: "accepted",
+        jobId: JOB_ID,
+    });
+    expect(targetJobs.readJobKey.mock.calls.map((call) => call[0])).toEqual([
+        uncertain.idempotencyKey,
+        uncertain.idempotencyKey,
+    ]);
+    expect(fixture.port.submitGuardedDurableSync).not.toHaveBeenCalled();
+    fixture.setSession({
+        readConfiguration: false,
+        storageProfile: { kind: "unavailable" },
+    });
+    store.open(JOB_ID);
+    await vi.waitFor(() => {
+        expect(store.snapshot().storage).toEqual(storage);
+    });
+    expect(fixture.observer.observe).toHaveBeenCalledExactlyOnceWith(
+        JOB_ID,
+        undefined,
+        storage,
+    );
 });
 
 test("uncertain work blocks duplicate intent only, not independent saved entries", async () => {

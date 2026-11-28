@@ -250,9 +250,11 @@ def _identity(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def _protected(info: os.stat_result, *, directory: bool) -> None:
+def _protected(info: os.stat_result, *, directory: bool, root_only: bool = False) -> None:
     _require((stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode))
     _require(info.st_uid in {0, os.geteuid()} and not info.st_mode & 0o022)
+    if root_only:
+        _require(info.st_uid == 0)
     if not directory:
         _require(info.st_nlink == 1)
 
@@ -264,13 +266,15 @@ def _linked(parent: int, name: str, descriptor: int) -> None:
     )
 
 
-def _open_root(path: Path, mounts: MountSnapshot) -> tuple[int, int, tuple[tuple[int, ...], ...]]:
+def _open_root(
+    path: Path, mounts: MountSnapshot, *, root_only: bool = False
+) -> tuple[int, int, tuple[tuple[int, ...], ...]]:
     parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     descriptor = -1
     current = Path("/")
     chain = []
     try:
-        _protected(os.fstat(parent), directory=True)
+        _protected(os.fstat(parent), directory=True, root_only=root_only)
         mounts.corroborate(parent, mounts.select(current))
         chain.append(_identity(os.fstat(parent)))
         for number, name in enumerate(path.parts[1:]):
@@ -278,7 +282,7 @@ def _open_root(path: Path, mounts: MountSnapshot) -> tuple[int, int, tuple[tuple
             descriptor = os.open(
                 name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent
             )
-            _protected(os.fstat(descriptor), directory=True)
+            _protected(os.fstat(descriptor), directory=True, root_only=root_only)
             mounts.corroborate(descriptor, mounts.select(current))
             _linked(parent, name, descriptor)
             chain.append(_identity(os.fstat(descriptor)))
@@ -316,15 +320,21 @@ def _verify_ancestry(
         os.close(parent)
 
 
-def _read_file(
-    parent: int, name: str, maximum: int, mounts: MountSnapshot, mount: MountIdentity
+def _read_file(  # noqa: PLR0913 - one bounded capture from the pinned parent and mount
+    parent: int,
+    name: str,
+    maximum: int,
+    mounts: MountSnapshot,
+    mount: MountIdentity,
+    *,
+    root_only: bool = False,
 ) -> tuple[bytes, tuple[int, ...]]:
     descriptor = os.open(
         name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent
     )
     try:
         before = os.fstat(descriptor)
-        _protected(before, directory=False)
+        _protected(before, directory=False, root_only=root_only)
         mounts.corroborate(descriptor, mount)
         _linked(parent, name, descriptor)
         _require(0 <= before.st_size <= maximum)
@@ -554,6 +564,8 @@ def capture_assets(  # noqa: PLR0913, PLR0915 - one pinned capture transaction a
     instance_lock_path: Path,
     application_version: str,
     wire_source_digest: str,
+    private_roots: tuple[Path, ...] = (),
+    named_issuer_release: bool = False,
     hub_token_file: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> UiCapture | None:
@@ -574,10 +586,14 @@ def capture_assets(  # noqa: PLR0913, PLR0915 - one pinned capture transaction a
             hub_token_file=hub_token_file,
             environ=os.environ if environ is None else environ,
         )
-        mount = _check_disjoint(path, forbidden, mounts)
-        parent, root, ancestry = _open_root(path, mounts)
+        mount = _check_disjoint(path, forbidden + private_roots, mounts)
+        if named_issuer_release:
+            # The protected case names one physical sibling of its state tree.
+            device, parent_path = mounts.physical(path.parent)
+            _require(mounts.physical(path) == (device, parent_path / path.name))
+        parent, root, ancestry = _open_root(path, mounts, root_only=named_issuer_release)
         raw, manifest_identity = _read_file(
-            root, "manifest.json", MAX_MANIFEST_BYTES, mounts, mount
+            root, "manifest.json", MAX_MANIFEST_BYTES, mounts, mount, root_only=named_issuer_release
         )
         fingerprint = hashlib.sha256(raw).hexdigest()
         _require(fingerprint == server.web.manifest_sha256)
@@ -598,7 +614,7 @@ def capture_assets(  # noqa: PLR0913, PLR0915 - one pinned capture transaction a
         def walk(descriptor: int, relative: str, depth: int) -> None:
             _require(depth <= MAX_DEPTH)
             before = os.fstat(descriptor)
-            _protected(before, directory=True)
+            _protected(before, directory=True, root_only=named_issuer_release)
             mounts.corroborate(descriptor, mount)
             with os.scandir(descriptor) as entries:
                 for entry in entries:
@@ -634,6 +650,7 @@ def capture_assets(  # noqa: PLR0913, PLR0915 - one pinned capture transaction a
                             min(member.bytes, MAX_MEMBER_BYTES),
                             mounts,
                             mount,
+                            root_only=named_issuer_release,
                         )
                         counts["bytes"] += len(body)
                         _require(

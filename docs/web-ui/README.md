@@ -24,7 +24,7 @@ is **Save**, optional **Sync**, then **Jobs**:
 | Settings, `/ui/settings` | [Save product policy](configuration-and-tags.md#save-product-settings-independently) using its own resource version. This changes future intent and starts no job. |
 | Cached content, `/ui/library/cached` | [Search observed archive content](library.md#inspect-cached-content) with ID/tag and technical filters. Keep observation scope, age, coverage and current/historical provenance attached. |
 | Advanced history, `/ui/operations` | [Observe or import original legacy handles](operations.md), including protected configuration and host outcomes. An uncertain legacy outcome remains uncertain after migration. |
-| Administration, `/ui/administration` | [Read protected host status](administration.md). Deployment settings remain operator managed; use Advanced history for original protected effects. |
+| Administration, `/ui/administration` | [Manage approved storage targets and read protected host status](administration.md). Use Advanced history for original protected effects. |
 
 Keep the installation's public prefix in every route. The selected interface
 hides Maintenance from normal navigation; its direct route explains that

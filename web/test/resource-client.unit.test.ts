@@ -110,6 +110,59 @@ function response(data: unknown, command = "library save") {
     };
 }
 
+test("placement Save uses the same-origin v3 CAS and binds its desired destination", async () => {
+    const request = {
+        expected_version: 3,
+        repository,
+        desired_target_id: "managed",
+        expected_target_version: 7,
+    };
+    let returnedTarget = "managed";
+    let dispatched = 0;
+    const client = new ApiClient({
+        scope,
+        authenticationMethod: "basic",
+        fetcher: (resource, init) => {
+            dispatched++;
+            expect(resource instanceof URL && resource.pathname).toBe(
+                scope.publicPrefix + "/api/v3/library/entries/save",
+            );
+            expect(init).toMatchObject({
+                method: "POST",
+                credentials: "same-origin",
+                referrerPolicy: "same-origin",
+                redirect: "error",
+            });
+            expect(new Headers(init?.headers).get("X-HFCACHE-Request")).toBe(
+                "1",
+            );
+            if (typeof init?.body !== "string")
+                throw new Error("Missing JSON request body.");
+            expect(JSON.parse(init.body)).toEqual(request);
+            return Promise.resolve(
+                jsonResponse(
+                    response(
+                        {
+                            ...saved,
+                            desired_target_id: returnedTarget,
+                            actual_placements: [],
+                        },
+                        "placement library save",
+                    ),
+                ),
+            );
+        },
+    });
+    expect(
+        (await client.targetLibrary.savePlacementLibraryEntry(request)).kind,
+    ).toBe("success");
+    returnedTarget = "default";
+    expect(
+        await client.targetLibrary.savePlacementLibraryEntry(request),
+    ).toEqual({ kind: "uncertain", reason: "protocol" });
+    expect(dispatched).toBe(2);
+});
+
 test.each([
     { ...saved, version: 3 },
     { ...saved, version: 5 },

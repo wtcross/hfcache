@@ -147,6 +147,17 @@ class HeldNativeIssuerFixtureStartup:
         )
 
     @property
+    def web_private_paths(self) -> tuple[Path, ...]:
+        return (
+            self.state,
+            self.selection_path.parent,
+            self.registration_path.parent,
+            self.state.parent / "bootstrap.json",
+            self.state.parent / "runtime",
+            _NATIVE_BOOTSTRAP.parent,
+        )
+
+    @property
     def _storage_policy_path(self) -> Path:
         return self.fixture / "storage-provider-policy.json"
 
@@ -345,7 +356,15 @@ class HeldNativeIssuerFixtureStartup:
             and policy.listener.unix_socket == runtime / "api.sock"
             and not policy.listener.tcp_enabled
         )
-        _need(not policy.host_helper.enabled and not policy.web.enabled and not policy.mcp_enabled)
+        _need(not policy.host_helper.enabled and not policy.mcp_enabled)
+        if policy.web.enabled:
+            _need(
+                policy.authority.execution_mode == "running"
+                and policy.basic is not None
+                and policy.web.asset_root == self.state.parent / "ui-release"
+                and policy.listener.allowed_hosts == ("127.0.0.1",)
+                and policy.listener.allowed_origins == (policy.basic.origin,)
+            )
         _need(
             jobs.writer_socket == runtime / "job-writer.sock"
             and jobs.verifier_socket == runtime / "job-verifier.sock"

@@ -73,6 +73,10 @@ class JobProtocolError(OperationError):
         )
 
 
+class JobTransportInterruptedError(JobProtocolError):
+    """No reply was available on the original request's transport."""
+
+
 class ControllerBinding(JobModel):
     controller_id: ArchiveIdField
     execution_id: RunIdField

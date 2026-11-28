@@ -38,8 +38,13 @@ _MIN_FRAME_LIMIT = 1024
 _MAX_TIMEOUT = 60
 
 
-def unavailable() -> OperationError:
-    return OperationError(
+class PrivateSocketUnavailableError(OperationError):
+    """The protected listener is absent or disconnected before peer authentication."""
+
+
+def unavailable(*, disconnected: bool = False) -> OperationError:
+    error = PrivateSocketUnavailableError if disconnected else OperationError
+    return error(
         code="HFAPI016", message="Isolated verification executor is unavailable or untrusted"
     )
 
@@ -240,28 +245,38 @@ def connect_private(
     # Omission retains the original equal-owner/peer rule for direct callers too.
     owner_uid = expected_uid if expected_socket_owner_uid is None else expected_socket_owner_uid
     parent = -1
+    connected = False
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         parent = open_directory(path.parent)
         directory = os.fstat(parent)
+        if directory.st_uid not in {0, os.geteuid()} or stat.S_IMODE(directory.st_mode) & 0o022:
+            raise unavailable()
         info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         if (
-            directory.st_uid not in {0, os.geteuid()}
-            or stat.S_IMODE(directory.st_mode) & 0o022
-            or not stat.S_ISSOCK(info.st_mode)
+            not stat.S_ISSOCK(info.st_mode)
             or info.st_uid != owner_uid
             or stat.S_IMODE(info.st_mode) not in {0o600, 0o660}
         ):
             raise unavailable()
         connection.settimeout(timeout_seconds)
         connection.connect(f"/proc/self/fd/{parent}/{path.name}")
+        connected = True
         check_peer(connection, expected_uid)
         current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
             raise unavailable()
-    except OSError, ValueError, OperationError:
+    except (OSError, ValueError, OperationError) as error:
         connection.close()
-        raise unavailable() from None
+        disconnected = (
+            parent >= 0
+            and not connected
+            and isinstance(
+                error,
+                (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, TimeoutError),
+            )
+        )
+        raise unavailable(disconnected=disconnected) from None
     else:
         return connection
     finally:

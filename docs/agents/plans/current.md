@@ -4,11 +4,11 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) |
-| Current task | [STG-005](tasks/stg-005-target-qualified-reads.md) |
+| Current task | [STG-006](tasks/stg-006-storage-ui.md) |
 | Execution model | `gpt-6.2-sol` for remaining work; completed execution records retain their recorded model |
-| Next action | Implement target-qualified Library reads and exact consumer locators. |
+| Next action | Connect Storage administration and Library destinations to the installed provider and verify the built browser workflow. |
 | Last completed plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) (completed 2026-11-14) |
-| Last completed task | [STG-004](tasks/stg-004-target-aware-execution.md) (`a7122b92`) |
+| Last completed task | [STG-005](tasks/stg-005-target-qualified-reads.md) (`d65855ac`) |
 | Branch | main |
 | Updated | 2026-11-24 |
 

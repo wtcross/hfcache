@@ -762,7 +762,12 @@ without delaying REST readiness or taking a request worker. Ordinary database
 reads and edits remain available while that rendezvous is pending or unavailable.
 Provider admission opens after a fresh authenticated
 readiness response bound to its exact original registration and approved policy.
-This readiness reflects the receiver's current admission and transport role.
+Each native readiness response also checks the retained system-manager
+connection of the originally enrolled issuer. A busy connection or a lost
+manager epoch withholds fresh readiness. The selected API caches a positive
+observation briefly. The manager can change after that observation, so the
+actor checks its original authority again before execution. Accepted operations
+retain their original owners and remain observable by their existing keys.
 Target health and archive validation remain separate observations.
 The selected actor can request a separate ordinary-unmount observation bound
 to the same registration, policy and fresh nonce. The native receiver
@@ -887,8 +892,8 @@ separate protected administrator record. The bearer and worker sources must use
 other paths. The usual protected credential reader refuses symlink and hardlink
 aliases for the administrator. Configure the normal matching Host and Origin
 allowlists and send the Basic Origin, JSON content type and `X-HFCache-Request: 1`
-headers with mutations. The fixture uses its Unix listener and disables web,
-MCP and the host helper. Its default selected authority is paused. For two-target
+headers with mutations. The fixture uses its Unix listener. MCP and the host
+helper are disabled. Its default selected authority is paused. For two-target
 job qualification, the named fixture can select running authority with both
 native storage provider and native job execution. Enroll the separate worker
 cohort in the protected `job-qualification.json` beside its selected authority
@@ -898,6 +903,21 @@ runtime directories. Start the dedicated workers in private mount namespaces
 after realization. Keep the same API and broker alive until the workers have
 drained and the provider has withdrawn the managed mount. Provider operation
 admission still requires authenticated provider readiness.
+
+For an installed browser qualification, the running named fixture may enable
+the standard `[web]` configuration in its captured server policy. Set
+`asset_root` to the fixed `ui-release/` sibling of the capsule's `state/`
+directory and `manifest_sha256` to the reviewed immutable release manifest
+digest. Stage Root-owned assets under protected Root-owned ancestors. The
+capture checks the installed application and wire digest, all member bytes
+and the identity of the original release directory. Both the asset path and
+its physical mount view must be disjoint from the case state, registration,
+selection, original API lock, private credentials and managed mount base.
+Use one loopback HTTPS origin on 127.0.0.1 for the Basic administrator and
+the listener's Host and Origin allowlists. Give the case TLS proxy access to
+the frontend Unix socket alone. The browser uses the same authenticated
+`/ui/` and `/api/` routes as the public service. The ordinary native
+installation uses [the public API unit](deployment-centos-stream-10.md#optional-native-storage-provider).
 
 Prepare the fixture journal as an existing Root-owned `0700` leaf. The Root
 capsule state can hold separately pinned artifact and configuration entries.

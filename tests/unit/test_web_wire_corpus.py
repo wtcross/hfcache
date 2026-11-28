@@ -80,7 +80,7 @@ def original_models():
 
 
 def test_original_serializer_corpus_covers_every_public_named_definition(corpus):
-    assert len(corpus) == 1190
+    assert len(corpus) == 1194
     assert len({entry["case_id"] for entry in corpus}) == len(corpus)
     names = {entry["definition"] for entry in corpus}
     assert names == build_contracts()["definitions"].keys()
@@ -408,6 +408,7 @@ def test_storage_originals_cover_public_values_and_keep_host_authority_private(
         "StorageHealthView",
         "StorageTargetView",
         "StorageTargetSpecIdentity",
+        "StorageTargetActions",
         "StorageTargetsView",
         "StorageResourceProfileView",
         "ActualStoragePlacement",

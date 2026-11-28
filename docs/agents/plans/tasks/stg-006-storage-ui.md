@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | pending |
+| Status | active |
 | Plan | [Stage 3: Multiple storage targets](../2026-11-10-plan-multiple-storage-targets.md) |
 | Depends on | [STG-005](stg-005-target-qualified-reads.md) |
-| Owner | Unassigned until authorized activation |
+| Owner | Stage 3 implementation |
 
 ## Outcome
 
@@ -78,10 +78,14 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 
 ## Execution notes and interruption handoff
 
-Not started. This task is part of a draft plan. On authorized activation, confirm its
-dependencies, inspect the actual working tree and record implementation choices,
-owned files, substantive checkpoints, blockers and the next concrete action here.
-Keep ephemeral coordination in the execution system and canonical task status here.
+STG-005 completed on `d65855ac`. Extend the existing Administration and
+database Library workflows. The UI reads the approved binding list and
+uses optimistic version checks for destination changes. Sync and Plan must
+bind the saved version and destination at admission. Test/Adopt and any
+eligible new initialization are independent explicit actions. Qualify the
+built UI through the enrolled provider, actual worker and two owned targets.
+Use separate receipts for the normal installed journey and the source
+browser fixture. Protect the original archive and original-only reader.
 
 ## Completion evidence
 

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from dataclasses import replace
 from functools import cache
 from pathlib import Path
@@ -197,6 +198,47 @@ def _configure_administrator(base, configuration, *, record_source=None, storage
     configuration.write_text(
         raw + f'\n[basic]\norigin="{_FIXTURE_ORIGIN}"\nadministrator={record_source}\n'
     )
+
+
+@pytest.mark.parametrize(
+    "change", ["approved", "paused", "alternate-root", "extra-host", "extra-origin"]
+)
+def test_web_release_requires_the_running_named_issuer_and_one_loopback_origin(prepared, change):
+    source = tomllib.loads(prepared.configuration_path.read_text())
+    origin = "https://127.0.0.1:9443"
+    source["basic"] = {
+        "origin": origin,
+        "administrator": {"file": str(prepared.fixture / "credentials/administrator.json")},
+    }
+    source["listener"]["allowed_hosts"] = ["127.0.0.1"]
+    source["listener"]["allowed_origins"] = [origin]
+    source["web"] = {
+        "enabled": True,
+        "asset_root": str(prepared.state.parent / "ui-release"),
+        "manifest_sha256": "a" * 64,
+    }
+    source["storage_targets"] = {
+        "profile": "database",
+        "policy_file": str(prepared._storage_policy_path),
+    }
+    if change != "paused":
+        source["authority"]["execution_mode"] = "running"
+        source["authority"]["jobs"]["qualification_file"] = str(prepared._worker_qualification_path)
+        source["storage_targets"].update(provider="native", execution="native")
+    if change == "alternate-root":
+        source["web"]["asset_root"] = str(prepared.state / "ui-release")
+    if change == "extra-host":
+        source["listener"]["allowed_hosts"].append("issuer.example.test")
+    if change == "extra-origin":
+        source["listener"]["allowed_origins"].append(_FIXTURE_ORIGIN)
+    policy = fixture.validate_server_config_mapping(
+        source, authority_selection_file=prepared.selection_path
+    )
+    if change == "approved":
+        prepared._check_policy(policy)
+    else:
+        with pytest.raises(fixture.NativeIssuerFixtureError):
+            prepared._check_policy(policy)
 
 
 @pytest.mark.parametrize(

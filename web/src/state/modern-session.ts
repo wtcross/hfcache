@@ -4,6 +4,13 @@ import type {
     DurableJobCursor,
     JobMutationResult,
 } from "../api/client";
+import type { StorageTargetsApi } from "../api/storage-targets";
+import type { TargetLibraryApi } from "../api/target-library";
+import type { TargetJobApi } from "../api/target-jobs";
+import type {
+    StorageResourceProfileView,
+    JobStorageScopeView,
+} from "../wire/generated";
 import type { ApiScope } from "../api/identity";
 import type { ReadOptions, ReadResult } from "../api/types";
 import type {
@@ -28,7 +35,17 @@ export interface ModernAuthority {
     readonly generation: string | null;
     readonly admission: "unavailable" | "open" | "held";
 }
+export type StorageDiscovery =
+    | { readonly kind: "legacy" | "unavailable" }
+    | {
+          readonly kind: "available";
+          readonly profile: StorageResourceProfileView;
+      };
+
 export interface ModernSessionSnapshot {
+    readonly storageProfile?: StorageDiscovery;
+    /** Negotiated selected SQL storage authority, independent of configuration grants. */
+    readonly storageTargetsSelected?: boolean;
     readonly generation: number;
     readonly scope: ApiScope;
     readonly connection:
@@ -50,7 +67,11 @@ export interface PrivateStateSlot {
 export interface SessionJobObserver {
     snapshot(): DurableJobObservation;
     subscribe(listener: () => void): () => void;
-    observe(jobId: string, after?: DurableJobCursor): Promise<void>;
+    observe(
+        jobId: string,
+        after?: DurableJobCursor,
+        storage?: JobStorageScopeView,
+    ): Promise<void>;
     pause(reason?: DurablePauseReason): void;
     dispose(): void;
 }
@@ -127,12 +148,17 @@ export type ModernJobApi = Pick<
     ): Promise<JobMutationResult<JobAcceptance>>;
 };
 export interface ModernSessionPort extends ModernResourceApi, ModernJobApi {
+    readonly storageTargets?: StorageTargetsApi;
+    readonly targetLibrary?: TargetLibraryApi;
+    readonly targetJobs?: TargetJobApi;
+    refreshStorageProfile?(): Promise<void>;
     snapshot(): ModernSessionSnapshot;
     subscribe(listener: () => void): () => void;
     createPrivateSlot(): PrivateStateSlot;
     createJobObserver(): SessionJobObserver;
 }
 export interface SavedEntrySync {
+    readonly desiredTargetId?: string;
     readonly repositoryType: "model" | "dataset";
     readonly repositoryId: string;
     readonly entryVersion: number;

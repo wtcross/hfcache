@@ -377,6 +377,8 @@ class ProtectedNativeProviderReceiver:
                 )
         _need(not self._draining and server._loop._admitting)
         _need(self._require_registration() is registration)
+        if not self._issuer.manager_epoch_current():
+            return decode_reply(_failure(message, "refused", "HFMNT010"))
         return _control_reply(
             message,
             phase="observed",

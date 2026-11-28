@@ -244,6 +244,7 @@ def exercise(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917 - bounded owned lifecy
     helpers: dict[str, Any],
     *,
     qualified_reads: bool = False,
+    qualified_actions: bool = False,
 ) -> dict[str, Any]:
     profile_name, server_name = ("prefix", "p") if prefix else ("root", "r")
     if qualified_reads:
@@ -262,6 +263,7 @@ def exercise(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917 - bounded owned lifecy
     result: dict[str, Any] = {
         "prefix": prefix,
         "qualified_reads": qualified_reads,
+        "qualified_actions": qualified_actions,
         "workflow_passed": False,
         "passed": False,
     }
@@ -365,7 +367,11 @@ def exercise(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917 - bounded owned lifecy
                     "workspace": str(profile),
                     "home": env["HOME"],
                     "certificate": str(workspace / "certificate.pem"),
-                    **({"phase": "qualified"} if qualified_reads else {}),
+                    **(
+                        {"phase": "qualified", "qualified_actions": qualified_actions}
+                        if qualified_reads
+                        else {}
+                    ),
                 }
             )
         )
@@ -452,7 +458,10 @@ def exercise(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917 - bounded owned lifecy
         api_exit, caddy_exit = stop(child), stop(proxy, expected_termination=True)
         try:
             proof = completion_proof(
-                server, profile, reopened=qualified_reads, closed_name="ready.closed.json"
+                server,
+                profile,
+                reopened=qualified_reads and not qualified_actions,
+                closed_name="ready.closed.json",
             )
         except OSError, ValueError, TypeError, KeyError, IndexError:
             proof = {"valid": False, "error": "completion proof missing or malformed"}
@@ -908,10 +917,17 @@ def main() -> int:
     parser.add_argument("--certutil", required=True)
     parser.add_argument("--browser-cache", required=True)
     parser.add_argument("--runtime-parent")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--qualified-reads", action="store_true", help="run only the two-target reader journey"
     )
+    mode.add_argument(
+        "--qualified-actions",
+        action="store_true",
+        help="run the two-target reader and job action journey",
+    )
     arguments = parser.parse_args()
+    qualified_only = arguments.qualified_reads or arguments.qualified_actions
     helpers = runpy.run_path(str(ROOT / "scripts/check-web-indexed-fixture.py"))
     workspace = helpers["_BASE"]["prepare_workspace"](arguments.workspace)
     caddy, certutil = helpers["tool"](arguments.caddy), helpers["tool"](arguments.certutil)
@@ -933,14 +949,23 @@ def main() -> int:
         )
         built = workspace / "built-ui"
         shutil.copytree(ROOT / "web/dist", built)
-        if not arguments.qualified_reads:
+        if not qualified_only:
             for prefix in PREFIXES:
                 initial = exercise(workspace, built, env, caddy, prefix, helpers)
                 results.append(initial)
                 results.append(exercise_reopen(workspace, built, env, caddy, initial, helpers))
                 results.append(exercise_held(workspace, built, env, caddy, prefix, helpers))
         results.append(
-            exercise(workspace, built, env, caddy, "/management", helpers, qualified_reads=True)
+            exercise(
+                workspace,
+                built,
+                env,
+                caddy,
+                "/management",
+                helpers,
+                qualified_reads=True,
+                qualified_actions=not arguments.qualified_reads,
+            )
         )
     finally:
         following = short.lstat()
@@ -951,7 +976,7 @@ def main() -> int:
         ):
             message = "Owned runtime identity changed; preserve for review"
             raise ValueError(message)
-        expected = 1 if arguments.qualified_reads else len(PREFIXES) * 3 + 1
+        expected = 1 if qualified_only else len(PREFIXES) * 3 + 1
         complete = len(results) == expected and all(item["passed"] for item in results)
         if complete:
             shutil.rmtree(short)
@@ -960,6 +985,7 @@ def main() -> int:
                 {
                     "source_acceptance": complete,
                     "qualified_reads_only": arguments.qualified_reads,
+                    "qualified_actions_only": arguments.qualified_actions,
                     "installed_acceptance": False,
                     "production_acceptance": False,
                     "normal_production_build": True,

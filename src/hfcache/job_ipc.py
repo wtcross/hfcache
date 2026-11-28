@@ -27,6 +27,7 @@ from hfcache.job_protocol import (
     HelloReply,
     JobLease,
     JobProtocolError,
+    JobTransportInterruptedError,
     ReportAck,
     ReportPayload,
     WorkerClaim,
@@ -43,7 +44,7 @@ from hfcache.job_protocol import (
     payload_digest,
 )
 from hfcache.job_target import TARGET_JOB_VERSION, NativeTargetRegistration
-from hfcache.verification_protocol import check_peer, connect_private
+from hfcache.verification_protocol import PrivateSocketUnavailableError, check_peer, connect_private
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -76,26 +77,35 @@ def _pairs(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _read(connection: socket.socket, count: int, deadline: float) -> bytes:
+def _read(connection: socket.socket, count: int, deadline: float, *, header: bool = False) -> bytes:
     result = bytearray()
     while len(result) < count:
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise JobProtocolError
-        connection.settimeout(remaining)
-        data, ancillary, flags, _ = connection.recvmsg(
-            min(65536, count - len(result)),
-            socket.CMSG_SPACE(32 * array.array("i").itemsize),
-            socket.MSG_CMSG_CLOEXEC,
+        # A missing reply allows a bounded re-read. Truncated frames fail the protocol.
+        disconnect_error = (
+            JobTransportInterruptedError if header and not result else JobProtocolError
         )
+        if remaining <= 0:
+            raise disconnect_error
+        try:
+            connection.settimeout(remaining)
+            data, ancillary, flags, _ = connection.recvmsg(
+                min(65536, count - len(result)),
+                socket.CMSG_SPACE(32 * array.array("i").itemsize),
+                socket.MSG_CMSG_CLOEXEC,
+            )
+        except ConnectionResetError, TimeoutError:
+            raise disconnect_error from None
         for level, kind, body in ancillary:
             if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
                 descriptors = array.array("i")
                 descriptors.frombytes(body[: len(body) - (len(body) % descriptors.itemsize)])
                 for descriptor in descriptors:
                     os.close(descriptor)
-        if ancillary or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC) or not data:
+        if ancillary or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
             raise JobProtocolError
+        if not data:
+            raise disconnect_error
         result.extend(data)
     return bytes(result)
 
@@ -104,7 +114,7 @@ def receive_message(
     connection: socket.socket, *, maximum: int = MAX_FRAME_BYTES, deadline: float
 ) -> object:
     try:
-        size = _HEADER.unpack(_read(connection, _HEADER.size, deadline))[0]
+        size = _HEADER.unpack(_read(connection, _HEADER.size, deadline, header=True))[0]
         if not _MIN_FRAME_BYTES <= size <= maximum:
             raise JobProtocolError
         value = json.loads(_read(connection, size, deadline), object_pairs_hook=_pairs)
@@ -123,6 +133,8 @@ def send_message(
         raise JobProtocolError
     try:
         connection.sendall(_HEADER.pack(len(body)) + body)
+    except BrokenPipeError, ConnectionResetError, TimeoutError:
+        raise JobTransportInterruptedError from None
     except OSError:
         raise JobProtocolError from None
 
@@ -448,6 +460,8 @@ class JobClient:
                     authority,
                     receive_message(connection, maximum=self.max_frame_bytes, deadline=deadline),
                 )
+        except PrivateSocketUnavailableError, JobTransportInterruptedError:
+            raise JobTransportInterruptedError from None
         except Exception:  # noqa: BLE001 - fixed private refusal never echoes token/frame diagnostics
             raise JobProtocolError from None
 
@@ -525,7 +539,11 @@ class JobClient:
                 ),
                 WorkerControlReply,
             )
-            if not isinstance(reply, WorkerControlReply) or reply.scope != self.lease.scope:
+            if (
+                not isinstance(reply, WorkerControlReply)
+                or reply.schema_version != self.lease.schema_version
+                or reply.scope != self.lease.scope
+            ):
                 raise JobProtocolError
             self.draining = self.draining or reply.control == "drain"
             return reply

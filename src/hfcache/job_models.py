@@ -207,6 +207,35 @@ class TargetJobSubmission(JobModel):
         return self
 
 
+class GuardedTargetJobSubmission(TargetJobSubmission):
+    """Selected Library read set and exact reviewed destination for Sync and Plan."""
+
+    expected_entries: Annotated[
+        tuple[ExpectedLibraryEntry, ...], BeforeValidator(as_tuple), Field(max_length=MAX_JOB_ITEMS)
+    ]
+    expected_target_id: TargetId
+    expected_archive_id: ArchiveIdField
+    expected_spec_version: int = Field(strict=True, ge=1, le=_SAFE_INTEGER)
+    expected_spec_digest: Sha256
+
+    @model_validator(mode="after")
+    def preconditions(self) -> Self:
+        entries = tuple(sorted(self.expected_entries, key=lambda entry: entry.selector))
+        if not entries or tuple(entry.selector for entry in entries) != self.selectors:
+            message = "guarded target jobs require exact unique selected Library versions"
+            raise ValueError(message)
+        object.__setattr__(self, "expected_entries", entries)
+        return self
+
+
+class TargetLibraryJobSubmission(
+    pydantic.RootModel[TargetJobSubmission | GuardedTargetJobSubmission]
+):
+    """Existing selectors-only admission or an explicit optimistic read set."""
+
+    model_config = ConfigDict(strict=True, frozen=True, hide_input_in_errors=True)
+
+
 class TargetVerificationSubmission(JobModel):
     schema_version: Annotated[Literal[2], BeforeValidator(_two)]
     namespace: Literal["jobs-v2"]
@@ -275,6 +304,7 @@ JobRequest = (
     | GuardedJobSubmission
     | JobVerificationSubmission
     | TargetJobSubmission
+    | GuardedTargetJobSubmission
     | TargetVerificationSubmission
 )
 

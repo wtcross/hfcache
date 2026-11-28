@@ -29,6 +29,7 @@ from hfcache.job_protocol import (
     DrainPayload,
     HeartbeatPayload,
     JobProtocolError,
+    JobTransportInterruptedError,
     OutcomePayload,
     ProgressPayload,
     ResolvedPayload,
@@ -180,9 +181,19 @@ class JobWorker:
             self._read_control()
 
     def _read_control(self) -> None:
-        reply = self.client.control()
-        if reply.cancel_requested and self._hooks is not None:
-            self._hooks.request_cancel()
+        # The preceding report is already acknowledged. Only re-observe control
+        # for this lease while the same message lock gates other checkpoints.
+        for attempt in range(self.report_attempts):
+            try:
+                reply = self.client.control()
+            except JobTransportInterruptedError:
+                if attempt + 1 == self.report_attempts:
+                    raise
+                threading.Event().wait(self.retry_seconds)
+            else:
+                if reply.cancel_requested and self._hooks is not None:
+                    self._hooks.request_cancel()
+                return
 
     def _measure(self, ordinal: int | None, event: ExecutionProgress) -> None:
         """Producer-only accumulation; no network or SQL while holding this mutex."""

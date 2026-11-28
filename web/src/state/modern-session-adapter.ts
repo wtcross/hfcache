@@ -5,6 +5,12 @@ import type {
     SubmissionOptions,
 } from "../api/client";
 import type { ReadOptions } from "../api/types";
+import { forJobStorage } from "../api/target-jobs";
+import type { TargetJobApi } from "../api/target-jobs";
+import type { TargetLibraryApi } from "../api/target-library";
+import type { StorageTargetsApi } from "../api/storage-targets";
+import type { QualifiedDiscovery } from "./session-controller";
+import type { StorageDiscovery } from "./modern-session";
 import type { UiBootstrap } from "../wire/generated";
 import type { AuthSession } from "./authority";
 import { sameAuthSession } from "./authority";
@@ -32,6 +38,8 @@ interface Context {
     readonly disposed: boolean;
 }
 interface Options {
+    discoverQualified(): Promise<QualifiedDiscovery>;
+    publish(): void;
     context(): Context;
     subscribe(listener: () => void): () => void;
     createPrivateSlot(): PrivateStateSlot;
@@ -40,7 +48,11 @@ interface Options {
     unauthorized(): void;
 }
 type Permission =
-    "readConfiguration" | "writeConfiguration" | "readJobs" | "submitJobs";
+    | "readConfiguration"
+    | "writeConfiguration"
+    | "readJobs"
+    | "submitJobs"
+    | "planJobs";
 
 function isAborted(signal: AbortSignal): boolean {
     return signal.aborted;
@@ -55,6 +67,92 @@ export function createModernSessionAdapter(options: Options): {
     const pending = new Set<AbortController>();
     const observers = new Set<ReturnType<typeof createDurableJobObserver>>();
     let previous = options.context();
+    let storageProfile: StorageDiscovery = { kind: "unavailable" };
+    let refreshEpoch = 0;
+    let selectedStorage: boolean | undefined;
+    function setStorageProfile(
+        value: StorageDiscovery,
+        selected: boolean | undefined,
+    ) {
+        if (
+            selectedStorage !== selected ||
+            JSON.stringify(value) !== JSON.stringify(storageProfile)
+        ) {
+            selectedStorage = selected;
+            storageProfile = value;
+            options.publish();
+        }
+    }
+    async function refreshStorageProfile() {
+        const context = options.context();
+        if (
+            context.bootstrap.authority.profile !== "database" ||
+            context.pageHidden ||
+            context.connection !== "connected" ||
+            disposed
+        )
+            return;
+        const epoch = ++refreshEpoch;
+        const current = () =>
+            !disposed &&
+            epoch === refreshEpoch &&
+            sameAuthSession(context.session, options.context().session) &&
+            context.visibilityEpoch === options.context().visibilityEpoch &&
+            options.context().connection === "connected";
+        const discovery = await options.discoverQualified();
+        if (!current()) return;
+        if (discovery.kind === "absent") {
+            setStorageProfile({ kind: "legacy" }, false);
+            return;
+        }
+        if (discovery.kind !== "selected" || !snapshot().readConfiguration) {
+            setStorageProfile(
+                { kind: "unavailable" },
+                discovery.kind === "selected" ? true : selectedStorage,
+            );
+            return;
+        }
+        await loadStorageProfile({}, current);
+    }
+    let profileRequest = 0;
+    async function loadStorageProfile(
+        supplied: ReadOptions,
+        current?: () => boolean,
+    ) {
+        const request = ++profileRequest;
+        const context = options.context();
+        const result = await read(
+            "readConfiguration",
+            supplied,
+            (client, bounded) =>
+                client.storageTargets.readStorageProfile(bounded),
+        );
+        if (
+            request === profileRequest &&
+            (current === undefined || current()) &&
+            !disposed &&
+            !supplied.signal?.aborted &&
+            options.context().connection === "connected" &&
+            context.visibilityEpoch === options.context().visibilityEpoch &&
+            sameAuthSession(context.session, options.context().session)
+        ) {
+            if (
+                result.kind === "success" &&
+                result.payload.controller_id ===
+                    context.bootstrap.authority.controller_id &&
+                result.payload.original_archive_id ===
+                    context.bootstrap.authority.archive_id
+            ) {
+                setStorageProfile(
+                    { kind: "available", profile: result.payload },
+                    true,
+                );
+            } else if (selectedStorage === true || current !== undefined) {
+                setStorageProfile({ kind: "unavailable" }, true);
+            }
+        }
+        return result;
+    }
     function snapshot(): ModernSessionSnapshot {
         const context = options.context(),
             bootstrap = context.bootstrap;
@@ -74,6 +172,12 @@ export function createModernSessionAdapter(options: Options): {
             pageHidden: context.pageHidden,
             visibilityEpoch: context.visibilityEpoch,
             authority: bootstrap.authority,
+            ...(selectedStorage !== undefined
+                ? { storageTargetsSelected: selectedStorage }
+                : {}),
+            storageProfile: database
+                ? storageProfile
+                : { kind: "legacy" as const },
             readConfiguration: database && grant("config-read"),
             writeConfiguration: database && grant("config-write"),
             readJobs:
@@ -104,7 +208,26 @@ export function createModernSessionAdapter(options: Options): {
             observer.setHidden(context.pageHidden);
             observer.setOffline(context.connection !== "connected");
         }
+        const sessionChanged =
+            !sameAuthSession(previous.session, context.session) ||
+            JSON.stringify(previous.bootstrap.authority) !==
+                JSON.stringify(context.bootstrap.authority);
+        const reconnect =
+            previous.connection !== "connected" || previous.pageHidden;
         previous = context;
+        if (sessionChanged) {
+            ++refreshEpoch;
+            selectedStorage = undefined;
+            storageProfile = { kind: "unavailable" };
+        }
+        if (
+            (sessionChanged || reconnect) &&
+            context.connection === "connected" &&
+            !context.pageHidden
+        )
+            queueMicrotask(() => {
+                void refreshStorageProfile();
+            });
     });
     function allowed(permission: Permission): boolean {
         const state = snapshot();
@@ -112,7 +235,9 @@ export function createModernSessionAdapter(options: Options): {
             !disposed &&
             !options.context().disposed &&
             state.connection === "connected" &&
-            state[permission] &&
+            (permission === "planJobs"
+                ? state.readJobs && state.authority.admission === "open"
+                : state[permission]) &&
             !state.pageHidden &&
             (permission !== "writeConfiguration" ||
                 state.authority.admission === "open")
@@ -212,7 +337,7 @@ export function createModernSessionAdapter(options: Options): {
             () => ({ kind: "aborted" }),
         );
     function resource<T>(
-        supplied: ReadOptions,
+        supplied: ReadOptions | undefined,
         run: (
             client: ApiClient,
             bounded: ReadOptions,
@@ -223,10 +348,14 @@ export function createModernSessionAdapter(options: Options): {
                 kind: "refused",
                 reason: "authority",
             } as const);
-        return perform("writeConfiguration", supplied, run, (dispatched) =>
-            dispatched
-                ? ({ kind: "uncertain", reason: "aborted" } as const)
-                : ({ kind: "refused", reason: "authority" } as const),
+        return perform(
+            "writeConfiguration",
+            supplied ?? {},
+            run,
+            (dispatched) =>
+                dispatched
+                    ? ({ kind: "uncertain", reason: "aborted" } as const)
+                    : ({ kind: "refused", reason: "authority" } as const),
         );
     }
     function job<T>(
@@ -236,13 +365,14 @@ export function createModernSessionAdapter(options: Options): {
             client: ApiClient,
             bounded: ReadOptions,
         ) => Promise<JobMutationResult<T>>,
+        permission: Permission = "submitJobs",
     ) {
-        if (!allowed("submitJobs"))
+        if (!allowed(permission))
             return Promise.resolve({
                 kind: "refused",
                 reason: "authority",
             } as const);
-        return perform("submitJobs", supplied, run, (dispatched) =>
+        return perform(permission, supplied, run, (dispatched) =>
             dispatched
                 ? ({
                       kind: "uncertain",
@@ -253,7 +383,171 @@ export function createModernSessionAdapter(options: Options): {
                 : ({ kind: "refused", reason: "authority" } as const),
         );
     }
+    const storageTargets = Object.freeze<StorageTargetsApi>({
+        readStorageProfile: (supplied = {}) => loadStorageProfile(supplied),
+        listStorageTargets: (supplied) =>
+            read("readConfiguration", supplied, (client, opts) =>
+                client.storageTargets.listStorageTargets(opts),
+            ),
+        readStorageTarget: (id, supplied) =>
+            read("readConfiguration", supplied, (client, opts) =>
+                client.storageTargets.readStorageTarget(id, opts),
+            ),
+        readStorageSpecIdentity: (id, supplied) =>
+            read("readConfiguration", supplied, (client, opts) =>
+                client.storageTargets.readStorageSpecIdentity(id, opts),
+            ),
+        readStorageActions: (id, supplied) =>
+            read("readConfiguration", supplied, (client, opts) =>
+                client.storageTargets.readStorageActions(id, opts),
+            ),
+        readStorageOperation: (id, supplied) =>
+            read("readConfiguration", supplied, (client, opts) =>
+                client.storageTargets.readStorageOperation(id, opts),
+            ),
+        registerStorageTarget: (request, supplied) =>
+            resource(supplied, (client, opts) =>
+                client.storageTargets.registerStorageTarget(request, opts),
+            ),
+        editStorageTarget: (id, request, supplied) =>
+            resource(supplied, (client, opts) =>
+                client.storageTargets.editStorageTarget(id, request, opts),
+            ),
+        selectDefaultStorageTarget: (request, supplied) =>
+            resource(supplied, (client, opts) =>
+                client.storageTargets.selectDefaultStorageTarget(request, opts),
+            ),
+        submitStorageOperation: (spec, request, key, supplied = {}) =>
+            job(
+                { ...supplied, idempotencyKey: key },
+                "/api/v3/storage-targets/{target_id}/operations",
+                (client, opts) =>
+                    client.storageTargets.submitStorageOperation(
+                        spec,
+                        request,
+                        key,
+                        opts,
+                    ),
+                "writeConfiguration",
+            ),
+    });
+    const targetLibrary = Object.freeze<TargetLibraryApi>({
+        readPlacementLibraryEntries: (query, supplied) =>
+            read("readConfiguration", supplied, (client, opts) =>
+                client.targetLibrary.readPlacementLibraryEntries(query, opts),
+            ),
+        readPlacementLibraryEntry: (type, id, supplied) =>
+            read("readConfiguration", supplied, (client, opts) =>
+                client.targetLibrary.readPlacementLibraryEntry(type, id, opts),
+            ),
+        savePlacementLibraryEntry: (request, supplied) =>
+            resource(supplied, (client, opts) =>
+                client.targetLibrary.savePlacementLibraryEntry(request, opts),
+            ),
+        removePlacementLibraryEntry: (request, supplied) =>
+            resource(supplied, (client, opts) =>
+                client.targetLibrary.removePlacementLibraryEntry(request, opts),
+            ),
+    });
+    const targetJobs = Object.freeze<TargetJobApi>({
+        listJobs: (query, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.listJobs(query, opts),
+            ),
+        readJob: (id, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJob(id, opts),
+            ),
+        readJobStorage: (id, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJobStorage(id, opts),
+            ),
+        readJobKey: (key, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJobKey(key, opts),
+            ),
+        readCancellationKey: (key, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readCancellationKey(key, opts),
+            ),
+        readRetryKey: (key, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readRetryKey(key, opts),
+            ),
+        readJobProgress: (storage, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJobProgress(storage, opts),
+            ),
+        readJobEvents: (storage, query, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJobEvents(storage, query, opts),
+            ),
+        readJobResult: (progress, storage, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJobResult(progress, storage, opts),
+            ),
+        readJobOutcome: (progress, storage, supplied) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJobOutcome(progress, storage, opts),
+            ),
+        readJobAttemptResult: (
+            progress,
+            detail,
+            outcome,
+            attempt,
+            storage,
+            supplied,
+        ) =>
+            read("readJobs", supplied, (client, opts) =>
+                client.targetJobs.readJobAttemptResult(
+                    progress,
+                    detail,
+                    outcome,
+                    attempt,
+                    storage,
+                    opts,
+                ),
+            ),
+        streamJobEvents: (storage, options) =>
+            read("readJobs", options, (client, opts) =>
+                client.targetJobs.streamJobEvents(storage, {
+                    ...options,
+                    ...opts,
+                }),
+            ),
+        cancelJob: (storage, supplied) =>
+            job(supplied, "/api/v3/jobs/cancellations", (client, opts) =>
+                client.targetJobs.cancelJob(storage, {
+                    ...opts,
+                    idempotencyKey: supplied.idempotencyKey,
+                }),
+            ),
+        retryFailedJob: (storage, supplied) =>
+            job(supplied, "/api/v3/jobs/retries", (client, opts) =>
+                client.targetJobs.retryFailedJob(storage, {
+                    ...opts,
+                    idempotencyKey: supplied.idempotencyKey,
+                }),
+            ),
+        submitTargetLibraryJob: (command, request, supplied) =>
+            job(
+                supplied,
+                command === "sync"
+                    ? "/api/v3/jobs/syncs"
+                    : "/api/v3/jobs/plans",
+                (client, opts) =>
+                    client.targetJobs.submitTargetLibraryJob(command, request, {
+                        ...opts,
+                        idempotencyKey: supplied.idempotencyKey,
+                    }),
+                command === "sync" ? "submitJobs" : "planJobs",
+            ),
+    });
     const port = Object.freeze<ModernSessionPort>({
+        storageTargets,
+        targetLibrary,
+        targetJobs,
+        refreshStorageProfile,
         snapshot,
         subscribe: (listener) => options.subscribe(listener),
         createPrivateSlot: () => options.createPrivateSlot(),
@@ -269,15 +563,15 @@ export function createModernSessionAdapter(options: Options): {
             read("readConfiguration", supplied, (client, bounded) =>
                 client.readProductPolicy(bounded),
             ),
-        saveLibraryEntry: (request, supplied = {}) =>
+        saveLibraryEntry: (request, supplied) =>
             resource(supplied, (client, bounded) =>
                 client.saveLibraryEntry(request, bounded),
             ),
-        removeLibraryEntry: (request, supplied = {}) =>
+        removeLibraryEntry: (request, supplied) =>
             resource(supplied, (client, bounded) =>
                 client.removeLibraryEntry(request, bounded),
             ),
-        saveProductPolicy: (request, supplied = {}) =>
+        saveProductPolicy: (request, supplied) =>
             resource(supplied, (client, bounded) =>
                 client.saveProductPolicy(request, bounded),
             ),
@@ -369,12 +663,18 @@ export function createModernSessionAdapter(options: Options): {
             >({
                 snapshot: observer.snapshot,
                 subscribe: observer.subscribe,
-                observe: (id, after) => {
+                observe: (id, after, storage) => {
                     if (!allowed("readJobs")) return Promise.resolve();
                     const current = options.context();
                     return observer.observe(
                         id,
-                        current.client,
+                        storage === undefined
+                            ? current.client
+                            : forJobStorage(
+                                  current.client.targetJobs,
+                                  current.client.scope,
+                                  storage,
+                              ),
                         current.session.authGeneration,
                         after,
                     );

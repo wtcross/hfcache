@@ -5,16 +5,20 @@ import type { ResourceConfigurationStore } from "../configuration/resource-confi
 import type { EntryForm, PolicyForm } from "../configuration/resource-draft";
 import { ChoiceControl } from "./ChoiceControl";
 import { Notice } from "../primitives";
+import { ActualStorageCopies } from "./ActualStorageCopies";
+import type { PlacementHref } from "./ActualStorageCopies";
 
 export interface ResourceConfigurationEditorProps {
     readonly store: ResourceConfigurationStore;
     readonly mode?: "entry" | "policy";
     readonly onOpenJob?: (jobId: string) => void;
+    readonly placementHref?: PlacementHref;
 }
 export function ResourceConfigurationEditor({
     store,
     mode = "entry",
     onOpenJob,
+    placementHref,
 }: ResourceConfigurationEditorProps) {
     const state = useSyncExternalStore(store.subscribe, store.snapshot);
     const id = useId();
@@ -23,6 +27,9 @@ export function ResourceConfigurationEditor({
             void store.openPolicy();
     }, [mode, state.kind, state.dirty, store]);
     const entry = state.entryForm;
+    const chosenTarget = state.destinationChoices.find(
+        (target) => target.target_id === entry?.destinationId,
+    );
     const policy = state.policyForm;
     const changeEntry = (change: Partial<EntryForm>) => {
         if (entry !== null) store.setEntryForm({ ...entry, ...change });
@@ -94,6 +101,17 @@ export function ResourceConfigurationEditor({
             {state.policyBase !== null && state.kind === "policy" && (
                 <p>Saved policy version {state.policyBase.version}.</p>
             )}
+            {state.kind === "entry" &&
+                state.entryBase !== null &&
+                "desired_target_id" in state.entryBase && (
+                    <>
+                        <p>Saved destination {state.savedDestinationName}.</p>
+                        <ActualStorageCopies
+                            entry={state.entryBase}
+                            placementHref={placementHref}
+                        />
+                    </>
+                )}
             {state.phase === "ready" && (
                 <form onSubmit={submit} aria-label={heading}>
                     <fieldset disabled={!state.canEdit}>
@@ -147,6 +165,74 @@ export function ResourceConfigurationEditor({
                                         spellCheck={false}
                                     />
                                 </label>
+                                {state.destinationMode === "target" && (
+                                    <>
+                                        <label>
+                                            Storage destination
+                                            <select
+                                                value={
+                                                    entry.destinationId ?? ""
+                                                }
+                                                aria-describedby={
+                                                    id + "-storage-destination"
+                                                }
+                                                onChange={(event) => {
+                                                    changeEntry({
+                                                        destinationId:
+                                                            event.currentTarget
+                                                                .value,
+                                                    });
+                                                }}
+                                            >
+                                                {chosenTarget === undefined && (
+                                                    <option
+                                                        value={
+                                                            entry.destinationId ??
+                                                            ""
+                                                        }
+                                                        disabled
+                                                    >
+                                                        {state.savedDestinationName ===
+                                                        null
+                                                            ? "Choose an available destination"
+                                                            : state.savedDestinationName +
+                                                              " (unavailable)"}
+                                                    </option>
+                                                )}
+                                                {state.destinationChoices.map(
+                                                    (target) => (
+                                                        <option
+                                                            key={
+                                                                target.target_id
+                                                            }
+                                                            value={
+                                                                target.target_id
+                                                            }
+                                                        >
+                                                            {target.name}
+                                                        </option>
+                                                    ),
+                                                )}
+                                            </select>
+                                        </label>
+                                        <p id={id + "-storage-destination"}>
+                                            Save changes where future work goes.
+                                            Existing copies stay where they are.
+                                            {chosenTarget !== undefined &&
+                                                {
+                                                    unchecked:
+                                                        " Storage has not been checked.",
+                                                    checking:
+                                                        " A storage check is in progress.",
+                                                    ready: " Storage was observed ready.",
+                                                    unavailable:
+                                                        " The latest storage check reported unavailable.",
+                                                }[chosenTarget.health.status]}
+                                            {state.unavailableDestination &&
+                                                " Choose an enabled destination before saving."}
+                                        </p>
+                                    </>
+                                )}
                                 <label>
                                     <input
                                         type="checkbox"

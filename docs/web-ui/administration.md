@@ -1,11 +1,19 @@
 # Administration
 
 On an explicitly selected database-authority installation, **Administration** at
-`/ui/administration` reads protected host status and explains deployment
-boundaries. It does not edit bootstrap authority, credentials, mounts or host
-security. Use **Library** for saved repository intent, **Settings** for product
-policy and **Jobs** for durable work. Configuration Save and server job reads
-remain separate from optional host-status permission or browser recovery storage.
+`/ui/administration` shows protected host status. On a storage-enabled
+installation, **Storage targets** lists the approved shares and the status of
+each registered target. Register a share with its approved binding and expected
+archive UUID. Registration and **Test/Adopt** are separate actions. Follow the
+provider operation to see its outcome. Use **Initialize-new** only for a new,
+empty root you own, after checking the exact target and archive UUID.
+The constrained provider performs the mount and archive checks. Host operators
+manage the approved bindings, bootstrap configuration and credentials. See
+[Storage targets](../storage-targets.md) for destination selection and drain.
+
+Use **Library** for saved repository intent, **Settings** for product policy
+and **Jobs** for durable work. Configuration Save and server job reads remain
+separate from optional host-status permission or browser recovery storage.
 
 Open **Advanced history** at `/ui/operations` to inspect original configuration
 and host outcomes or import a legacy handle. A terminal receipt cannot confirm a

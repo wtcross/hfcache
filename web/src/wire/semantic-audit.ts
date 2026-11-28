@@ -62,9 +62,9 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "job.cancellation":
             "f37f3db8fb6c4f999727a2526a10e5525e4070b4ba5c81f4f0904a8375bc6740",
         "job.attempt_result":
-            "33eb863b087eaa47b4ca68646cb5f7802b5fbc2d6ebcdb4f5dfa5ec33f2bfb6e",
+            "f02297eb7252554e2a56b17543aa66d4e3b72719650435ff863e5d1c58d28c66",
         "job.outcome":
-            "33eb863b087eaa47b4ca68646cb5f7802b5fbc2d6ebcdb4f5dfa5ec33f2bfb6e",
+            "f02297eb7252554e2a56b17543aa66d4e3b72719650435ff863e5d1c58d28c66",
         "hfcache.job_schedule_models.ScheduleDecision.scope":
             "e7aad4eca279ede3780c0627768b859247399a96708f16ced70c069362ec69b4",
         "hfcache.job_schedule_models.JobSchedule.scope":
@@ -82,7 +82,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "hfcache.job_recovery_models.FrozenAttemptWork.selection":
             "c8b9e645f37821b9e6305c2bf87cd0324c6a924ad29e7c9ebb4de2e8aee45404",
         "job.result":
-            "b320e358bd9773f3999904bb210ef93e0f70d1d1722141501f1601f350a344a7",
+            "dd42500b83551d0d884fccae15ec04dbe21cdc0144f58596819d846eea681813",
         "hfcache.job_observation_models.JobEventPage.sequence_scope":
             "c5f3e0f9d8218ea16af46fbf99b872649120e76f654528c50a0ac89ebf37c5ec",
         "hfcache.job_observation_models.JobProgressSnapshot.scope":
@@ -104,6 +104,8 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
 
         "hfcache.job_models.TargetJobSubmission.canonical":
             "18592356d27c9c93bbf1554697ad144018e620b580d02246d2a0a53fd437757e",
+        "hfcache.job_models.GuardedTargetJobSubmission.preconditions":
+            "f98c227c018fbdbe7f488d219afebf274db26bb74377ccd22f243929300d3901",
         "hfcache.job_models.TargetLibraryIntent.scope":
             "77945acb483fc0be74270bd6664e859814927234809cd0955877b0fda66234c7",
         "hfcache.job_models.TargetVerificationIntent.scope":
@@ -256,7 +258,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "host.status":
             "1948d56757a403c06863478fa0dd356ea753a37d647f3fa81c47576eb75d01e3",
         "ui.html":
-            "befbd761d7f3d2b5dab739f9953e2923efb208a269ba3064d5a6b9140280cfef",
+            "aa287e88923b8668e5fb1b4af661093ecb5f958058456dfd058982b2df05cdb1",
         // Decision150 exposes host status reads to granted administrators. Bootstrap
         // advertises that fixed read without consulting the helper or archive.
         // WEB013 registers strict repository presentation routes in the reviewed

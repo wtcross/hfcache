@@ -43,8 +43,13 @@ import type {
     ResourceMutationResult,
 } from "../state/modern-session";
 
+import { createStorageTargetsApi } from "./storage-targets";
+import { createTargetLibraryApi } from "./target-library";
+import { createTargetJobsApi, sameJobStorage } from "./target-jobs";
+import type { JobAction, JobActionIdentity } from "./target-jobs";
+
 type Decoder<T> = (value: unknown) => T;
-interface Contract<S, F> {
+export interface Contract<S, F> {
     readonly responseKind:
         | "read"
         | "indexed_read"
@@ -217,7 +222,7 @@ const envelopeFields = [
     "started_at",
     "warnings",
 ];
-function wrapper(raw: unknown): {
+export function decodeReadWrapper(raw: unknown): {
     response: wire.ClientRead;
     payload: unknown;
 } {
@@ -257,6 +262,10 @@ function typedResponse<T>(
         envelope: Object.freeze({ ...response.envelope, data: payload }),
     });
 }
+export function jobStorageLink(scope: ApiScope, jobId: string): string {
+    return `<${uriPath(scope.publicPrefix + "/api/v3/jobs/" + jobId + "/storage")}>; rel="storage-scope"`;
+}
+
 function canonicalInput(value: unknown): unknown {
     return parseWireJson(serializeRequestJson(value));
 }
@@ -344,7 +353,7 @@ const JOB_STREAM_BYTES = 1024 * 1024;
 const JOB_FRAME_BYTES = 256 * 1024;
 const JOB_STREAM_FRAMES = 512;
 
-function validateJobPage(
+export function validateJobPage(
     page: wire.JobEventPage,
     jobId: string,
     after: number,
@@ -516,6 +525,9 @@ class JobFrameDecoder {
 
 export class ApiClient {
     readonly scope: ApiScope;
+    readonly storageTargets: ReturnType<typeof createStorageTargetsApi>;
+    readonly targetLibrary: ReturnType<typeof createTargetLibraryApi>;
+    readonly targetJobs: ReturnType<typeof createTargetJobsApi>;
     private readonly fetcher: typeof globalThis.fetch;
     private readonly authenticationMethod: "basic" | "bearer" | null;
     private readonly timeoutMs: number;
@@ -524,14 +536,7 @@ export class ApiClient {
     private qualifiedArchives = new Map<string, string>();
     private readonly operations = new Map<string, wire.ClientOperation>();
     private jobStreams = 0;
-    private readonly jobActions = new Map<
-        string,
-        {
-            readonly target?: string;
-            readonly actionId?: string;
-            readonly childId?: string;
-        }
-    >();
+    private readonly jobActions = new Map<string, JobActionIdentity>();
     constructor(options: ApiClientOptions) {
         this.scope = createApiScope(options.scope);
         if (
@@ -547,6 +552,65 @@ export class ApiClient {
             throw new WireError("semantic");
         // A supplied native Window.fetch still requires its browser receiver.
         this.fetcher = (options.fetcher ?? globalThis.fetch).bind(globalThis);
+        this.targetLibrary = createTargetLibraryApi({
+            read: this.read.bind(this),
+            resourceWrite: this.resourceWrite.bind(this),
+        });
+        this.targetJobs = createTargetJobsApi({
+            scope: this.scope,
+            authenticationMethod: this.authenticationMethod,
+            read: this.read.bind(this),
+            jobWrite: this.jobWrite.bind(this),
+            jobAction: (kind, key) => this.jobActions.get(kind + ":" + key),
+            rememberJobAction: this.rememberJobAction.bind(this),
+            stream: (id, supplied, storage) =>
+                this.streamJobEvents(id, supplied, storage),
+        });
+        this.storageTargets = createStorageTargetsApi({
+            archiveId: this.scope.archiveId,
+            read: (contract, path, supplied) =>
+                this.read(contract, path, {}, supplied),
+            write: (contract, path, request, supplied) =>
+                this.resourceWrite(
+                    contract,
+                    request,
+                    supplied,
+                    () => ({}),
+                    path,
+                ),
+            submit: (contract, path, request, idempotencyKey, supplied) =>
+                this.jobWrite(
+                    contract,
+                    request,
+                    { ...supplied, idempotencyKey },
+                    202,
+                    (raw, http) => {
+                        const { response, payload } = decodeReadWrapper(raw);
+                        this.authority(response, true, false, true);
+                        if (
+                            response.next_cursor !== null ||
+                            response.envelope.exit_code !== 0 ||
+                            !contract.commands.includes(
+                                response.envelope.command,
+                            )
+                        )
+                            throw new WireError("semantic");
+                        const operation = contract.decodeSuccess(payload);
+                        if (
+                            http.headers.get("Location") !==
+                            uriPath(
+                                this.scope.publicPrefix +
+                                    "/api/v3/storage-operations/" +
+                                    operation.operation_id,
+                            )
+                        )
+                            throw new WireError("semantic");
+                        return operation;
+                    },
+                    undefined,
+                    path,
+                ),
+        });
         this.timeoutMs = options.timeoutMs ?? 30000;
         if (
             !Number.isSafeInteger(this.timeoutMs) ||
@@ -563,10 +627,11 @@ export class ApiClient {
         historical = false,
         nullable = false,
         nullableFingerprint = nullable,
+        archiveId = this.scope.archiveId,
     ): void {
         if (
-            (this.scope.archiveId !== null &&
-                this.scope.archiveId !== response.archive_id &&
+            (archiveId !== null &&
+                archiveId !== response.archive_id &&
                 !(nullable && response.archive_id === null)) ||
             (!nullable && response.archive_id === null) ||
             (!nullableFingerprint && response.config_fingerprint === null) ||
@@ -723,8 +788,28 @@ export class ApiClient {
                     problem,
                 };
             }
-            const decoded = wrapper(raw),
+            const decoded = decodeReadWrapper(raw),
                 result = decoded.response;
+            if (
+                contract.path.startsWith("/api/v3/jobs/") &&
+                !contract.path.endsWith("/{job_id}/storage")
+            ) {
+                let jobId: unknown;
+                if (isRecord(path) && typeof path.job_id === "string")
+                    jobId = path.job_id;
+                else if (
+                    isRecord(decoded.payload) &&
+                    isRecord(decoded.payload.job)
+                )
+                    jobId = decoded.payload.job.job_id;
+                if (
+                    typeof jobId !== "string" ||
+                    !canonicalHex(jobId, 32) ||
+                    response.headers.get("Link") !==
+                        jobStorageLink(this.scope, jobId)
+                )
+                    throw new WireError("semantic");
+            }
             const configOutcome =
                 contract.path === "/api/v1/config/applications/{operation_id}";
             const hostOutcome =
@@ -742,7 +827,17 @@ export class ApiClient {
             const durableJob =
                 contract.path.startsWith("/api/v2/jobs") ||
                 contract.path.startsWith("/api/v2/schedules") ||
-                contract.path.startsWith("/api/v2/library");
+                contract.path.startsWith("/api/v2/library") ||
+                contract.path.startsWith("/api/v3/library/") ||
+                contract.path.startsWith("/api/v3/jobs") ||
+                contract.path.startsWith("/api/v3/storage-targets") ||
+                contract.path.startsWith("/api/v3/storage-operations/");
+            const storedTargetResult =
+                contract.path === "/api/v3/jobs/{job_id}/result" ||
+                contract.path ===
+                    "/api/v3/jobs/{job_id}/attempts/{attempt_id}/result";
+            if (storedTargetResult !== (context.jobArchiveId !== undefined))
+                throw new WireError("semantic");
             const historical =
                 durableJob ||
                 contract.path.startsWith("/api/v1/operations/") ||
@@ -767,6 +862,7 @@ export class ApiClient {
                     contract.path === "/api/v1/config" ||
                     contract.path === "/api/v1/operations" ||
                     contract.path === "/api/v1/host/status",
+                context.jobArchiveId ?? this.scope.archiveId,
             );
             if (!contract.commands.includes(result.envelope.command))
                 throw new WireError("semantic");
@@ -1469,24 +1565,23 @@ export class ApiClient {
         }
     }
     private rememberJobAction(
-        kind: "cancel" | "retry",
+        kind: JobAction,
         retained: string,
-        value: {
-            readonly target?: string;
-            readonly actionId?: string;
-            readonly childId?: string;
-        },
+        value: JobActionIdentity,
     ): void {
         const identity = kind + ":" + retained,
             previous = this.jobActions.get(identity);
         if (
             previous !== undefined &&
-            (["target", "actionId", "childId"] as const).some(
+            ((["target", "actionId", "childId"] as const).some(
                 (name) =>
                     previous[name] !== undefined &&
                     value[name] !== undefined &&
                     previous[name] !== value[name],
-            )
+            ) ||
+                (previous.storage !== undefined &&
+                    value.storage !== undefined &&
+                    !sameJobStorage(previous.storage, value.storage)))
         )
             throw new WireError("semantic");
         this.jobActions.set(identity, { ...previous, ...value });
@@ -1502,18 +1597,26 @@ export class ApiClient {
         expectedStatus: 200 | 202,
         decode: (raw: unknown, response: Response) => T,
         bindIntent?: (retained: string) => void,
+        path: object = {},
     ): Promise<JobMutationResult<T>> {
         let retained: string, body: B, url: URL;
         let limits = NORMAL_JSON_LIMITS;
         try {
+            const storageOperation =
+                contract.path ===
+                "/api/v3/storage-targets/{target_id}/operations";
+            const readPlan =
+                contract.path === "/api/v3/jobs/plans" &&
+                this.scope.credentialClass === "rest-reader";
             if (
                 this.authenticationMethod === null ||
-                this.scope.credentialClass !== "rest-writer"
+                (storageOperation && this.authenticationMethod !== "basic") ||
+                (this.scope.credentialClass !== "rest-writer" && !readPlan)
             )
                 return { kind: "refused", reason: "authority" };
             if (
                 contract.method !== "POST" ||
-                !(expectedStatus === 202
+                !(expectedStatus === 202 && !storageOperation
                     ? contract.responseKind === "job_acceptance"
                     : contract.responseKind === "read")
             )
@@ -1534,7 +1637,7 @@ export class ApiClient {
             body = contract.decodeBody(
                 buildRequestInput(contract.path, request),
             );
-            url = this.url(contract, {}, {});
+            url = this.url(contract, path, {});
         } catch {
             return { kind: "refused", reason: "schema" };
         }
@@ -1712,9 +1815,12 @@ export class ApiClient {
         request: B,
         options: ReadOptions,
         binding: (body: B) => RequestBinding,
+        path: object = {},
     ): Promise<ResourceMutationResult<T>> {
         if (
             this.authenticationMethod === null ||
+            (contract.path.startsWith("/api/v3/") &&
+                this.authenticationMethod !== "basic") ||
             this.scope.credentialClass !== "rest-writer"
         )
             return { kind: "refused", reason: "authority" };
@@ -1737,7 +1843,7 @@ export class ApiClient {
             return { kind: "refused", reason: "authority" };
         const result = await this.read(
             contract,
-            {},
+            path,
             {},
             options,
             context,
@@ -1820,7 +1926,7 @@ export class ApiClient {
             options,
             200,
             (raw) => {
-                const decoded = wrapper(raw),
+                const decoded = decodeReadWrapper(raw),
                     response = decoded.response;
                 this.authority(response, true, false, true);
                 if (
@@ -1890,9 +1996,15 @@ export class ApiClient {
                 this.rememberJobAction("retry", options.idempotencyKey, {
                     target: sourceJobId,
                     childId: accepted.job.job_id,
+                    childConfirmed: true,
                 });
                 this.rememberJobLineage(accepted.job.job_id, sourceJobId);
                 return accepted;
+            },
+            (retained) => {
+                this.rememberJobAction("retry", retained, {
+                    target: sourceJobId,
+                });
             },
         );
     }
@@ -2319,6 +2431,7 @@ export class ApiClient {
     async streamJobEvents(
         jobId: string,
         options: JobStreamOptions,
+        storage?: wire.JobStorageScopeView,
     ): Promise<JobStreamResult> {
         const controller = new AbortController();
         const deadline = { expired: false };
@@ -2344,14 +2457,22 @@ export class ApiClient {
         });
         try {
             if (this.jobStreams >= 2) throw new WireError("bounds");
+            if (
+                storage !== undefined &&
+                wire.decodeJobStorageScopeView(canonicalInput(storage))
+                    .job_id !== jobId
+            )
+                throw new WireError("semantic");
             const url = this.url(
-                wire.routeContracts.jobs_stream_default,
+                storage === undefined
+                    ? wire.routeContracts.jobs_stream_default
+                    : wire.routeContracts.target_jobs_stream_default,
                 { job_id: jobId },
                 {},
             );
             const decoder = new JobFrameDecoder(
                 jobId,
-                this.scope.archiveId,
+                storage?.archive_id ?? this.scope.archiveId,
                 options.after,
             );
             const headers = new Headers({ Accept: "text/event-stream" });
@@ -2398,6 +2519,9 @@ export class ApiClient {
             }
             if (
                 response.status !== 200 ||
+                (storage !== undefined &&
+                    response.headers.get("Link") !==
+                        jobStorageLink(this.scope, jobId)) ||
                 response.headers.get("content-length") !== null ||
                 ![null, "identity"].includes(
                     response.headers.get("content-encoding"),

@@ -230,7 +230,8 @@ def qualified(monkeypatch):
         settings=SimpleNamespace(profile="native", archive_mode="manual-writer")
     )
     issuer: Any = object.__new__(ProtectedNativeIssuerService)
-    issuer.bootstrap = bootstrap
+    issuer.bootstrap, issuer._pid = bootstrap, os.getpid()
+    issuer._bus = SimpleNamespace(_mutex=RLock(), validate=lambda: None)
     issuer.require_registration_peer = lambda *_args: calls.append("issuer")
     coordinator: Any = object.__new__(ProtectedProviderCoordinator)
     coordinator.bootstrap, coordinator._thread = bootstrap, None
@@ -361,6 +362,7 @@ def test_receiver_poll_drain_keeps_pending_ack_until_same_actor_is_idle(qualifie
 
 def test_native_control_only_observes_the_exact_frozen_claim(qualified, monkeypatch):
     h = qualified
+    monkeypatch.setattr(h.listener._issuer, "manager_epoch_current", lambda: False)
     assert not h.composed.poll_start()
     assert h.composed.poll_start()
     original = message()
@@ -529,6 +531,39 @@ def initialization_receiver(qualified):
     h.probe = lambda: h.composed._control(msg, listener._peer).evidence_bytes
     h.artifact, h.programs, h.life = artifact, programs, life
     return h
+
+
+def test_all_readiness_probes_require_original_manager_epoch(initialization_receiver):
+    h = initialization_receiver
+    listener = h.listener
+    packet = listener._packet
+    policy = h.coordinator.bootstrap.settings.scope.approved_policies[0]
+    bus = listener._issuer._bus
+    calls = []
+
+    def lost_epoch():
+        calls.append("original manager")
+        raise issuer_service.ProviderIssuerServiceError
+
+    bus.validate = lost_epoch
+    bus._mutex = Lock()
+    for variant in (
+        {},
+        {"unmount_readiness": True},
+        {"initialize_readiness": True},
+        {"initialization_policies": True},
+    ):
+        probe = _native_readiness_message(packet, policy, "f" * 32, **variant)
+        with bus._mutex:
+            busy = h.composed._control(probe, listener._peer)
+        lost = h.composed._control(probe, listener._peer)
+        for reply in (busy, lost):
+            require_reply_scope(probe, reply)
+            assert reply.phase == "refused"
+            assert reply.error_code == "HFMNT010"
+            assert reply.evidence_bytes is reply.observation_bytes is None
+    assert calls == ["original manager"] * 4
+    assert h.composed._registration is h.actual
 
 
 def test_negotiated_initialization_policies_fit_the_full_native_frame(initialization_receiver):

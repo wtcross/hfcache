@@ -74,6 +74,12 @@ event stream. A progress snapshot that precedes a newer job status is labelled.
 | Needs attention                | The server cannot yet prove a safe final outcome. Review the item evidence and use **Refresh job state** to check for reconciliation. Preserve unresolved effects; do not infer failure, success or safe retry from silence.                                                                                                       |
 | Checking server state          | The response to a request was not verified. Follow the original-key GET procedure below; no replacement POST is sent automatically.                                                                                                                                                                                                |
 
+On a storage-enabled installation, job detail shows the admitted target, archive
+UUID and storage specification. A destination or default edit takes effect on
+later admissions. Opening an older job reads its frozen destination. A failed
+Sync retry continues on the same archive and specification.
+[Storage target identity](../storage-targets.md)
+
 Retry has its own new public ID and a **Retry of job** relation to the source.
 Original attempt results and aggregate reconciliation remain distinct. Partial,
 expired or unproduced original results stay explicit; the interface does not

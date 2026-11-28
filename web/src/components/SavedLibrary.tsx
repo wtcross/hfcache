@@ -1,6 +1,8 @@
 import { useEffect, useId, useSyncExternalStore } from "react";
 import type { SavedLibraryStore } from "../configuration/saved-library-state";
 import { Notice } from "../primitives";
+import { ActualStorageCopies } from "./ActualStorageCopies";
+import type { PlacementHref } from "./ActualStorageCopies";
 
 export interface SavedLibraryProps {
     readonly store: SavedLibraryStore;
@@ -10,12 +12,14 @@ export interface SavedLibraryProps {
         repositoryId: string,
     ) => void;
     readonly onOpenJob?: (jobId: string) => void;
+    readonly placementHref?: PlacementHref;
 }
 export function SavedLibrary({
     store,
     onAdd,
     onEdit,
     onOpenJob,
+    placementHref,
 }: SavedLibraryProps) {
     const state = useSyncExternalStore(store.subscribe, store.snapshot);
     const id = useId();
@@ -61,6 +65,18 @@ export function SavedLibrary({
                 {state.entries.map((entry) => {
                     const selector =
                         entry.repository.type + ":" + entry.repository.id;
+                    const targeted = "desired_target_id" in entry;
+                    const destination = targeted
+                        ? state.destinations.find(
+                              (target) =>
+                                  target.target_id === entry.desired_target_id,
+                          )
+                        : undefined;
+                    const canUseDestination =
+                        !targeted ||
+                        state.usableDestinations.includes(
+                            entry.desired_target_id,
+                        );
                     return (
                         <li key={selector}>
                             <h3>{selector}</h3>
@@ -72,6 +88,28 @@ export function SavedLibrary({
                                     : "Disabled"}
                                 .
                             </p>
+                            {targeted && (
+                                <>
+                                    <p>
+                                        Desired destination{" "}
+                                        {destination?.name ??
+                                            entry.desired_target_id}
+                                        .
+                                    </p>
+                                    {destination !== undefined &&
+                                        destination.desired_state !==
+                                            "enabled" && (
+                                            <p>
+                                                Choose an enabled destination in
+                                                Edit before requesting a job.
+                                            </p>
+                                        )}
+                                    <ActualStorageCopies
+                                        entry={entry}
+                                        placementHref={placementHref}
+                                    />
+                                </>
+                            )}
                             <p>
                                 Tags:{" "}
                                 {entry.repository.tags.length === 0
@@ -93,7 +131,9 @@ export function SavedLibrary({
                             <button
                                 type="button"
                                 disabled={
-                                    !state.canSync || !entry.repository.enabled
+                                    !state.canSync ||
+                                    !entry.repository.enabled ||
+                                    !canUseDestination
                                 }
                                 onClick={() => {
                                     void store.sync(entry);
@@ -101,6 +141,19 @@ export function SavedLibrary({
                             >
                                 Sync {selector}
                             </button>
+                            {targeted && (
+                                <button
+                                    type="button"
+                                    disabled={
+                                        !state.canPlan ||
+                                        !entry.repository.enabled ||
+                                        !canUseDestination
+                                    }
+                                    onClick={() => void store.plan(entry)}
+                                >
+                                    Plan {selector}
+                                </button>
+                            )}
                         </li>
                     );
                 })}

@@ -20490,6 +20490,117 @@
         "hfcache.job_models.GuardedJobSubmission.preconditions"
       ]
     },
+    "RequestGuardedTargetJobSubmission": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "schema_version",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [
+              "hfcache.job_models._two"
+            ],
+            "value": 2
+          },
+          "required": true
+        },
+        {
+          "name": "namespace",
+          "node": {
+            "kind": "literal",
+            "semantic_ids": [],
+            "value": "jobs-v2"
+          },
+          "required": true
+        },
+        {
+          "name": "selectors",
+          "node": {
+            "items": {
+              "kind": "string",
+              "max_codepoints": null,
+              "min_codepoints": null,
+              "pattern": null,
+              "semantic_ids": [
+                "hfcache.config_models._whole_selector"
+              ]
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": false
+        },
+        {
+          "name": "expected_entries",
+          "node": {
+            "items": {
+              "kind": "ref",
+              "name": "RequestExpectedLibraryEntry",
+              "semantic_ids": []
+            },
+            "kind": "array",
+            "max_items": 100,
+            "min_items": null,
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "expected_target_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "expected_archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "expected_spec_version",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "expected_spec_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": [
+        "hfcache.job_models.TargetJobSubmission.canonical",
+        "hfcache.job_models.GuardedTargetJobSubmission.preconditions"
+      ]
+    },
     "RequestInitializationSubmission": {
       "extra": "forbid",
       "fields": [
@@ -22829,6 +22940,22 @@
       "semantic_ids": [
         "hfcache.job_models.TargetJobSubmission.canonical"
       ]
+    },
+    "RequestTargetLibraryJobSubmission": {
+      "choices": [
+        {
+          "kind": "ref",
+          "name": "RequestTargetJobSubmission",
+          "semantic_ids": []
+        },
+        {
+          "kind": "ref",
+          "name": "RequestGuardedTargetJobSubmission",
+          "semantic_ids": []
+        }
+      ],
+      "kind": "union",
+      "semantic_ids": []
     },
     "RequestTargetVerificationSubmission": {
       "extra": "forbid",
@@ -25898,6 +26025,78 @@
               }
             ],
             "kind": "union",
+            "semantic_ids": []
+          },
+          "required": true
+        }
+      ],
+      "kind": "object",
+      "semantic_ids": []
+    },
+    "StorageTargetActions": {
+      "extra": "forbid",
+      "fields": [
+        {
+          "name": "target_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "archive_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_archive_id"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "version",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "spec_version",
+          "node": {
+            "kind": "integer",
+            "maximum": "9007199254740991",
+            "minimum": "1",
+            "semantic_ids": []
+          },
+          "required": true
+        },
+        {
+          "name": "spec_digest",
+          "node": {
+            "kind": "string",
+            "max_codepoints": null,
+            "min_codepoints": null,
+            "pattern": null,
+            "semantic_ids": [
+              "hfcache.models._parse_sha256"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "initialize_available",
+          "node": {
+            "kind": "boolean",
             "semantic_ids": []
           },
           "required": true
@@ -36134,7 +36333,7 @@
       "path": "/api/v3/jobs/syncs",
       "path_parameters": [],
       "query_parameters": [],
-      "request_body": "RequestTargetJobSubmission",
+      "request_body": "RequestTargetLibraryJobSubmission",
       "response_kind": "job_acceptance",
       "success": "TargetJobAcceptance"
     },
@@ -36151,7 +36350,7 @@
       "path": "/api/v3/jobs/plans",
       "path_parameters": [],
       "query_parameters": [],
-      "request_body": "RequestTargetJobSubmission",
+      "request_body": "RequestTargetLibraryJobSubmission",
       "response_kind": "job_acceptance",
       "success": "TargetJobAcceptance"
     },
@@ -36887,6 +37086,36 @@
       "request_body": null,
       "response_kind": "read",
       "success": "StorageTargetSpecIdentity"
+    },
+    {
+      "binding_ids": [],
+      "commands": [
+        "storage target actions"
+      ],
+      "cursor": "none",
+      "failure": [
+        "EmptyPayload"
+      ],
+      "id": "storage_actions",
+      "method": "GET",
+      "mode": "default",
+      "path": "/api/v3/storage-targets/{target_id}/actions",
+      "path_parameters": [
+        {
+          "name": "target_id",
+          "node": {
+            "kind": "string",
+            "max_codepoints": 256,
+            "min_codepoints": 1,
+            "pattern": null,
+            "semantic_ids": []
+          }
+        }
+      ],
+      "query_parameters": [],
+      "request_body": null,
+      "response_kind": "read",
+      "success": "StorageTargetActions"
     },
     {
       "binding_ids": [],
@@ -38102,6 +38331,10 @@
       "phase": "model",
       "source_hash": "db6d607b0ef42d2610defde24ca01796f38873a1d9b9249bf2f19b0836892737"
     },
+    "hfcache.job_models.GuardedTargetJobSubmission.preconditions": {
+      "phase": "model",
+      "source_hash": "f98c227c018fbdbe7f488d219afebf274db26bb74377ccd22f243929300d3901"
+    },
     "hfcache.job_models.JobAcceptance.creation": {
       "phase": "model",
       "source_hash": "ef089f9dd991f864ed83cdab138abdb654e19b1f37dc60f62cb46a71a7a753f8"
@@ -38472,7 +38705,7 @@
     },
     "job.attempt_result": {
       "phase": "context",
-      "source_hash": "33eb863b087eaa47b4ca68646cb5f7802b5fbc2d6ebcdb4f5dfa5ec33f2bfb6e"
+      "source_hash": "f02297eb7252554e2a56b17543aa66d4e3b72719650435ff863e5d1c58d28c66"
     },
     "job.cancellation": {
       "phase": "context",
@@ -38480,11 +38713,11 @@
     },
     "job.outcome": {
       "phase": "context",
-      "source_hash": "33eb863b087eaa47b4ca68646cb5f7802b5fbc2d6ebcdb4f5dfa5ec33f2bfb6e"
+      "source_hash": "f02297eb7252554e2a56b17543aa66d4e3b72719650435ff863e5d1c58d28c66"
     },
     "job.result": {
       "phase": "context",
-      "source_hash": "b320e358bd9773f3999904bb210ef93e0f70d1d1722141501f1601f350a344a7"
+      "source_hash": "dd42500b83551d0d884fccae15ec04dbe21cdc0144f58596819d846eea681813"
     },
     "library.resource": {
       "phase": "context",
@@ -38548,8 +38781,8 @@
     },
     "ui.html": {
       "phase": "context",
-      "source_hash": "befbd761d7f3d2b5dab739f9953e2923efb208a269ba3064d5a6b9140280cfef"
+      "source_hash": "aa287e88923b8668e5fb1b4af661093ecb5f958058456dfd058982b2df05cdb1"
     }
   },
-  "source_digest": "4aaf8234e7704ab0769c79466ae0172870350bb2de3578fbafd5a3a3e303850b"
+  "source_digest": "ba7eb9821af5798858713a1c5da5068e7fe9e703e146b536372216b7df8168f1"
 }

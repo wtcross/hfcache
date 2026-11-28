@@ -87,6 +87,7 @@ function configuration() {
                   : value["phase"] === "qualified"
                     ? "qualified"
                     : "full",
+        qualifiedActions: value["qualified_actions"] === true,
         qualified:
             value["phase"] === "qualified"
                 ? object(ready["qualified_read"])
@@ -470,6 +471,309 @@ test("normal saved Library, Settings and durable Jobs work without browser stora
                 originalBookmark: true,
                 filtersInBookmark: true,
             };
+            const entryUrl =
+                "/api/v3/library/entry?type=model&id=" +
+                encodeURIComponent(repository);
+            const before = await api(entryUrl);
+            const copies = (entry: Record<string, unknown>) => {
+                const rows = entry["actual_placements"];
+                if (!Array.isArray(rows))
+                    throw new Error("Missing placement inventory");
+                return rows.map((item: unknown) => {
+                    const row = object(item);
+                    return [
+                        row["target_id"],
+                        row["archive_id"],
+                        row["commit_sha"],
+                        row["publication_id"],
+                        row["manifest_digest"],
+                    ];
+                });
+            };
+            expect(before["desired_target_id"]).toBe(target);
+            expect(copies(before)).toHaveLength(2);
+            await page.goto(base + "/ui/library");
+            await page
+                .getByRole("button", {
+                    name: "Edit model:" + repository,
+                    exact: true,
+                })
+                .click();
+            const destination = page.getByRole("combobox", {
+                name: "Storage destination",
+                exact: true,
+            });
+            await expect(destination).toHaveValue(target);
+            await destination.focus();
+            await expect(destination).toBeFocused();
+            await expect(destination).toHaveAccessibleDescription(
+                /^Save changes where future work goes\. Existing copies stay where they are\./u,
+            );
+            const editorAccessibility = await new AxeBuilder({ page })
+                .include(".resource-configuration-editor")
+                .analyze();
+            expect(editorAccessibility.violations).toEqual([]);
+            await destination.selectOption("default");
+            await saved(page);
+            const after = await api(entryUrl);
+            expect(after["desired_target_id"]).toBe("default");
+            expect(copies(after)).toEqual(copies(before));
+            expect(after["version"]).toBe(Number(before["version"]) + 1);
+            const savedList = page.getByRole("region", {
+                name: "Saved Library",
+                exact: true,
+            });
+            await savedList
+                .getByText("Actual copies (2)", { exact: true })
+                .click();
+            const copyLinks = savedList.getByRole("link", {
+                name: /^Inspect publication /u,
+            });
+            await expect(copyLinks).toHaveCount(2);
+            const hrefs = await copyLinks.evaluateAll((elements) =>
+                elements.map((element) => element.getAttribute("href")),
+            );
+            for (const [id, , sha, publication] of copies(after)) {
+                expect(
+                    hrefs.some((href) =>
+                        href?.includes(
+                            "commit_sha=" +
+                                String(sha) +
+                                "&publication_id=" +
+                                String(publication) +
+                                "&tab=overview&target_id=" +
+                                String(id),
+                        ),
+                    ),
+                ).toBe(true);
+            }
+            await page.goto(base + "/ui/administration");
+            const storage = page.getByRole("region", {
+                name: "Storage targets",
+                exact: true,
+            });
+            await storage
+                .getByRole("combobox", { name: "Storage target", exact: true })
+                .selectOption(target);
+            const diagnostics = storage.getByText("Storage diagnostics", {
+                exact: true,
+            });
+            await diagnostics.focus();
+            await expect(diagnostics).toBeFocused();
+            await page.keyboard.press("Enter");
+            await expect(
+                storage.getByText("Capacity policy version", { exact: true }),
+            ).toBeVisible();
+            const storageAccessibility = await new AxeBuilder({ page })
+                .include("#administration-storage-targets")
+                .analyze();
+            expect(storageAccessibility.violations).toEqual([]);
+            await storage
+                .getByRole("button", { name: "Drain", exact: true })
+                .click();
+            await storage
+                .getByRole("button", { name: "Disable", exact: true })
+                .click();
+            await expect(
+                storage.getByRole("button", { name: "Retire", exact: true }),
+            ).toBeVisible();
+            expect(
+                (await api("/api/v3/storage-targets/" + target))[
+                    "desired_state"
+                ],
+            ).toBe("disabled");
+            expect(copies(await api(entryUrl))).toEqual(copies(before));
+            expect(
+                requests
+                    .filter((item) => item.method !== "GET")
+                    .map((item) => item.path),
+            ).toEqual([
+                fixture.prefix + "/api/v3/library/entries/save",
+                fixture.prefix + "/api/v3/storage-targets/" + target + "/edit",
+                fixture.prefix + "/api/v3/storage-targets/" + target + "/edit",
+            ]);
+            expect(errors).toEqual([]);
+            evidence.destinationEdit = {
+                repository,
+                source: target,
+                desired: "default",
+                savedVersion: after["version"],
+                copies: copies(after),
+                hrefs,
+                lifecycle: "disabled",
+            };
+            evidence.storageAccessibility = {
+                destinationKeyboardFocus: true,
+                diagnosticsKeyboardDisclosure: true,
+                editorViolations: editorAccessibility.violations,
+                administrationViolations: storageAccessibility.violations,
+            };
+            if (fixture.qualifiedActions) {
+                // This owner has a real original writer; protected managed writers
+                // have their own installed qualification. Create source jobs through
+                // the original admission API and act on them from the qualified UI.
+                async function admitOriginal(command: "syncs" | "plans") {
+                    const response = await context.request.post(
+                        base + "/api/v2/jobs/" + command,
+                        {
+                            headers: {
+                                Origin: fixture.origin,
+                                "X-Hfcache-Request": "1",
+                                "Idempotency-Key":
+                                    "fixture-original-" + command,
+                            },
+                            data: {
+                                schema_version: 1,
+                                namespace: "jobs-v1",
+                                selectors: ["model:" + repository],
+                            },
+                        },
+                    );
+                    expect(response.status()).toBe(202);
+                    return text(
+                        object(object(await response.json())["job"])["job_id"],
+                    );
+                }
+                async function recoverAction(
+                    id: string,
+                    action: "retries" | "cancellations",
+                ) {
+                    const path = fixture.prefix + "/api/v3/jobs/" + action;
+                    await page.goto(base + "/ui/jobs/" + id);
+                    const start = requests.length;
+                    let resultId = "";
+                    await page.route("**" + path, async (route) => {
+                        expect(route.request().method()).toBe("POST");
+                        const response = await route.fetch({ maxRetries: 0 });
+                        expect(response.status()).toBe(
+                            action === "retries" ? 202 : 200,
+                        );
+                        const body: unknown = await response.json();
+                        const accepted =
+                            action === "retries" ? object(body) : payload(body);
+                        resultId = text(object(accepted["job"])["job_id"]);
+                        await route.abort("failed");
+                    });
+                    await page
+                        .getByRole("button", {
+                            name:
+                                action === "retries"
+                                    ? "Retry failed"
+                                    : "Cancel",
+                            exact: true,
+                        })
+                        .click();
+                    const check = page.getByRole("button", {
+                        name: "Check server state",
+                        exact: true,
+                    });
+                    await check.click();
+                    await expect(check).toHaveCount(0);
+                    await expect(page).toHaveURL(base + "/ui/jobs/" + resultId);
+                    await page.unroute("**" + path);
+                    const traffic = requests.slice(start);
+                    const posts = traffic.filter(
+                        (item) => item.method !== "GET",
+                    );
+                    expect(posts).toHaveLength(1);
+                    expect(posts[0]).toMatchObject({ method: "POST", path });
+                    expect(posts[0]?.key).toBeTruthy();
+                    expect(traffic).toContainEqual({
+                        method: "GET",
+                        path: path + "/keys",
+                        key: posts[0]?.key,
+                    });
+                    return resultId;
+                }
+                const failed = await admitOriginal("syncs");
+                await control("start-failed-worker");
+                await expect
+                    .poll(async () => (await control("status"))["transfer"])
+                    .toBe(true);
+                await control("release-worker");
+                await expect
+                    .poll(
+                        async () =>
+                            object((await detail(failed))["job"])["state"],
+                        { timeout: 30000 },
+                    )
+                    .toBe("failed");
+                await expect
+                    .poll(
+                        async () => (await control("status"))["workers_joined"],
+                        {
+                            timeout: 30000,
+                        },
+                    )
+                    .toBe(true);
+                const child = await recoverAction(failed, "retries");
+                expect(child).not.toBe(failed);
+                const scope = await api("/api/v3/jobs/" + failed + "/storage");
+                const childScope = await api(
+                    "/api/v3/jobs/" + child + "/storage",
+                );
+                expect(childScope).toMatchObject({
+                    job_id: child,
+                    target_id: scope["target_id"],
+                    archive_id: scope["archive_id"],
+                    spec_version: scope["spec_version"],
+                    snapshot_digest: scope["snapshot_digest"],
+                    binding_id: scope["binding_id"],
+                });
+                expect(scope).toMatchObject({
+                    target_id: "default",
+                    archive_id: selected["original_archive_id"],
+                });
+                expect(
+                    (await api("/api/v3/jobs/" + child + "/outcome"))[
+                        "retry_of"
+                    ],
+                ).toBe(failed);
+                const start = requests.length;
+                await page
+                    .getByRole("button", { name: "Cancel", exact: true })
+                    .click();
+                await expect(
+                    page.getByText(
+                        "The server confirmed this job was cancelled.",
+                        {
+                            exact: true,
+                        },
+                    ),
+                ).toBeVisible();
+                const direct = requests.slice(start);
+                expect(
+                    direct.filter((item) => item.method === "POST"),
+                ).toHaveLength(1);
+                expect(
+                    direct.some((item) =>
+                        item.path.endsWith("/cancellations/keys"),
+                    ),
+                ).toBe(false);
+                const queued = await admitOriginal("plans");
+                expect(await recoverAction(queued, "cancellations")).toBe(
+                    queued,
+                );
+                const targetScope = [
+                    scope["target_id"],
+                    scope["archive_id"],
+                    scope["snapshot_digest"],
+                ];
+                const actions = (await control("status"))["job_actions"];
+                expect(actions).toEqual([
+                    ["retry", failed, child, ...targetScope],
+                    ["cancel", child, null, ...targetScope],
+                    ["cancel", queued, null, ...targetScope],
+                ]);
+                expect(copies(await api(entryUrl))).toEqual(copies(before));
+                evidence.qualifiedJobActions = {
+                    failed,
+                    child,
+                    queued,
+                    actions,
+                };
+            }
+            expect(errors).toEqual([]);
             evidence.requests = requests;
             evidence.passed = true;
             return;

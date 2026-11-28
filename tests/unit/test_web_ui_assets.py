@@ -21,7 +21,7 @@ from hfcache.ui_models import UiAssetManifest
 from tests.fixtures.web_ui import SHELL, WIRE_DIGEST, make_profile
 
 
-def capture(profile):
+def capture(profile, **boundary):
     return capture_assets(
         profile.server,
         profile.policy,
@@ -30,6 +30,7 @@ def capture(profile):
         application_version=RuntimeVersions.measured().application,
         wire_source_digest=WIRE_DIGEST,
         environ={},
+        **boundary,
     )
 
 
@@ -143,6 +144,29 @@ def test_mount_bind_alias_is_rejected_without_opening_the_protected_target(monke
     monkeypatch.setattr(ui_assets.os, "open", lambda *_a, **_kw: pytest.fail("alias target opened"))
     with pytest.raises(ConfigurationError):
         capture(profile)
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_named_release_and_private_managed_binding_refuse_physical_alias_before_open(
+    monkeypatch, named
+):
+    profile = make_profile()
+    managed = profile.root / "managed"
+    source = profile.root / "other-release" if named else managed / "target"
+    snapshot = parse_mount_snapshot(
+        f"1 0 1:2 / / rw - ext4 owned rw\n"
+        f"2 1 1:2 {source} {profile.assets} ro - ext4 owned ro\n".encode()
+    )
+    monkeypatch.setattr(ui_assets, "read_mount_snapshot", lambda: snapshot)
+    monkeypatch.setattr(ui_assets.os, "open", lambda *_a, **_kw: pytest.fail("aliased root opened"))
+    with pytest.raises(ConfigurationError):
+        capture(profile, named_issuer_release=named, private_roots=(managed,))
+
+
+def test_named_release_refuses_assets_owned_by_the_unprivileged_server():
+    profile = make_profile()
+    with pytest.raises(ConfigurationError):
+        capture(profile, named_issuer_release=True)
 
 
 @pytest.mark.parametrize(

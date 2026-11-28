@@ -36,6 +36,7 @@ from hfcache.storage_models import (
     SavePlacementLibraryEntry,
     SelectDefaultStorageTarget,
     StorageResourceProfileView,
+    StorageTargetActions,
 )
 from hfcache.storage_provider_contract import (
     StorageProviderSubmission,  # noqa: TC001 - FastAPI resolves the request body annotation
@@ -302,6 +303,24 @@ def install_storage_routes(  # noqa: PLR0915 - closed versioned SQL resource reg
                 "storage spec identity",
                 state.spec_identity(identifier).model_dump(mode="json"),
             )
+
+        return await _publish(request, work)
+
+    @app.get(ROOT + "/{target_id}/actions", response_model=ReadResponse)
+    async def actions(request: Request, target_id: str) -> Response:
+        _no_query(request)
+        state, identifier = _state(request), _target(target_id)
+
+        def work() -> _PreparedStorage:
+            _complete(state)
+            target = state.spec_identity(identifier)
+            lane = _provider_lane(request)
+            initialize = False
+            if lane is not None and lane.state.targets is state and identifier != "default":
+                approved = lane.initialization_policies(lane.state)
+                initialize = lane.state.may_initialize(target, approved)
+            value = StorageTargetActions(**target.model_dump(), initialize_available=initialize)
+            return rendered(request, "storage target actions", value.model_dump(mode="json"))
 
         return await _publish(request, work)
 

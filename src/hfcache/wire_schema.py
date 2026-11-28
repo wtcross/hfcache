@@ -304,6 +304,10 @@ class Exporter:
                         "hfcache.job_models.JobSubmission",
                         "hfcache.job_models.GuardedJobSubmission",
                     },
+                    "hfcache.job_models.TargetLibraryJobSubmission": {
+                        "hfcache.job_models.TargetJobSubmission",
+                        "hfcache.job_models.GuardedTargetJobSubmission",
+                    },
                     "hfcache.job_models.NegotiatedJobDetail": {
                         "hfcache.job_models.JobDetail",
                         "hfcache.job_models.TargetJobDetail",

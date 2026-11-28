@@ -954,7 +954,9 @@ The same build exercises target-qualified Library and repository reads at
 the managed mount identity locally. The browser filters desired and observed
 placements, opens exact files on each target and reads the managed target's
 last-known inventory during an outage. Pass `--qualified-reads` to run that
-journey on its own.
+journey on its own. The full run continues through qualified Retry and Cancel,
+including lost acknowledgments and original-key lookup. Use `--qualified-actions`
+to run the two-target journey with those job actions and their worker drain.
 
 All fixtures use generated credentials and synthetic source-owned archives/state.
 A path, browser, API, SQL, worker or closure failure refuses acceptance and retains

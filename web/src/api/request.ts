@@ -162,7 +162,10 @@ export function buildRequestInput(route: string, value: unknown): unknown {
         };
     }
     if (
-        route === "/api/v2/library/entries/save" &&
+        [
+            "/api/v2/library/entries/save",
+            "/api/v3/library/entries/save",
+        ].includes(route) &&
         isRecord(raw.repository) &&
         Object.hasOwn(raw.repository, "tags")
     ) {
@@ -195,7 +198,11 @@ export function buildRequestInput(route: string, value: unknown): unknown {
             ...new Set(selectors.map((entry) => selected(entry, strip))),
         ].sort(compareCodePoints);
         if (
-            route === "/api/v2/jobs/syncs" &&
+            [
+                "/api/v2/jobs/syncs",
+                "/api/v3/jobs/syncs",
+                "/api/v3/jobs/plans",
+            ].includes(route) &&
             raw.schema_version !== undefined &&
             Array.isArray(raw.expected_entries)
         ) {

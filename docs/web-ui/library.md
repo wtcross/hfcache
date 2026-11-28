@@ -49,18 +49,18 @@ out what happened.
 
 ## Understand destination and actual copies
 
-A repository has one identity and one saved desired destination. Actual stored
-copies are separate observations. Saving destination B does not move or delete
-an existing A copy, and a successful Save does not prove B is reachable or has
-any publication. The versioned REST placement read returns both facts; the
-current browser does not yet present this target-aware view. Follow
-[Storage targets](../storage-targets.md) for register/test/select/drain/disable
-semantics and [the API](../api.md#desired-library-destination) for available
-request fields and explicit capability limits.
+In **Add repository** or **Edit**, choose a **Storage destination**. A new
+entry starts with the current enabled default. Saving a destination changes
+where future work should run. Existing copies keep their publication IDs,
+manifests and consumer locations.
 
-This synthetic example follows the same `model:org/model` throughout. The final
-row illustrates two observed copies of one revision, not a transfer performed by
-the current resource-only package:
+Expand **Actual copies** on the saved entry to inspect the archive UUID,
+commit SHA, publication ID, manifest digest and last observation on each
+target. Choose **Inspect publication** to open that exact copy. Sync or Plan
+checks the saved entry version and target specification at admission.
+[Storage targets](../storage-targets.md) covers share registration and drain.
+
+For a single repository, `model:org/model`, the Library can show these states.
 
 | State | Desired destination | Actual placements of this repository |
 | --- | --- | --- |

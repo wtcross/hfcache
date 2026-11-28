@@ -14,6 +14,7 @@ from typing import Literal
 
 import pytest
 
+from hfcache import job_ipc
 from hfcache.job_ipc import JobServer, receive_message
 from hfcache.job_protocol import (
     Claimed,
@@ -224,10 +225,12 @@ reply=client.claim(identity,binding)
 first=client.control();second=client.control()
 assert first==second and not first.cancel_requested and first.control=='continue'
 assert client.pending is None
-bad=WorkerControlRequest(schema_version=1,action='control',scope=reply.lease.scope,capability='e'*64)
-try:client._exchange(bad,WorkerControlReply)
-except JobProtocolError:pass
-else:raise AssertionError('unauthenticated cancellation control accepted')
+for scope,capability in [(reply.lease.scope,'e'*64),
+ (reply.lease.scope.model_copy(update={'epoch':reply.lease.scope.epoch+1}),reply.lease.capability)]:
+ bad=WorkerControlRequest(schema_version=1,action='control',scope=scope,capability=capability)
+ try:client._exchange(bad,WorkerControlReply)
+ except JobProtocolError:pass
+ else:raise AssertionError('control accepted a different scope or capability')
 ack=client.report(StartedPayload(kind='started',companion_device=1,companion_inode=2))
 assert ack.sequence==1
 client.report(DrainPayload(kind='drain'));client.finish()
@@ -236,7 +239,34 @@ client.report(DrainPayload(kind='drain'));client.finish()
         assert len(handler.controls) == 2
         assert handler.sequence == 2
         assert [r.sequence for r in handler.reports] == [1, 2]
-        assert server.rejected_messages == 1
+        assert server.rejected_messages == 2
+
+
+def test_control_reply_for_different_scope_is_a_hard_refusal(tmp_path, monkeypatch):
+    send = job_ipc.send_message
+
+    def wrong_scope(connection, reply, **options):
+        # Corrupt the completed wire reply after the trusted server's checks.
+        if isinstance(reply, WorkerControlReply):
+            scope = reply.scope.model_copy(update={"epoch": reply.scope.epoch + 1})
+            reply = reply.model_copy(update={"scope": scope})
+        send(connection, reply, **options)
+
+    monkeypatch.setattr(job_ipc, "send_message", wrong_scope)
+    with _server(tmp_path) as (path, _server_instance, handler):
+        _run(
+            path,
+            """
+reply=client.claim(identity,binding)
+try:client.control()
+except JobProtocolError as error:assert type(error) is JobProtocolError
+else:raise AssertionError('control reply changed the accepted scope')
+assert client.pending is None and client.lease==reply.lease
+""",
+        )
+        assert len(handler.controls) == 1
+        assert handler.sequence == 0
+        assert handler.reports == []
 
 
 def test_lost_ack_preserves_one_exact_pending_frame_and_never_reruns_domain(tmp_path):

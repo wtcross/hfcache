@@ -454,6 +454,11 @@ def test_live_unix_readiness_joins_registration_policy_and_admission(stopped_wir
     h = stopped_wire
     receiver = object.__new__(ProtectedNativeProviderReceiver)
     receiver._coordinator, receiver._listener = h.coordinator, h.listener
+    issuer = h.listener._issuer
+    manager_lock = threading.RLock()
+    issuer._pid = os.getpid()
+    issuer._bus = SimpleNamespace(_mutex=manager_lock, validate=lambda: None)
+    receiver._issuer = issuer
     receiver._registration = h.locks
     receiver._started, receiver._draining, receiver._failed = True, False, False
     server = object.__new__(ipc.ProviderBrokerServer)
@@ -473,6 +478,11 @@ def test_live_unix_readiness_joins_registration_policy_and_admission(stopped_wir
     )
     packet = h.locks.registration
     message = _native_readiness_message(packet, (version, digest), "4" * 32)
+    with manager_lock:
+        busy = exchange(h.process, encode_request(message))
+    assert busy.phase == "refused"
+    assert busy.error_code == "HFMNT010"
+    assert busy.evidence_bytes is None
     response = exchange(h.process, encode_request(message))
     assert response.owner_id == message.owner_id
     assert response.phase == "observed"

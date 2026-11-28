@@ -296,6 +296,14 @@ def test_initialize_uses_frozen_binding_and_current_approved_pair(  # noqa: PLR0
     settings, app = _application(authority)
     _, library, jobs, basic, _ = authority
 
+    async def actions(client, path, spec, *, expected):
+        response = await client.get(path + "/actions")
+        assert response.status_code == 200, response.text
+        assert response.json()["envelope"]["data"] == {
+            **spec,
+            "initialize_available": expected,
+        }
+
     async def journey(address):
         state = _select_fixture_provider(app, library, jobs, monkeypatch)
         policy = state.targets.policy
@@ -315,6 +323,7 @@ def test_initialize_uses_frozen_binding_and_current_approved_pair(  # noqa: PLR0
             assert create.status_code == 200
             path = ROOT + "/" + create.json()["envelope"]["data"]["target_id"]
             spec = (await client.get(path + "/spec-identity")).json()["envelope"]["data"]
+            expected_identity = dict(spec)
             body = {
                 "action": "initialize",
                 "expected_spec_version": spec["spec_version"],
@@ -327,9 +336,11 @@ def test_initialize_uses_frozen_binding_and_current_approved_pair(  # noqa: PLR0
                     path + "/operations", json=body, headers={"Idempotency-Key": key}
                 )
 
+            await actions(client, path, expected_identity, expected=False)
             wrong = await submit("new")
             assert (wrong.status_code, wrong.json()["code"]) == (503, "HFAPI023")
             approved = ((policy.version, policy.digest),)
+            await actions(client, path, expected_identity, expected=named)
             if named:
                 calls = []
 
@@ -350,6 +361,7 @@ def test_initialize_uses_frozen_binding_and_current_approved_pair(  # noqa: PLR0
             first = await submit("new")
             if named:
                 assert first.status_code == 202, first.text
+                await actions(client, path, expected_identity, expected=False)
                 other = await submit("other")
                 assert (other.status_code, other.json()["code"]) == (409, "HFAPI007")
                 approved = ()
@@ -363,5 +375,56 @@ def test_initialize_uses_frozen_binding_and_current_approved_pair(  # noqa: PLR0
                     (int(named),),
                 )
                 assert not snap.query("SELECT 1 FROM storage_provider_claims")
+
+    asyncio.run(_tcp(settings, app, journey))
+
+
+def test_initialize_discovery_follows_unclaimed_target_lifecycle(authority, monkeypatch):
+    document = test_storage_targets_api.policy_payload()
+    document["bindings"][1].update(allow_initialization=True, archive_subdirectory="owned-child")
+    monkeypatch.setattr(test_storage_targets_api, "policy_payload", lambda: document)
+    settings, app = _application(authority)
+    _, library, jobs, basic, _ = authority
+
+    async def journey(address):
+        state = _select_fixture_provider(app, library, jobs, monkeypatch)
+        policy = state.targets.policy
+        assert policy is not None
+        monkeypatch.setattr(
+            app.state.storage_provider_lane._driver,
+            "current_initialization_policies",
+            lambda: ((policy.version, policy.digest),),
+        )
+        async with httpx.AsyncClient(base_url=address, trust_env=False, headers=basic) as client:
+            created = await client.post(
+                ROOT,
+                json={
+                    "name": "Second",
+                    "expected_archive_id": OTHER_ARCHIVE,
+                    "binding_id": "second",
+                },
+            )
+            assert created.status_code == 200, created.text
+            row = created.json()["envelope"]["data"]
+            path = ROOT + "/" + row["target_id"]
+            for lifecycle in ("enabled", "draining", "disabled", "retired"):
+                if lifecycle != "enabled":
+                    changed = await client.post(
+                        path + "/edit",
+                        json={
+                            "expected_version": row["version"],
+                            "name": row["name"],
+                            "desired_state": lifecycle,
+                        },
+                    )
+                    assert changed.status_code == 200, changed.text
+                    row = changed.json()["envelope"]["data"]
+                actions = await client.get(path + "/actions")
+                assert actions.status_code == 200, actions.text
+                observed = actions.json()["envelope"]["data"]
+                assert observed["version"] == row["version"]
+                assert observed["initialize_available"] is (lifecycle == "enabled")
+            with library.index.snapshot() as snapshot:
+                assert not snapshot.query("SELECT 1 FROM storage_provider_operations")
 
     asyncio.run(_tcp(settings, app, journey))

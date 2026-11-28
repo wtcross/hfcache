@@ -177,11 +177,14 @@ export function DurableJobsWorkspace({
                                     : "Sending request"}
                             </h2>
                             <p>
-                                {pending.kind === "sync"
-                                    ? "Sync for "
-                                    : pending.kind === "cancel"
-                                      ? "Cancellation for job "
-                                      : "Retry for job "}
+                                {
+                                    {
+                                        sync: "Sync for ",
+                                        plan: "Plan for ",
+                                        cancel: "Cancellation for job ",
+                                        retry: "Retry for job ",
+                                    }[pending.kind]
+                                }
                                 {pending.label}
                             </p>
                             {pending.phase === "checking" && (
@@ -302,6 +305,50 @@ export function DurableJobsWorkspace({
                                     </time>
                                 </dd>
                             </dl>
+                            {state.storage !== null &&
+                                state.storage.job_id === selectedJobId && (
+                                    <>
+                                        <p>
+                                            Storage destination{" "}
+                                            <code>
+                                                {state.storage.target_id}
+                                            </code>
+                                            .
+                                        </p>
+                                        <details>
+                                            <summary>Storage scope</summary>
+                                            <dl>
+                                                <dt>Archive UUID</dt>
+                                                <dd>
+                                                    <code>
+                                                        {
+                                                            state.storage
+                                                                .archive_id
+                                                        }
+                                                    </code>
+                                                </dd>
+                                                <dt>
+                                                    Storage specification
+                                                    version
+                                                </dt>
+                                                <dd>
+                                                    {state.storage.spec_version}
+                                                </dd>
+                                                <dt>
+                                                    Storage specification digest
+                                                </dt>
+                                                <dd>
+                                                    <code>
+                                                        {
+                                                            state.storage
+                                                                .snapshot_digest
+                                                        }
+                                                    </code>
+                                                </dd>
+                                            </dl>
+                                        </details>
+                                    </>
+                                )}
                             {job.state === "cancel_requested" && (
                                 <p>
                                     Cancellation has been requested. Work may

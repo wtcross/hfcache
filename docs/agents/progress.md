@@ -14921,3 +14921,9 @@ STG-004 completed on `a7122b92` on November 24. Target-pinned jobs and retry,
 publication-specific verification and stopped-worker recovery passed on the two
 owned NFS targets. The strict repository gate passed all 28 steps. The selected
 task is STG-005, target-qualified metadata and consumer locators.
+
+STG-005 completed on `d65855ac` on November 24. Four publications on the
+two owned NFS targets passed independent consumer verification. The shipped
+reader wheel and built browser returned their recorded locators. All 28
+strict gate steps passed. STG-006 is active for browser share management,
+Library destination selection and installed provider and job acceptance.

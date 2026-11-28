@@ -18,6 +18,7 @@ import { createHistoryStore } from "./operations/history-state";
 import { createMaintenanceStore } from "./operations/maintenance-state";
 import { createAdministrationReadStore } from "./administration/administration-read-state";
 import { createHostControlsStore } from "./administration/host-controls-state";
+import { createStorageTargetsStore } from "./administration/storage-targets-state";
 import { createDurableJobsStore } from "./operations/durable-jobs-state";
 import { createResourceConfigurationStore } from "./configuration/resource-configuration-state";
 import { createSavedLibraryStore } from "./configuration/saved-library-state";
@@ -95,9 +96,21 @@ export function mountApplication(
     const maintenance = createMaintenanceStore(controller);
     const administrationRead = createAdministrationReadStore(controller);
     const hostControls = createHostControlsStore(controller);
-    const durableJobs = createDurableJobsStore(controller.modern);
+    const port = controller.modern;
+    const storageTargets =
+        port.storageTargets === undefined
+            ? undefined
+            : createStorageTargetsStore({
+                  ...port.storageTargets,
+                  snapshot: () => port.snapshot(),
+                  subscribe: (listener) => port.subscribe(listener),
+                  createPrivateSlot: () => port.createPrivateSlot(),
+              });
+    void port.refreshStorageProfile?.();
+    const durableJobs = createDurableJobsStore(port);
     const savedLibrary = createSavedLibraryStore(controller.modern, {
         onSyncSavedEntry: durableJobs.submitSync,
+        onPlanSavedEntry: durableJobs.submitPlan,
     });
     const entry = createResourceConfigurationStore(controller.modern, {
         onSyncSavedEntry: durableJobs.submitSync,
@@ -107,6 +120,7 @@ export function mountApplication(
     });
     const policy = createResourceConfigurationStore(controller.modern);
     const modern = Object.freeze({
+        ...(storageTargets === undefined ? {} : { storageTargets }),
         jobs: durableJobs,
         savedLibrary,
         entry,
@@ -147,6 +161,7 @@ export function mountApplication(
         entry.dispose();
         policy.dispose();
         savedLibrary.dispose();
+        storageTargets?.dispose();
         durableJobs.dispose();
         controller.dispose();
     };

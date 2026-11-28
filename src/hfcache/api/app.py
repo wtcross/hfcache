@@ -919,6 +919,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
             application.state.qualified_profile = None
             application.state.storage_state = None
             application.state.storage_provider_policy = None
+            storage_policy = None
             read_index = None
             owns_read_index = False
             selected_runtime = None
@@ -1100,11 +1101,20 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         installed_source_digest,
                     )
 
+                    private_roots = (
+                        _native_issuer_fixture_startup.web_private_paths
+                        if _native_issuer_fixture_startup is not None
+                        else ()
+                    )
+                    if storage_policy is not None:
+                        private_roots += (Path(storage_policy.managed_mount_base),)
                     capture = capture_assets(
                         server,
                         application.state.policy,
                         state_root=state_root,
-                        instance_lock_path=instance_lock_path or Path("/run/hfcache/api.lock"),
+                        instance_lock_path=startup_lock.path,
+                        private_roots=private_roots,
+                        named_issuer_release=_native_issuer_fixture_startup is not None,
                         hub_token_file=hub_token_file,
                         application_version=RuntimeVersions.measured().application,
                         wire_source_digest=installed_source_digest(),

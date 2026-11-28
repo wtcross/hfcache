@@ -70,6 +70,7 @@ from hfcache.job_models import (
     FrozenLibraryIntent,
     FrozenVerificationIntent,
     GuardedJobSubmission,
+    GuardedTargetJobSubmission,
     JobAcceptance,
     JobDetail,
     JobEvent,
@@ -89,6 +90,7 @@ from hfcache.job_models import (
     TargetJobDetail,
     TargetJobSubmission,
     TargetLibraryIntent,
+    TargetLibraryJobSubmission,
     TargetVerificationIntent,
     TargetVerificationSubmission,
 )
@@ -154,6 +156,7 @@ from hfcache.storage_models import (
     StorageBindingView,
     StorageHealthView,
     StorageResourceProfileView,
+    StorageTargetActions,
     StorageTargetSpecIdentity,
     StorageTargetsView,
     StorageTargetView,
@@ -192,7 +195,7 @@ def request_samples() -> dict[str, dict[str, Any]]:
     """Hand inputs are validated/canonicalized by the original request models."""
     selector = f"model:{examples.REPOSITORY_ID}"
     candidate = "schema_version=1\n# exact literal candidate fixture\n"
-    bodies = {
+    bodies: dict[str, dict[str, Any]] = {
         "IntentRetirement": {"schema_version": 1, "confirm": "retire_unknown"},
         "ScheduleValidationRequest": {"on_calendar": "daily", "randomized_delay_sec": None},
         "ScheduleChangeRequest": {
@@ -319,6 +322,14 @@ def request_samples() -> dict[str, dict[str, Any]]:
             },
         },
     }
+    guarded_target = bodies["TargetJobSubmission"] | {
+        "expected_entries": [{"selector": selector, "version": 1}],
+        "expected_target_id": "second",
+        "expected_archive_id": examples.ARCHIVE_ID,
+        "expected_spec_version": 1,
+        "expected_spec_digest": examples.FINGERPRINT,
+    }
+    bodies["GuardedTargetJobSubmission"] = bodies["TargetLibraryJobSubmission"] = guarded_target
     bodies.update(recovery_request_bodies())
     result = {}
     for name, model in request_authorities().items():
@@ -336,6 +347,8 @@ def request_samples() -> dict[str, dict[str, Any]]:
                 SyncJobSubmission,
                 JobVerificationSubmission,
                 TargetJobSubmission,
+                GuardedTargetJobSubmission,
+                TargetLibraryJobSubmission,
                 TargetVerificationSubmission,
                 JobCancellationSubmission,
                 JobRetrySubmission,
@@ -517,6 +530,14 @@ def _storage_samples() -> list[BaseModel]:
         recorded_at=examples.at("2026-11-14T12:00:00Z"),
     )
     return [
+        StorageTargetActions(
+            target_id=second.target_id,
+            archive_id=second.archive_id,
+            version=second.version,
+            spec_version=second.spec_version,
+            spec_digest="e" * 64,
+            initialize_available=False,
+        ),
         StorageTargetSpecIdentity(
             target_id=second.target_id,
             archive_id=second.archive_id,
@@ -1995,6 +2016,7 @@ def covered_route_modes() -> set[tuple[str, str, str]]:
         "storage_register",
         "storage_target",
         "storage_spec_identity",
+        "storage_actions",
         "storage_edit",
         "storage_bind",
         "storage_default",
@@ -2173,6 +2195,7 @@ def _storage_malformed_candidates(name, value):
         "StorageHealthView",
         "StorageTargetView",
         "StorageTargetSpecIdentity",
+        "StorageTargetActions",
         "StorageTargetsView",
         "StorageResourceProfileView",
         "ActualStoragePlacement",
@@ -2196,7 +2219,7 @@ def _storage_malformed_candidates(name, value):
         if field in value and value[field] is not None:
             for invalid in ("target\n", "\uff41", "a" * 65, "", "Upper", "../escape"):
                 yield value | {field: invalid}
-    if name == "StorageTargetSpecIdentity":
+    if name in {"StorageTargetSpecIdentity", "StorageTargetActions"}:
         yield value | {"spec_digest": "A" * 64}
         yield value | {"spec_digest": "a" * 63}
     if "schema_version" in value:
@@ -2367,6 +2390,8 @@ def _target_job_malformed_candidates(name, value):
     model = name.removeprefix("Request")
     if model in {
         "TargetJobSubmission",
+        "GuardedTargetJobSubmission",
+        "TargetLibraryJobSubmission",
         "TargetVerificationSubmission",
         "TargetLibraryIntent",
         "TargetVerificationIntent",
@@ -2375,6 +2400,14 @@ def _target_job_malformed_candidates(name, value):
         yield value | {"namespace": "jobs-v1"}
         yield value | {"schema_version": 1}
         yield value | {"schema_version": 2.0}
+    if (
+        model in {"GuardedTargetJobSubmission", "TargetLibraryJobSubmission"}
+        and "expected_entries" in value
+    ):
+        yield value | {"expected_entries": []}
+        yield value | {"expected_spec_version": 0}
+        yield value | {"expected_spec_digest": "A" * 64}
+        yield value | {"expected_entries": [{"selector": "model:other/repo", "version": 1}]}
     if model == "TargetJobSubmission":
         yield value | {"selectors": ["model:org/name@" + "a" * 40]}
         yield value | {"target_id": "second"}

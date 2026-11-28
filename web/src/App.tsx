@@ -10,7 +10,12 @@ import {
     workspacePath,
 } from "./navigation";
 import type { Workspace } from "./navigation";
-import type { UiAdminPermission, UiBootstrap } from "./wire/generated";
+import type {
+    ActualStoragePlacement,
+    RepositoryConfig,
+    UiAdminPermission,
+    UiBootstrap,
+} from "./wire/generated";
 import {
     HostAdministration,
     SessionHostAdministration,
@@ -42,6 +47,7 @@ import type { JobsStore } from "./operations/jobs-state";
 import type { HistoryStore } from "./operations/history-state";
 import type { AdministrationReadStore } from "./administration/administration-read-state";
 import type { HostControlsStore } from "./administration/host-controls-state";
+import { StorageTargetsWorkspace } from "./components/StorageTargetsWorkspace";
 import { AdministrationWorkspace } from "./components/AdministrationWorkspace";
 import type {
     SessionController,
@@ -360,6 +366,28 @@ export function App({
     modern?: ModernApplication;
 }) {
     const base = validateBasePath(basePath);
+    function placementHref(
+        repository: RepositoryConfig,
+        copy: ActualStoragePlacement,
+    ): string {
+        return (
+            repositoryPath(
+                {
+                    repositoryType: repository.type,
+                    repositoryId: repository.id,
+                },
+                base,
+            ) +
+            repositoryFragment({
+                targetId: copy.target_id,
+                pair: {
+                    commitSha: copy.commit_sha,
+                    publicationId: copy.publication_id,
+                },
+                tab: "overview",
+            })
+        );
+    }
     const [pathname, setPathname] = useState(window.location.pathname);
     const [navigationOpen, setNavigationOpen] = useState(false);
     const main = useRef<HTMLElement>(null);
@@ -1005,6 +1033,7 @@ export function App({
                         <>
                             <SavedLibrary
                                 store={modern.savedLibrary}
+                                placementHref={placementHref}
                                 onAdd={() => {
                                     if (!modern.entry.openNew())
                                         setResourceNotice(
@@ -1027,6 +1056,7 @@ export function App({
                             />
                             <ResourceConfigurationEditor
                                 store={modern.entry}
+                                placementHref={placementHref}
                                 onOpenJob={(id) => {
                                     requestNavigation(base + "jobs/" + id);
                                 }}
@@ -1059,18 +1089,28 @@ export function App({
                             }}
                         />
                     ) : database && workspace === "administration" ? (
-                        <Panel title="Deployment and historical effects">
-                            <p>
-                                Protected deployment settings remain operator
-                                managed. Open Advanced history to inspect
-                                original configuration and host outcomes.
-                            </p>
-                            {controller !== undefined && host !== null && (
-                                <SessionHostAdministration
-                                    controller={controller}
-                                />
-                            )}
-                        </Panel>
+                        <>
+                            {modern?.storageTargets !== undefined &&
+                                controller?.modern.snapshot().storageProfile
+                                    ?.kind !== "legacy" && (
+                                    <StorageTargetsWorkspace
+                                        store={modern.storageTargets}
+                                    />
+                                )}
+                            <Panel title="Deployment and historical effects">
+                                <p>
+                                    Protected deployment settings remain
+                                    operator managed. Open Advanced history to
+                                    inspect original configuration and host
+                                    outcomes.
+                                </p>
+                                {controller !== undefined && host !== null && (
+                                    <SessionHostAdministration
+                                        controller={controller}
+                                    />
+                                )}
+                            </Panel>
+                        </>
                     ) : database && workspace === "maintenance" ? (
                         <Panel title="Maintenance">
                             <p>

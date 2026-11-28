@@ -125,6 +125,8 @@ class Harness:
         self.stop = self.runtime / "stop"
         self.workers = []
         self.controller = None
+        self.replacement = None
+        self.replacement_start = self.private / "replacement-start"
         self.socket_identities = {}
         self.env = {
             "PATH": os.environ.get("PATH", ""),
@@ -139,6 +141,29 @@ class Harness:
     def log(self, name):
         path = self.runtime / (name + ".log")
         return path.open("w")
+
+    def controller_process(self, spec, *, warm=False):
+        args = [sys.executable, "-m", "tests.unit.test_database_job_process", str(spec)]
+        if warm:
+            args.append(str(self.replacement_start))
+        with self.log("replacement" if warm else "controller") as log:
+            return subprocess.Popen(
+                args,
+                cwd=Path(__file__).resolve().parents[2],
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
+
+    def warm_replacement(self):
+        assert self.replacement is None
+        assert self.controller is not None
+        assert self.controller.poll() is None
+        self.replacement = self.controller_process(self.private / "controller.json", warm=True)
+        wait_for(self.replacement_start.with_suffix(".imported").exists)
 
     def start_controller(self, *, initialize):
         if self.controller is not None:
@@ -167,21 +192,20 @@ class Harness:
                 }
             )
         )
-        with self.log("controller") as log:
-            self.controller = subprocess.Popen(
-                [sys.executable, "-m", "tests.unit.test_database_job_process", str(spec)],
-                cwd=Path(__file__).resolve().parents[2],
-                env=self.env,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                close_fds=True,
-            )
+        if self.replacement is None:
+            self.controller = self.controller_process(spec)
+            log_name = "controller.log"
+        else:
+            assert not initialize
+            assert self.replacement.poll() is None
+            self.controller, self.replacement = self.replacement, None
+            self.replacement_start.touch(exist_ok=False)
+            log_name = "replacement.log"
         process = self.controller
+        assert process is not None
 
         def ready():
-            assert process.poll() is None, (self.runtime / "controller.log").read_text()
+            assert process.poll() is None, (self.runtime / log_name).read_text()
             return json.loads(self.ready.read_text()) if self.ready.exists() else None
 
         self.description = wait_for(ready)
@@ -312,6 +336,9 @@ class Harness:
         return path
 
     def close(self):
+        if self.replacement is not None:
+            self.replacement.kill()
+            self.replacement.wait(timeout=5)
         for process in self.workers:
             if process.poll() is None:
                 process.kill()
@@ -420,9 +447,20 @@ def test_real_sql_controller_restart_keeps_original_worker_attempt_and_frozen_pu
     )
     assert saved.status_code == 200, saved.text
     (h.runtime / "controls" / "allow-sync").touch()
+    h.warm_replacement()
+    (h.runtime / "controls" / "lose-control-reply").touch()
     worker = h.worker("original", barrier="resolved")
     barrier = h.barrier("original", "resolved")
+    # Hold the authenticated read reply after the original process received a
+    # legitimate heartbeat ACK, so the restart cuts precisely that read.
+    control = json.loads(h.barrier("original", "control-reply").read_text())
     before = h.sql("SELECT * FROM job_attempts WHERE job_id=?", (first,))[0]
+    assert control["job_id"] == first
+    assert control["attempt_id"] == before["attempt_id"]
+    assert h.sql(
+        "SELECT kind FROM job_worker_messages WHERE attempt_id=? AND sequence=?",
+        (control["attempt_id"], control["sequence"]),
+    ) == [{"kind": "heartbeat"}]
     assert h.detail(first)["items"][0]["commit_sha"] == SHA_A
     assert h.detail(second)["job"]["state"] == "queued"
     h.head.write_text(SHA_B)
@@ -988,13 +1026,18 @@ def install_claim_crash_fixture(runtime, private):
     sqlite3.connect = connect
 
 
-def controller_main(path):  # noqa: PLR0915 - one actual controller process lifetime
+def controller_main(path, replacement_start=None):  # noqa: PLR0915 - one actual controller process lifetime
     from hfcache.job_controller import ControllerLimits, JobController  # noqa: PLC0415
     from hfcache.job_ipc import JobServer  # noqa: PLC0415
     from hfcache.job_protocol import JobProtocolError  # noqa: PLC0415
     from hfcache.job_state import JobState  # noqa: PLC0415
     from hfcache.library_state import LibraryState  # noqa: PLC0415
 
+    if replacement_start is not None:
+        start = Path(replacement_start)
+        # Import only. The original still owns the database, sockets and locks.
+        start.with_suffix(".imported").touch(exist_ok=False)
+        wait_for(start.exists, timeout=30)
     spec = json.loads(Path(path).read_text())
     runtime = Path(spec["runtime"])
     install_claim_crash_fixture(runtime, Path(spec["secret"]).parent)
@@ -1021,6 +1064,7 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
         class CommitAcknowledgementLoss:
             dropped = False
             claim_dropped = False
+            control_heartbeat = None
 
             def claim(self, request, peer):
                 reply = controller.claim(request, peer)
@@ -1049,6 +1093,13 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
 
             def report(self, report, peer, *, role):
                 ack = controller.report(report, peer, role=role)
+                if (
+                    spec["initialize"]
+                    and report.payload.kind == "heartbeat"
+                    and (runtime / "controls" / "lose-control-reply").exists()
+                    and (runtime / "controls" / "original.resolved").exists()
+                ):
+                    self.control_heartbeat = (ack.scope, ack.sequence)
                 if spec["initialize"] and report.payload.kind == "resolved" and not self.dropped:
                     self.dropped = True
                     with (Path(spec["secret"]).parent / "ack-loss.jsonl").open("a") as stream:
@@ -1069,7 +1120,24 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
                 controller.drain()
 
             def control(self, request, peer, *, role):
-                return controller.control(request, peer, role=role)
+                reply = controller.control(request, peer, role=role)
+                heartbeat = self.control_heartbeat
+                if heartbeat is not None and request.scope == heartbeat[0]:
+                    self.control_heartbeat = None
+                    marker = runtime / "controls" / "original.control-reply"
+                    pending = marker.with_suffix(".pending")
+                    pending.write_text(
+                        json.dumps(
+                            {
+                                "job_id": reply.scope.job_id,
+                                "attempt_id": reply.scope.attempt_id,
+                                "sequence": heartbeat[1],
+                            }
+                        )
+                    )
+                    pending.replace(marker)
+                    wait_for(marker.with_name(marker.name + ".release").exists)
+                return reply
 
         handler = CommitAcknowledgementLoss()
         selection_file = runtime / "authority.json"
@@ -1199,4 +1267,4 @@ def controller_main(path):  # noqa: PLR0915 - one actual controller process life
 
 
 if __name__ == "__main__":
-    controller_main(sys.argv[1])
+    controller_main(*sys.argv[1:])

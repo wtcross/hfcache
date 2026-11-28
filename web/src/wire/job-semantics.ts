@@ -90,6 +90,7 @@ export const jobSemanticIds: readonly string[] = [
     "hfcache.job_models.TargetJobSubmission.canonical",
     "hfcache.job_models._two",
     "hfcache.job_models.GuardedJobSubmission.preconditions",
+    "hfcache.job_models.GuardedTargetJobSubmission.preconditions",
     "hfcache.job_models.FrozenLibraryIntent.scope",
     "hfcache.job_models.TargetLibraryIntent.scope",
     "hfcache.job_models.JobPrincipal.identity",
@@ -258,6 +259,19 @@ export function applyJobSemantic(id: string, value: unknown): void {
         case "hfcache.job_models.JobSubmission.canonical":
             check(canonical(strings(row.selectors ?? [])));
             return;
+        case "hfcache.job_models.GuardedTargetJobSubmission.preconditions": {
+            const selected = strings(row.selectors);
+            const expected = list(row.expected_entries)
+                .map(record)
+                .map((entry) => text(entry.selector));
+            check(
+                canonical(selected) &&
+                    canonical(expected) &&
+                    expected.length > 0 &&
+                    JSON.stringify(expected) === JSON.stringify(selected),
+            );
+            return;
+        }
         case "hfcache.job_models.GuardedJobSubmission.preconditions": {
             const selected = strings(row.selectors);
             const expected = list(row.expected_entries)

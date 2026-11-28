@@ -16,6 +16,12 @@ rows describe archive observations. Configuration-read and configuration-write
 grants are independent; protected host-status permission is not an extra Save
 prerequisite.
 
+On an installation with approved storage targets, the entry form includes
+**Storage destination**. New entries start with the enabled default. Changing
+the destination preserves every observed copy and applies to future jobs. Open
+**Actual copies** to follow an existing publication at its original location.
+[Choose a destination and inspect copies](library.md#understand-destination-and-actual-copies)
+
 ### Save a repository without starting work
 
 1. Choose **Add repository**, or **Edit model:namespace/name** or

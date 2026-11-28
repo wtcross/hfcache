@@ -73,6 +73,12 @@ class SelectedNativeProviderLane:
             and self._driver.phase is not SelectedStorageProviderPhase.HELD
         )
 
+    def initialization_policies(self, state: StorageProviderState) -> tuple[tuple[int, str], ...]:
+        """Read the authenticated initialization policies without issuing a provider operation."""
+        if not self.can_admit(state):
+            return ()
+        return self._driver.current_initialization_policies()
+
     def worker_dispatch_idle(self) -> bool:
         """A local commit predicate. A stopped SQL result can still have a live broker lease."""
         return self._driver.phase is SelectedStorageProviderPhase.IDLE

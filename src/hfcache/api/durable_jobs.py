@@ -37,7 +37,7 @@ from hfcache.job_models import (
     JobSubmission,
     JobVerificationSubmission,
     TargetJobAcceptance,
-    TargetJobSubmission,
+    TargetLibraryJobSubmission,
     TargetVerificationSubmission,
 )
 from hfcache.job_observation_models import JobEventCursor
@@ -272,12 +272,12 @@ def install_job_routes(app: FastAPI, render: Render, server: ServerConfig) -> No
         return await submit(request, JobCommand.VERIFY, body)
 
     @app.post(TARGET_SYNC, response_model=TargetJobAcceptance, status_code=202)
-    async def target_sync(request: Request, body: TargetJobSubmission) -> Response:
-        return await submit(request, JobCommand.SYNC, body)
+    async def target_sync(request: Request, body: TargetLibraryJobSubmission) -> Response:
+        return await submit(request, JobCommand.SYNC, body.root)
 
     @app.post(TARGET_PLAN, response_model=TargetJobAcceptance, status_code=202)
-    async def target_plan(request: Request, body: TargetJobSubmission) -> Response:
-        return await submit(request, JobCommand.PLAN, body)
+    async def target_plan(request: Request, body: TargetLibraryJobSubmission) -> Response:
+        return await submit(request, JobCommand.PLAN, body.root)
 
     @app.post(TARGET_VERIFY, response_model=TargetJobAcceptance, status_code=202)
     async def target_verify(request: Request, body: TargetVerificationSubmission) -> Response:

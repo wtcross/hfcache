@@ -110,6 +110,7 @@ STORAGE_ADMIN_READ_PATHS = (
     "/api/v3/storage-targets",
     "/api/v3/storage-targets/{target_id}",
     "/api/v3/storage-targets/{target_id}/spec-identity",
+    "/api/v3/storage-targets/{target_id}/actions",
     "/api/v3/storage-operations/{operation_id}",
     "/api/v3/library/entries",
     "/api/v3/library/entry",
@@ -147,8 +148,8 @@ JOBS_WRITER_POST_PATHS = (
 )
 TARGET_JOBS_READ_PATHS = tuple(path.replace("/api/v2/", "/api/v3/") for path in JOBS_READ_PATHS)
 TARGET_JOBS_POST_MODELS = {
-    "/api/v3/jobs/syncs": "TargetJobSubmission",
-    "/api/v3/jobs/plans": "TargetJobSubmission",
+    "/api/v3/jobs/syncs": "TargetLibraryJobSubmission",
+    "/api/v3/jobs/plans": "TargetLibraryJobSubmission",
     "/api/v3/jobs/verifications": "TargetVerificationSubmission",
     "/api/v3/jobs/cancellations": "JobCancellationSubmission",
     "/api/v3/jobs/retries": "JobRetrySubmission",
@@ -295,7 +296,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     if not docs_enabled:
         expected.remove(("GET", PREFIX + "/docs"))
     assert actual == expected
-    assert len(actual) == (116 if docs_enabled else 115)
+    assert len(actual) == (117 if docs_enabled else 116)
     documented = {
         (row[0].split(" ", 1)[0], PREFIX + row[0].split(" ", 1)[1])
         for row in matrix_rows()
@@ -336,7 +337,7 @@ def test_every_registered_rest_method_has_an_independent_security_case(configure
     targets_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1)) for line in lines[2:]
     }
-    assert len(targets_documented) == 8
+    assert len(targets_documented) == 9
     section = document.split("### Provider admission and observation\n", 1)[1].split("\n### ", 1)[0]
     provider_documented = {
         tuple(line.split("|")[1].strip().replace("`", "").split(" ", 1))
@@ -765,7 +766,7 @@ def test_storage_posts_have_independent_closed_models_and_no_host_authority_fiel
     }
     assert len(models) == 7
     assert set(models) == set(STORAGE_ADMIN_POST_PATHS)
-    assert len(STORAGE_ADMIN_READ_PATHS) == 7
+    assert len(STORAGE_ADMIN_READ_PATHS) == 8
     assert len(STORAGE_READ_PATHS) == 1
     host_fields = {
         "archive_id",
@@ -836,12 +837,24 @@ def test_durable_job_posts_have_explicit_closed_namespace_and_no_host_fields(con
         ]["schema"]
         assert request_schema == {"$ref": "#/components/schemas/" + model}
     selector = schema["components"]["schemas"]["TargetJobSubmission"]
+    guarded_target_selector = schema["components"]["schemas"]["GuardedTargetJobSubmission"]
+    assert schema["components"]["schemas"]["TargetLibraryJobSubmission"]["anyOf"] == [
+        {"$ref": "#/components/schemas/TargetJobSubmission"},
+        {"$ref": "#/components/schemas/GuardedTargetJobSubmission"},
+    ]
     verify = schema["components"]["schemas"]["TargetVerificationSubmission"]
-    for target_request in (selector, verify):
+    for target_request in (selector, guarded_target_selector, verify):
         assert target_request["additionalProperties"] is False
         assert target_request["properties"]["schema_version"]["const"] == 2
         assert target_request["properties"]["namespace"]["const"] == "jobs-v2"
     assert set(selector["properties"]) == {"schema_version", "namespace", "selectors"}
+    assert set(guarded_target_selector["properties"]) == set(selector["properties"]) | {
+        "expected_entries",
+        "expected_target_id",
+        "expected_archive_id",
+        "expected_spec_version",
+        "expected_spec_digest",
+    }
     assert set(verify["properties"]) == {
         "schema_version",
         "namespace",

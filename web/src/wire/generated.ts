@@ -1,6 +1,6 @@
-/** Generated from source digest 4aaf8234e7704ab0769c79466ae0172870350bb2de3578fbafd5a3a3e303850b. Run generate:wire; do not edit. */
+/** Generated from source digest ba7eb9821af5798858713a1c5da5068e7fe9e703e146b536372216b7df8168f1. Run generate:wire; do not edit. */
 export const WIRE_SOURCE_DIGEST =
-    "4aaf8234e7704ab0769c79466ae0172870350bb2de3578fbafd5a3a3e303850b";
+    "ba7eb9821af5798858713a1c5da5068e7fe9e703e146b536372216b7df8168f1";
 import {
     wireObject,
     wireRequestObject,
@@ -2005,6 +2005,16 @@ export type RequestGuardedJobSubmission = {
     readonly ["expected_entries"]: readonly RequestExpectedLibraryEntry[];
     readonly ["expected_policy_version"]: number | null;
 };
+export type RequestGuardedTargetJobSubmission = {
+    readonly ["schema_version"]: 2;
+    readonly ["namespace"]: "jobs-v2";
+    readonly ["selectors"]?: readonly string[];
+    readonly ["expected_entries"]: readonly RequestExpectedLibraryEntry[];
+    readonly ["expected_target_id"]: string;
+    readonly ["expected_archive_id"]: string;
+    readonly ["expected_spec_version"]: number;
+    readonly ["expected_spec_digest"]: string;
+};
 export type RequestInitializationSubmission = {
     readonly ["archive_root"]: string;
     readonly ["archive_id"]: string;
@@ -2252,6 +2262,8 @@ export type RequestTargetJobSubmission = {
     readonly ["namespace"]: "jobs-v2";
     readonly ["selectors"]?: readonly string[];
 };
+export type RequestTargetLibraryJobSubmission =
+    RequestTargetJobSubmission | RequestGuardedTargetJobSubmission;
 export type RequestTargetVerificationSubmission = {
     readonly ["schema_version"]: 2;
     readonly ["namespace"]: "jobs-v2";
@@ -2513,6 +2525,14 @@ export type StorageResourceProfileView = {
     readonly ["provider_operations_available"]: boolean;
     readonly ["target_aware_execution_available"]: boolean;
     readonly ["provider_policy_version"]: number | null;
+};
+export type StorageTargetActions = {
+    readonly ["target_id"]: string;
+    readonly ["archive_id"]: string;
+    readonly ["version"]: number;
+    readonly ["spec_version"]: number;
+    readonly ["spec_digest"]: string;
+    readonly ["initialize_available"]: boolean;
 };
 export type StorageTargetSpecIdentity = {
     readonly ["target_id"]: string;
@@ -12649,6 +12669,83 @@ export function decodeRequestGuardedJobSubmission(
         ["hfcache.job_models.GuardedJobSubmission.preconditions"],
     );
 }
+export function decodeRequestGuardedTargetJobSubmission(
+    value: unknown,
+): RequestGuardedTargetJobSubmission {
+    return checked(
+        ((input: unknown) => {
+            const object = wireRequestObject(
+                input,
+                [
+                    "schema_version",
+                    "namespace",
+                    "expected_entries",
+                    "expected_target_id",
+                    "expected_archive_id",
+                    "expected_spec_version",
+                    "expected_spec_digest",
+                ],
+                ["selectors"],
+            );
+            return Object.freeze({
+                ["schema_version"]: checked(
+                    wireLiteral(object["schema_version"], 2),
+                    ["hfcache.job_models._two"],
+                ),
+                ["namespace"]: wireLiteral(object["namespace"], "jobs-v2"),
+                ...(Object.hasOwn(object, "selectors")
+                    ? {
+                          ["selectors"]: wireArray(
+                              object["selectors"],
+                              (member: unknown) =>
+                                  checked(
+                                      wireString(member, null, null, null),
+                                      ["hfcache.config_models._whole_selector"],
+                                  ),
+                              null,
+                              100,
+                          ),
+                      }
+                    : {}),
+                ["expected_entries"]: wireArray(
+                    object["expected_entries"],
+                    (member: unknown) =>
+                        decodeRequestExpectedLibraryEntry(member),
+                    null,
+                    100,
+                ),
+                ["expected_target_id"]: wireString(
+                    object["expected_target_id"],
+                    null,
+                    null,
+                    "^[a-z0-9][a-z0-9-]{0,63}$",
+                ),
+                ["expected_archive_id"]: checked(
+                    wireString(object["expected_archive_id"], null, null, null),
+                    ["hfcache.models._parse_archive_id"],
+                ),
+                ["expected_spec_version"]: wireInteger(
+                    object["expected_spec_version"],
+                    "1",
+                    "9007199254740991",
+                ),
+                ["expected_spec_digest"]: checked(
+                    wireString(
+                        object["expected_spec_digest"],
+                        null,
+                        null,
+                        null,
+                    ),
+                    ["hfcache.models._parse_sha256"],
+                ),
+            });
+        })(value),
+        [
+            "hfcache.job_models.TargetJobSubmission.canonical",
+            "hfcache.job_models.GuardedTargetJobSubmission.preconditions",
+        ],
+    );
+}
 export function decodeRequestInitializationSubmission(
     value: unknown,
 ): RequestInitializationSubmission {
@@ -14249,6 +14346,16 @@ export function decodeRequestTargetJobSubmission(
         ["hfcache.job_models.TargetJobSubmission.canonical"],
     );
 }
+export function decodeRequestTargetLibraryJobSubmission(
+    value: unknown,
+): RequestTargetLibraryJobSubmission {
+    return wireUnion<
+        RequestTargetJobSubmission | RequestGuardedTargetJobSubmission
+    >(value, [
+        (member: unknown) => decodeRequestTargetJobSubmission(member),
+        (member: unknown) => decodeRequestGuardedTargetJobSubmission(member),
+    ]);
+}
 export function decodeRequestTargetVerificationSubmission(
     value: unknown,
 ): RequestTargetVerificationSubmission {
@@ -15753,6 +15860,49 @@ export function decodeStorageResourceProfileView(
                         wireInteger(member, "1", "9007199254740991"),
                     (member: unknown) => wireNull(member),
                 ],
+            ),
+        });
+    })(value);
+}
+export function decodeStorageTargetActions(
+    value: unknown,
+): StorageTargetActions {
+    return ((input: unknown) => {
+        const object = wireObject(input, [
+            "target_id",
+            "archive_id",
+            "version",
+            "spec_version",
+            "spec_digest",
+            "initialize_available",
+        ]);
+        return Object.freeze({
+            ["target_id"]: wireString(
+                object["target_id"],
+                null,
+                null,
+                "^[a-z0-9][a-z0-9-]{0,63}$",
+            ),
+            ["archive_id"]: checked(
+                wireString(object["archive_id"], null, null, null),
+                ["hfcache.models._parse_archive_id"],
+            ),
+            ["version"]: wireInteger(
+                object["version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["spec_version"]: wireInteger(
+                object["spec_version"],
+                "1",
+                "9007199254740991",
+            ),
+            ["spec_digest"]: checked(
+                wireString(object["spec_digest"], null, null, null),
+                ["hfcache.models._parse_sha256"],
+            ),
+            ["initialize_available"]: wireBoolean(
+                object["initialize_available"],
             ),
         });
     })(value);
@@ -17657,6 +17807,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestFullVerification(value);
         case "RequestGuardedJobSubmission":
             return decodeRequestGuardedJobSubmission(value);
+        case "RequestGuardedTargetJobSubmission":
+            return decodeRequestGuardedTargetJobSubmission(value);
         case "RequestInitializationSubmission":
             return decodeRequestInitializationSubmission(value);
         case "RequestInstalledPlan":
@@ -17765,6 +17917,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeRequestSyncSubmission(value);
         case "RequestTargetJobSubmission":
             return decodeRequestTargetJobSubmission(value);
+        case "RequestTargetLibraryJobSubmission":
+            return decodeRequestTargetLibraryJobSubmission(value);
         case "RequestTargetVerificationSubmission":
             return decodeRequestTargetVerificationSubmission(value);
         case "RequestValidationSubmission":
@@ -17817,6 +17971,8 @@ export function decodeNamed(name: string, value: unknown): unknown {
             return decodeStorageProviderOperationView(value);
         case "StorageResourceProfileView":
             return decodeStorageResourceProfileView(value);
+        case "StorageTargetActions":
+            return decodeStorageTargetActions(value);
         case "StorageTargetSpecIdentity":
             return decodeStorageTargetSpecIdentity(value);
         case "StorageTargetView":
@@ -24468,7 +24624,7 @@ export const routeContracts = {
             void _value;
             throw new WireError("schema");
         },
-        decodeBody: decodeRequestTargetJobSubmission,
+        decodeBody: decodeRequestTargetLibraryJobSubmission,
     },
     target_jobs_plan_default: {
         method: "POST",
@@ -24493,7 +24649,7 @@ export const routeContracts = {
             void _value;
             throw new WireError("schema");
         },
-        decodeBody: decodeRequestTargetJobSubmission,
+        decodeBody: decodeRequestTargetLibraryJobSubmission,
     },
     target_jobs_verify_default: {
         method: "POST",
@@ -25207,6 +25363,36 @@ export const routeContracts = {
             })(value),
         repeated: [],
         decodeSuccess: decodeStorageTargetSpecIdentity,
+        decodeFailure: (value: unknown): EmptyPayload =>
+            wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
+        decodeBody: wireNull,
+    },
+    storage_actions_default: {
+        method: "GET",
+        path: "/api/v3/storage-targets/{target_id}/actions",
+        commands: ["storage target actions"],
+        bindingIds: [],
+        responseKind: "read",
+        cursor: "none",
+        decodePath: (value: unknown): { readonly ["target_id"]: string } =>
+            ((input: unknown) => {
+                const object = wireObject(input, ["target_id"]);
+                return Object.freeze({
+                    ["target_id"]: wireString(
+                        object["target_id"],
+                        1,
+                        256,
+                        null,
+                    ),
+                });
+            })(value),
+        decodeQuery: (value: unknown): Readonly<Record<string, never>> =>
+            ((input: unknown) => {
+                wireObject(input, []);
+                return Object.freeze({});
+            })(value),
+        repeated: [],
+        decodeSuccess: decodeStorageTargetActions,
         decodeFailure: (value: unknown): EmptyPayload =>
             wireUnion<EmptyPayload>(value, [decodeEmptyPayload]),
         decodeBody: wireNull,
@@ -32371,7 +32557,7 @@ export const routeDefinitions = [
         path: "/api/v3/jobs/syncs",
         path_parameters: [],
         query_parameters: [],
-        request_body: "RequestTargetJobSubmission",
+        request_body: "RequestTargetLibraryJobSubmission",
         response_kind: "job_acceptance",
         success: "TargetJobAcceptance",
     },
@@ -32386,7 +32572,7 @@ export const routeDefinitions = [
         path: "/api/v3/jobs/plans",
         path_parameters: [],
         query_parameters: [],
-        request_body: "RequestTargetJobSubmission",
+        request_body: "RequestTargetLibraryJobSubmission",
         response_kind: "job_acceptance",
         success: "TargetJobAcceptance",
     },
@@ -32994,6 +33180,32 @@ export const routeDefinitions = [
         request_body: null,
         response_kind: "read",
         success: "StorageTargetSpecIdentity",
+    },
+    {
+        binding_ids: [],
+        commands: ["storage target actions"],
+        cursor: "none",
+        failure: ["EmptyPayload"],
+        id: "storage_actions",
+        method: "GET",
+        mode: "default",
+        path: "/api/v3/storage-targets/{target_id}/actions",
+        path_parameters: [
+            {
+                name: "target_id",
+                node: {
+                    kind: "string",
+                    max_codepoints: 256,
+                    min_codepoints: 1,
+                    pattern: null,
+                    semantic_ids: [],
+                },
+            },
+        ],
+        query_parameters: [],
+        request_body: null,
+        response_kind: "read",
+        success: "StorageTargetActions",
     },
     {
         binding_ids: [],

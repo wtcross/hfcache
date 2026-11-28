@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from pydantic import ValidationError
 
-from hfcache.errors import OperationError, RequestError
+from hfcache.errors import HfcacheError, OperationError, RequestError
 from hfcache.identity import new_run_id
 from hfcache.job_contract import ProductPolicy
 from hfcache.job_state import JobLimits, job_usage_sql
@@ -101,6 +101,7 @@ if TYPE_CHECKING:
 
     from hfcache.api.auth import Principal
     from hfcache.read_database import ReadIndex, SQLRow
+    from hfcache.storage_models import StorageTargetSpecIdentity
     from hfcache.storage_provider_protocol import ProviderMessage
     from hfcache.storage_provider_stopped_outcome import ProviderStoppedOutcome
     from hfcache.storage_provider_transport import (
@@ -766,6 +767,43 @@ class StorageProviderState:
         if len(rows) != 1:
             raise _unavailable()
         return _decode(*rows[0])
+
+    def may_initialize(
+        self, target: StorageTargetSpecIdentity, approved: tuple[tuple[int, str], ...]
+    ) -> bool:
+        """Presentation reuses the admission owner basis and includes every prior claim."""
+        if (
+            target.target_id == "default"
+            or not approved
+            or not self.has_initialization_absence_schema
+        ):
+            return False
+        spec = self.targets.get_spec(target.target_id, target.spec_version)
+        policy = self.targets.policy
+        if not isinstance(spec, BoundStorageSpec) or policy is None:
+            return False
+        if (spec.snapshot.provider_policy_version, spec.snapshot.provider_policy_digest) != (
+            policy.version,
+            policy.digest,
+        ):
+            return False
+        try:
+            self._require_initialization_binding(spec, policy, approved)
+        except HfcacheError:
+            return False
+        owners = provider_owner_rows_sql("''", absences=self._absences)
+        return bool(
+            self._query(
+                f"SELECT 1 FROM ({owners}) owner JOIN storage_target_heads h USING(target_id) "
+                "WHERE owner.target_id=? AND h.current_version=? AND owner.spec_version=? "
+                "AND h.desired_state='enabled' "
+                "AND owner.snapshot_digest=? AND owner.original=0 AND owner.possibly_realized=0 "
+                "AND owner.endpoint IS NULL AND NOT EXISTS (SELECT 1 "
+                "FROM storage_provider_operations o WHERE o.target_id=owner.target_id "
+                "AND o.state IN ('queued','running','uncertain'))",
+                (target.target_id, target.version, target.spec_version, target.spec_digest),
+            )
+        )
 
     def _require_initialization_binding(
         self,

@@ -625,7 +625,95 @@ export function createSessionController(options: SessionControllerOptions) {
             },
         });
     }
+    function discoverQualified(): Promise<QualifiedDiscovery> {
+        const generation = session.authGeneration;
+        const authority = bootstrap.authority;
+        const indexed = bootstrap.read_profile;
+        if (disposed || pageHidden || connection !== "connected")
+            return Promise.resolve({ kind: "aborted" });
+        if (authority.profile !== "database" || indexed === null)
+            return Promise.resolve({ kind: "absent" });
+        if (qualifiedProfile?.generation === generation)
+            return Promise.resolve(qualifiedProfile.discovery);
+        if (
+            qualifiedPending?.generation === generation &&
+            !qualifiedPending.signal.aborted
+        )
+            return qualifiedPending.promise;
+        const epoch = visibilityEpoch;
+        const port = client;
+        const controller = new AbortController();
+        const owner = "qualified-profile";
+        controlledReads.add(controller);
+        observationReads.add(controller);
+        const promise = reads
+            .run<QualifiedDiscovery>(owner, controller.signal, async () => {
+                if (!retention.claim(owner, READ_RESERVATION_BYTES))
+                    throw new StateCapacityError();
+                try {
+                    const result = await port.readQualifiedProfile({
+                        signal: controller.signal,
+                        responseByteLimit: 65536,
+                    });
+                    if (
+                        controller.signal.aborted ||
+                        pageHidden ||
+                        generation !== session.authGeneration ||
+                        epoch !== visibilityEpoch ||
+                        otherTabChanged
+                    )
+                        return { kind: "aborted" };
+                    if (
+                        result.kind === "api_problem" &&
+                        result.status === 401
+                    ) {
+                        unauthorized();
+                        return { kind: "aborted" };
+                    }
+                    let discovery: QualifiedDiscovery;
+                    if (
+                        result.kind === "success" &&
+                        result.payload.controller_id ===
+                            authority.controller_id &&
+                        result.payload.controller_id ===
+                            indexed.controller_id &&
+                        result.payload.original_archive_id ===
+                            authority.archive_id &&
+                        result.payload.original_archive_id ===
+                            indexed.archive_id
+                    ) {
+                        discovery = {
+                            kind: "selected",
+                            profile: result.payload,
+                        };
+                    } else if (result.kind === "route_absent") {
+                        discovery = { kind: "absent" };
+                    } else return { kind: "unavailable" };
+                    qualifiedProfile = { generation, discovery };
+                    return discovery;
+                } finally {
+                    retention.release(owner);
+                }
+            })
+            .catch((): QualifiedDiscovery => ({
+                kind: controller.signal.aborted ? "aborted" : "unavailable",
+            }))
+            .finally(() => {
+                controlledReads.delete(controller);
+                observationReads.delete(controller);
+                if (qualifiedPending?.promise === promise)
+                    qualifiedPending = null;
+            });
+        qualifiedPending = {
+            generation,
+            promise,
+            signal: controller.signal,
+        };
+        return promise;
+    }
     const modern = createModernSessionAdapter({
+        discoverQualified,
+        publish,
         context: () => ({
             bootstrap,
             session,
@@ -666,92 +754,7 @@ export function createSessionController(options: SessionControllerOptions) {
         get apiReads(): ReadApiClient {
             return client;
         },
-        discoverQualified(): Promise<QualifiedDiscovery> {
-            const generation = session.authGeneration;
-            const authority = bootstrap.authority;
-            const indexed = bootstrap.read_profile;
-            if (disposed || pageHidden || connection !== "connected")
-                return Promise.resolve({ kind: "aborted" });
-            if (authority.profile !== "database" || indexed === null)
-                return Promise.resolve({ kind: "absent" });
-            if (qualifiedProfile?.generation === generation)
-                return Promise.resolve(qualifiedProfile.discovery);
-            if (
-                qualifiedPending?.generation === generation &&
-                !qualifiedPending.signal.aborted
-            )
-                return qualifiedPending.promise;
-            const epoch = visibilityEpoch;
-            const port = client;
-            const controller = new AbortController();
-            const owner = "qualified-profile";
-            controlledReads.add(controller);
-            observationReads.add(controller);
-            const promise = reads
-                .run<QualifiedDiscovery>(owner, controller.signal, async () => {
-                    if (!retention.claim(owner, READ_RESERVATION_BYTES))
-                        throw new StateCapacityError();
-                    try {
-                        const result = await port.readQualifiedProfile({
-                            signal: controller.signal,
-                            responseByteLimit: 65536,
-                        });
-                        if (
-                            controller.signal.aborted ||
-                            pageHidden ||
-                            generation !== session.authGeneration ||
-                            epoch !== visibilityEpoch ||
-                            otherTabChanged
-                        )
-                            return { kind: "aborted" };
-                        if (
-                            result.kind === "api_problem" &&
-                            result.status === 401
-                        ) {
-                            unauthorized();
-                            return { kind: "aborted" };
-                        }
-                        let discovery: QualifiedDiscovery;
-                        if (
-                            result.kind === "success" &&
-                            result.payload.controller_id ===
-                                authority.controller_id &&
-                            result.payload.controller_id ===
-                                indexed.controller_id &&
-                            result.payload.original_archive_id ===
-                                authority.archive_id &&
-                            result.payload.original_archive_id ===
-                                indexed.archive_id
-                        ) {
-                            discovery = {
-                                kind: "selected",
-                                profile: result.payload,
-                            };
-                        } else if (result.kind === "route_absent") {
-                            discovery = { kind: "absent" };
-                        } else return { kind: "unavailable" };
-                        qualifiedProfile = { generation, discovery };
-                        return discovery;
-                    } finally {
-                        retention.release(owner);
-                    }
-                })
-                .catch((): QualifiedDiscovery => ({
-                    kind: controller.signal.aborted ? "aborted" : "unavailable",
-                }))
-                .finally(() => {
-                    controlledReads.delete(controller);
-                    observationReads.delete(controller);
-                    if (qualifiedPending?.promise === promise)
-                        qualifiedPending = null;
-                });
-            qualifiedPending = {
-                generation,
-                promise,
-                signal: controller.signal,
-            };
-            return promise;
-        },
+        discoverQualified,
         async readJobReadiness(options: ReadOptions = {}) {
             const auth = session;
             const epoch = visibilityEpoch;

@@ -52,3 +52,14 @@ Pure enforcement: [target contracts](../../src/hfcache/target_contract.py).
 projection tables and distinguishes unbound original adoption from bound execution
 snapshots. [Decision 174](decision-174.md) specifies protected selected-schema
 upgrade, retaining this record's immutable scope and compatibility requirements.
+
+## Browser storage selection
+
+The authenticated UI negotiates the installation's target-qualified profile and
+checks the original archive and controller IDs. The matching storage resource
+profile supplies capability observations. Registration uses the approved binding
+ID and expected archive UUID. Saving a destination checks the Library and target
+versions. An explicit Sync or Plan checks the saved entry versions and the
+reviewed immutable target spec when the server admits the job. Opening a copy
+uses its observed target, revision and publication ID. An unknown controller or
+uncertain reply retains the user's original request for reconciliation.

@@ -270,6 +270,14 @@ class DatabaseUIFixture(accepted.RuntimeFixture):
             owner.jobs.get(header.job_id).model_dump(mode="json")
             for header in owner.jobs.list(limit=100).jobs
         ]
+        if self.qualified is not None and self.workers:
+            with owner.jobs.index.snapshot() as snapshot:
+                result["job_actions"] = snapshot.query(
+                    "SELECT a.action,a.job_id,a.result_job_id,s.target_id,s.archive_id,"
+                    "s.snapshot_digest FROM job_action_bindings a JOIN job_storage_scopes s "
+                    "ON s.job_id=coalesce(a.result_job_id,a.job_id) "
+                    "ORDER BY a.created_at,a.action_id"
+                )
         result |= {
             "details": details,
             "workers_joined": all(child.poll() == 0 for child in self.workers)

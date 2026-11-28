@@ -245,6 +245,12 @@ class StorageTargetSpecIdentity(JobModel):
     spec_digest: Sha256
 
 
+class StorageTargetActions(StorageTargetSpecIdentity):
+    """Point-in-time protected provider capabilities for this exact target."""
+
+    initialize_available: bool
+
+
 class StorageTargetView(JobModel):
     target_id: TargetId
     archive_id: ArchiveIdField

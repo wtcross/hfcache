@@ -330,6 +330,76 @@ async def _prepare_targets(client, prefix, basic):
     return original, other
 
 
+def test_guarded_target_sync_and_plan_keep_the_reviewed_library_and_spec(authority, monkeypatch):
+    server, app = _application(authority)
+    available = {JobCommand.SYNC, JobCommand.PLAN}
+    monkeypatch.setattr(
+        job_api, "target_job_executor", lambda _request, _state: available.__contains__
+    )
+
+    async def journey(address):
+        async with httpx.AsyncClient(base_url=address, trust_env=False) as client:
+            original, target = await _prepare_targets(client, "", authority.basic)
+            spec = _data(
+                await client.get(
+                    STORAGE + f"/{target['target_id']}/spec-identity", headers=authority.basic
+                )
+            )
+            selector = f"{DATASET[0]}:{DATASET[1]}"
+            body = TARGET_BODY | {
+                "selectors": [selector],
+                "expected_entries": [{"selector": selector, "version": 1}],
+                "expected_target_id": spec["target_id"],
+                "expected_archive_id": spec["archive_id"],
+                "expected_spec_version": spec["spec_version"],
+                "expected_spec_digest": spec["spec_digest"],
+            }
+            writer, reader = _headers(authority.token), _headers(READER_TOKEN)
+            before = _authority_rows(authority.library.index)
+            for route, token, field, stale in (
+                ("/syncs", writer, "expected_entries", [{"selector": selector, "version": 2}]),
+                ("/plans", reader, "expected_spec_digest", "0" * 64),
+                ("/plans", reader, "expected_archive_id", original["archive_id"]),
+            ):
+                refused = await client.post(
+                    V3 + route, headers=token | _key("stale"), json=body | {field: stale}
+                )
+                assert refused.status_code == 409, refused.text
+            assert _authority_rows(authority.library.index) == before
+            plan = await client.post(V3 + "/plans", headers=reader | _key("plan"), json=body)
+            assert plan.status_code == 202, plan.text
+            assert plan.json()["storage"]["snapshot_digest"] == spec["spec_digest"]
+            sync = await client.post(V3 + "/syncs", headers=writer | _key("sync"), json=body)
+            assert sync.status_code == 202, sync.text
+            frozen = _data(await client.get(sync.headers["location"], headers=reader))["intent"]
+            assert frozen["entries"][0]["version"] == 1
+            assert frozen["target_id"] == spec["target_id"]
+            assert frozen["request"] == TARGET_BODY | {"selectors": [selector]}
+
+            repository = RepositoryConfig(type=DATASET[0], id=DATASET[1], revision="main")
+            _data(
+                await client.post(
+                    LIBRARY + "/entries/save",
+                    headers=authority.basic,
+                    json={
+                        "expected_version": 1,
+                        "repository": repository.model_dump(mode="json"),
+                        "desired_target_id": original["target_id"],
+                        "expected_target_version": original["version"],
+                    },
+                )
+            )
+            fresh = await client.post(V3 + "/syncs", headers=writer | _key("fresh"), json=body)
+            assert fresh.status_code == 409, fresh.text
+            available.clear()
+            replay = await client.post(V3 + "/syncs", headers=writer | _key("sync"), json=body)
+            assert replay.status_code == 202, replay.text
+            assert replay.headers["location"] == sync.headers["location"]
+            assert replay.json()["storage"] == sync.json()["storage"]
+
+    asyncio.run(_tcp(server, app, journey))
+
+
 async def _admit_and_read(client, prefix, route, key, body, *, target, headers):  # noqa: PLR0913 - journey inputs
     accepted = await client.post(prefix + V3 + route, headers=headers | _key(key), json=body)
     assert accepted.status_code == 202, accepted.text

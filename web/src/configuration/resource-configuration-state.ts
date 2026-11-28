@@ -1,11 +1,14 @@
 /** INV-025: CAS Save is offline intent; only Jobs owns the optional guarded Sync. */
 import type {
-    LibraryEntryView,
+    StorageTargetView,
+    StorageTargetsView,
     ProductPolicyView,
     RepositoryConfig,
     ProductPolicy,
 } from "../wire/generated";
-import type { ReadResult } from "../api/types";
+import type { ReadOptions, ReadResult } from "../api/types";
+import type { SavedLibraryEntry } from "../api/target-library";
+import { eligibleDestinations } from "./storage-destination";
 import type { EmptyPayload } from "../wire/generated";
 import type {
     ResourceMutationResult,
@@ -22,7 +25,10 @@ import {
 } from "./resource-draft";
 import type { EntryForm, PolicyForm } from "./resource-draft";
 import {
+    canSubmitTargetJob,
     resourceIdentity,
+    savedEntryJob,
+    storageMode,
     resourceReadable,
     resourceWritable,
 } from "./resource-session";
@@ -30,16 +36,20 @@ import type { ResourceSessionPort } from "./resource-session";
 import { encodedBytes } from "../state/retention-budget";
 
 export type ResourceComparison =
-    | { readonly kind: "entry"; readonly value: LibraryEntryView }
+    | { readonly kind: "entry"; readonly value: SavedLibraryEntry }
     | { readonly kind: "policy"; readonly value: ProductPolicyView }
     | { readonly kind: "missing" };
 export interface ResourceConfigurationSnapshot {
     readonly kind: "entry" | "policy";
     readonly phase: "idle" | "loading" | "ready" | "unavailable";
     readonly revision: number;
-    readonly entryBase: LibraryEntryView | null;
+    readonly entryBase: SavedLibraryEntry | null;
     readonly policyBase: ProductPolicyView | null;
     readonly entryForm: EntryForm | null;
+    readonly destinationMode: ReturnType<typeof storageMode>;
+    readonly destinationChoices: readonly StorageTargetView[];
+    readonly savedDestinationName: string | null;
+    readonly unavailableDestination: boolean;
     readonly policyForm: PolicyForm | null;
     readonly comparison: ResourceComparison | null;
     readonly dirty: boolean;
@@ -75,7 +85,8 @@ export function createResourceConfigurationStore(
     let kind: "entry" | "policy" = "entry";
     let phase: ResourceConfigurationSnapshot["phase"] = "idle";
     let revision = 0;
-    let entryBase: LibraryEntryView | null = null;
+    let entryBase: SavedLibraryEntry | null = null;
+    let registry: StorageTargetsView | null = null;
     let policyBase: ProductPolicyView | null = null;
     let form: EntryForm | null = null;
     let settings: PolicyForm | null = null;
@@ -95,6 +106,7 @@ export function createResourceConfigurationStore(
               readonly value: RepositoryConfig;
               readonly version: number;
               readonly removed: boolean;
+              readonly targetId?: string;
           }
         | {
               readonly kind: "policy";
@@ -112,6 +124,7 @@ export function createResourceConfigurationStore(
     }
     function clearValues() {
         entryBase = null;
+        registry = null;
         policyBase = null;
         form = null;
         settings = null;
@@ -138,9 +151,24 @@ export function createResourceConfigurationStore(
                 : settings === null
                   ? null
                   : preparePolicyDraft(settings);
-        const canRead = resourceReadable(session);
+        const destinationMode = storageMode(session);
+        const targeted = kind === "entry" && destinationMode === "target";
+        const canRead =
+            resourceReadable(session) &&
+            (kind === "policy" || destinationMode !== "unavailable");
+        const destinationChoices = eligibleDestinations(registry);
+        const destination = destinationChoices.find(
+            (target) => target.target_id === form?.destinationId,
+        );
+        const savedDestinationId =
+            entryBase !== null && "desired_target_id" in entryBase
+                ? entryBase.desired_target_id
+                : null;
         const canEdit =
-            resourceWritable(session) && pending === null && phase === "ready";
+            canRead &&
+            resourceWritable(session) &&
+            pending === null &&
+            phase === "ready";
         const valid = draft?.kind === "valid";
         snapshot = Object.freeze({
             kind,
@@ -149,6 +177,13 @@ export function createResourceConfigurationStore(
             entryBase,
             policyBase,
             entryForm: form,
+            destinationMode,
+            destinationChoices,
+            savedDestinationName:
+                registry?.targets.find(
+                    (target) => target.target_id === savedDestinationId,
+                )?.name ?? savedDestinationId,
+            unavailableDestination: targeted && destination === undefined,
             policyForm: settings,
             comparison,
             dirty: dirty(),
@@ -167,6 +202,7 @@ export function createResourceConfigurationStore(
                 verified &&
                 !uncertain &&
                 !conflict &&
+                (!targeted || destination !== undefined) &&
                 (dirty() ||
                     (kind === "entry" &&
                         (entryBase === null || entryBase.removed))),
@@ -179,6 +215,9 @@ export function createResourceConfigurationStore(
                 !conflict &&
                 !syncLocked &&
                 session.submitJobs &&
+                (!targeted ||
+                    (destination?.bound === true &&
+                        canSubmitTargetJob(session))) &&
                 options.onSyncSavedEntry !== undefined,
             canRemove:
                 canEdit &&
@@ -195,6 +234,7 @@ export function createResourceConfigurationStore(
     function retain(): boolean {
         const value = {
             entryBase,
+            registry,
             policyBase,
             form,
             settings,
@@ -231,6 +271,7 @@ export function createResourceConfigurationStore(
             generation: session.generation,
             visibility: session.visibilityEpoch,
             identity,
+            mode: storageMode(session),
         };
         publish();
         return {
@@ -242,6 +283,7 @@ export function createResourceConfigurationStore(
                 token.generation === session.generation &&
                 token.identity === identity &&
                 token.visibility === session.visibilityEpoch &&
+                (kind === "policy" || token.mode === storageMode(session)) &&
                 resourceReadable(session),
         };
     }
@@ -282,15 +324,20 @@ export function createResourceConfigurationStore(
             conflict = true;
             verified = false;
             notice =
-                "The saved version changed. Your draft is retained. Read the current version and review it before saving again.";
+                kind === "entry" && storageMode(session) === "target"
+                    ? "The saved entry or storage destination changed. Read the current version before saving. Your draft is retained."
+                    : "The saved version changed. Your draft is retained. Read the current version and review it before saving again.";
         } else {
             notice = action + " was unavailable. Your draft is retained.";
         }
     }
-    function selectEntry(value: LibraryEntryView) {
+    function selectEntry(value: SavedLibraryEntry) {
         kind = "entry";
         entryBase = value;
-        form = entryForm(value.repository);
+        form = entryForm(
+            value.repository,
+            "desired_target_id" in value ? value.desired_target_id : undefined,
+        );
         originalForm = form;
         policyBase = null;
         settings = null;
@@ -320,26 +367,61 @@ export function createResourceConfigurationStore(
         attempted = null;
         revision++;
     }
+    function readEntry(
+        type: "model" | "dataset",
+        id: string,
+        options: ReadOptions,
+    ) {
+        return storageMode(session) === "target"
+            ? port.targetLibrary?.readPlacementLibraryEntry(type, id, options)
+            : port.readLibraryEntry(type, id, options);
+    }
+    async function listDestinations(
+        options: ReadOptions,
+    ): Promise<StorageTargetsView | null> {
+        if (storageMode(session) !== "target") return null;
+        try {
+            const result =
+                await port.storageTargets?.listStorageTargets(options);
+            return result?.kind === "success" ? result.payload : null;
+        } catch {
+            return null;
+        }
+    }
     async function openEntry(
         repositoryType: "model" | "dataset",
         repositoryId: string,
     ): Promise<boolean> {
-        if (!resourceReadable(session) || dirty() || pending !== null)
+        if (
+            !resourceReadable(session) ||
+            storageMode(session) === "unavailable" ||
+            dirty() ||
+            pending !== null
+        )
             return false;
         clearValues();
         kind = "entry";
         phase = "loading";
         const work = begin("read");
-        let result: ReadResult<LibraryEntryView, EmptyPayload>;
+        let result: ReadResult<SavedLibraryEntry, EmptyPayload>;
+        const reading = { signal: work.signal };
+        const networkFailure = {
+            kind: "transport_failure",
+            reason: "network",
+        } as const;
+        let destinations: StorageTargetsView | null = null;
         try {
-            result = await port.readLibraryEntry(repositoryType, repositoryId, {
-                signal: work.signal,
-            });
+            [result, destinations] = await Promise.all([
+                readEntry(repositoryType, repositoryId, reading) ??
+                    networkFailure,
+                listDestinations(reading),
+            ]);
         } catch {
-            result = { kind: "transport_failure", reason: "network" };
+            result = networkFailure;
         }
         if (!work.current()) return false;
         finish();
+        registry = destinations;
         if (result.kind === "success") {
             selectEntry(result.payload);
             notice = result.payload.removed
@@ -347,7 +429,7 @@ export function createResourceConfigurationStore(
                 : null;
         } else if (result.kind === "api_problem" && result.status === 404) {
             form = Object.freeze({
-                ...newEntryForm(),
+                ...newEntryForm(registry?.default_target_id),
                 repositoryType,
                 repositoryId,
             });
@@ -394,19 +476,39 @@ export function createResourceConfigurationStore(
         return result.kind === "success";
     }
     function openNew(): boolean {
-        if (!resourceWritable(session) || dirty() || pending !== null)
+        const mode = storageMode(session);
+        if (
+            !resourceWritable(session) ||
+            mode === "unavailable" ||
+            dirty() ||
+            pending !== null
+        )
             return false;
         stop();
         clearValues();
         kind = "entry";
-        phase = "ready";
-        form = newEntryForm();
-        originalForm = form;
-        verified = true; // expected_version=0 checks absence atomically, including tombstones.
-        notice =
-            "Save records intent without contacting the Hub or starting a job.";
-        retain();
-        publish();
+        const prepare = () => {
+            phase = "ready";
+            form = newEntryForm(registry?.default_target_id);
+            originalForm = form;
+            verified = true; // expected_version=0 checks absence atomically, including tombstones.
+            notice =
+                "Save records intent without contacting the Hub or starting a job.";
+            retain();
+            publish();
+        };
+        if (mode === "target") {
+            phase = "loading";
+            const work = begin("read");
+            void listDestinations({ signal: work.signal }).then(
+                (destinations) => {
+                    if (!work.current()) return;
+                    finish();
+                    registry = destinations;
+                    prepare();
+                },
+            );
+        } else prepare();
         return true;
     }
     function setEntryForm(next: EntryForm): boolean {
@@ -416,6 +518,13 @@ export function createResourceConfigurationStore(
             entryBase !== null &&
             (next.repositoryType !== entryBase.repository.type ||
                 next.repositoryId !== entryBase.repository.id)
+        )
+            return false;
+        if (
+            next.destinationId !== form.destinationId &&
+            !snapshot.destinationChoices.some(
+                (target) => target.target_id === next.destinationId,
+            )
         )
             return false;
         const previous = form;
@@ -456,11 +565,7 @@ export function createResourceConfigurationStore(
         const work = begin("sync");
         let result;
         try {
-            result = await options.onSyncSavedEntry({
-                repositoryType: saved.repository.type,
-                repositoryId: saved.repository.id,
-                entryVersion: saved.version,
-            });
+            result = await options.onSyncSavedEntry(savedEntryJob(saved));
         } catch {
             result = { kind: "checking" } as const;
         }
@@ -486,21 +591,41 @@ export function createResourceConfigurationStore(
         const draft = prepareEntryDraft(form);
         if (draft.kind !== "valid") return;
         const expected = entryBase?.version ?? 0;
+        const mode = storageMode(session);
+        const destination = snapshot.destinationChoices.find(
+            (target) => target.target_id === form?.destinationId,
+        );
+        if (mode === "target" && destination === undefined) return;
         attempted = {
             kind: "entry",
             value: draft.value,
             version: expected,
             removed: false,
+            ...(destination === undefined
+                ? {}
+                : { targetId: destination.target_id }),
         };
         const intent = attempted;
         retain();
         const work = begin("save");
-        let result: ResourceMutationResult<LibraryEntryView>;
+        let result: ResourceMutationResult<SavedLibraryEntry>;
         try {
-            result = await port.saveLibraryEntry(
-                { expected_version: expected, repository: draft.value },
-                { signal: work.signal },
-            );
+            const request = {
+                expected_version: expected,
+                repository: draft.value,
+            };
+            const reading = { signal: work.signal };
+            result =
+                mode === "target" && destination !== undefined
+                    ? ((await port.targetLibrary?.savePlacementLibraryEntry(
+                          {
+                              ...request,
+                              desired_target_id: destination.target_id,
+                              expected_target_version: destination.version,
+                          },
+                          reading,
+                      )) ?? { kind: "refused", reason: "authority" })
+                    : await port.saveLibraryEntry(request, reading);
         } catch {
             result = { kind: "uncertain", reason: "network" };
         }
@@ -588,20 +713,28 @@ export function createResourceConfigurationStore(
             value: saved.repository,
             version: saved.version,
             removed: true,
+            ...("desired_target_id" in saved
+                ? { targetId: saved.desired_target_id }
+                : {}),
         };
         const intent = attempted;
         retain();
         const work = begin("remove");
-        let result: ResourceMutationResult<LibraryEntryView>;
+        let result: ResourceMutationResult<SavedLibraryEntry>;
         try {
-            result = await port.removeLibraryEntry(
-                {
-                    expected_version: saved.version,
-                    repository_type: saved.repository.type,
-                    repository_id: saved.repository.id,
-                },
-                { signal: work.signal },
-            );
+            const request = {
+                expected_version: saved.version,
+                repository_type: saved.repository.type,
+                repository_id: saved.repository.id,
+            };
+            const reading = { signal: work.signal };
+            result =
+                storageMode(session) === "target"
+                    ? ((await port.targetLibrary?.removePlacementLibraryEntry(
+                          request,
+                          reading,
+                      )) ?? { kind: "refused", reason: "authority" })
+                    : await port.removeLibraryEntry(request, reading);
         } catch {
             result = { kind: "uncertain", reason: "network" };
         }
@@ -650,21 +783,30 @@ export function createResourceConfigurationStore(
             return;
         const work = begin("compare");
         let result: ReadResult<
-            LibraryEntryView | ProductPolicyView,
+            SavedLibraryEntry | ProductPolicyView,
             EmptyPayload
         >;
+        let destinations: StorageTargetsView | null = null;
+        const reading = { signal: work.signal };
+        const networkFailure = {
+            kind: "transport_failure",
+            reason: "network",
+        } as const;
         try {
-            result =
-                kind === "policy"
-                    ? await port.readProductPolicy({ signal: work.signal })
-                    : await port.readLibraryEntry(type ?? "model", id ?? "", {
-                          signal: work.signal,
-                      });
+            if (kind === "policy")
+                result = await port.readProductPolicy(reading);
+            else
+                [result, destinations] = await Promise.all([
+                    readEntry(type ?? "model", id ?? "", reading) ??
+                        networkFailure,
+                    listDestinations(reading),
+                ]);
         } catch {
-            result = { kind: "transport_failure", reason: "network" };
+            result = networkFailure;
         }
         if (!work.current()) return;
         finish();
+        if (kind === "entry") registry = destinations;
         if (result.kind === "success") {
             const value = result.payload;
             if ("repository" in value) {
@@ -673,6 +815,9 @@ export function createResourceConfigurationStore(
                     attempted?.kind === "entry" &&
                     value.version === attempted.version + 1 &&
                     value.removed === attempted.removed &&
+                    ("desired_target_id" in value
+                        ? value.desired_target_id
+                        : undefined) === attempted.targetId &&
                     sameResource(value.repository, attempted.value);
                 notice = matches
                     ? "The current saved version matches the attempted change. Review it and choose how to continue."
@@ -711,7 +856,17 @@ export function createResourceConfigurationStore(
             conflict = false;
             uncertain = false;
             attempted = null;
-            originalForm = previousForm;
+            originalForm =
+                previousForm === null
+                    ? null
+                    : Object.freeze({
+                          ...previousForm,
+                          ...(registry !== null &&
+                          previousForm.destinationId === undefined
+                              ? { destinationId: registry.default_target_id }
+                              : {}),
+                      });
+            form = originalForm;
             comparison = null;
             revision++;
         }
@@ -775,10 +930,13 @@ export function createResourceConfigurationStore(
             previous.generation !== session.generation ||
             previous.visibilityEpoch !== session.visibilityEpoch ||
             previous.connection !== session.connection ||
-            previous.pageHidden !== session.pageHidden
+            previous.pageHidden !== session.pageHidden ||
+            (kind === "entry" && storageMode(previous) !== storageMode(session))
         ) {
             const wasWrite = pending === "save" || pending === "remove";
             stop();
+            if (kind === "entry") registry = null;
+            if (phase === "loading") phase = "idle";
             verified = false;
             if (wasWrite) uncertain = true;
             notice = wasWrite

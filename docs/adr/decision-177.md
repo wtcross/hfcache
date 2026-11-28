@@ -482,8 +482,13 @@ descriptions throughout realization, worker execution, drain and withdrawal.
 The issuer captures the fixed protected worker qualification and verifies the
 original case bootstrap inode in its service projection. Dedicated workers
 start with the realized mounts in private views and the original archive
-interlock. Web, MCP and the host helper stay disabled. Authenticated native
-provider readiness still gates provider operation admission.
+interlock. The running named issuer may serve the existing decision 147
+static UI to its protected Basic administrator through a separately isolated
+loopback TLS proxy. Its captured configuration pins the digest and the fixed
+Root-owned release directory beside the case state. Asset capture checks
+the private case paths and managed mount base for physical and lexical
+overlap. MCP and the host helper stay disabled. Authenticated native provider
+readiness still gates provider operation admission.
 
 Managed unmount readiness is a separate observation scoped to that same
 registration, approved policy and fresh nonce. The protected receiver confirms

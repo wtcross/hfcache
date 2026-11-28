@@ -13,6 +13,7 @@ export interface EntryForm {
     readonly enabled: boolean;
     readonly tags: string;
     readonly dependencies: string;
+    readonly destinationId?: string;
 }
 export interface PolicyForm {
     readonly publicationMode: "hardlink" | "copy";
@@ -30,7 +31,7 @@ export type ResourceDraft<T> =
     | { readonly kind: "valid"; readonly value: T }
     | { readonly kind: "invalid"; readonly message: string };
 
-export function newEntryForm(): EntryForm {
+export function newEntryForm(destinationId?: string): EntryForm {
     return Object.freeze({
         repositoryType: "model",
         repositoryId: "",
@@ -38,9 +39,13 @@ export function newEntryForm(): EntryForm {
         enabled: true,
         tags: "",
         dependencies: "",
+        ...(destinationId === undefined ? {} : { destinationId }),
     });
 }
-export function entryForm(repository: RepositoryConfig): EntryForm {
+export function entryForm(
+    repository: RepositoryConfig,
+    destinationId?: string,
+): EntryForm {
     return Object.freeze({
         repositoryType: repository.type,
         repositoryId: repository.id,
@@ -48,6 +53,7 @@ export function entryForm(repository: RepositoryConfig): EntryForm {
         enabled: repository.enabled,
         tags: repository.tags.join("\n"),
         dependencies: repository.declared_dependencies.join("\n"),
+        ...(destinationId === undefined ? {} : { destinationId }),
     });
 }
 export function policyForm(policy: ProductPolicy): PolicyForm {

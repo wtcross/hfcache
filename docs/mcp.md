@@ -389,7 +389,8 @@ diagnostics rather than enabling raw rejected-value/debug output.
 | Installation | Enablement and source |
 | --- | --- |
 | Base reader or REST-only | MCP is disabled by default; no optional import, source resolution or mount occurs |
-| Native service | Stage with explicit `--with-mcp`, install server and MCP extras, set `mcp_enabled=true`, and deliberately deliver a distinct protected source |
+| Native service with the ordinary release environment | Stage with explicit `--with-mcp`, install server and MCP extras, set `mcp_enabled=true`, and deliberately deliver a distinct protected source |
+| Native writer with the sealed storage-provider capsule | The approved capsule contains the server-only dependency set. Use a separately qualified MCP reader profile for whole-Library metadata. See [native provider deployment](storage-provider.md#prepare-a-native-launch-package). |
 | Selected rootless template | Already sets `mcp_enabled=true`; the fixed helper mounts the named Podman MCP-reader secret at `/run/secrets/hfcache.mcp-reader` |
 
 For native builds, `scripts/install-release.sh --with-mcp` selects the optional

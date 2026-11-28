@@ -395,12 +395,14 @@ approved issuer artifact reference. The
 unit text to standard output.
 
 ```bash
-python3 scripts/render-native-provider-api-drop-in.py '<approved-artifact-sha256>'
+python3 scripts/render-native-provider-api-drop-in.py --target-jobs '<approved-artifact-sha256>'
 ```
 
-For a running native target-job controller, render the drop-in with
-`--target-jobs`. This also binds the live kernel boot UUID read-only at
-`/run/hfcache-storage-provider/boot-id` inside the API service. Provision
+Both paused and running native database controllers measure the boot UUID
+when they open the selected job controller. The renderer's `--target-jobs`
+option binds the live kernel boot UUID read-only at
+`/run/hfcache-storage-provider/boot-id` inside the API service. Job admission
+is controlled separately by the selected authority's execution mode. Provision
 the protected provider runtime directory before starting the API.
 `ProcSubset=pid` and `ProtectProc=invisible` continue to apply. The API
 checks the procfs mount root, descriptor mount ID, read-only flags and boot

@@ -31,10 +31,13 @@ export type DurableJobReadPort = Pick<
     | "scope"
     | "readJobProgress"
     | "readJobEvents"
-    | "readJobResult"
     | "readJobOutcome"
     | "streamJobEvents"
->;
+> & {
+    readJobResult(
+        ...args: Parameters<ApiClient["readJobResult"]>
+    ): Promise<DurableJobResult>;
+};
 export type DurableJobResult = Awaited<ReturnType<ApiClient["readJobResult"]>>;
 type Failure = Exclude<
     ReadResult<never, never>,

@@ -8,8 +8,17 @@ existing copy. Each target has its own coherent
 
 The current opt-in database resource profile exposes versioned registration,
 lifecycle/default edits, Library destinations and exact job-storage observations
-under `/api/v3`. Use authenticated REST for these operations. Destination selection
-in the browser and CLI remains pending. The profile's
+under `/api/v3`. In the browser, open **Administration** and then **Storage
+targets**. Select an approved share, give it a name and enter its archive UUID.
+Registration saves its definition in SQLite. Use **Test/Adopt** to ask the
+provider to check the existing archive. Follow the operation until its observed
+status is available. Other Library entries remain available while it runs.
+
+In **Library**, add or edit a saved entry and choose its **Storage destination**.
+A new entry starts with the enabled default. Saving an edit preserves the
+existing publications at their recorded locations. An explicit Sync uses the
+saved entry and target specification. Open the repository to inspect each
+observed copy and its exact consumer locator. The profile's
 `provider_operations_available` flag reflects whether the protected provider is
 selected and accepting work.
 Installations exposing only schema-1 commands and schema-2 indexed reads support

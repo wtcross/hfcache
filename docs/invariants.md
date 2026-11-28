@@ -1883,6 +1883,12 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   durably acknowledges the failed result. Preserve custody for unclassified
   effects or partial initialization.
 
+The administrator's Storage and Library views bind a fresh profile to the
+selected controller and original archive UUID. Saving registration or desired
+placement writes only local SQL. Explicit provider and job actions carry their
+own version preconditions and observation identities. Opening a saved
+publication follows its observed target and publication ID.
+
 Contract: [Storage targets](storage-targets.md), decisions
 [171](adr/decision-171.md), [172](adr/decision-172.md),
 [173](adr/decision-173.md), [174](adr/decision-174.md) and

@@ -5,6 +5,11 @@ Installation targets 0.1.0 and 0.1.1 were not releases.
 
 ## 0.3.13 — Unreleased
 
+- Register an approved share in **Administration → Storage targets** and choose
+  its destination in **Library**. Sync and Plan check the saved entry and
+  destination before admission. Existing publications keep their locators.
+  [Manage storage targets](docs/storage-targets.md)
+
 - Read the Library across storage targets with the target-qualified metadata
   profile. Each repository lists its desired destination and observed copies.
   A copy's locator identifies the target, published export and exact manifest,

@@ -76,6 +76,7 @@ from hfcache.storage_models import (
     PlacementLibraryEntryView,
     PlacementLibraryPage,
     StorageResourceProfileView,
+    StorageTargetActions,
     StorageTargetSpecIdentity,
     StorageTargetsView,
     StorageTargetView,
@@ -149,6 +150,7 @@ AUTHORITIES: dict[str, Any] = {
     "ScheduleDecisionPage": ScheduleDecisionPage,
     "StorageTargetView": StorageTargetView,
     "StorageTargetSpecIdentity": StorageTargetSpecIdentity,
+    "StorageTargetActions": StorageTargetActions,
     "StorageTargetsView": StorageTargetsView,
     "StorageResourceProfileView": StorageResourceProfileView,
     "StorageProviderOperationView": StorageProviderOperationView,
@@ -477,6 +479,8 @@ REQUEST_MODELS = (
             "SyncJobSubmission",
             "JobVerificationSubmission",
             "TargetJobSubmission",
+            "GuardedTargetJobSubmission",
+            "TargetLibraryJobSubmission",
             "TargetVerificationSubmission",
         )
     }
@@ -1152,8 +1156,8 @@ DURABLE_JOB_ROUTES = (
 )
 
 _TARGET_JOB_BODIES = {
-    "jobs_sync": "TargetJobSubmission",
-    "jobs_plan": "TargetJobSubmission",
+    "jobs_sync": "TargetLibraryJobSubmission",
+    "jobs_plan": "TargetLibraryJobSubmission",
     "jobs_verify": "TargetVerificationSubmission",
 }
 _TARGET_JOB_RESULTS: dict[str | None, str | None] = {
@@ -1284,6 +1288,15 @@ STORAGE_RESOURCE_ROUTES = tuple(
             "/api/v3/storage-targets/{target_id}/spec-identity",
             "storage spec identity",
             "StorageTargetSpecIdentity",
+            None,
+            "none",
+        ),
+        (
+            "storage_actions",
+            "GET",
+            "/api/v3/storage-targets/{target_id}/actions",
+            "storage target actions",
+            "StorageTargetActions",
             None,
             "none",
         ),

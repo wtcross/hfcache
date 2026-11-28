@@ -5,6 +5,11 @@ import { ResourceConfigurationEditor } from "../src/components/ResourceConfigura
 import { SavedLibrary } from "../src/components/SavedLibrary";
 import { createResourceConfigurationStore } from "../src/configuration/resource-configuration-state";
 import { createSavedLibraryStore } from "../src/configuration/saved-library-state";
+import type { TargetLibraryApi } from "../src/api/target-library";
+import type {
+    PlacementLibraryEntryView,
+    StorageTargetView,
+} from "../src/wire/generated";
 import {
     resourcePort,
     resourceProblem,
@@ -51,6 +56,208 @@ test("keyboard form Save records intent and leaves Sync separate", async () => {
         repositoryId: "owned/new",
         entryVersion: 1,
     });
+});
+test("the Storage destination selector checks the target version and retains old copies", async () => {
+    const user = userEvent.setup();
+    const { port, update } = resourcePort();
+    const { archive_id, controller_id } = port.snapshot().authority;
+    if (archive_id === null || controller_id === null)
+        throw new Error("Missing authority.");
+    update({
+        storageProfile: {
+            kind: "available",
+            profile: {
+                schema_version: 1,
+                profile: "storage-targets-v1",
+                controller_id,
+                original_archive_id: archive_id,
+                original_target_id: "default",
+                registration_available: true,
+                library_destinations_available: true,
+                provider_operations_available: true,
+                target_aware_execution_available: true,
+                provider_policy_version: 1,
+            },
+        },
+    });
+    const binding = {
+        binding_id: "second",
+        name: "Second share",
+        server: "example.org",
+        export: "/archive",
+        capacity_domain: "shared",
+    };
+    const original: StorageTargetView = {
+        target_id: "default",
+        archive_id,
+        version: 2,
+        spec_version: 1,
+        name: "Original archive",
+        desired_state: "enabled",
+        original: true,
+        is_default: true,
+        bound: true,
+        binding: null,
+        provider_policy_version: 1,
+        capacity_domain: "shared",
+        capacity_policy_version: 1,
+        health: {
+            status: "ready",
+            observed_at: null,
+            provider_operation_id: null,
+            error_code: null,
+            message: null,
+        },
+    };
+    const second: StorageTargetView = {
+        ...original,
+        target_id: "second",
+        name: "Second archive",
+        original: false,
+        is_default: false,
+        version: 4,
+        archive_id: "e137cc81-e3b1-4a76-8eda-94d80e6c3961",
+        binding,
+    };
+    const actual: PlacementLibraryEntryView["actual_placements"] = [
+        {
+            target_id: "default",
+            archive_id,
+            commit_sha: "a".repeat(40),
+            publication_id: "b".repeat(32),
+            manifest_digest: "c".repeat(64),
+            membership: "current",
+            observed_at: null,
+            availability: "last_observed",
+        },
+    ];
+    const previous: PlacementLibraryEntryView = {
+        ...ownedEntry(),
+        desired_target_id: "default",
+        actual_placements: actual,
+    };
+    const targetLibrary = {
+        readPlacementLibraryEntries:
+            vi.fn<TargetLibraryApi["readPlacementLibraryEntries"]>(),
+        readPlacementLibraryEntry: vi
+            .fn<TargetLibraryApi["readPlacementLibraryEntry"]>()
+            .mockResolvedValue(resourceSuccess(previous)),
+        savePlacementLibraryEntry: vi
+            .fn<TargetLibraryApi["savePlacementLibraryEntry"]>()
+            .mockResolvedValueOnce(resourceProblem(409))
+            .mockResolvedValueOnce(
+                resourceSuccess({
+                    ...previous,
+                    version: 2,
+                    desired_target_id: "second",
+                }),
+            ),
+        removePlacementLibraryEntry:
+            vi.fn<TargetLibraryApi["removePlacementLibraryEntry"]>(),
+    } satisfies TargetLibraryApi;
+    const storageTargets = {
+        listStorageTargets: vi.fn(() =>
+            Promise.resolve(
+                resourceSuccess({
+                    targets: [
+                        original,
+                        second,
+                        {
+                            ...second,
+                            name: "Draining archive",
+                            target_id: "draining",
+                            desired_state: "draining" as const,
+                        },
+                        {
+                            ...second,
+                            name: "Unapproved archive",
+                            target_id: "unapproved",
+                            binding: {
+                                ...binding,
+                                server: "other.example.org",
+                            },
+                        },
+                    ],
+                    default_target_id: "default",
+                    default_version: 2,
+                    approved_bindings: [binding],
+                }),
+            ),
+        ),
+    };
+    const sync = vi.fn(() =>
+        Promise.resolve({ kind: "accepted", jobId: "a".repeat(32) } as const),
+    );
+    const store = createResourceConfigurationStore(
+        { ...port, targetLibrary, storageTargets },
+        { onSyncSavedEntry: sync },
+    );
+    closes.push(store.dispose);
+    store.openNew();
+    render(
+        <ResourceConfigurationEditor
+            store={store}
+            placementHref={(_repository, copy) =>
+                `/cached/${copy.target_id}/${copy.publication_id}`
+            }
+        />,
+    );
+    const destination = await screen.findByRole("combobox", {
+        name: "Storage destination",
+    });
+    expect(destination).toHaveValue("default");
+    expect(
+        screen.queryByRole("option", { name: "Draining archive" }),
+    ).toBeNull();
+    expect(
+        screen.queryByRole("option", { name: "Unapproved archive" }),
+    ).toBeNull();
+    await act(async () => {
+        await store.openEntry("model", "owned/repo");
+    });
+    await user.selectOptions(
+        screen.getByLabelText("Storage destination"),
+        "second",
+    );
+    await user.click(screen.getByRole("button", { name: "Save and sync" }));
+    expect(
+        await screen.findByText(
+            /The saved entry or storage destination changed/u,
+        ),
+    ).toBeVisible();
+    expect(sync).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Storage destination")).toHaveValue("second");
+    await user.click(
+        screen.getByRole("button", { name: "Read current version" }),
+    );
+    await user.click(
+        await screen.findByRole("button", {
+            name: "Keep draft on current version",
+        }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save and sync" }));
+    await screen.findByText(/Saved. Follow job/u);
+    expect(
+        targetLibrary.savePlacementLibraryEntry.mock.calls[1]?.[0],
+    ).toMatchObject({
+        expected_version: 1,
+        desired_target_id: "second",
+        expected_target_version: 4,
+    });
+    expect(sync).toHaveBeenCalledExactlyOnceWith({
+        repositoryType: "model",
+        repositoryId: "owned/repo",
+        entryVersion: 2,
+        desiredTargetId: "second",
+    });
+    expect(port.saveLibraryEntry).not.toHaveBeenCalled();
+    expect(screen.getByText("Saved destination Second archive.")).toBeVisible();
+    await user.click(screen.getByText("Actual copies (1)"));
+    expect(
+        screen.getByRole("link", {
+            name: "Inspect publication " + "b".repeat(32),
+        }),
+    ).toHaveAttribute("href", "/cached/default/" + "b".repeat(32));
 });
 test("409 comparison preserves invalid raw text until explicit discard or reviewed rebase", async () => {
     const user = userEvent.setup();

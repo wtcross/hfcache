@@ -109,6 +109,7 @@ export function validateApiProblem(problem: ClientProblem): void {
 }
 
 export interface RequestBinding {
+    readonly jobArchiveId?: string;
     readonly journalSource?: string;
     readonly onCalendar?: string;
     readonly randomizedDelaySec?: string | null;

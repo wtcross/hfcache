@@ -1322,7 +1322,7 @@ explicit capability flags:
 | --- | --- |
 | `registration_available` | A protected approved-binding policy was loaded at startup |
 | `library_destinations_available` | Versioned desired-placement resources are exposed |
-| `provider_operations_available` | A provider admission owner is selected with this exact SQL target owner; false in the current unqualified runtime profile |
+| `provider_operations_available` | The selected provider shares this SQL target owner and has a fresh admission observation |
 | `target_aware_execution_available` | The job executor shares the target registry’s SQLite authority and has workers for both Sync/Plan and Verify |
 
 With no loaded approved policy, registration refuses503/HFAPI023 while existing
@@ -1338,6 +1338,7 @@ Neither refusal commits a target or changes the allowlist.
 | GET `/api/v3/storage-targets/{target_id}` | Current target version, spec version, lifecycle, safe binding metadata and observed health |
 | POST `/api/v3/storage-targets` | `name`, canonical `expected_archive_id` and approved `binding_id`; return the server-assigned target identity |
 | GET `/api/v3/storage-targets/{target_id}/spec-identity` | Current `target_id`, `archive_id`, resource `version`, `spec_version` and verified immutable `spec_digest` from one local database snapshot |
+| GET `/api/v3/storage-targets/{target_id}/actions` | Exact spec identity plus `initialize_available` from current native provider readiness, the approved binding and this target’s SQL state. The selected account still needs write permission, and submission rechecks every prerequisite. |
 | POST `/api/v3/storage-targets/{target_id}/edit` | `expected_version`, `name`, complete `desired_state` |
 | POST `/api/v3/storage-targets/{target_id}/bind` | `expected_version`, `expected_spec_version`, approved `binding_id`; bind only the unbound original target |
 | POST `/api/v3/storage-targets/default` | Default-selection `expected_version`, `target_id`, `expected_target_version`; return the updated default and targets |
@@ -1436,8 +1437,8 @@ request bounds and event retention rules apply.
 
 | Method/path | Authorization | Request/result |
 | --- | --- | --- |
-| POST `/api/v3/jobs/syncs` | write | Schema2/jobs-v2 selectors, durable target-aware acceptance |
-| POST `/api/v3/jobs/plans` | read | Schema2/jobs-v2 selectors, frozen plan scope |
+| POST `/api/v3/jobs/syncs` | write | Schema2/jobs-v2 selectors with optional exact read set, durable target-aware acceptance |
+| POST `/api/v3/jobs/plans` | read | Schema2/jobs-v2 selectors with optional exact read set, frozen plan scope |
 | POST `/api/v3/jobs/verifications` | write | Schema2/jobs-v2, mode revision, target ID, immutable revision selector and publication ID |
 | GET `/api/v3/jobs` | read | Bounded cumulative job headers, optional limit/after job ID |
 | GET `/api/v3/jobs/lookup` | read | Principal-scoped lookup using the original Idempotency-Key |
@@ -1473,6 +1474,27 @@ accepted job URL in `Location`.
   "selectors": ["model:example-org/example-model"]
 }
 ```
+
+For Sync or Plan against a specifically reviewed saved version, add these five
+preconditions to the same request. `expected_entries` must include each
+selected repository exactly once, with its saved Library version. The four
+storage fields come from the [spec identity read](#target-resources) for its
+saved destination.
+
+```json
+{
+  "expected_entries": [{"selector": "model:example-org/example-model", "version": 3}],
+  "expected_target_id": "default",
+  "expected_archive_id": "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d",
+  "expected_spec_version": 2,
+  "expected_spec_digest": "abababababababababababababababababababababababababababababababab"
+}
+```
+
+Fresh admission compares the supplied read set with the Library versions and
+storage specification in the sealed job. A stale read set refuses with 409.
+The original key and body still observe an accepted job after the saved
+destination or available executor changes.
 
 ### Desired Library destination
 

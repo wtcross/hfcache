@@ -2,7 +2,13 @@ import { afterEach, expect, test } from "vitest";
 import { createSessionController } from "../src/state/session-controller";
 import type { SessionController } from "../src/state/session-controller";
 import type { UiBootstrap } from "../src/wire/generated";
-import { ARCHIVE_ID, jsonResponse, readWire } from "./read-fixtures";
+import { profile as indexedProfile } from "./indexed-library-fixtures";
+import {
+    ARCHIVE_ID,
+    jsonResponse,
+    problemWire,
+    readWire,
+} from "./read-fixtures";
 import { uiBootstrapFixture } from "./ui-fixtures";
 
 const controllers = new Set<SessionController>();
@@ -46,6 +52,118 @@ function session(fetcher: typeof fetch, initial = bootstrap) {
     controllers.add(controller);
     return controller;
 }
+
+const selectedBootstrap: UiBootstrap = {
+    ...bootstrap,
+    read_profile: indexedProfile,
+    authority: {
+        ...bootstrap.authority,
+        controller_id: indexedProfile.controller_id,
+    },
+};
+const qualifiedProfile = {
+    schema_version: 3,
+    read_schema_version: 3,
+    profile: "target-qualified",
+    controller_id: indexedProfile.controller_id,
+    original_archive_id: ARCHIVE_ID,
+    original_target_id: "default",
+    capabilities: indexedProfile.capabilities,
+};
+const storageProfile = {
+    schema_version: 1,
+    profile: "storage-targets-v1",
+    controller_id: indexedProfile.controller_id,
+    original_archive_id: ARCHIVE_ID,
+    original_target_id: "default",
+    registration_available: true,
+    library_destinations_available: true,
+    provider_operations_available: false,
+    target_aware_execution_available: false,
+    provider_policy_version: 1,
+};
+function profileResponse(profile = storageProfile) {
+    return jsonResponse({
+        ...readWire("storage profile", profile),
+        archive_id: ARCHIVE_ID,
+    });
+}
+
+test("a selected controller retains its target identity when its storage profile changes or disappears", async () => {
+    const replies = [
+        jsonResponse(qualifiedProfile),
+        profileResponse(),
+        profileResponse({ ...storageProfile, controller_id: ARCHIVE_ID }),
+        jsonResponse(problemWire("HFAPI007"), 404),
+        profileResponse(),
+    ];
+    const calls: string[] = [];
+    const controller = session((input, init) => {
+        if (!(input instanceof URL)) throw new Error("Expected a fetch URL");
+        calls.push(input.pathname);
+        expect(init?.method).toBe("GET");
+        const reply = replies.shift();
+        if (!reply) throw new Error("Unexpected discovery request");
+        return Promise.resolve(reply);
+    }, selectedBootstrap);
+    const { modern } = controller;
+    await modern.refreshStorageProfile?.();
+    expect(modern.snapshot()).toMatchObject({
+        storageTargetsSelected: true,
+        storageProfile: { kind: "available", profile: storageProfile },
+    });
+    for (let index = 0; index < 2; index++) {
+        await modern.refreshStorageProfile?.();
+        expect(modern.snapshot()).toMatchObject({
+            storageTargetsSelected: true,
+            storageProfile: { kind: "unavailable" },
+        });
+    }
+    await modern.refreshStorageProfile?.();
+    expect(modern.snapshot().storageProfile).toMatchObject({
+        kind: "available",
+        profile: storageProfile,
+    });
+    expect(calls).toEqual([
+        "/api/v3/reads/profile",
+        ...Array<string>(4).fill("/api/v3/storage-targets/profile"),
+    ]);
+});
+
+test.each([
+    [
+        "absent route",
+        jsonResponse(problemWire("HFAPI007"), 404),
+        "legacy",
+        false,
+    ],
+    [
+        "service outage",
+        jsonResponse(problemWire("HFAPI009", 20), 503),
+        "unavailable",
+        undefined,
+    ],
+    [
+        "different controller",
+        jsonResponse({ ...qualifiedProfile, controller_id: ARCHIVE_ID }),
+        "unavailable",
+        undefined,
+    ],
+] as const)(
+    "%s gives the initial storage selection its expected capability",
+    async (_reason, response, kind, selected) => {
+        let requests = 0;
+        const controller = session(() => {
+            requests++;
+            return Promise.resolve(response);
+        }, selectedBootstrap);
+        await controller.modern.refreshStorageProfile?.();
+        const state = controller.modern.snapshot();
+        expect(state.storageProfile?.kind).toBe(kind);
+        expect(state.storageTargetsSelected).toBe(selected);
+        expect(requests).toBe(1);
+    },
+);
 
 test("database Save and reads work with an unavailable legacy registry and trusted Basic attribution", async () => {
     const calls: RequestInit[] = [];
