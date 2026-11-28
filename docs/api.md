@@ -1522,8 +1522,10 @@ observation occurs before fresh placement capture: a matching original accepted
 request still returns its original job after a destination change. Its immutable
 intent JSON/digest and sealed target/spec scope remain unchanged. Fresh
 legacy requests with a nonoriginal destination refuse with 422. A v3 job
-selection spanning multiple saved targets conflicts with 409. The current built browser still uses v2 Library
-resources and does not expose destination selection.
+selection spanning multiple saved targets conflicts with 409. The browser uses
+v3 Library resources when the negotiated storage profile advertises
+`library_destinations_available`. Target-aware Sync and Plan also require
+`target_aware_execution_available`. See the [Library workflow](web-ui/library.md#understand-destination-and-actual-copies).
 
 ## Target-qualified indexed metadata
 

@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | active |
+| Status | completed |
 | Created | 2026-11-10 |
 | Authorization | Explicit stage-3 implementation instruction, 2026-11-14; bounded use of supplied development NFS exports only |
 | Reviewed baseline | `2488e71025eba5e3e2c9015fa46676148e17dcf3`; revalidate the live checkout before activation |
@@ -212,3 +212,5 @@ separate operator actions, never as implicit implementation steps.
 - 2026-11-14: Activated on clean `ca22614` after completed DBJ-010. STG-001 owns baseline reconciliation and compatibility inventory. Stages 4–5 remain draft.
 
 - 2026-11-14: STG-001 completed with explicit singleton inventory, contracts/pure validators and green source/owned gate. Task records retain exact evidence; STG-002 is next eligible. This is not stage acceptance or actual NFS validation.
+
+- 2026-11-28: Completed Stage 3 in [STG-008](tasks/stg-008-target-stage-acceptance.md) in this local commit. The task records the installed two-target workflow, strict source/build result and operator rollout boundaries. The selector is clear. Stages 4 and 5 remain draft.

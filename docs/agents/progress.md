@@ -35,6 +35,11 @@ using `docs/invariants.md` and `docs/adr/README.md` progressively.
 
 ## Multiple storage targets (2026-11-14)
 
+- [x] STG-008 Close stage 3 and consolidate single-root guidance
+  (2026-11-28 UTC, this local commit — [task](plans/tasks/stg-008-target-stage-acceptance.md)).
+  The task records installed native and reader evidence, operator guidance and the exact-tree gate.
+  The selector is clear. Stages 4 and 5 remain draft.
+
 - [x] STG-007 Validate multi-target isolation and migration safety
   (2026-11-28 UTC, this local commit — [task](plans/tasks/stg-007-target-safety-drills.md)).
   The task records the consumer EROFS observation, installed SQLite adoption and

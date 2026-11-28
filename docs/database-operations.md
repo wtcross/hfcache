@@ -284,7 +284,9 @@ Retention does not delete Library versions, job specifications, items, compact
 outcomes, worker message/ACK/effect evidence or submission fences. Save/interchange
 export still omits these and cannot substitute for a database-aware backup.
 
-To inspect an existing job on a server with the controller-owned service, use
+For a job admitted through `/api/v3/jobs`, follow its [v3 progress, result and
+storage scope](api.md#target-aware-durable-job-requests). For an original
+`/api/v2/jobs` admission, use
 `jobs list`, then `jobs show JOB_ID` or `jobs progress JOB_ID` from a fresh
 configured client. `jobs watch JOB_ID` follows that same job to its original
 committed result; reconnect needs no browser registry and submits no new work.

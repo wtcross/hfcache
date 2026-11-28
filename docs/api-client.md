@@ -756,7 +756,9 @@ and never resubmit a POST, cancel an executor or clear protected pending state.
 
 The initial SQL adapters have their own `DurableJobClient`; adding their URLs to
 the legacy operation route set would lose their distinct identity and outcome
-contract. With the explicitly selected controller-owned service, use the existing
+contract. This Python client uses `/api/v2/jobs` for original-format jobs.
+For an admission under `/api/v3/jobs`, use the [v3 job reads and actions](api.md#target-aware-durable-job-requests).
+With the explicitly selected controller-owned service, use the existing
 configured `ApiClient` transport. Selection requires the separately qualified
 [authority transition](database-authority.md):
 

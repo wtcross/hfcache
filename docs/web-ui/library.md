@@ -77,11 +77,11 @@ its copy was deleted, and desired intent is not evidence that a new copy exists.
 
 Accepted jobs retain their admitted destination and exact spec versions. If job A
 was accepted before Save selects B, observing that original job or replaying its
-same key still observes A. Current legacy intake refuses fresh nonoriginal or
-mixed-target selections until the server advertises target-aware execution.
-Provider validation, new-empty initialization and Sync are distinct operations;
-registration and Save perform no storage or Hub I/O. The existing Add/Edit/Sync
-instructions above apply to the supported original-target browser scope.
+same key still observes A. Target-aware Sync and Plan require an available
+target executor and one saved destination per job. You can still choose a
+destination and save the entry when the installation supports destination edits
+but execution is paused. On a legacy installation, unqualified jobs always
+address the original archive.
 
 ## Inspect cached content
 

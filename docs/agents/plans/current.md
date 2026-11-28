@@ -2,15 +2,18 @@
 
 | Field | Value |
 | --- | --- |
-| State | active |
-| Active plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) |
-| Current task | [STG-008](tasks/stg-008-target-stage-acceptance.md) |
+| State | none |
+| Active plan | None |
+| Current task | None |
 | Execution model | `gpt-6.2-sol` for remaining work; completed execution records retain their recorded model |
-| Next action | Run the final installed two-target browser and worker workflow on the approved test children, verify the exact model and dataset locators, then finish the focused, documentation and strict gate checks. |
-| Last completed plan | [Stage 2: Database-owned configuration and jobs](2026-11-10-plan-database-owned-configuration-and-jobs.md) (completed 2026-11-14) |
-| Last completed task | [STG-007](tasks/stg-007-target-safety-drills.md) (this local commit) |
+| Blocker | None |
+| Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
+| Last completed task | [STG-008](tasks/stg-008-target-stage-acceptance.md) (this local commit) |
 | Branch | main |
 | Updated | 2026-11-28 |
+
+The [Stage 3 acceptance record](tasks/stg-008-target-stage-acceptance.md) links the
+installed and source results and the operator rollout boundaries. Stages 4 and 5 remain draft.
 
 ## Earlier execution history
 

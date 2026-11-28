@@ -36,10 +36,18 @@ above represents one selected placement. See [target identity](storage-targets.m
 
 ### Copy an exact placement
 
-Save the `publication` object from a target-qualified exact read to a local
-JSON file. Use its `export.archive_id` to look up the corresponding published
-mount in your site's export configuration. Supply the archive UUID assigned
-to that mount along with the locator.
+Use the target ID, repository type and name, commit SHA and publication ID
+from the selected copy. With an authenticated reader on the target-qualified
+profile, request its exact manifest under the installation's API prefix.
+
+```text
+GET /api/v3/reads/repositories/{type}/{namespace}/{name}/manifests/{commit_sha}/{publication_id}?target_id={target_id}
+```
+
+Save the response's top-level `publication` object as `publication.json`.
+Use its `export.archive_id` to look up the corresponding published mount in
+your site's export configuration. Supply the UUID independently assigned
+to that mount along with the locator. Choose a fresh local destination.
 
 ```bash
 python3 copy-revision.py --locator publication.json \
@@ -109,6 +117,8 @@ The independent copy helper below still needs its read-only mount and Python,
 with no project installation; API discovery does not replace its one-reference
 copy attempt or complete local path/size/SHA-256 verification.
 
+The following v1 REST examples address the original archive. For another
+target use the [target-qualified read profile](api.md#target-qualified-indexed-metadata).
 An authorized REST reader or writer can discover repositories through
 `GET /api/v1/repositories`, walking `next_cursor` until null. Revision pages are
 `GET /api/v1/repositories/revisions`; their flat rows carry repository type/ID
@@ -477,6 +487,9 @@ Helper exit codes — these are the helper's own, not the application’s CLI ex
 provide bounded metadata only, never a file-transfer channel, command or Hub
 fetch. The same whole-archive authorization applies, including restricted data.
 
+On the [target-qualified MCP profile](mcp.md#target-qualified-read-profile),
+include the selected `target_id` on both the reference and manifest calls.
+Unqualified profiles address the original archive.
 Call `get_current_reference` once for the intended repository, then retain its
 exact SHA/publication ID and published-relative tree/manifest locators throughout
 the attempt. `get_revision_manifest` requires that exact pair; disappearing or

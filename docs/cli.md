@@ -137,7 +137,9 @@ On the database storage resource profile, archive commands and CLI jobs-v1
 submissions stay pinned to the original adopted archive across database default
 changes. Use authenticated v3 REST for target registration, Library destination
 selection and lifecycle edits. Provider tests require the separate provider
-capability. See [Storage targets](storage-targets.md).
+capability. The CLI's `jobs` reads use v2 and list original-format jobs. Follow
+jobs admitted through v3 in the browser or through the [v3 job routes](api.md#target-aware-durable-job-requests).
+See [Storage targets](storage-targets.md).
 
 ### `jobs`
 

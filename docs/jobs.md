@@ -30,7 +30,12 @@ the same job IDs and retrieves their current authoritative outcomes.
 
 ## Admission and identity
 
-For an accepted SQL job, reconnect with `jobs list`, `jobs show JOB_ID` and
+For a job admitted through `/api/v3/jobs`, reconnect in the browser's [Jobs
+view](web-ui/operations.md#reconnect-without-replay) or use the [v3 job reads
+and actions](api.md#target-aware-durable-job-requests). The CLI commands below
+use `/api/v2/jobs` and apply to jobs admitted through those original routes.
+
+For one of those jobs, reconnect with `jobs list`, `jobs show JOB_ID` and
 `jobs watch JOB_ID`; no local browser handle is required. `jobs outcome JOB_ID`
 reads compact item/attempt provenance even when no whole-job original result is
 available. A completed metadata read does not imply domain success.
@@ -52,8 +57,8 @@ One FULL-durability SQL transaction commits the validated immutable specificatio
 principal-scoped idempotency binding, job/items, initial state and first event.
 Only then may the server acknowledge acceptance. A lost response is resolved
 using the same key and request: it returns the existing job. The same key with a
-different canonical request conflicts. New work uses a separately domain-separated
-`jobs-v1` namespace. Basic identity includes the stable protected subject; bearer
+different canonical request conflicts. The original routes use the `jobs-v1`
+namespace. Target-aware Sync, Plan and Verify use `jobs-v2`. Basic identity includes the stable protected subject; bearer
 identity remains its authenticated credential class. Tokens and raw keys are not
 stored. Whole-library read authorization does not imply individual attribution.
 

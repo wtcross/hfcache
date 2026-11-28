@@ -60,8 +60,10 @@ H verify --estimate
 
 Status, list and estimate read metadata; they do not verify archived bytes or
 create confidence. With `--json`, commands return the server schema-1 Envelope.
-Inspect `outcome`, `exit_code`, warnings and `data`, rather than HTTP success
-alone. No client setting selects a different server archive or grants authority.
+Inspect `outcome`, `exit_code`, warnings and `data`. These examples use the
+legacy read profile and address the original archive. To read other storage
+targets on a provisioned server, keep its original `expected_archive_id` pin
+and [select the target-qualified read profile](api-client.md#read-multiple-storage-targets).
 
 For example, these selected fields indicate a successful status query (this is
 an illustrative fragment, not a complete response):
@@ -96,8 +98,10 @@ For usable model files, continue with the independently verified
 
 ## 4. Jobs and reconnect
 
-For a selected database-authority server, find and follow accepted work with
-reader-capable GETs:
+On a database-authority server, these CLI commands find and follow jobs admitted
+through the original `/api/v2/jobs` routes. For a job admitted through v3, use
+the [Jobs page](web-ui/operations.md#reconnect-without-replay) or the
+[target-aware job reads](api.md#target-aware-durable-job-requests).
 
 ```bash
 H jobs list --limit 20

@@ -6,24 +6,38 @@ on several targets. Changing the destination saves intent and preserves every
 existing copy. Each target has its own coherent
 [archive layout and exports](storage-requirements.md).
 
-The current opt-in database resource profile exposes versioned registration,
-lifecycle/default edits, Library destinations and exact job-storage observations
-under `/api/v3`. In the browser, open **Administration** and then **Storage
-targets**. Select an approved share, give it a name and enter its archive UUID.
-Registration saves its definition in SQLite. Use **Test/Adopt** to ask the
-provider to check the existing archive. Follow the operation until its observed
-status is available. Other Library entries remain available while it runs.
+## Use an existing share
 
-In **Library**, add or edit a saved entry and choose its **Storage destination**.
-A new entry starts with the enabled default. Saving an edit preserves the
-existing publications at their recorded locations. An explicit Sync uses the
-saved entry and target specification. Open the repository to inspect each
-observed copy and its exact consumer locator. The profile's
-`provider_operations_available` flag reflects whether the protected provider is
-selected and accepting work.
-Installations exposing only schema-1 commands and schema-2 indexed reads support
-the original target only; they must refuse unsupported target-aware operations.
-Do not use a legacy root/configuration edit to emulate destination selection.
+The NAS administrator provisions the NFS export. On the enrolled native
+writer, the host operator approves its binding. For this browser workflow,
+you need the share's expected archive UUID, configuration-read and
+configuration-write permissions to register the target and save a Library
+entry, and job permission to Sync.
+The selected provider and target workers must be available for the storage
+test and Sync respectively. A stock rootless writer on schema 18 retains its
+original archive and [stock enrollment procedure](stock-rootless-registration.md#enroll-and-observe).
+Its [selected schema 19 upgrade](containers.md#stopped-selected-stock-upgrade)
+is a separate operator action and keeps target execution paused. See the
+[profile settings](configuration.md#storage-resource-profile) for these deployment choices.
+
+1. In **Administration → Storage targets**, open **Register approved share**,
+   select the binding, enter a name and the expected UUID, and choose
+   **Register storage target**. The new target shows **Unchecked**.
+2. Choose **Test/Adopt**. Follow the provider operation and check the target's
+   **Storage status** and **Observed at** time. If the outcome is uncertain,
+   retain the original operation and [check the provider observation](#register-and-test-a-destination).
+3. In **Library**, choose **Add repository** or edit a saved entry. Set its
+   **Storage destination** and choose **Save**. New entries start with the
+   enabled default. Select **Sync** for the saved entry when ready and follow
+   its job in [Jobs](web-ui/operations.md#choose-a-job-and-its-effects).
+4. Expand **Actual copies** on the entry. Choose **Inspect publication** on
+   the intended target and [copy its exact publication](consumers.md#copy-an-exact-placement)
+   from that archive's read-only published export.
+5. When withdrawing a destination, return to **Storage targets**. If it is
+   the default, choose **Make default** on another enabled target first.
+   Choose **Drain**, follow accepted work to completion, then **Disable**
+   after the [drain checks](#disable-or-retire-a-destination) succeed.
+   Existing publications retain their locators.
 
 The original archive is adopted automatically by the checked SQL migration, with
 its original root and UUID retained and no archive filesystem access. Its initial

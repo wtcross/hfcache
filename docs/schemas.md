@@ -2188,7 +2188,7 @@ rewrite archive metadata.
 
 | Record family | Identity and meaning |
 | --- | --- |
-| Target | Named local projection scope bound to the configured archive UUID. Only `default` is enabled. A target row is not proof of a mounted archive. |
+| Target | Named local projection scope bound to the configured archive UUID. The legacy projection sets its enabled flag only for `default`. The [storage target registry](#storage-target-compatibility-boundary) owns each target's desired lifecycle. A row records identity without proving a mount. |
 | Repository and upstream | `(type, ID)` preserves model/dataset collisions. Upstream endpoint is a separate key; a configuration endpoint change cannot rewrite historical manifest provenance. |
 | Catalog generation | One target, imported policy and curation identities, domain observation times and declared coverage. Staging or failed generations cannot be selected. |
 | Placement, intent and tags | One repository in one target/catalog generation. Configured, disabled, archived, unpublished and unknown retain distinct meaning. Configured empty tags and unknown tags differ. |
