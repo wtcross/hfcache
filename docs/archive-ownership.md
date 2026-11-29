@@ -115,11 +115,11 @@ independence for each affected resource before work on two targets can overlap.
   hardlink or ZFS savings before space is actually available. Release or
   resize reservations idempotently after proven effects.
 
-The current Sync process uses a module-level mutex for canonical cache transfer,
-copy-mode allocation and cache deletion. It coordinates the download-ahead
-thread with its owner. A second process has its own copy of the mutex.
-Retain the original flock across processes until reservations and cache
-exclusion cover the same allocation and lifetime windows.
+Each prefetched Sync run owns its allocation guard. It serializes that run's
+canonical-cache transfer and copy-mode allocation. The command owner drains
+the producer and consumes its snapshots before retention can scan and delete
+cache entries. The original flock still excludes other commands and processes
+through these effects and the subsequent whole-catalog merge.
 
 The target owner admits work through its maintenance barrier. Acquire only the
 declared scopes in the [total order](adr/decision-184.md). Resolve a conflict
@@ -140,12 +140,24 @@ content hashing outside this short commit section.
 
 The serial worker acquires its companion flock before entering the service
 flock. Its Started report binds the original device and inode. Both remain
-part of stopped-owner evidence. A producer currently inherits copied context
-and may open the per-publication journal, create its transaction's staging
-and record download checkpoints. Isolate precisely those writes and return
-prepared evidence to the owner. Keep per-attempt hooks, pinned SHAs, target
-guard, heartbeat, cancellation, progress, sequence and pending frame under
-one revocable attempt identity; no callback may use a later lease.
+part of stopped-owner evidence. A Sync download receives an explicit preparation
+grant for one target, repository, resolved SHA and transaction. Its fresh
+context carries the run correlation and a read-only check of live native
+target custody. It can open its own publication journal, prepare its private
+staging and record download checkpoints. The foreground owner consumes the
+prepared snapshot and owns archive publication, maintenance and both catalog
+merges, including while SDK file workers run in separate contexts. Journal
+creation refuses a previously used transaction ID and preserves its evidence.
+Ingestion and Verify hash synchronously with read-only preparation authority.
+They can account for bytes read. The owning command handles publication and
+verification reports and catalog updates after it receives the hash evidence.
+
+Per-attempt hooks, pinned SHAs, target guard, heartbeat, cancellation, progress,
+sequence and pending frame are scoped to the original lease. The worker joins
+producers and closes domain callbacks before flushing the final progress and
+sending an outcome. The companion flock stays held through outcome or drain
+acknowledgement. A late callback cannot change completed progress or use a
+successor lease.
 
 Only the selected controller opens the local writer database. Admission,
 coalescing, target/spec selection, claim/epoch, acknowledgements, progress,

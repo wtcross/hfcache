@@ -17,6 +17,7 @@ disagreement stops the revision rather than being published as fact.
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from contextvars import Context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
@@ -43,13 +44,27 @@ from hfcache.identity import (
 from hfcache.job_execution import (
     ExecutionCheckpoint,
     ExecutionProgress,
+    TransferExecution,
     acknowledge,
     acknowledge_resolution,
     current_execution,
     execution_fingerprint,
     record_progress,
+    require_download_control,
+    transfer_execution,
 )
-from hfcache.logging import emit, submit_with_context
+from hfcache.job_target_execution import (
+    current_target_check,
+    revalidate_target_check,
+    transfer_target_check,
+)
+from hfcache.locking import (
+    download_preparation,
+    hash_evidence,
+    own_preparation,
+    require_effect_owner,
+)
+from hfcache.logging import current_correlation, emit, scoped_context
 from hfcache.manifests import (
     FileEntry,
     FileProvenance,
@@ -91,11 +106,8 @@ from hfcache.storage import fsync_directory, read_model, write_model
 from hfcache.taxonomy import aggregate_exit_code
 from hfcache.transactions import Transaction, open_transaction
 
-_CACHE_MUTATION_LOCK: Final = Lock()
-"""Serialize cache writes/scans and copy-mode publication allocation."""
-
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
     from typing import Any
 
@@ -704,6 +716,7 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
     decide anything; it is rebuilt from the manifests and references this
     function just made durable.
     """
+    require_effect_owner()
     # Driven by the manifest, not by the hash result or the Hub tree they both
     # came from: the tree that reaches `published/` then cannot contain a path
     # its own manifest does not list, by construction rather than by agreement
@@ -984,15 +997,14 @@ def synchronize_repository(  # noqa: PLR0913 - docs/cli.md sync contract needs a
     )
     _emit_capacity(planned, config)
     _emit_queued(planned)
-    downloaded = _download_repository(
+    downloaded = _prepare_download(
         client,
         layout,
         planned,
         config,
         run_id=run_id,
         admitted_warnings=warnings,
-        recheck_capacity=False,
-    )
+    )()
     return _finish_repository(
         client,
         layout,
@@ -1084,15 +1096,66 @@ def _emit_queued(plan: RepositoryPlan) -> None:
     )
 
 
-def _download_repository(  # noqa: PLR0913 - queue admission and §7.3 identity
+def _prepare_download(  # noqa: PLR0913 - exact run identity and bounded allocation
     client: HubClient,
     layout: ArchiveLayout,
     plan: RepositoryPlan,
     config: ApplicationConfig,
     *,
     run_id: RunId,
-    admitted_warnings: Sequence[Problem] = (),
-    recheck_capacity: bool,
+    admitted_warnings: Sequence[Problem],
+    allocation: Lock | None = None,
+) -> Callable[[], DownloadedRepository]:
+    correlation = current_correlation()
+    target = current_target_check()
+    transfer = TransferExecution(
+        identity=plan.identity,
+        commit_sha=plan.facts.commit_sha,
+        transaction_id=new_transaction_id(),
+        run_id=run_id,
+        archive_id=config.storage.archive_id,
+        archive_root=layout.root,
+        cache_dir=layout.hub_cache,
+        hooks=current_execution(),
+    )
+
+    def prepare() -> DownloadedRepository:
+        with (
+            scoped_context(
+                run_id=correlation.run_id,
+                request_id=correlation.request_id,
+                operation_id=correlation.operation_id,
+            ),
+            download_preparation(),
+            transfer_execution(transfer),
+            transfer_target_check(target),
+        ):
+            return _download_repository(
+                client.for_transfer(),
+                layout,
+                plan,
+                config,
+                transfer=transfer,
+                admitted_warnings=admitted_warnings,
+                allocation=allocation,
+            )
+
+    def execute() -> DownloadedRepository:
+        with own_preparation() if allocation is None else nullcontext():
+            return Context().run(prepare)
+
+    return execute
+
+
+def _download_repository(  # noqa: PLR0913 - queue admission and §7.3 identity
+    client: HubClient,
+    layout: ArchiveLayout,
+    plan: RepositoryPlan,
+    config: ApplicationConfig,
+    *,
+    transfer: TransferExecution,
+    admitted_warnings: Sequence[Problem],
+    allocation: Lock | None,
 ) -> DownloadedRepository:
     """Download one queue entry; only one producer calls this at a time."""
     warnings = list(admitted_warnings)
@@ -1106,25 +1169,27 @@ def _download_repository(  # noqa: PLR0913 - queue admission and §7.3 identity
         )
     )
 
-    transaction_id = new_transaction_id()
+    transaction_id = transfer.transaction_id
     transaction = open_transaction(
         layout,
         transaction_id=transaction_id,
         operation="publication",
-        run_id=run_id,
+        run_id=transfer.run_id,
         archive_id=config.storage.archive_id,
         config_fingerprint=execution_fingerprint(config),
         repository_id=plan.identity.id,
         repository_type=plan.identity.type,
         commit_sha=plan.facts.commit_sha,
     )
+    staging = None
     try:
         staging = create_staging(layout, transaction_id)
         transaction.checkpoint(
             "staging_created", staging_path=str(layout.archive_relative(staging.directory))
         )
-        with _CACHE_MUTATION_LOCK:
-            if recheck_capacity:
+        with allocation if allocation is not None else nullcontext():
+            revalidate_target_check()
+            if allocation is not None:
                 warnings.extend(
                     require_capacity(
                         layout,
@@ -1149,6 +1214,8 @@ def _download_repository(  # noqa: PLR0913 - queue admission and §7.3 identity
             snapshot = client.verify_local(
                 plan.identity, plan.facts.commit_sha, cache_dir=layout.hub_cache
             )
+            require_download_control()
+            revalidate_target_check()
         download_completed = _now()
         transaction.checkpoint(
             "download_completed",
@@ -1163,7 +1230,9 @@ def _download_repository(  # noqa: PLR0913 - queue admission and §7.3 identity
             seconds=round((download_completed - download_started).total_seconds(), 3),
         )
     except HfcacheError as error:
-        _fail_publication(layout, transaction, error)
+        require_download_control()
+        revalidate_target_check()
+        _fail_publication(layout, transaction, error, owns_staging=staging is not None)
         raise
 
     return DownloadedRepository(
@@ -1187,6 +1256,7 @@ def _finish_repository(  # noqa: PLR0913 - the downloaded transaction's collabor
     run_id: RunId,
     defer_retention: bool = False,
     published_sizes: list[int] | None = None,
+    allocation: Lock | None = None,
 ) -> RepositoryOutcome:
     """Hash and publish a complete prefetched snapshot on the main thread."""
     try:
@@ -1199,18 +1269,25 @@ def _finish_repository(  # noqa: PLR0913 - the downloaded transaction's collabor
             run_id=run_id,
             defer_retention=defer_retention,
             published_sizes=published_sizes,
+            allocation=allocation,
         )
     except HfcacheError as error:
         _fail_publication(layout, downloaded.transaction, error)
         raise
 
 
-def _fail_publication(layout: ArchiveLayout, transaction: Transaction, error: HfcacheError) -> None:
+def _fail_publication(
+    layout: ArchiveLayout,
+    transaction: Transaction,
+    error: HfcacheError,
+    *,
+    owns_staging: bool = True,
+) -> None:
     """Close a known failure and discard only safe pre-rename staging."""
     transaction.fail(error.problems[0].code, error.problems[0].message)
     # §7.3's "Before 5 → roll back".  Past checkpoint 5 the staged manifest
     # is recovery evidence for a tree that already became visible.
-    if not _tree_was_renamed(transaction):
+    if owns_staging and not _tree_was_renamed(transaction):
         discard_staging(layout, TransactionId(transaction.journal.transaction_id))
 
 
@@ -1231,6 +1308,7 @@ def _finish_ingest(  # noqa: PLR0913 - the the ingestion contract sequence's inp
     run_id: RunId,
     defer_retention: bool,
     published_sizes: list[int] | None,
+    allocation: Lock | None,
 ) -> RepositoryOutcome:
     """docs/cli.md sync contract after download, inside its open publication journal."""
     plan = downloaded.plan
@@ -1259,9 +1337,9 @@ def _finish_ingest(  # noqa: PLR0913 - the the ingestion contract sequence's inp
         file_count=len(tree),
     )
     hash_started = _now()
-    hashed = hash_snapshot(
-        snapshot, tree, identity=identity, known=_known_digests(layout, identity)
-    )
+    known = _known_digests(layout, identity)
+    with hash_evidence():
+        hashed = hash_snapshot(snapshot, tree, identity=identity, known=known)
     verified = _now()
     emit(
         "hash.completed",
@@ -1339,7 +1417,9 @@ def _finish_ingest(  # noqa: PLR0913 - the the ingestion contract sequence's inp
     )
     publication_warnings: Sequence[Problem] = ()
     publication_guard = (
-        _CACHE_MUTATION_LOCK if config.storage.publication_mode == "copy" else nullcontext()
+        allocation
+        if allocation is not None and config.storage.publication_mode == "copy"
+        else nullcontext()
     )
     with publication_guard:
         if config.storage.publication_mode == "copy":
@@ -1460,16 +1540,15 @@ def _apply_retention(
     )
     if plan is None:
         return None
-    with _CACHE_MUTATION_LOCK:
-        record = apply_prune(
-            layout,
-            plan,
-            envelope={
-                "archive_id": config.storage.archive_id,
-                "config_fingerprint": execution_fingerprint(config),
-                "run_id": run_id,
-            },
-        )
+    record = apply_prune(
+        layout,
+        plan,
+        envelope={
+            "archive_id": config.storage.archive_id,
+            "config_fingerprint": execution_fingerprint(config),
+            "run_id": run_id,
+        },
+    )
     emit(
         "retention.pruned",
         repository=identity.selector,
@@ -1776,15 +1855,14 @@ def _synchronize_serial(  # noqa: PLR0913 - the run's immutable collaborators
             )
             _emit_capacity(planned, config)
             _emit_queued(planned)
-            downloaded = _download_repository(
+            downloaded = _prepare_download(
                 client,
                 layout,
                 planned,
                 config,
                 run_id=run_id,
                 admitted_warnings=warnings,
-                recheck_capacity=False,
-            )
+            )()
         except HfcacheError as error:
             results.append(_record_failure(repository, error, continuing=False, plan=planned))
             break
@@ -1813,7 +1891,7 @@ def _synchronize_serial(  # noqa: PLR0913 - the run's immutable collaborators
     return results
 
 
-def _synchronize_prefetched(  # noqa: PLR0912, PLR0913 - orchestration's collaborators/branches
+def _synchronize_prefetched(  # noqa: PLR0912, PLR0913 - bounded prefetch orchestration
     client: HubClient,
     layout: ArchiveLayout,
     config: ApplicationConfig,
@@ -1870,68 +1948,75 @@ def _synchronize_prefetched(  # noqa: PLR0912, PLR0913 - orchestration's collabo
         _emit_capacity(plan, config)
         _emit_queued(plan)
 
-    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hfcache-download")
-    try:
-        downloads = {
-            plan.identity.selector: submit_with_context(
-                executor,
-                _download_repository,
-                client,
-                layout,
-                plan,
-                config,
-                run_id=run_id,
-                admitted_warnings=admitted_warnings,
-                recheck_capacity=True,
-            )
-            for plan in plans
-        }
-
-        results: list[RepositoryRunResult] = []
-        for slot in slots:
-            if isinstance(slot, RepositoryRunResult):
-                results.append(slot)
-                continue
-            future = downloads[slot.identity.selector]
-            try:
-                downloaded = future.result()
-            except HfcacheError as error:
-                results.append(_record_failure(slot.repository, error, continuing=True, plan=slot))
-                continue
-            try:
-                result = _finish_repository(
-                    client,
-                    layout,
-                    downloaded,
-                    config,
-                    configured=configured,
-                    run_id=run_id,
-                    published_sizes=published_sizes,
-                    defer_retention=True,
-                ).result
-            except HfcacheError as error:
-                results.append(
-                    _record_failure(
-                        slot.repository,
-                        error,
-                        continuing=True,
-                        plan=slot,
-                        downloaded=True,
+    # The common flock still excludes other commands. This run's only two
+    # allocators are its preparation thread and the owner in copy mode.
+    allocation = Lock()
+    with own_preparation():
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hfcache-download")
+        try:
+            downloads = {
+                plan.identity.selector: executor.submit(
+                    _prepare_download(
+                        client,
+                        layout,
+                        plan,
+                        config,
+                        run_id=run_id,
+                        admitted_warnings=admitted_warnings,
+                        allocation=allocation,
                     )
                 )
-                continue
-            results.append(result)
-    except BaseException:
-        # A signal or unexpected main-thread failure must wait for the one
-        # active cache writer, but should not turn shutdown into a queue-wide
-        # download. Pending work has not mutated the archive and is safe to
-        # cancel; the active publication journal remains crash-recovery evidence.
-        executor.shutdown(wait=True, cancel_futures=True)
-        raise
-    else:
-        # Every future was consumed above. Keep the explicit wait as the lock
-        # release invariant if that loop changes later.
-        executor.shutdown(wait=True)
+                for plan in plans
+            }
+
+            results: list[RepositoryRunResult] = []
+            for slot in slots:
+                if isinstance(slot, RepositoryRunResult):
+                    results.append(slot)
+                    continue
+                future = downloads[slot.identity.selector]
+                try:
+                    downloaded = future.result()
+                except HfcacheError as error:
+                    results.append(
+                        _record_failure(slot.repository, error, continuing=True, plan=slot)
+                    )
+                    continue
+                try:
+                    result = _finish_repository(
+                        client,
+                        layout,
+                        downloaded,
+                        config,
+                        configured=configured,
+                        run_id=run_id,
+                        published_sizes=published_sizes,
+                        defer_retention=True,
+                        allocation=allocation,
+                    ).result
+                except HfcacheError as error:
+                    results.append(
+                        _record_failure(
+                            slot.repository,
+                            error,
+                            continuing=True,
+                            plan=slot,
+                            downloaded=True,
+                        )
+                    )
+                    continue
+                results.append(result)
+        except BaseException:
+            # A signal or unexpected main-thread failure must wait for the one
+            # active cache writer, but should not turn shutdown into a queue-wide
+            # download. Pending work has not mutated the archive and is safe to
+            # cancel; the active publication journal remains crash-recovery evidence.
+            executor.shutdown(wait=True, cancel_futures=True)
+            raise
+        else:
+            # Every future was consumed above. Keep the explicit wait as the lock
+            # release invariant if that loop changes later.
+            executor.shutdown(wait=True)
     return _apply_deferred_retention(
         results,
         layout,

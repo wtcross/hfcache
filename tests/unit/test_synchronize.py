@@ -23,10 +23,11 @@ import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
+from contextvars import Context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, current_thread
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
@@ -45,13 +46,22 @@ from hfcache.errors import (
     SafetyError,
     SynchronizationError,
 )
-from hfcache.hub import HubClient
+from hfcache.hub import HubClient, delete_cache_revision
 from hfcache.identity import CommitSha, RepositoryIdentity, new_run_id, new_transaction_id
+from hfcache.job_execution import ExecutionControlLost
 from hfcache.locking import exclusive_lock, lock_path
 from hfcache.logging import configure_daemon, current_run_id, reset, scoped_context
 from hfcache.manifests import RevisionManifest
 from hfcache.paths import ArchiveLayout, RepositoryLayout
-from hfcache.publication import published_repositories, read_reference, retained_references
+from hfcache.publication import (
+    create_staging,
+    discard_staging,
+    publish_catalog,
+    published_repositories,
+    read_reference,
+    rebuild_catalog,
+    retained_references,
+)
 from hfcache.reporting import RepositoriesCatalog, RunReport
 from hfcache.retention import plan_prune
 from hfcache.server_config import InstalledPolicy
@@ -313,6 +323,11 @@ def run(
 
 def statuses(outcome) -> dict[str, str]:
     return {f"{r.repository_type}:{r.repository_id}": r.status for r in outcome.report.repositories}
+
+
+def _assert_original_flock_held(path):
+    with path.open("rb+") as stream, pytest.raises(BlockingIOError):
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 # --------------------------------------------------------------------------- #
@@ -1047,6 +1062,142 @@ def test_a_prefetch_download_failure_does_not_abandon_the_remaining_queue(
     assert list(layout.staging.iterdir()) == []
 
 
+def test_prefetch_refuses_existing_journal_and_preserves_its_staging(
+    client, layout, config, hub, monkeypatch
+):
+    transaction_id = new_transaction_id()
+    original = open_transaction(
+        layout,
+        transaction_id=transaction_id,
+        operation="publication",
+        run_id=new_run_id(),
+        archive_id=ARCHIVE_ID,
+        config_fingerprint=config.fingerprint(),
+        repository_type=DATASET.type,
+        repository_id=DATASET.id,
+        commit_sha=SHA_A,
+    )
+    staging = create_staging(layout, transaction_id)
+    original.checkpoint(
+        "staging_created", staging_path=str(layout.archive_relative(staging.directory))
+    )
+    marker = staging.tree / "original"
+    marker.write_bytes(b"original staging evidence")
+    body = original.path.read_bytes()
+    monkeypatch.setattr(sync_module, "new_transaction_id", lambda: transaction_id)
+
+    result = run(client, layout, config, config.repositories[:1])
+
+    assert result.report.repositories[0].errors == ("HFTXN001",)
+    assert original.path.read_bytes() == body
+    assert marker.read_bytes() == b"original staging evidence"
+    assert hub.downloads == []
+
+
+@pytest.mark.parametrize("prefetch", [False, True])
+def test_prefetch_and_fresh_sdk_thread_can_only_prepare_their_own_effects(
+    client, layout, config, monkeypatch, prefetch
+):
+    config = config.model_copy(
+        update={"sync": config.sync.model_copy(update={"continue_on_repository_error": prefetch})}
+    )
+    original_download = HubClient.download
+    original_hash = sync_module.hash_snapshot
+    other_id = new_transaction_id()
+    other_staging = create_staging(layout, other_id)
+    marker = other_staging.tree / "original"
+    marker.write_bytes(b"other transaction")
+    catalog = rebuild_catalog(layout, configured={}, generated_at=datetime.now(UTC))
+
+    def attempt_effects():
+        for effect in (
+            lambda: publish_catalog(layout, catalog),
+            lambda: delete_cache_revision(layout.hub_cache, CommitSha(SHA_A)),
+        ):
+            with pytest.raises(SafetyError, match="HFMNT010"):
+                effect()
+
+    def detached_effects():
+        attempt_effects()
+        with pytest.raises(SafetyError, match="HFMNT010"):
+            discard_staging(layout, other_id)
+        with pytest.raises(SafetyError, match="HFMNT010"):
+            open_transaction(
+                layout,
+                transaction_id=other_id,
+                operation="sync",
+                run_id=new_run_id(),
+                archive_id=ARCHIVE_ID,
+                config_fingerprint=config.fingerprint(),
+            )
+
+    def checked_download(self, identity, commit_sha, **kwargs):
+        Context().run(attempt_effects)
+        with pytest.raises(ExecutionControlLost):
+            original_download(self, identity, CommitSha(SHA_B), **kwargs)
+        with pytest.raises(ExecutionControlLost):
+            original_download(self, identity, commit_sha, **(kwargs | {"cache_dir": layout.root}))
+        with ThreadPoolExecutor(max_workers=1) as sdk:
+            sdk.submit(Context().run, detached_effects).result(timeout=3)
+        return original_download(self, identity, commit_sha, **kwargs)
+
+    def checked_hash(*args, **kwargs):
+        Context().run(attempt_effects)
+        return original_hash(*args, **kwargs)
+
+    monkeypatch.setattr(HubClient, "download", checked_download)
+    monkeypatch.setattr(sync_module, "hash_snapshot", checked_hash)
+    outcome = run(client, layout, config)
+    assert outcome.exit_code == ExitCode.SUCCESS
+    assert marker.read_bytes() == b"other transaction"
+    assert not layout.journal(other_id).exists()
+
+
+@pytest.mark.usefixtures("_wired")
+def test_independent_command_can_wait_for_the_original_flock_during_prefetch(config, monkeypatch):
+    entered, release, waiting = Event(), Event(), Event()
+    original_download = HubClient.download
+    original_flock = fcntl.flock
+
+    def held_download(self, identity, commit_sha, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original_download(self, identity, commit_sha, **kwargs)
+
+    def observe_contention(descriptor, operation):
+        try:
+            return original_flock(descriptor, operation)
+        except BlockingIOError:
+            if current_thread().name.startswith("competing-command"):
+                waiting.set()
+            raise
+
+    def contender():
+        with exclusive_lock(
+            lock_path(), command="competing command", wait_seconds=5, poll_seconds=0.01
+        ):
+            return lock_path().stat().st_ino
+
+    monkeypatch.setattr(HubClient, "download", held_download)
+    monkeypatch.setattr(fcntl, "flock", observe_contention)
+    with (
+        ThreadPoolExecutor(max_workers=1) as owners,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="competing-command") as competing,
+    ):
+        service = CommandServices(config, ExecutionContext.create())
+        original = owners.submit(service.synchronize)
+        try:
+            assert entered.wait(5)
+            enrolled_inode = lock_path().stat().st_ino
+            pending = competing.submit(contender)
+            assert waiting.wait(3)
+            assert not pending.done()
+        finally:
+            release.set()
+        assert original.result(timeout=5).exit_code == 0
+        assert pending.result(timeout=5) == enrolled_inode
+
+
 @pytest.mark.parametrize("through_service", [False, True])
 def test_an_interrupt_finishes_the_active_download_and_cancels_the_pending_queue(
     layout, tmp_path, hub, monkeypatch: pytest.MonkeyPatch, through_service
@@ -1075,11 +1226,7 @@ def test_an_interrupt_finishes_the_active_download_and_cancels_the_pending_queue
             if through_service:
                 # The active transfer is completing while service shutdown joins
                 # it; another writer must still be excluded (AD-19).
-                with (
-                    pytest.raises(SafetyError),
-                    exclusive_lock(lock_path(), command="competing writer", wait_seconds=0),
-                ):
-                    pytest.fail("service released the lock before its transfer stopped")
+                _assert_original_flock_held(lock_path())
         return original_download(
             self,
             identity,
@@ -1127,6 +1274,16 @@ def test_an_interrupt_finishes_the_active_download_and_cancels_the_pending_queue
 
     assert shutdown_calls == [(True, True)]
     assert seen == [MODEL, DATASET]
+    prepared = [
+        journal
+        for path in layout.transactions.glob("*.json")
+        if (journal := read_journal(layout, path).journal).operation == "publication"
+    ]
+    assert {journal.repository_id for journal in prepared} == {MODEL.id, DATASET.id}
+    assert len({journal.transaction_id for journal in prepared}) == 2
+    for journal in prepared:
+        assert journal.state == "open"
+        assert (layout.staging / journal.transaction_id / "tree").is_dir()
 
 
 def test_a_download_completed_before_hash_failure_is_counted_in_the_report(
@@ -2785,13 +2942,7 @@ def test_runner_drain_joins_real_sync_producer_before_releasing_archive_lock(
             shutdown.start()
             assert draining.wait(5)
             assert not drained.is_set()
-            with (
-                pytest.raises(SafetyError),
-                exclusive_lock(
-                    lock_path(), command="competing writer during drain", wait_seconds=0
-                ),
-            ):
-                pytest.fail("drain released archive lock before producer completion")
+            _assert_original_flock_held(lock_path())
             release.set()
             shutdown.join(timeout=10)
             assert drained.is_set()

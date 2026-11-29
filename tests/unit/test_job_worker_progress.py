@@ -10,11 +10,11 @@ import pytest
 
 from hfcache.identity import new_run_id
 from hfcache.job_execution import ExecutionCheckpoint, ExecutionControlLost, ExecutionProgress
-from hfcache.job_ipc import JobClient
+from hfcache.job_ipc import JobClientAttempt
 from hfcache.job_measurements import MAX_BYTE_COUNTER, MetricKind
 from hfcache.job_protocol import AttemptScope, JobLease, JobProtocolError, WorkerIdentity
 from hfcache.job_recovery_models import FrozenAttemptWork
-from hfcache.job_worker import JobWorker
+from hfcache.job_worker import _WorkerAttempt
 from tests.unit import test_database_job_process as process_fixtures
 from tests.unit import test_job_worker as worker_fixtures
 from tests.unit.test_job_worker import (
@@ -28,7 +28,7 @@ from tests.unit.test_job_worker import (
 owned = worker_fixtures.owned
 
 
-def setup_worker(owned, tmp_path, monkeypatch, command: Literal["sync", "plan", "verify"] = "sync"):
+def setup_worker(owned, monkeypatch, command: Literal["sync", "plan", "verify"] = "sync"):
     config = owned[0]
     intent = intent_for(owned, command)
     controller = Controller(config, intent, owned[3])
@@ -65,18 +65,18 @@ def setup_worker(owned, tmp_path, monkeypatch, command: Literal["sync", "plan", 
         metadata=None if command == "verify" else owned[3],
         lease_deadline=1_000_000_000.0,
     )
-    worker = JobWorker(
-        config,
-        JobClient(tmp_path / "worker.sock", role="writer", expected_uid=os.geteuid()),
-        identity,
-        companion_path=owned[-1],
+    attempt = _WorkerAttempt(
+        JobClientAttempt(lease, lambda *_: pytest.fail("unexpected IPC"), lambda *_: None),
+        None,
+        threading.Event(),
+        heartbeat_seconds=1,
+        report_attempts=3,
+        retry_seconds=0,
     )
-    hooks = worker._callbacks(lease)
-    worker._hooks = hooks
     reports = []
-    monkeypatch.setattr(worker, "_read_control", lambda: None)
-    monkeypatch.setattr(worker, "_report", lambda payload, **_: reports.append(payload))
-    return worker, hooks, reports
+    monkeypatch.setattr(attempt, "_read_control", lambda: None)
+    monkeypatch.setattr(attempt, "_report", lambda payload, **_: reports.append(payload))
+    return attempt, attempt.hooks, reports
 
 
 def event(identity=MODEL, metric: MetricKind = "transferred_bytes", delta=1, total=None):
@@ -101,9 +101,9 @@ def prepared():
 
 
 def test_concurrent_producers_coalesce_without_ipc_and_replace_redundant_heartbeat(
-    owned, tmp_path, monkeypatch
+    owned, monkeypatch
 ):
-    worker, hooks, reports = setup_worker(owned, tmp_path, monkeypatch)
+    worker, hooks, reports = setup_worker(owned, monkeypatch)
 
     def producing(identity):
         for _ in range(2000):
@@ -125,10 +125,8 @@ def test_concurrent_producers_coalesce_without_ipc_and_replace_redundant_heartbe
     assert [report.kind for report in reports] == ["progress", "heartbeat"]
 
 
-def test_current_item_flush_precedes_prepared_without_joining_prefetch(
-    owned, tmp_path, monkeypatch
-):
-    worker, hooks, reports = setup_worker(owned, tmp_path, monkeypatch)
+def test_current_item_flush_precedes_prepared_without_joining_prefetch(owned, monkeypatch):
+    worker, hooks, reports = setup_worker(owned, monkeypatch)
     hooks.record_progress(event(MODEL, delta=5))
     hooks.record_progress(event(DATASET, delta=7))
     entered, release = threading.Event(), threading.Event()
@@ -153,8 +151,8 @@ def test_current_item_flush_precedes_prepared_without_joining_prefetch(
     assert reports[-1].measurements[0].value == "20"
 
 
-def test_acknowledging_old_snapshot_keeps_new_counter_dirty(owned, tmp_path, monkeypatch):
-    worker, hooks, reports = setup_worker(owned, tmp_path, monkeypatch)
+def test_acknowledging_old_snapshot_keeps_new_counter_dirty(owned, monkeypatch):
+    worker, hooks, reports = setup_worker(owned, monkeypatch)
     hooks.record_progress(event(delta=3))
 
     def reporting(payload, **_):
@@ -168,8 +166,8 @@ def test_acknowledging_old_snapshot_keeps_new_counter_dirty(owned, tmp_path, mon
     assert [report.measurements[0].value for report in reports] == ["3", "11"]
 
 
-def test_full_u64_is_exact_and_overflow_latches_control_without_ipc(owned, tmp_path, monkeypatch):
-    worker, hooks, reports = setup_worker(owned, tmp_path, monkeypatch)
+def test_full_u64_is_exact_and_overflow_latches_control_without_ipc(owned, monkeypatch):
+    worker, hooks, reports = setup_worker(owned, monkeypatch)
     hooks.record_progress(event(delta=MAX_BYTE_COUNTER))
     worker._progress_tick()
     assert reports[0].measurements[0].value == "18446744073709551615"
@@ -180,29 +178,72 @@ def test_full_u64_is_exact_and_overflow_latches_control_without_ipc(owned, tmp_p
 
 
 @pytest.mark.parametrize("command", ["plan", "verify"])
-def test_closed_command_scope_rejects_transfer_telemetry(owned, tmp_path, monkeypatch, command):
-    _, hooks, reports = setup_worker(owned, tmp_path, monkeypatch, command=command)
+def test_closed_command_scope_rejects_transfer_telemetry(owned, monkeypatch, command):
+    _, hooks, reports = setup_worker(owned, monkeypatch, command=command)
     with pytest.raises(ExecutionControlLost):
         hooks.record_progress(event())
     assert reports == []
 
 
-def test_known_total_closes_one_read_metric_and_refuses_later_bytes(owned, tmp_path, monkeypatch):
-    _, hooks, _ = setup_worker(owned, tmp_path, monkeypatch)
+def test_known_total_closes_one_read_metric_and_refuses_later_bytes(owned, monkeypatch):
+    _, hooks, _ = setup_worker(owned, monkeypatch)
     hooks.record_progress(event(metric="verification_read_bytes", delta=9))
     hooks.record_progress(event(metric="verification_read_bytes", delta=0, total=9))
     with pytest.raises(ExecutionControlLost):
         hooks.record_progress(event(metric="verification_read_bytes", delta=1))
 
 
-def test_accumulator_cannot_exceed_two_metrics_per_hundred_items(owned, tmp_path, monkeypatch):
-    worker, _, _ = setup_worker(owned, tmp_path, monkeypatch)
+def test_accumulator_cannot_exceed_two_metrics_per_hundred_items(owned, monkeypatch):
+    worker, _, _ = setup_worker(owned, monkeypatch)
     for ordinal in range(100):
         worker._measure(ordinal, event(delta=0))
         worker._measure(ordinal, event(metric="verification_read_bytes", delta=0))
     assert len(worker._measurements) == 200
     with pytest.raises(JobProtocolError):
         worker._measure(100, event())
+
+
+def test_seal_joins_inflight_progress_and_old_callbacks_cannot_change_next_attempt(
+    owned, monkeypatch
+):
+    original, old_hooks, old_reports = setup_worker(owned, monkeypatch)
+    current, current_hooks, current_reports = setup_worker(owned, monkeypatch)
+    entered, release, closing = threading.Event(), threading.Event(), threading.Event()
+    measure = original._measure
+
+    def blocked_measure(ordinal, update):
+        entered.set()
+        assert release.wait(3)
+        measure(ordinal, update)
+
+    def close():
+        closing.set()
+        original.close_callbacks()
+
+    monkeypatch.setattr(original, "_measure", blocked_measure)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        callback = pool.submit(old_hooks.record_progress, event(delta=3))
+        assert entered.wait(3)
+        closing_attempt = pool.submit(close)
+        try:
+            assert closing.wait(3)
+            assert not closing_attempt.done()
+        finally:
+            release.set()
+        callback.result(timeout=3)
+        closing_attempt.result(timeout=3)
+
+    old_hooks.record_progress(event(delta=MAX_BYTE_COUNTER + 1))
+    assert old_hooks.progress is not None
+    old_hooks.progress(event(delta=400))
+    with pytest.raises(ExecutionControlLost):
+        old_hooks.checkpoint(prepared())
+    original._flush_progress(all_items=True)
+    old_hooks.require_control()
+    current_hooks.record_progress(event(delta=7))
+    current._flush_progress(all_items=True)
+    assert [str(report.measurements[0].value) for report in old_reports] == ["3"]
+    assert [str(report.measurements[0].value) for report in current_reports] == ["7"]
 
 
 @pytest.mark.parametrize("fail_transfer", [False, True])
@@ -235,7 +276,15 @@ def test_real_sql_worker_persists_measured_work_before_original_outcome(tmp_path
         assert worker.poll() is None
         assert h.detail(job)["job"]["terminal"] is None
         marker.with_name(marker.name + ".release").touch()
-        h.finished(worker, "measured")
+        records = h.finished(worker, "measured")
+        assert [record for record in records if record["kind"] == "terminal-report"] == [
+            {
+                "kind": "terminal-report",
+                "payload": "outcome",
+                "companion_held": True,
+                "producers": [],
+            }
+        ]
         first_attempt = h.sql(
             "SELECT attempt_id FROM job_attempts WHERE job_id=? ORDER BY attempt_number", (job,)
         )[0]["attempt_id"]

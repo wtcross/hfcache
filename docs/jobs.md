@@ -390,6 +390,10 @@ process lifetime uncertain. They cannot release the active slot. Controller-vali
 descendant evidence, plus required artifact reconciliation, precedes any replacement.
 Workers retain the archive lock and independent companion lease through joined
 execution. Drain stops new claims while preserving active reports and ownership.
+The companion remains held while the original outcome or drain is acknowledged.
+After the command joins its producers, the worker seals its domain callbacks
+and takes its final progress snapshot before sending the outcome. Reports and
+pending retries remain bound to the original attempt throughout worker reuse.
 Worker processes receive no database paths, mounts, descriptors or SQL capability;
 deployment selection requires tested path/mount/credential separation as well as
 source-level isolation. These components do not themselves enable deployment.
@@ -594,7 +598,9 @@ Internal worker-report retries are finite. A server outage can outlast that budg
 so the worker may exit without receiving its last acknowledgement. Its exit does
 not erase accepted intent or prove whether a publication happened. Read the stored
 job and keep any uncertain scope held until actual stopped-owner and effect
-reconciliation establish a safe next step.
+reconciliation establish a safe next step. Preserve open publication journals and
+their staging when cancellation or lost target custody interrupts preparation.
+[Recovery evidence](recovery.md#transaction-refusals).
 
 For an uncertain Save, keep the unsaved text and read the current resource again.
 Compare its version and value before deliberately replacing or discarding the

@@ -15,9 +15,13 @@ from typing import Literal
 import pytest
 
 from hfcache import job_ipc
-from hfcache.job_ipc import JobServer, receive_message
+from hfcache.identity import new_run_id
+from hfcache.job_ipc import JobClient, JobServer, receive_message
 from hfcache.job_protocol import (
     Claimed,
+    ClaimReply,
+    DrainPayload,
+    HeartbeatPayload,
     JobProtocolError,
     ReportAck,
     WorkerControlReply,
@@ -25,7 +29,7 @@ from hfcache.job_protocol import (
     payload_digest,
     valid_capability,
 )
-from tests.unit.test_job_protocol import AUTHORITY, CAPABILITY, _binding, _lease
+from tests.unit.test_job_protocol import AUTHORITY, CAPABILITY, _binding, _identity, _lease
 
 
 @contextmanager
@@ -213,6 +217,53 @@ print('exact claimed execution acknowledged')
         assert handler.sequence == 2
         assert server.rejected_messages == 0
         assert CAPABILITY not in str(handler.inbox)
+
+
+def test_retired_attempt_transport_cannot_report_against_successor_lease(tmp_path, monkeypatch):
+    identity = _identity()
+    lease = _lease(identity.instance_id)
+    successor = lease.model_copy(
+        update={
+            "scope": lease.scope.model_copy(
+                update={"attempt_id": new_run_id(), "epoch": lease.scope.epoch + 1},
+            )
+        }
+    )
+    grants = iter((lease, successor))
+    reports = []
+
+    def exchange(request, authority):
+        if authority is ClaimReply:
+            return Claimed(schema_version=1, outcome="claimed", lease=next(grants))
+        reports.append(request)
+        return ReportAck(
+            schema_version=1,
+            scope=request.scope,
+            sequence=request.sequence,
+            payload_digest=payload_digest(request.payload),
+            control="continue",
+        )
+
+    client = JobClient(tmp_path / "unused.sock", role="writer", expected_uid=os.geteuid())
+    monkeypatch.setattr(client, "_exchange", exchange)
+    client.claim(identity, lease.scope.binding())
+    original = client.attempt(lease)
+    original.report(DrainPayload(kind="drain"))
+    with pytest.raises(JobProtocolError):
+        original.report(HeartbeatPayload(kind="heartbeat"))
+    original.finish()
+    client.claim(identity, successor.scope.binding())
+    current = client.attempt(successor)
+    for stale in (original.control, original.retry_pending, original.finish):
+        with pytest.raises(JobProtocolError):
+            stale()
+    with pytest.raises(JobProtocolError):
+        original.report(HeartbeatPayload(kind="heartbeat"))
+    current.report(HeartbeatPayload(kind="heartbeat"))
+    assert [(report.scope, report.sequence) for report in reports] == [
+        (lease.scope, 1),
+        (successor.scope, 1),
+    ]
 
 
 def test_authenticated_control_reads_do_not_replace_or_advance_report_ack(tmp_path):

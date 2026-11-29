@@ -9,7 +9,7 @@ import json
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from threading import Event
+from threading import Event, Lock
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Literal, Self
 
@@ -20,6 +20,7 @@ from hfcache.config_models import SchemaOne  # noqa: TC001 - Pydantic fields
 from hfcache.identity import (
     CommitSha,
     RepositoryIdentity,
+    RunId,
     TransactionId,
     parse_commit_sha,
     parse_selector,
@@ -27,6 +28,7 @@ from hfcache.identity import (
 from hfcache.job_contract import JobModel, JobVersionedModel
 from hfcache.job_measurements import MAX_BYTE_COUNTER
 from hfcache.job_target import TARGET_JOB_VERSION, target_root
+from hfcache.locking import require_effect_owner
 from hfcache.models import (
     ArchivePath,
     CommitShaField,
@@ -43,6 +45,7 @@ from hfcache.tags import Tags  # noqa: TC001 - Pydantic validates the annotated 
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
+    from pathlib import Path
 
     from hfcache.job_measurements import MetricKind
     from hfcache.job_models import StoredJobIntent
@@ -193,6 +196,8 @@ class ExecutionHooks:
     progress: Callable[[ExecutionProgress], None] | None = None
     _lost: Event = field(default_factory=Event, init=False, repr=False, compare=False)
     _cancelled: Event = field(default_factory=Event, init=False, repr=False, compare=False)
+    _progress_sealed: Event = field(default_factory=Event, init=False, repr=False, compare=False)
+    _progress_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if len(self.config_fingerprint) != _DIGEST_LENGTH or any(
@@ -228,32 +233,88 @@ class ExecutionHooks:
 
     def record_progress(self, event: ExecutionProgress) -> None:
         """A captured-safe callback for SDK threads; no ambient context is needed."""
-        self.require_control()
-        if event.delta > MAX_BYTE_COUNTER or (
-            event.total is not None and event.total > MAX_BYTE_COUNTER
-        ):
-            self.lose_control()
-            message = "execution byte measurement exceeds unsigned64-bit capacity"
+        with self._progress_lock:
+            if self._progress_sealed.is_set():
+                return
+            self.require_control()
+            if event.delta > MAX_BYTE_COUNTER or (
+                event.total is not None and event.total > MAX_BYTE_COUNTER
+            ):
+                self.lose_control()
+                message = "execution byte measurement exceeds unsigned64-bit capacity"
+                raise ExecutionControlLost(message)
+            try:
+                if self.progress is not None:
+                    self.progress(event)
+            except Exception as error:
+                self.lose_control()
+                message = "execution progress cannot retain trusted measurement state"
+                raise ExecutionControlLost(message) from error
+
+    def seal_progress(self) -> None:
+        """Join any in-flight value before the attempt captures its final counters."""
+        with self._progress_lock:
+            self._progress_sealed.set()
+
+
+@dataclass(frozen=True, slots=True)
+class TransferExecution:
+    """Prepare one repository's frozen SHA and its reserved publication journal."""
+
+    identity: RepositoryIdentity
+    commit_sha: CommitSha
+    transaction_id: TransactionId
+    run_id: RunId
+    archive_id: str
+    archive_root: Path
+    cache_dir: Path
+    hooks: ExecutionHooks | None
+
+    def require_work(self) -> None:
+        if self.hooks is not None:
+            self.hooks.require_work()
+
+    def require_control(self) -> None:
+        if self.hooks is not None:
+            self.hooks.require_control()
+
+    def progress(self, event: ExecutionProgress) -> None:
+        if (
+            event.repository_type,
+            event.repository_id,
+        ) != self.identity.sort_key or event.metric != "transferred_bytes":
+            message = "download preparation can record only its own transfer progress"
             raise ExecutionControlLost(message)
-        try:
-            if self.progress is not None:
-                self.progress(event)
-        except Exception as error:
-            self.lose_control()
-            message = "execution progress cannot retain trusted measurement state"
-            raise ExecutionControlLost(message) from error
+        if self.hooks is not None:
+            self.hooks.record_progress(event)
 
 
 _execution: ContextVar[ExecutionHooks | None] = ContextVar("job_execution", default=None)
+_transfer: ContextVar[TransferExecution | None] = ContextVar("job_transfer", default=None)
+
+
+@contextmanager
+def transfer_execution(transfer: TransferExecution) -> Generator[None]:
+    """Install only the preparation grant in an otherwise empty producer context."""
+    if current_execution() is not None or _transfer.get() is not None:
+        message = "transfer preparation requires an isolated context"
+        raise ExecutionControlLost(message)
+    token = _transfer.set(transfer)
+    try:
+        yield
+    finally:
+        _transfer.reset(token)
 
 
 @contextmanager
 def execution_hooks(hooks: ExecutionHooks | None) -> Generator[None]:
-    """Scope trusted values; producers use submit_with_context's separate copies."""
+    """Scope trusted owner values for the joined command."""
     if hooks is None:
         yield
         return
-    if (active := current_execution()) is not None and active is not hooks:
+    if _transfer.get() is not None or (
+        (active := current_execution()) is not None and active is not hooks
+    ):
         message = "different execution authorities cannot be nested"
         raise ExecutionControlLost(message)
     token = _execution.set(hooks)
@@ -267,6 +328,82 @@ def current_execution() -> ExecutionHooks | None:
     return _execution.get()
 
 
+def transfer_progress(
+    identity: RepositoryIdentity, commit_sha: CommitSha, cache_dir: Path
+) -> Callable[[ExecutionProgress], None] | None:
+    check_transfer_source(identity, commit_sha, cache_dir)
+    transfer = _transfer.get()
+    if transfer is None:
+        hooks = current_execution()
+        return None if hooks is None or hooks.progress is None else hooks.record_progress
+    transfer.require_work()
+    hooks = transfer.hooks
+    return None if hooks is None or hooks.progress is None else transfer.progress
+
+
+def check_transfer_source(
+    identity: RepositoryIdentity, commit_sha: CommitSha, cache_dir: Path
+) -> None:
+    transfer = _transfer.get()
+    if transfer is not None and (identity, commit_sha, cache_dir) != (
+        transfer.identity,
+        transfer.commit_sha,
+        transfer.cache_dir,
+    ):
+        message = "Hub transfer differs from the prepared repository and SHA"
+        raise ExecutionControlLost(message)
+
+
+def require_download_control() -> None:
+    if (transfer := _transfer.get()) is not None:
+        transfer.require_control()
+    elif (hooks := current_execution()) is not None:
+        hooks.require_control()
+
+
+def check_transfer_staging(root: Path, transaction_id: TransactionId) -> None:
+    transfer = _transfer.get()
+    if transfer is None:
+        require_effect_owner()
+    elif (root, transaction_id) != (
+        transfer.archive_root,
+        transfer.transaction_id,
+    ):
+        message = "download preparation cannot change staging owned by another transaction"
+        raise ExecutionControlLost(message)
+
+
+def check_transfer_checkpoint(root: Path, transaction_id: TransactionId, name: str) -> None:
+    check_transfer_staging(root, transaction_id)
+    if _transfer.get() is not None and name not in {"staging_created", "download_completed"}:
+        message = "download preparation cannot record a publication checkpoint"
+        raise ExecutionControlLost(message)
+
+
+def check_transfer_transaction(  # noqa: PLR0913 - exact durable journal identity
+    root: Path,
+    transaction_id: TransactionId,
+    *,
+    run_id: RunId,
+    archive_id: str,
+    operation: str,
+    scope: Mapping[str, object],
+) -> None:
+    check_transfer_staging(root, transaction_id)
+    transfer = _transfer.get()
+    if transfer is not None and (
+        (run_id, archive_id, operation) != (transfer.run_id, transfer.archive_id, "publication")
+        or scope
+        != {
+            "repository_id": transfer.identity.id,
+            "repository_type": transfer.identity.type,
+            "commit_sha": transfer.commit_sha,
+        }
+    ):
+        message = "download preparation cannot open a journal for another effect"
+        raise ExecutionControlLost(message)
+
+
 def record_progress(event: ExecutionProgress) -> None:
     if (hooks := current_execution()) is not None:
         hooks.record_progress(event)
@@ -274,7 +411,8 @@ def record_progress(event: ExecutionProgress) -> None:
 
 def execution_fingerprint(config: ApplicationConfig) -> str:
     actual = config.fingerprint()
-    hooks = current_execution()
+    transfer = _transfer.get()
+    hooks = current_execution() if transfer is None else transfer.hooks
     if hooks is not None:
         hooks.require_control()
     if hooks is not None and actual != hooks.config_fingerprint:
@@ -285,7 +423,17 @@ def execution_fingerprint(config: ApplicationConfig) -> str:
 
 
 def acknowledge(checkpoint: ExecutionCheckpoint) -> None:
+    transfer = _transfer.get()
     hooks = current_execution()
+    if transfer is not None:
+        if (
+            checkpoint.phase != "transferring"
+            or (checkpoint.repository_type, checkpoint.repository_id) != transfer.identity.sort_key
+            or checkpoint.commit_sha != transfer.commit_sha
+        ):
+            message = "download preparation cannot acknowledge another effect"
+            raise ExecutionControlLost(message)
+        hooks = transfer.hooks
     if hooks is None:
         return
     safe = checkpoint.phase not in {"committed"}
@@ -328,7 +476,13 @@ def acknowledge_resolution(identity: RepositoryIdentity, sha: CommitSha) -> None
 
 
 def acknowledge_transaction(transaction_id: TransactionId) -> None:
+    transfer = _transfer.get()
     hooks = current_execution()
+    if transfer is not None:
+        if transaction_id != transfer.transaction_id:
+            message = "download preparation cannot attach a different transaction"
+            raise ExecutionControlLost(message)
+        hooks = transfer.hooks
     if hooks is None:
         return
     hooks.require_control()

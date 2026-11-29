@@ -407,7 +407,7 @@ class JobServer:
 
 
 class JobClient:
-    """One pending exact report survives lost ACKs; no command is ever rerun here."""
+    """Fixed peer transport with one admitted attempt at a time."""
 
     def __init__(  # noqa: PLR0913 - fixed peer identity and finite transport budgets
         self,
@@ -431,20 +431,38 @@ class JobClient:
         self.role: WorkerRole = role
         self.expected_socket_owner_uid = expected_socket_owner_uid
         self.timeout_seconds, self.max_frame_bytes = timeout_seconds, max_frame_bytes
-        self.lease: JobLease | None = None
-        self._pending_bytes: bytes | None = None
-        self.draining = False
-        self._sequence = 0
-        self._last_kind: str | None = None
+        self._attempt: JobClientAttempt | None = None
+        self._draining = False
         self._mutex = threading.RLock()
 
     @property
+    def lease(self) -> JobLease | None:
+        attempt = self._attempt
+        return None if attempt is None else attempt.lease
+
+    @property
     def pending(self) -> WorkerReport | None:
-        """A detached view; mutable legacy Envelope.data cannot alter the retry."""
-        body = self._pending_bytes
-        if body is None:
-            return None
-        return decode_message(WorkerReport, json.loads(body))
+        attempt = self._attempt
+        return None if attempt is None else attempt.pending
+
+    @property
+    def draining(self) -> bool:
+        attempt = self._attempt
+        return self._draining or (attempt is not None and attempt.draining)
+
+    def attempt(self, lease: JobLease) -> JobClientAttempt:
+        """Return the original transport state for this accepted lease object."""
+        with self._mutex:
+            current = self._attempt
+            if current is None or current.lease is not lease:
+                raise JobProtocolError
+            return current
+
+    def _active_attempt(self) -> JobClientAttempt:
+        current = self._attempt
+        if current is None:
+            raise JobProtocolError
+        return current
 
     def _exchange(self, message: object, authority: object) -> object:
         try:
@@ -481,7 +499,8 @@ class JobClient:
         reply = self._exchange(request, HelloReply)
         if not isinstance(reply, HelloReply) or reply.binding.archive_id != archive_id:
             raise JobProtocolError
-        if self.lease is not None and reply.binding != self.lease.scope.binding():
+        lease = self.lease
+        if lease is not None and reply.binding != lease.scope.binding():
             raise JobProtocolError
         return reply.binding
 
@@ -521,14 +540,68 @@ class JobClient:
                     or (lease.intent.command == "verify") != (self.role == "verifier")
                 ):
                     raise JobProtocolError
-                self.lease = lease
-                self._sequence = lease.last_sequence
-                self._last_kind = None
+                self._attempt = JobClientAttempt(lease, self._exchange, self._retire_attempt)
             return reply
+
+    def _retire_attempt(self, attempt: JobClientAttempt, draining: bool) -> None:  # noqa: FBT001
+        with self._mutex:
+            if self._attempt is not attempt:
+                raise JobProtocolError
+            self._draining |= draining
+            self._attempt = None
+
+    def control(self) -> WorkerControlReply:
+        return self._active_attempt().control()
+
+    def report(self, payload: ReportPayload, *, item_ordinal: int | None = None) -> ReportAck:
+        return self._active_attempt().report(payload, item_ordinal=item_ordinal)
+
+    def retry_pending(self) -> ReportAck:
+        return self._active_attempt().retry_pending()
+
+    def finish(self) -> None:
+        self._active_attempt().finish()
+
+
+class JobClientAttempt:
+    """Report order and exact replay stay with the lease that admitted them."""
+
+    def __init__(
+        self,
+        lease: JobLease,
+        exchange: Callable[[object, object], object],
+        retire: Callable[[JobClientAttempt, bool], None],
+    ) -> None:
+        self._lease, self._exchange, self._retire = lease, exchange, retire
+        self._pending_bytes: bytes | None = None
+        self._sequence = lease.last_sequence
+        self._last_kind: str | None = None
+        self._mutex = threading.RLock()
+        self._finished = False
+        self._draining = False
+
+    @property
+    def lease(self) -> JobLease:
+        return self._lease
+
+    @property
+    def draining(self) -> bool:
+        return self._draining
+
+    @property
+    def pending(self) -> WorkerReport | None:
+        """A detached view keeps mutable legacy Envelope.data out of retries."""
+        body = self._pending_bytes
+        return None if body is None else decode_message(WorkerReport, json.loads(body))
+
+    def _require_current(self) -> None:
+        if self._finished:
+            raise JobProtocolError
 
     def control(self) -> WorkerControlReply:
         with self._mutex:
-            if self.lease is None or self.pending is not None:
+            self._require_current()
+            if self._pending_bytes is not None or self._last_kind in {"outcome", "drain"}:
                 raise JobProtocolError
             reply = self._exchange(
                 WorkerControlRequest(
@@ -545,12 +618,13 @@ class JobClient:
                 or reply.scope != self.lease.scope
             ):
                 raise JobProtocolError
-            self.draining = self.draining or reply.control == "drain"
+            self._draining |= reply.control == "drain"
             return reply
 
     def report(self, payload: ReportPayload, *, item_ordinal: int | None = None) -> ReportAck:
         with self._mutex:
-            if self.lease is None or self.pending is not None:
+            self._require_current()
+            if self._pending_bytes is not None or self._last_kind in {"outcome", "drain"}:
                 raise JobProtocolError
             scope = decode_message(
                 type(self.lease.scope),
@@ -569,6 +643,7 @@ class JobClient:
 
     def retry_pending(self) -> ReportAck:
         with self._mutex:
+            self._require_current()
             pending = self.pending
             if pending is None:
                 raise JobProtocolError
@@ -582,13 +657,14 @@ class JobClient:
                 raise JobProtocolError
             self._sequence = pending.sequence
             self._last_kind = pending.payload.kind
-            self.draining = self.draining or reply.control == "drain"
+            self._draining |= reply.control == "drain"
             self._pending_bytes = None
             return reply
 
     def finish(self) -> None:
         with self._mutex:
+            self._require_current()
             if self.pending is not None or self._last_kind not in {"outcome", "drain"}:
                 raise JobProtocolError
-            self.lease = None
-            self._last_kind = None
+            self._finished = True
+        self._retire(self, self._draining)

@@ -13,9 +13,9 @@ from hfcache.archive import initialize_archive
 from hfcache.catalog_storage import read_tag_snapshot
 from hfcache.config import ApplicationConfig, RepositoryConfig, validate_config_mapping
 from hfcache.credentials import ResolvedToken, TokenSource
-from hfcache.errors import IntegrityError, SynchronizationError
+from hfcache.errors import IntegrityError, SafetyError, SynchronizationError
 from hfcache.hashing import sha256_file
-from hfcache.hub import HubClient
+from hfcache.hub import HubClient, delete_cache_revision
 from hfcache.identity import CommitSha, TransactionId, new_run_id
 from hfcache.job_contract import LibraryVersion, ProductPolicy
 from hfcache.job_execution import (
@@ -196,7 +196,7 @@ def test_materialization_uses_only_actual_frozen_entries_and_protected_bootstrap
 
 
 @pytest.mark.parametrize("continue_on_error", [False, True])
-def test_real_sync_pins_sha_keeps_desired_ref_and_preserves_unselected_catalog(
+def test_real_sync_pins_sha_keeps_desired_ref_and_preserves_unselected_catalog(  # noqa: PLR0915 - one durable Sync journey
     owned, continue_on_error
 ):
     layout, _, _, config, metadata, hub, _ = owned
@@ -214,7 +214,11 @@ def test_real_sync_pins_sha_keeps_desired_ref_and_preserves_unselected_catalog(
 
     def checkpoint(event):
         phases.append(event)
-        assert locking.require_archive_lock()
+        if event.phase == "transferring":
+            with pytest.raises(SafetyError, match="HFMNT010"):
+                locking.require_archive_lock()
+        else:
+            assert locking.require_archive_lock()
         if event.phase in {"prepared", "publishing"}:
             assert not (layout.root / event.tree_path).exists()
             pending = layout.staging / str(event.transaction_id) / "manifest.json"
@@ -486,8 +490,16 @@ def test_revision_verification_checkpoint_stays_offline_and_precedes_hashing(own
     def forbidden(*_args, **_kwargs):
         pytest.fail("offline verification attempted Hub/credential use")
 
+    from hfcache.verification import verify_targets  # noqa: PLC0415 - wrap actual archive hashing
+
+    def verify_evidence(*args, **kwargs):
+        with pytest.raises(SafetyError, match="HFMNT010"):
+            delete_cache_revision(layout.hub_cache, CommitSha(SHA_A))
+        return verify_targets(*args, **kwargs)
+
     monkeypatch.setattr("hfcache.services.commands.HubClient", forbidden)
     monkeypatch.setattr("hfcache.services.commands.resolve_token", forbidden)
+    monkeypatch.setattr("hfcache.services.commands.verify_targets", verify_evidence)
     result = CommandServices(config, ExecutionContext.create(), execution=hooks).verify(
         VerificationRequest(revision=f"{MODEL.selector}@{SHA_A}")
     )

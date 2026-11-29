@@ -54,6 +54,7 @@ from hfcache.identity import (
     new_run_id,
     new_transaction_id,
 )
+from hfcache.locking import require_effect_owner
 from hfcache.logging import emit
 from hfcache.manifests import RevisionManifest
 from hfcache.models import PrunedRevisionRecord, PrunePlan, PurgePlan, Reference
@@ -885,6 +886,7 @@ def apply_recovery(
     second run finds nothing left to do — which is what makes `recover --apply`
     safe to run twice.
     """
+    require_effect_owner()
     if plan.blocked:
         raise SafetyError(list(plan.problems))
 
@@ -959,6 +961,7 @@ def reconcile(
     would be noise in the one directory an operator reads when the archive is
     already suspect.
     """
+    require_effect_owner()
     plan = plan_recovery(layout, stale_staging_age_hours=stale_staging_age_hours, exclude=exclude)
     if plan.blocked:
         raise SafetyError(list(plan.problems))

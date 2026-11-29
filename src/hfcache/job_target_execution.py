@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from hfcache.errors import HfcacheError, SafetyError
 from hfcache.job_boot import current_boot_id
 from hfcache.job_target import TargetExecutionFacts, target_root
-from hfcache.locking import lock_path, require_archive_lock_inode
+from hfcache.locking import capture_archive_lock_check, lock_path, require_effect_owner
 from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy, storage_spec_digest
 from hfcache.storage_mounts import MountProofError, parse_mountinfo
 from hfcache.storage_policy import load_storage_provider_policy
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from hfcache.config import ApplicationConfig
+    from hfcache.locking import BorrowedExclusiveLock
 
 _NATIVE_BOOTSTRAP = Path("/etc/hfcache/storage-provider/bootstrap.json")
 
@@ -186,6 +187,40 @@ _current_guard: ContextVar[tuple[JobTargetGuard, Callable[[], None]] | None] = C
 )
 
 
+def current_target_check() -> tuple[JobTargetGuard, Callable[[], None]] | None:
+    """Capture only the active target's read-only proof for a joined producer."""
+    return _current_guard.get()
+
+
+def revalidate_target_check() -> None:
+    if (active := _current_guard.get()) is not None:
+        _revalidate_joined(active[1])
+
+
+def _revalidate_joined(check: Callable[[], None]) -> None:
+    try:
+        check()
+    except (HfcacheError, OSError, ValueError) as error:
+        from hfcache.job_execution import ExecutionControlLost  # noqa: PLC0415
+
+        message = "target custody changed during a joined command"
+        raise ExecutionControlLost(message) from error
+
+
+@contextmanager
+def transfer_target_check(
+    active: tuple[JobTargetGuard, Callable[[], None]] | None,
+) -> Iterator[None]:
+    if _current_guard.get() is not None:
+        raise _refusal()
+    token = _current_guard.set(active)
+    try:
+        revalidate_target_check()
+        yield
+    finally:
+        _current_guard.reset(token)
+
+
 @dataclass(frozen=True, slots=True)
 class JobTargetGuard:
     native: NativeJobTargets
@@ -198,8 +233,11 @@ class JobTargetGuard:
         active[1]()
 
     @contextmanager
-    def hold(self, root: Path) -> Iterator[Callable[[], None]]:
+    def hold(
+        self, root: Path, *, restore_loan: BorrowedExclusiveLock | None = None
+    ) -> Iterator[Callable[[], None]]:
         """Pin mount and sentinel in the private view through preflight and joined effects."""
+        require_effect_owner()
         spec = self.facts.spec
         policy = self.facts.policy
         self.native.require_policy(policy)
@@ -209,7 +247,9 @@ class JobTargetGuard:
             for owner in self.facts.owners
         ):
             raise _refusal()
-        require_archive_lock_inode(lock_path(), self.native.lock_inode)
+        check_lock = capture_archive_lock_check(
+            lock_path(), self.native.lock_inode, restore_loan=restore_loan
+        )
         namespace = self.native.private_view(os.getpid(), root)
         request = _TargetInspection(spec, policy)
         inventory = tuple(owner.physical() for owner in self.facts.owners)
@@ -221,7 +261,7 @@ class JobTargetGuard:
             require_disjoint_target_identities(observed.physical, inventory)
 
             def fresh() -> None:
-                require_archive_lock_inode(lock_path(), self.native.lock_inode)
+                check_lock()
                 if (
                     self.native.private_view(os.getpid(), root) != namespace
                     or Path("/proc/thread-self/ns/mnt").stat().st_ino != namespace
@@ -234,11 +274,7 @@ class JobTargetGuard:
             try:
                 yield fresh
             finally:
-                _current_guard.reset(token)
                 try:
-                    fresh()
-                except (HfcacheError, OSError, ValueError) as error:
-                    from hfcache.job_execution import ExecutionControlLost  # noqa: PLC0415
-
-                    message = "target custody changed during a joined command"
-                    raise ExecutionControlLost(message) from error
+                    _revalidate_joined(fresh)
+                finally:
+                    _current_guard.reset(token)

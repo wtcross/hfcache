@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from hfcache.config import ApplicationConfig
     from hfcache.database_backup import VerifiedBackup
     from hfcache.job_state import JobLimits
+    from hfcache.locking import BorrowedExclusiveLock
     from hfcache.read_database import ReadSnapshot
     from hfcache.server_config import ReadIndexConfig
 
@@ -764,7 +765,12 @@ class DatabaseRestore:
         )
 
     def _artifact_review(
-        self, index: ReadIndex, pins: ExitStack, recheck: list[Callable[[], None]]
+        self,
+        index: ReadIndex,
+        pins: ExitStack,
+        recheck: list[Callable[[], None]],
+        *,
+        archive_lock: BorrowedExclusiveLock,
     ) -> tuple[bool, dict]:
         """Review each effect under its frozen target while the original global lock is held."""
         from hfcache.errors import HfcacheError  # noqa: PLC0415
@@ -812,7 +818,11 @@ class DatabaseRestore:
                 if (spec.target_id, storage_spec_digest(spec)) != (target, digest):
                     raise unavailable()
                 root = target_root(self.bootstrap, spec, facts.policy)
-                recheck.append(pins.enter_context(JobTargetGuard(native, facts).hold(root)))
+                recheck.append(
+                    pins.enter_context(
+                        JobTargetGuard(native, facts).hold(root, restore_loan=archive_lock)
+                    )
+                )
                 identity = (spec.archive_id, root)
                 if targets.setdefault(target, identity) != identity:
                     raise unavailable()
@@ -1051,7 +1061,9 @@ class DatabaseRestore:
                 pins.close()
 
         with archive_lock.hold(Path(archive_path)):
-            artifacts_safe, artifact_evidence = self._artifact_review(index, pins, recheck)
+            artifacts_safe, artifact_evidence = self._artifact_review(
+                index, pins, recheck, archive_lock=archive_lock
+            )
         artifact_digest = canonical_digest(artifact_evidence)
         now = format_timestamp(datetime.now(UTC))
         decisions = []

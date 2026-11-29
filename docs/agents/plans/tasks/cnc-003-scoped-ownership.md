@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | pending |
+| Status | active |
 | Plan | [Stage 4: Controlled concurrency](../2026-11-10-plan-controlled-concurrency.md) |
 | Depends on | [CNC-002](cnc-002-isolated-execution-contexts.md) |
-| Owner | Unassigned until authorized activation |
+| Owner | Stage 4 scoped ownership, Astra with ultra reasoning |
 
 ## Outcome
 
@@ -79,10 +79,9 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 
 ## Execution notes and interruption handoff
 
-Not started. This task is part of a draft plan. On authorized activation, confirm its
-dependencies, inspect the actual working tree and record implementation choices,
-owned files, substantive checkpoints, blockers and the next concrete action here.
-Keep ephemeral coordination in the execution system and canonical task status here.
+Activated 2026-11-29 after the independent CNC-002 package gate. The serial
+control and original-flock custody remain in effect. The first change is
+the protected handover and scoped claim contract under decision 184.
 
 ## Completion evidence
 

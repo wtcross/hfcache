@@ -17,6 +17,7 @@ import pytest
 from hfcache import locking, storage
 from hfcache.archive import initialize_archive
 from hfcache.config import RepositoryConfig, load_config
+from hfcache.errors import SafetyError
 from hfcache.identity import CommitSha, new_run_id
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.job_contract import LibraryVersion, ProductPolicy, ResolvedItem
@@ -50,6 +51,7 @@ from hfcache.paths import ArchiveLayout
 from hfcache.storage import parse_mount_table
 from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy, storage_spec_digest
 from hfcache.storage_provider_contract import storage_provider_mountpoint
+from hfcache.transactions import open_journals
 from tests.unit.test_synchronize import (
     ARCHIVE_ID,
     CONTENT,
@@ -722,9 +724,18 @@ def _fixture_native(config, fixture, monkeypatch):
         }
     ).encode()
     capture = _CapturedFile(lock.parent / "fixture-enrollment", os.geteuid(), body, ())
-    monkeypatch.setattr(
-        NativeJobTargets, "private_view", lambda *_: Path("/proc/self/ns/mnt").stat().st_ino
-    )
+
+    def private_view(*_args):
+        if (
+            fixture.get("revoke_after_transfer")
+            and threading.current_thread().name.startswith("hfcache-download")
+            and any(ArchiveLayout(root).hub_cache.glob("*/snapshots/*"))
+        ):
+            message = "owned producer revalidation fault"
+            raise SafetyError.single(message, code="HFMNT016")
+        return Path("/proc/self/ns/mnt").stat().st_ino
+
+    monkeypatch.setattr(NativeJobTargets, "private_view", private_view)
     return NativeJobTargets(
         config, lock.parent / "fixture-policy", policy, capture, decode_bootstrap(body)
     )
@@ -868,6 +879,34 @@ def test_target_qualified_processes_publish_and_verify_only_the_admitted_root(
     assert not observed["downloads"]
     assert before == {path: path.read_bytes() for path in layout.root.rglob("*") if path.is_file()}
     _target_maintenance(config, owned, targets, monkeypatch)
+
+
+def test_native_producer_revalidates_target_after_transfer_before_returning_its_snapshot(
+    owned, tmp_path
+):
+    original, (layout, policy, facts, fixture) = _target_fixtures(owned, tmp_path)
+    controller = Controller(
+        owned[0], _target_intent(owned, "sync", facts), owned[3], target=(policy, facts)
+    )
+    with serving(tmp_path / "target-proof", "writer", controller) as path:
+        observed = run_child(
+            owned, path, "writer", uncertain=True, target=fixture | {"revoke_after_transfer": True}
+        )
+
+    assert observed["uncertain"]
+    assert observed["downloads"]
+    assert controller.outcome is None
+    assert "drain" in [report.payload.kind for report, _ in controller.accepted.values()]
+    assert not layout.repository(MODEL).current_ref.exists()
+    assert not layout.repository(DATASET).current_ref.exists()
+    assert not list(original[0].hub_cache.iterdir())
+    publication = [
+        item.journal for item in open_journals(layout) if item.journal.operation == "publication"
+    ]
+    assert publication
+    for journal in publication:
+        assert [checkpoint.name for checkpoint in journal.checkpoints] == ["staging_created"]
+        assert (layout.staging / journal.transaction_id / "tree").is_dir()
 
 
 def _target_maintenance(config, owned, targets, monkeypatch):

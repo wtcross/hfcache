@@ -210,6 +210,11 @@ class Transaction:
         checkpoint out of order and leave a journal no valid execution could
         have produced.
         """
+        from hfcache.job_execution import check_transfer_checkpoint  # noqa: PLC0415 - job scope
+
+        check_transfer_checkpoint(
+            self.layout.root, TransactionId(self.journal.transaction_id), name
+        )
         recorded = Checkpoint(
             evidence=evidence,
             name=name,
@@ -245,6 +250,13 @@ class Transaction:
         self._close("needs_operator", code=code, message=message)
 
     def _close(self, state: str, *, code: str | None = None, message: str | None = None) -> None:
+        from hfcache.job_execution import check_transfer_staging  # noqa: PLC0415 - job scope
+        from hfcache.locking import require_effect_owner  # noqa: PLC0415 - job scope
+
+        if state == "failed":
+            check_transfer_staging(self.layout.root, TransactionId(self.journal.transaction_id))
+        else:
+            require_effect_owner()
         update: dict[str, Any] = {"completed_at": _now(), "state": state}
         if code is not None and message is not None:
             update["error"] = TransactionError(at=_now(), code=code, message=message)
@@ -261,10 +273,20 @@ class Transaction:
         _write(self.layout, self.file)
 
 
-def _write(layout: ArchiveLayout, file: JournalFile) -> None:
+def _write(layout: ArchiveLayout, file: JournalFile, *, opening: bool = False) -> None:
     """Place a journal durably, and make its directory entry durable too."""
     path = layout.journal(TransactionId(file.journal.transaction_id))
     try:
+        if opening:
+            # Commands hold the common flock. Within Sync only the preparation
+            # thread opens journals until it has joined (decision 184).
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                message = f"refusing to replace the existing transaction journal {path}"
+                raise SafetyError.single(message, code="HFTXN001", location=str(path))
         atomic_write_bytes(path, file.to_bytes(), mode=JOURNAL_MODE)
         fsync_directory(layout.transactions)
     except OSError as exc:
@@ -293,6 +315,19 @@ def open_transaction(  # noqa: PLR0913 - the journal's required identity fields,
     repair sets: `repository_id`, `repository_type`, `commit_sha`,
     `publication_id`.
     """
+    from hfcache.job_execution import (  # noqa: PLC0415 - optional job scope
+        acknowledge_transaction,
+        check_transfer_transaction,
+    )
+
+    check_transfer_transaction(
+        layout.root,
+        transaction_id,
+        run_id=run_id,
+        archive_id=archive_id,
+        operation=operation,
+        scope=scope,
+    )
     journal = TransactionJournal.model_validate(
         {
             "archive_id": archive_id,
@@ -306,11 +341,9 @@ def open_transaction(  # noqa: PLR0913 - the journal's required identity fields,
         }
     )
     file = JournalFile(journal=journal)
-    _write(layout, file)
+    _write(layout, file, opening=True)
     # The filesystem journal remains durable if the controller acknowledgement
     # is lost. Every producer uses this one boundary before its next effect.
-    from hfcache.job_execution import acknowledge_transaction  # noqa: PLC0415 - optional job scope
-
     acknowledge_transaction(transaction_id)
     return Transaction(layout=layout, file=file)
 

@@ -35,6 +35,7 @@ from hfcache.identity import (
     new_publication_id,
     new_transaction_id,
 )
+from hfcache.locking import require_effect_owner
 from hfcache.manifests import RevisionManifest
 from hfcache.models import PrunedRevisionRecord, PrunePlan, PruneSelection, RevisionSummary
 from hfcache.paths import RepositoryLayout
@@ -432,6 +433,7 @@ def apply_prune(
     Cache deletion at step 2 happens while all retained revisions are still published,
     so the published hardlinks hold the bytes whatever the cache does.
     """
+    require_effect_owner()
     stamp = now or datetime.now(UTC)
     identity = RepositoryIdentity.of(plan.repository_type, plan.repository_id)
     repository = RepositoryLayout(archive=layout, identity=identity)

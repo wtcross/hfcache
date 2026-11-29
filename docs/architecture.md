@@ -634,17 +634,24 @@ independently and the canonical Hub cache remains resumable. Publication,
 retention generations, results, and final errors stay deterministic in
 configuration order. No worker may outlive the archive lock. Running several
 repository transfers concurrently is a separate resource-model change and is
-not implied by `max_workers`. Hub-cache mutation and retention's whole-cache
-scan are process-serialized, and queue-ahead retention is deferred until every
-downloaded snapshot has been consumed. Copy-mode publication also rechecks
+not implied by `max_workers`. The common flock protects the canonical cache.
+Queue-ahead retention waits until the producer joins and every downloaded
+snapshot has been consumed. Copy-mode publication also rechecks
 capacity and holds the allocation guard while writing, so its distinct-inode
 copy cannot race a download for space; hardlink staging needs no such pause.
 On an unexpected foreground exception, work that has not started is cancelled
 and the sole active transfer is joined before the exception releases the lock;
 the command never drains the untouched remainder merely because it is stopping.
-The producer receives an independent copy of the active execution context;
-its events retain the foreground run/request/operation correlation, and worker
-return or failure restores the worker's prior scope (decision 111).
+Each synchronous or prefetched transfer starts with a fresh context. It
+receives the run/request/operation correlation plus a grant for one target,
+repository, SHA and publication transaction. The grant covers read-only native
+target revalidation and journal/staging effects. The foreground owner
+retains the flock and performs reference publication, catalog writes and
+maintenance. Sync creates a separate Hub adapter for each preparation.
+Ingestion and verification hash work runs synchronously in a read-only scope.
+It returns evidence to the owning command, which commits and records results.
+The run's own allocation guard coordinates the two allocators in prefetch.
+[Archive effect ownership](archive-ownership.md).
 
 ### AD-20 — Repository removal is explicit, unmanaged, and transactional
 
@@ -1566,7 +1573,8 @@ correlation is now an immutable `ContextVar` snapshot: a domain run ID plus
 optional server-generated request and operation IDs. Scope exit restores earlier
 bindings after success or exceptions. Event emission captures the snapshot in
 the log record, so formatting on a later context cannot change provenance.
-Service thread submissions copy context deliberately, including AD-19's producer.
+Service read-offload submissions copy context deliberately. AD-19's producer
+binds only the correlation and explicit preparation grant in a fresh context.
 Run/report identities and individual transaction journals retain their existing
 relationships; transport IDs never replace them or enter durable archive schemas.
 

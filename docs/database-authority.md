@@ -270,6 +270,12 @@ and publishes that exact release. A reconciliation observation alone grants no
 resume. Retain both restore/current images and the original proposal even after a
 successful release. No command enables calendars.
 
+Native restore retains each relevant target pin through artifact review,
+SQL reconciliation and final revalidation. The live transition keeps the
+original archive flock throughout. The review and final rechecks enter
+separate scopes of the same borrowed loan. The review scope exits before
+waiting for the SQLite commit so the commit thread can validate the transition.
+
 ## Downgrade through reconciliation
 
 After database-owned edits or jobs exist, selecting an old binary and stale TOML

@@ -23,12 +23,17 @@ and credential masks supply separate enforcement. Shared domain calls never
 change environment to emulate isolation. No durable schema or domain algorithm
 is added by context propagation.
 
+The [preparation grant amendment to AD-19](ad-19.md) scopes Sync's download
+producer to immutable correlation and its explicit grant. Service read offload
+continues to copy context for correlation and read lifetime.
+
 ## Relationships and technical evidence
 
 - [decision 64](decision-064.md)
 - [offline verification](offline-verification.md)
 - [decision 110](decision-110.md)
 - [AD-19](ad-19.md)
+- [decision 184](decision-184.md)
 - [Scheduling authority](systemd-scheduling.md)
 - [context, logger, secret and verification isolation tests](../../tests/unit/test_execution_isolation.py)
 - [delayed formatting and existing CLI logging tests](../../tests/unit/test_logging.py)

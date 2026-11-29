@@ -39,6 +39,14 @@ the service's archive lock. Keep that companion, peer identity and heartbeat
 bound to the attempt through joined effects and the acknowledged outcome.
 A protected transition must account for both flock identities.
 
+The serial implementation binds the pending frame, sequence and progress to
+one attempt. It seals domain callbacks after joining the producer and retains
+the companion through outcome or drain acknowledgement. Sync grants each
+download the original target check and preparation rights for one resolved
+SHA and transaction. Synchronous ingestion and verification hashing retain
+read and measurement rights. The serial target owner holds the common flock
+and handles publication, reports, maintenance and catalog updates.
+
 Acquire the following effect guards left to right. The first is a logical
 admission barrier inside the owner of the original flock. It is never a
 shared acquisition of the original exclusive flock. Each target barrier is

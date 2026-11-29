@@ -10,10 +10,12 @@ from hfcache.job_inheritance import require_clean_inheritance
 
 def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
     require_clean_inheritance()
+    import fcntl
     import json
     import os
     import threading
     import time
+    from contextlib import nullcontext
     from pathlib import Path
     from types import SimpleNamespace
     from typing import Any
@@ -45,9 +47,9 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
     from hfcache.hub import HubClient
     from hfcache.identity import new_run_id
     from hfcache.job_bootstrap import bootstrap_digest
-    from hfcache.job_execution import ExecutionProgress, current_execution
     from hfcache.job_ipc import JobClient
     from hfcache.job_process import observed_identity
+    from hfcache.job_protocol import ReportAck, WorkerReport, payload_digest
     from hfcache.job_worker import JobWorker
     from hfcache.job_worker_bootstrap import protected_bootstrap
     from hfcache.services import commands
@@ -142,43 +144,42 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
             if not arguments.get("local_files_only"):
                 record("download", repository=repo_id, sha=sha)
             if not snapshot.exists():
-                hooks = current_execution()
-                first = True
-                for path, value in contents.items():
-                    blob = cache / "blobs" / (sha + "-" + path)
-                    blob.parent.mkdir(parents=True, exist_ok=True)
-                    with blob.open("wb") as stream:
-                        for offset in range(0, len(value), 1024):
-                            chunk = value[offset : offset + 1024]
-                            written = stream.write(chunk)
-                            if hooks is not None:
-                                hooks.record_progress(
-                                    ExecutionProgress(
-                                        repository_type=arguments["repo_type"],
-                                        repository_id=repo_id,
+                factory = arguments.get("tqdm_class")
+                progress = (
+                    nullcontext()
+                    if factory is None
+                    else factory(name="huggingface_hub.snapshot_download.transfer")
+                )
+                with progress as meter:
+                    first = True
+                    for path, value in contents.items():
+                        blob = cache / "blobs" / (sha + "-" + path)
+                        blob.parent.mkdir(parents=True, exist_ok=True)
+                        with blob.open("wb") as stream:
+                            for offset in range(0, len(value), 1024):
+                                chunk = value[offset : offset + 1024]
+                                written = stream.write(chunk)
+                                if meter is not None:
+                                    meter.update(written)
+                                if first and written:
+                                    first = False
+                                    barrier(
+                                        "first-transfer",
+                                        repository=repo_id,
+                                        sha=sha,
                                         metric="transferred_bytes",
                                         delta=written,
-                                        total=None,
+                                        producer_tid=threading.get_native_id(),
                                     )
-                                )
-                            if first and written:
-                                first = False
-                                barrier(
-                                    "first-transfer",
-                                    repository=repo_id,
-                                    sha=sha,
-                                    metric="transferred_bytes",
-                                    delta=written,
-                                )
-                                if (
-                                    spec["mode"] == "fail-transfer"
-                                    and spec.get("fail_repository", repo_id) == repo_id
-                                ):
-                                    message = "owned transfer interrupted after measured work"
-                                    raise OSError(message)
-                    target = snapshot / path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.symlink_to(blob)
+                                    if (
+                                        spec["mode"] == "fail-transfer"
+                                        and spec.get("fail_repository", repo_id) == repo_id
+                                    ):
+                                        message = "owned transfer interrupted after measured work"
+                                        raise OSError(message)
+                        target = snapshot / path
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.symlink_to(blob)
             return str(snapshot)
 
     if role == "writer":
@@ -193,16 +194,39 @@ def main():  # noqa: PLR0915 - one bounded owned worker-process fixture
         commands.resolve_token = forbidden
 
     class FixtureClient(JobClient):
-        def report(self, payload, *, item_ordinal=None):
-            if payload.kind == "outcome":
-                barrier("before-outcome", run_id=payload.envelope.run_id)
-            ack = super().report(payload, item_ordinal=item_ordinal)
-            if payload.kind == "checkpoint" and payload.checkpoint.phase in {
-                "prepared",
-                "publishing",
-                "committed",
-            }:
-                barrier(payload.checkpoint.phase, **payload.checkpoint.model_dump(mode="json"))
+        def _exchange(self, message, authority):
+            report = message if isinstance(message, WorkerReport) else None
+            if report is not None and report.payload.kind == "outcome":
+                barrier("before-outcome", run_id=report.payload.envelope.run_id)
+            if report is not None and report.payload.kind in {"outcome", "drain"}:
+                companion_held = False
+                with Path(spec["companion"]).open("rb+") as stream:
+                    try:
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        companion_held = True
+                record(
+                    "terminal-report",
+                    payload=report.payload.kind,
+                    companion_held=companion_held,
+                    producers=[
+                        thread.native_id
+                        for thread in threading.enumerate()
+                        if thread.name.startswith("hfcache-download")
+                    ],
+                )
+            ack = super()._exchange(message, authority)
+            if (
+                report is not None
+                and isinstance(ack, ReportAck)
+                and ack.scope == report.scope
+                and ack.sequence == report.sequence
+                and ack.payload_digest == payload_digest(report.payload)
+                and report.payload.kind == "checkpoint"
+                and report.payload.checkpoint.phase in {"prepared", "publishing", "committed"}
+            ):
+                checkpoint = report.payload.checkpoint
+                barrier(checkpoint.phase, **checkpoint.model_dump(mode="json"))
             return ack
 
     identity = observed_identity(new_run_id())

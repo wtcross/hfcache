@@ -253,6 +253,11 @@ repository; previous committed repositories may remain removed after a later
 failure. Keep journals when choosing a rollback binary.
 
 An interrupted download retains reusable cache but may leave publication staging.
+Find the exact publication transaction by its run, repository and resolved SHA.
+Retain its journal and staging if cancellation, target identity changes or an
+unacknowledged checkpoint interrupts preparation. A drain acknowledgement
+records the joined command boundary. Establish actual original-owner stop and
+effect reconciliation before releasing an uncertain durable job's slot.
 Ordinary recovery honors `sync.stale_staging_age_hours`. The narrow supervised
 zero-age exception requires exact stopped-run identity, proven executor exit,
 common lock, no other unfinished work, and an empty `staging_created`-only

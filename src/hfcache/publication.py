@@ -44,7 +44,13 @@ from typing import TYPE_CHECKING, Final, Literal, Self, final
 from hfcache.errors import IntegrityError, Problem, SynchronizationError
 from hfcache.hashing import FileDigest, ObjectIdentity, sha256_file
 from hfcache.identity import TYPE_DIRECTORIES, CommitSha, PublicationId, RepositoryIdentity
-from hfcache.job_execution import ExecutionControlLost, LibraryMetadataEntry, current_execution
+from hfcache.job_execution import (
+    ExecutionControlLost,
+    LibraryMetadataEntry,
+    check_transfer_staging,
+    current_execution,
+)
+from hfcache.locking import require_effect_owner
 from hfcache.manifests import RevisionManifest
 from hfcache.models import Reference
 from hfcache.paths import RepositoryLayout, resolve_within
@@ -132,6 +138,7 @@ def create_staging(layout: ArchiveLayout, transaction_id: TransactionId) -> Stag
     rename and a rename does not change a directory's mode — whatever is built
     here is exactly what a consumer will see (§5.2).
     """
+    check_transfer_staging(layout.root, transaction_id)
     paths = layout.staging_for(transaction_id)
     try:
         paths.directory.mkdir(mode=STAGING_MODE)
@@ -156,6 +163,7 @@ def discard_staging(layout: ArchiveLayout, transaction_id: TransactionId) -> boo
     grammar before it becomes a path component, so this can only ever name a
     directory matching the naming contract (`FS-18`).
     """
+    check_transfer_staging(layout.root, transaction_id)
     paths = layout.staging_for(transaction_id)
     if not paths.directory.is_dir():
         return False
@@ -269,6 +277,7 @@ def stage_file(  # noqa: PLR0913 - source, destination, and their verification e
     and carries the digest forward without another read. Copy mode hashes the
     distinct landed object and compares it with the same evidence.
     """
+    require_effect_owner()
     if problems := source_problems(source, cache_root=cache_root):
         raise SynchronizationError(problems)
     try:
@@ -404,6 +413,7 @@ def promote_staging(layout: ArchiveLayout, staging: StagingPaths, destination: P
     silently break it for an instance directory a crash left empty. The mutating
     lock is what makes the check-then-rename safe (`AD-17`).
     """
+    require_effect_owner()
     if destination.exists():
         message = (
             f"{destination} already exists; a publication instance is immutable once it has "
@@ -468,6 +478,7 @@ def publish_revision_reference(layout: ArchiveLayout, reference: Reference) -> P
     this is what makes a newly published revision retained, and `prune` removing
     it is what makes one no longer retained.
     """
+    require_effect_owner()
     repository = layout.repository(reference.identity)
     # A validated `CommitShaField` already satisfies the grammar; the `NewType`
     # call is how that is stated to the type system, and `paths` re-checks it
@@ -484,6 +495,7 @@ def publish_current_reference(layout: ArchiveLayout, reference: Reference) -> Pa
     names a SHA that also has a `refs/revisions/<sha>.json`, and both must agree
     on `publication_id` (`docs/schemas.md` §4.2).
     """
+    require_effect_owner()
     repository = layout.repository(reference.identity)
     path = repository.current_ref
     _publish(layout, repository, reference, path)
@@ -805,6 +817,7 @@ def publish_verification_catalog(layout: ArchiveLayout, catalog: VerificationCat
     the repositories catalog is: a consumer or a `status` run reading a
     half-written file would see an archive that never existed.
     """
+    require_effect_owner()
     path = layout.verification_catalog
     path.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
     write_model(
@@ -822,6 +835,7 @@ def publish_catalog(layout: ArchiveLayout, catalog: RepositoriesCatalog) -> Path
     or a `status` run reading a half-written catalog would see an archive that
     never existed.
     """
+    require_effect_owner()
     path = layout.repositories_catalog
     path.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
     write_model(

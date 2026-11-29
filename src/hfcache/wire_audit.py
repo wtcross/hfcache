@@ -1059,15 +1059,15 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.quarantine",
-            "a80fdd17afa6cf2ae4fe283cfc4e88390ae4491453bc4b45177835a3f20e6aed",
+            "9fc3aa77248270b6080b1e0c0345bc8d539e7f24bd16a72138e85ec47ea27997",
         ),
         (
             "hfcache.recovery",
-            "05ac062f51642a6f185cabc1731507bb8a780652fa9dfd7a1dac99d4d9898f54",
+            "93749b17c3376211f8b16521f5a3c4d13f4ad06882f0059d5b6f91257c38323d",
         ),
         (
             "hfcache.repair",
-            "ea0ba4712d334c2f37d20287bee1eeb6b0e2c07804cda2c1a5869c0bea0dbc47",
+            "effbd6d2c0f47bd0d56abb787caa98f5dd329919af021a41c7ebebdf7e24916d",
         ),
         (
             "hfcache.reporting",
@@ -1083,7 +1083,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.services.commands",
-            "2475af8569016157dc5b2dd2a64a84e403b68b41a371af50c9830360fcaf5d6f",
+            "e7214271f55e78fd357db765deb100bb708cb9ca2cc306e134a2b117e9de7c18",
         ),
         (
             "hfcache.services.queries",
@@ -1107,7 +1107,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.verification",
-            "525a302c9e49c28cddd251aba6a0f887dfb6ef10b0200276ea20ef37f04d3c91",
+            "514f20c1bf4fb8cc185a804bddb9b0f6c28bf895a2bb8c888b1892c4bae26251",
         ),
         (
             "pydantic._internal._generate_schema",

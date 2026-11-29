@@ -53,6 +53,7 @@ from hfcache.identity import (
     RunId,
 )
 from hfcache.job_execution import ExecutionProgress, current_execution
+from hfcache.locking import require_effect_owner
 from hfcache.manifests import FileEntry, RevisionManifest
 from hfcache.paths import RepositoryLayout, parse_repository_relative, resolve_within
 from hfcache.publication import (
@@ -1172,6 +1173,7 @@ def persist_verification(
     competing merges or prevent one run from losing another run's findings.
     This function does not acquire a nested lock.
     """
+    require_effect_owner()
     path = layout.run_report(report.started_at, RunId(report.run_id))
     path.parent.mkdir(mode=RUNS_MODE, parents=True, exist_ok=True)
     write_model(path, report, mode=REPORT_MODE, code="HFVER007", error=IntegrityError)

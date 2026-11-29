@@ -1,5 +1,6 @@
 """Owned real SQLite/process stops and exact recovery decisions (INV-025)."""
 
+import fcntl
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
@@ -658,6 +659,8 @@ def test_actual_cancel_joins_transfer_preserves_staging_and_does_not_claim_origi
         job = h.submit("sync", [process_fixtures.FIRST])
         child = h.worker("cancelled", barrier="first-transfer", retry_seconds=0.05)
         marker = h.barrier("cancelled", "first-transfer")
+        transfer_tid = json.loads(marker.read_bytes())["producer_tid"]
+        transfer_task = Path(f"/proc/{child.pid}/task/{transfer_tid}")
         _register_owned(child, domain_worker=True)
         # This fixture writes the same durable latch owned by the public action
         # service; the real worker learns it only through authenticated control.
@@ -683,8 +686,17 @@ def test_actual_cancel_joins_transfer_preserves_staging_and_does_not_claim_origi
                 >= accepted_sequence + 2
             )
         )
+        assert transfer_tid != child.pid
+        assert transfer_task.is_dir()
+        for path in (h.companion, h.runtime / "command-lock" / locking.LOCK_NAME):
+            with path.open("rb+") as stream, pytest.raises(BlockingIOError):
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         marker.with_name(marker.name + ".release").touch()
-        h.finished(child, "cancelled")
+        observed = h.finished(child, "cancelled")
+        assert [record for record in observed if record["kind"] == "terminal-report"] == [
+            {"kind": "terminal-report", "payload": "drain", "companion_held": True, "producers": []}
+        ]
+        assert not transfer_task.exists()
         assert h.detail(job)["job"]["state"] == "needs_attention"
         h.stop.touch()
         assert h.controller is not None

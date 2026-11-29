@@ -324,7 +324,9 @@ scope, ambiguous/altered evidence, original audits and lost observations;
   Every transfer rechecks capacity before starting. Copy staging rechecks and
   holds the allocation guard while it writes; hardlink staging needs no copy
   allocation pause. Queued publications use ordinary independent journals,
-  never a new queue-wide durable commit point.
+  never a new queue-wide durable commit point. The preparation grant binds the
+  target, repository, SHA and transaction. Only the owner publishes or performs
+  maintenance. A duplicate journal identity preserves the existing evidence.
 
 Contract: [AD-19](architecture.md#ad-19--download-ahead-with-one-bounded-producer),
 [worker settings](configuration.md#5-sync-verification-repair), and
@@ -1841,6 +1843,10 @@ deployment path/mount/descriptor isolation or authorize profile selection.
 Progress is measured work, separate from integrity success and terminal outcome.
 Exact byte counters and explicit unknown totals survive transport without numeric
 rounding. Bounded coalescing cannot delay effect-bearing phase or outcome facts.
+Await joined producers and seal the original attempt's progress and callbacks
+before its final outcome. A closed callback cannot change a completed outcome
+or a successor lease. The original companion flock covers outcome or drain
+acknowledgement.
 Finite authenticated event observers retain no SQL/metadata lease across waits;
 retention or execution-epoch gaps require authoritative resnapshot, never replay.
 Prefix pruning preserves compact identities/outcomes and unexplained evidence.

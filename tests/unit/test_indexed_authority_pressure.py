@@ -311,32 +311,19 @@ def test_actual_native_report_ack_loss_retries_same_frame_with_default_budget(
 
 
 @pytest.mark.parametrize("losses", [1, 3])
-def test_report_pending_retry_order_matches_real_worker_default_wait_schedule(
-    tmp_path, monkeypatch, losses
-):
+def test_report_pending_retry_order_matches_real_worker_default_wait_schedule(monkeypatch, losses):
     import threading  # noqa: PLC0415
 
-    from hfcache.job_ipc import JobClient  # noqa: PLC0415
+    from hfcache.job_ipc import JobClientAttempt  # noqa: PLC0415
     from hfcache.job_protocol import JobProtocolError, ReportAck, payload_digest  # noqa: PLC0415
-    from hfcache.job_worker import JobWorker  # noqa: PLC0415
+    from hfcache.job_worker import _WorkerAttempt  # noqa: PLC0415
     from tests.fixtures.indexed_progress_worker import report_with_retry  # noqa: PLC0415
     from tests.unit.test_job_progress_schema import progress  # noqa: PLC0415
-    from tests.unit.test_job_protocol import _identity, _lease  # noqa: PLC0415
-    from tests.unit.test_library_state import _bootstrap  # noqa: PLC0415
+    from tests.unit.test_job_protocol import _lease  # noqa: PLC0415
 
     traces = []
     for use_production in (True, False):
         trace: list[tuple[str, int | float | None, str | None]] = []
-        client = JobClient(tmp_path / "unused.sock", role="writer", expected_uid=0)
-        client.lease = _lease()
-        companion = tmp_path / "companion"
-        companion.touch(mode=0o600, exist_ok=True)
-        worker = JobWorker(
-            _bootstrap(tmp_path / "unavailable-archive"),
-            client,
-            _identity(),
-            companion_path=companion,
-        )
         sends: list[str] = []
 
         def exchange(message, _authority, *, sends=sends, trace=trace):
@@ -360,19 +347,27 @@ def test_report_pending_retry_order_matches_real_worker_default_wait_schedule(
             trace.append(("wait", timeout, None))
             return False
 
+        transport = JobClientAttempt(_lease(), exchange, lambda *_: None)
+        attempt = _WorkerAttempt(
+            transport,
+            None,
+            threading.Event(),
+            heartbeat_seconds=1,
+            report_attempts=3,
+            retry_seconds=0.1,
+        )
         operation = (
-            partial(worker._report, progress("4096"))
+            partial(attempt._report, progress("4096"))
             if use_production
-            else partial(report_with_retry, client, progress("4096"))
+            else partial(report_with_retry, transport, progress("4096"))
         )
         with monkeypatch.context() as patch:
-            patch.setattr(client, "_exchange", exchange)
             patch.setattr(time, "sleep", sleep)
             patch.setattr(threading.Event, "wait", event_wait)
             if losses == 3:
                 with pytest.raises(JobProtocolError):
                     operation()
-                assert client.pending is not None
+                assert transport.pending is not None
             else:
                 operation()
         assert len(set(sends)) == 1

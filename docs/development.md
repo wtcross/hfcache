@@ -241,8 +241,12 @@ schema IR is committed at `web/src/wire/contracts.json`; the exporter also write
 its sibling `unicode-data.json`. The TypeScript generator produces
 `web/src/wire/generated.ts`. Check mode is the default and writes nothing.
 
-After deliberately changing an authoritative DTO or an audited semantic rule,
-regenerate explicitly, review both diffs and run the independent wire tests:
+The installed wire identity covers the complete modules in `wire_audit.AUDITED_SOURCES`.
+When a pinned module changes, review its validators, serializers and semantic
+helpers before updating its digest. An internal ownership check can change the
+backend and browser source digests while producing identical public definitions.
+After reviewing a module, DTO or semantic rule change, regenerate both outputs
+and run the independent wire tests.
 
 ```bash
 uv run --locked --extra server --extra mcp python scripts/export-web-contracts.py --write
@@ -738,6 +742,16 @@ publishes ordinary files and verifies them offline. Lost acknowledgements must
 observe the same committed scope; neither a new domain run nor a second writer
 is a recovery mechanism. Process termination after publication preserves an
 uncertain hold until artifact reconciliation.
+
+[Archive effect ownership](archive-ownership.md#sql-claims-drain-and-fallback)
+describes the boundary between an attempt, its producer and its command owner.
+The [worker progress tests](../tests/unit/test_job_worker_progress.py) exercise
+sealing a live callback and refusing stale callbacks. The [Sync tests](../tests/unit/test_synchronize.py)
+exercise the exact journal and staging scope, and deny publication and cache
+deletion from SDK threads with fresh contexts. The
+[job recovery tests](../tests/unit/test_job_recovery.py) observe the actual
+producer and both original flocks during cancellation, then verify the joined
+drain and retained staging evidence.
 
 These fixtures own their SQLite files, sockets, child processes and archive trees.
 They do not access production data or establish installed mount/SELinux/cgroup

@@ -30,6 +30,7 @@ from hfcache.identity import (
     new_publication_id,
     new_transaction_id,
 )
+from hfcache.locking import require_effect_owner
 from hfcache.manifests import RevisionManifest
 from hfcache.models import PrunedRevisionRecord, PruneSelection, PurgePlan, RevisionSummary
 from hfcache.paths import RepositoryLayout
@@ -414,6 +415,7 @@ def apply_purge(
     now: datetime | None = None,
 ) -> tuple[PrunedRevisionRecord, ...]:
     """Execute one validated repository purge through the prune commit point."""
+    require_effect_owner()
     stamp = now or datetime.now(UTC)
     identity = RepositoryIdentity.of(plan.repository_type, plan.repository_id)
     repository = RepositoryLayout(archive=layout, identity=identity)
@@ -521,6 +523,7 @@ def rollback_purge(
     layout: ArchiveLayout, plan: PurgePlan, transaction_id: TransactionId
 ) -> dict[str, Any]:
     """Restore a purge that stopped before its commit point (`TX-06`)."""
+    require_effect_owner()
     identity = RepositoryIdentity.of(plan.repository_type, plan.repository_id)
     repository = RepositoryLayout(archive=layout, identity=identity)
     trash = _trash(layout, transaction_id)
@@ -543,6 +546,7 @@ def complete_purge(
     layout: ArchiveLayout, plan: PurgePlan, transaction_id: TransactionId
 ) -> dict[str, Any]:
     """Finish audit and physical cleanup after a committed purge (`TX-04`)."""
+    require_effect_owner()
     identity = RepositoryIdentity.of(plan.repository_type, plan.repository_id)
     repository = RepositoryLayout(archive=layout, identity=identity)
     records = _audit_purge(layout, plan, transaction_id, now=datetime.now(UTC))

@@ -48,15 +48,22 @@ from huggingface_hub.utils import tqdm as hub_progress
 
 from hfcache.errors import Problem, RetentionError, SynchronizationError
 from hfcache.identity import CommitSha, parse_commit_sha
-from hfcache.job_execution import ExecutionControlLost, ExecutionProgress, current_execution
+from hfcache.job_execution import (
+    ExecutionCancelled,
+    ExecutionControlLost,
+    ExecutionProgress,
+    check_transfer_source,
+    require_download_control,
+    transfer_progress,
+)
+from hfcache.locking import require_effect_owner
 from hfcache.offline import OFFLINE_VARIABLE
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from hfcache.credentials import ResolvedToken
     from hfcache.identity import RepositoryIdentity
-    from hfcache.job_execution import ExecutionHooks
 
 __all__ = [
     "CONNECT_TIMEOUT_SECONDS",
@@ -267,9 +274,9 @@ class _ProgressSink:
         pass
 
 
-def _transfer_progress(identity: RepositoryIdentity, hooks: ExecutionHooks) -> type[hub_progress]:
-    record = hooks.record_progress
-
+def _transfer_progress(
+    identity: RepositoryIdentity, record: Callable[[ExecutionProgress], None]
+) -> type[hub_progress]:
     class MeasuredProgress(hub_progress):
         def __init__(self, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401 - SDK constructor boundary
             self._transferred = kwargs.get("name") == "huggingface_hub.snapshot_download.transfer"
@@ -375,11 +382,21 @@ class HubClient:
     api: HubApi
     token: ResolvedToken
     endpoint: str = "https://huggingface.co"
+    transfer_api: Callable[[], HubApi] | None = None
 
     @classmethod
     def of(cls, token: ResolvedToken, *, endpoint: str) -> Self:
         """Build a client over the real `HfApi` for a configured endpoint."""
-        return cls(api=HfApi(endpoint=endpoint), token=token, endpoint=endpoint)
+
+        def open_api() -> HubApi:
+            return HfApi(endpoint=endpoint)
+
+        return cls(api=open_api(), token=token, endpoint=endpoint, transfer_api=open_api)
+
+    def for_transfer(self) -> HubClient:
+        """Give prefetch its own real SDK adapter. An injected shared API must be thread-safe."""
+        api = self.api if self.transfer_api is None else self.transfer_api()
+        return HubClient(api, self.token, self.endpoint)
 
     def _problem(self, exc: Exception, *, identity: RepositoryIdentity | None = None) -> Problem:
         """Classify a Hub failure against this client's configured access scope."""
@@ -535,10 +552,9 @@ class HubClient:
         bytes, and `FS-15` requires a source be shown contained rather than
         assumed to be.
         """
-        hooks = current_execution()
         progress_arguments: dict[str, Any] = {}
-        if hooks is not None and hooks.progress is not None:
-            progress_arguments["tqdm_class"] = _transfer_progress(identity, hooks)
+        if (progress := transfer_progress(identity, commit_sha, cache_dir)) is not None:
+            progress_arguments["tqdm_class"] = _transfer_progress(identity, progress)
         try:
             local = self.api.snapshot_download(
                 identity.id,
@@ -550,14 +566,12 @@ class HubClient:
                 dry_run=False,
                 **progress_arguments,
             )
-        except ExecutionControlLost:
+        except ExecutionControlLost, ExecutionCancelled:
             raise
         except Exception as exc:
-            if hooks is not None:
-                hooks.require_control()
+            require_download_control()
             raise SynchronizationError([self._problem(exc, identity=identity)]) from exc
-        if hooks is not None:
-            hooks.require_control()
+        require_download_control()
         return _snapshot_path(local, identity=identity, cache_dir=cache_dir)
 
     def verify_local(
@@ -588,6 +602,7 @@ class HubClient:
 
         No `max_workers`: nothing is fetched, so there is nothing to parallelize.
         """
+        check_transfer_source(identity, commit_sha, cache_dir)
         try:
             local = self.api.snapshot_download(
                 identity.id,
@@ -630,6 +645,7 @@ def delete_cache_revision(cache_dir: Path, commit_sha: CommitSha) -> int:
     idempotent by design — a retried transaction finds it already gone — and
     `delete_revisions` on an absent revision frees nothing and raises nothing.
     """
+    require_effect_owner()
     from huggingface_hub import scan_cache_dir  # noqa: PLC0415 - see below
 
     # Imported here rather than at module scope because `scan_cache_dir` walks
@@ -655,6 +671,7 @@ def delete_cache_revisions(cache_dir: Path, commit_shas: Sequence[CommitSha]) ->
     the cache scan serialized and lets ``huggingface_hub`` account for blobs
     shared by two revisions before it removes anything (`FS-14`).
     """
+    require_effect_owner()
     from huggingface_hub import scan_cache_dir  # noqa: PLC0415 - see below
 
     try:

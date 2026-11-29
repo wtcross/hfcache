@@ -41,7 +41,7 @@ from hfcache.job_execution import (
     execution_fingerprint,
     execution_hooks,
 )
-from hfcache.locking import exclusive_lock, lock_path
+from hfcache.locking import exclusive_lock, hash_evidence, lock_path
 from hfcache.logging import emit, under_systemd
 from hfcache.paths import ArchiveLayout, RepositoryLayout
 from hfcache.preflight import (
@@ -410,7 +410,8 @@ class CommandServices:
                         raise IntegrityError.single(message, code="HFVER007")
                     if current_execution() is not None:
                         _acknowledge_verification(self.layout, targets)
-                    outcome = verify_targets(targets, started_at=self.context.started_at)
+                    with hash_evidence():
+                        outcome = verify_targets(targets, started_at=self.context.started_at)
                     report = build_report(
                         outcome,
                         envelope=_run_envelope(self.config),

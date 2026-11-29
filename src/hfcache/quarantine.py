@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final, NoReturn, final
 from hfcache.errors import HfcacheError, RetentionError
 from hfcache.hashing import ObjectIdentity
 from hfcache.identity import CommitSha, PublicationId, RepositoryIdentity, TransactionId
+from hfcache.locking import require_effect_owner
 from hfcache.logging import emit
 from hfcache.manifests import RevisionManifest
 from hfcache.models import ArchiveSentinel, Reference, TransactionJournal
@@ -447,6 +448,7 @@ def apply_quarantine_cleanup(layout: ArchiveLayout, plan: QuarantineCleanupPlan)
     an unrecognized or newly introduced entry can never be recursively removed.
     A crash may leave a subset, which the next explicit invocation revalidates.
     """
+    require_effect_owner()
     fresh = plan_quarantine_cleanup(layout, plan.transaction_id)
     if fresh.to_dict() != plan.to_dict():
         _refuse(layout.quarantine_for(plan.transaction_id), "the reviewed target changed")

@@ -23,11 +23,12 @@ import os
 import re
 import stat
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock, get_ident, local
 from typing import TYPE_CHECKING, Any, Final
 
 from hfcache.errors import OperationError, Problem, SafetyError
@@ -97,13 +98,71 @@ class _LockOwnership:
     descriptor: int
     active: bool = True
     observed: Callable[[], None] | None = None
+    borrowed: BorrowedExclusiveLock | None = None
 
 
 _lock_ownership: ContextVar[_LockOwnership | None] = ContextVar("archive_lock_owner", default=None)
+_effect_thread = local()
+_preparation_mutex = Lock()
+_preparation_owner: int | None = None
+
+
+@contextmanager
+def own_preparation() -> Iterator[None]:
+    """Keep effects on the owner thread while joined preparation can be live."""
+    global _preparation_owner  # noqa: PLW0603 - process-wide exclusion includes fresh contexts
+    with _preparation_mutex:
+        if _preparation_owner is not None or getattr(_effect_thread, "preparing", False):
+            raise _borrow_refusal()
+        _preparation_owner = get_ident()
+    try:
+        yield
+    finally:
+        with _preparation_mutex:
+            _preparation_owner = None
+
+
+@contextmanager
+def download_preparation() -> Iterator[None]:
+    """A joined producer can prepare its staging without acquiring effect ownership."""
+    if _lock_ownership.get() is not None or getattr(_effect_thread, "preparing", False):
+        raise _borrow_refusal()
+    with _preparing():
+        yield
+
+
+@contextmanager
+def hash_evidence() -> Iterator[None]:
+    """Let synchronous hash work report bytes while the caller retains all effects."""
+    require_effect_owner()
+    with _preparation_mutex:
+        owned = _preparation_owner == get_ident()
+    with nullcontext() if owned else own_preparation(), _preparing():
+        yield
+
+
+@contextmanager
+def _preparing() -> Iterator[None]:
+    # Changing ContextVars cannot turn the same thread back into the command owner.
+    _effect_thread.preparing = True
+    try:
+        yield
+    finally:
+        _effect_thread.preparing = False
+
+
+def require_effect_owner() -> None:
+    """Keep publication and maintenance effects out of the preparation lane (decision 184)."""
+    with _preparation_mutex:
+        foreign_owner = _preparation_owner not in {None, get_ident()}
+    if foreign_owner or getattr(_effect_thread, "preparing", False):
+        message = "Archive effects require the owning command outside preparation"
+        raise SafetyError.single(message, code="HFMNT010")
 
 
 def require_archive_lock(*, expected: object | None = None) -> object:
     """Require the caller's still-active common lock without acquiring it again (AD-17)."""
+    require_effect_owner()
     owner = _lock_ownership.get()
     if (
         owner is None
@@ -209,6 +268,7 @@ class BorrowedExclusiveLock:
     def hold(self, expected: Path) -> Iterator[Path]:
         # The validity context retains the transition token/mutex throughout
         # preflight, filesystem reconciliation and the final native SQL commit.
+        require_effect_owner()
         with self._validity():
             self._validate(expected)
             if _lock_ownership.get() is not None:
@@ -216,7 +276,7 @@ class BorrowedExclusiveLock:
             control = _command_control.get()
             if control is not None and (not control.allow_lock or _controlled_owner.get()):
                 raise _borrow_refusal()
-            ownership = _LockOwnership(self._descriptor)
+            ownership = _LockOwnership(self._descriptor, borrowed=self)
             token = _lock_ownership.set(ownership)
             controlled = _controlled_owner.set(control is not None)
             try:
@@ -234,7 +294,30 @@ class BorrowedExclusiveLock:
 
 def require_archive_lock_inode(path: Path, expected: tuple[int, int]) -> None:
     """Join this command's current global flock to the originally enrolled inode."""
-    owner = _lock_ownership.get()
+    _revalidate_inode(_lock_ownership.get(), path, expected)
+
+
+def capture_archive_lock_check(
+    path: Path, expected: tuple[int, int], *, restore_loan: BorrowedExclusiveLock | None = None
+) -> Callable[[], None]:
+    """Lend a read-only check for one live scope or the restore's exact original loan."""
+    original = _lock_ownership.get()
+
+    def fresh() -> None:
+        owner = original
+        if restore_loan is not None:
+            # The protected restore owner retains the OFD between scopes. The
+            # check still requires the same loan to be active in this context.
+            owner = _lock_ownership.get()
+            if owner is None or owner.borrowed is not restore_loan:
+                raise _borrow_refusal()
+        _revalidate_inode(owner, path, expected)
+
+    fresh()
+    return fresh
+
+
+def _revalidate_inode(owner: _LockOwnership | None, path: Path, expected: tuple[int, int]) -> None:
     if owner is None or not owner.active:
         raise _borrow_refusal()
     if owner.observed is not None:
@@ -383,6 +466,8 @@ def exclusive_lock(
     delay it rather than race it (`docs/configuration.md` §5). Zero means try
     once and give up.
     """
+    if getattr(_effect_thread, "preparing", False):
+        require_effect_owner()
     control = _command_control.get()
     if control is not None:
         if not control.allow_lock or _controlled_owner.get():
@@ -407,6 +492,9 @@ def exclusive_lock(
         ownership = _LockOwnership(descriptor)
         owner_token = _lock_ownership.set(ownership)
         try:
+            # Independent callers of the common lock can still wait for the
+            # owner. A different lock cannot confer custody during preparation.
+            require_effect_owner()
             if control is not None:
                 control.revalidate()
                 control.acquired()

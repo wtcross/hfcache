@@ -55,6 +55,7 @@ from hfcache.identity import (
     new_publication_id,
     new_transaction_id,
 )
+from hfcache.locking import require_effect_owner
 from hfcache.manifests import RepairProvenance, RevisionManifest
 from hfcache.models import Reference, RepairCleanup, RepairRetirementRecord
 from hfcache.paths import RepositoryLayout
@@ -208,6 +209,7 @@ def repair_revision(  # noqa: PLR0913, PLR0915 - §7.5's fifteen checkpoints, in
     the isolated download. This matters for repair because it otherwise begins
     at `download` rather than sync's `repository` step (`AD-21`).
     """
+    require_effect_owner()
     client.repository(identity, commit_sha)
     stamp = now or _now()
     repository = RepositoryLayout(archive=layout, identity=identity)
@@ -760,6 +762,7 @@ def finish_cleanup(
     ordering guard (`HFTXN002`), which is what stops a second cleanup from
     describing an execution no valid one produces.
     """
+    require_effect_owner()
     stamp = now or _now()
     record = pending.record
     identity = RepositoryIdentity.of(record.repository_type, record.repository_id)

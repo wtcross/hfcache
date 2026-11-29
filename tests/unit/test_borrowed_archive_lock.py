@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from contextlib import contextmanager
+from contextvars import Context
 
 import pytest
 
@@ -116,6 +117,39 @@ def test_actual_process_exclusion_survives_borrowed_scope_and_record_stays_uncha
     state["active"] = False
     with pytest.raises(SafetyError), capability.hold(path):
         pytest.fail("revoked transition supplied an archive capability")
+    assert _compete(path) == 11
+
+
+def test_only_restore_proof_can_reenter_the_same_original_borrowed_loan(held):
+    path, descriptor, validity, state = held
+    original = borrow_exclusive_lock(path, descriptor, validity=validity)
+    other = borrow_exclusive_lock(path, descriptor, validity=validity)
+    info = path.stat()
+    inode = info.st_dev, info.st_ino
+    with original.hold(path):
+        restore = locking.capture_archive_lock_check(path, inode, restore_loan=original)
+        producer = locking.capture_archive_lock_check(path, inode)
+        Context().run(producer)
+        with pytest.raises(SafetyError, match="HFMNT010"):
+            Context().run(restore)
+        with pytest.raises(SafetyError, match="HFMNT010"):
+            locking.capture_archive_lock_check(path, inode, restore_loan=other)
+
+    assert _compete(path) == 11
+    with pytest.raises(SafetyError, match="HFMNT010"):
+        restore()
+    with other.hold(path), pytest.raises(SafetyError, match="HFMNT010"):
+        restore()
+
+    with original.hold(path):
+        restore()
+        with pytest.raises(SafetyError, match="HFMNT010"):
+            Context().run(producer)
+        with pytest.raises(SafetyError, match="HFMNT010"):
+            producer()
+    state["active"] = False
+    with pytest.raises(SafetyError), original.hold(path):
+        pytest.fail("a revoked original loan was accepted")
     assert _compete(path) == 11
 
 
