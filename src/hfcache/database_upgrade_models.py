@@ -22,6 +22,10 @@ class UpgradeRootProposal(AuthorityModel):
     database_owner_gid: int = Field(strict=True, ge=0, le=4294967294)
     cutover_proposal: str = Field(min_length=1, max_length=4096)
     cutover_proposal_digest: Sha256
+    # Older published root proposals predate this exact predecessor marker witness.
+    predecessor_publication_id: RunIdField | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     initial_selection: SelectionIdentity
     preimage_bundle: str = Field(min_length=1, max_length=4096)
     preimage_manifest: BackupManifest

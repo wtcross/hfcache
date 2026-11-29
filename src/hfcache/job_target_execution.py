@@ -238,8 +238,22 @@ class JobTargetGuard:
     ) -> Iterator[Callable[[], None]]:
         """Pin mount and sentinel in the private view through preflight and joined effects."""
         require_effect_owner()
-        spec = self.facts.spec
-        policy = self.facts.policy
+        self._require_root(root)
+        check_lock = capture_archive_lock_check(
+            lock_path(), self.native.lock_inode, restore_loan=restore_loan
+        )
+        with self._inspect(root, check_lock) as fresh:
+            token = _current_guard.set((self, fresh))
+            try:
+                yield fresh
+            finally:
+                try:
+                    _revalidate_joined(fresh)
+                finally:
+                    _current_guard.reset(token)
+
+    def _require_root(self, root: Path) -> None:
+        spec, policy = self.facts.spec, self.facts.policy
         self.native.require_policy(policy)
         if target_root(self.native.bootstrap, spec, policy) != root or not any(
             owner.target_id == "default"
@@ -247,11 +261,21 @@ class JobTargetGuard:
             for owner in self.facts.owners
         ):
             raise _refusal()
-        check_lock = capture_archive_lock_check(
-            lock_path(), self.native.lock_inode, restore_loan=restore_loan
-        )
+
+    @contextmanager
+    def inspect_preparation(self, check_owner: Callable[[], None]) -> Iterator[Callable[[], None]]:
+        """Pin read-only physical evidence. No effect or command-lock context is installed."""
+        check_owner()
+        root = target_root(self.native.bootstrap, self.facts.spec, self.facts.policy)
+        self._require_root(root)
+        with self._inspect(root, check_owner) as fresh:
+            yield fresh
+            fresh()
+
+    @contextmanager
+    def _inspect(self, root: Path, check_owner: Callable[[], None]) -> Iterator[Callable[[], None]]:
         namespace = self.native.private_view(os.getpid(), root)
-        request = _TargetInspection(spec, policy)
+        request = _TargetInspection(self.facts.spec, self.facts.policy)
         inventory = tuple(owner.physical() for owner in self.facts.owners)
         with inspect_storage_identity(
             request, legacy=legacy_identity_inventory(inventory), host_network=True
@@ -261,7 +285,7 @@ class JobTargetGuard:
             require_disjoint_target_identities(observed.physical, inventory)
 
             def fresh() -> None:
-                check_lock()
+                check_owner()
                 if (
                     self.native.private_view(os.getpid(), root) != namespace
                     or Path("/proc/thread-self/ns/mnt").stat().st_ino != namespace
@@ -270,11 +294,4 @@ class JobTargetGuard:
                 observed.revalidate(request)
 
             fresh()
-            token = _current_guard.set((self, fresh))
-            try:
-                yield fresh
-            finally:
-                try:
-                    _revalidate_joined(fresh)
-                finally:
-                    _current_guard.reset(token)
+            yield fresh

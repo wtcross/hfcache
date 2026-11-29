@@ -8,7 +8,7 @@ import stat
 from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Event, Lock, Thread
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from hfcache import locking
 from hfcache.api.auth import (
@@ -51,6 +51,8 @@ if TYPE_CHECKING:
     from hfcache.api.auth import CredentialRegistry
     from hfcache.api.basic import BasicProvider
     from hfcache.api.lifecycle import HeldInstanceLock
+    from hfcache.archive_handover import HandoverLedger
+    from hfcache.archive_handover_ipc import NativeHandoverServer
     from hfcache.authority_fencing import (
         AuthorityMaintenanceGuard,
         TransitionGuard,
@@ -220,6 +222,8 @@ class AuthorityRuntime:
         self._provider_bootstrap: Thread | None = None
         self._provider_bootstrap_error: BaseException | None = None
         self._provider_stopping = Event()
+        self._handover_server: NativeHandoverServer | None = None
+        self._handover_ledger: HandoverLedger | None = None
 
     def open(self) -> None:
         from hfcache.authority_import import AuthorityImport  # noqa: PLC0415 - selected owner only
@@ -291,11 +295,19 @@ class AuthorityRuntime:
                 else None,
             )
             self.barrier.validate()
+            if getattr(settings, "handover", None) is not None:
+                self._prepare_handover(key_path)
+            _require(
+                self._handover_ledger is not None
+                or self.controller.pending_handover_delivery() is None
+            )
             for role, path, uid in (
                 ("writer", settings.writer_socket, settings.writer_uid),
                 ("verifier", settings.verifier_socket, settings.verifier_uid),
             ):
                 self._open_role(role, path, uid)
+            if self._handover_server is not None:
+                self._handover_server.start()
             if self.server.authority.execution_mode == "running":
                 self._resume()
             self._opened = True
@@ -1021,19 +1033,15 @@ class AuthorityRuntime:
         except OSError, HfcacheError:
             return False
 
-    def _resume(self) -> None:
-        from hfcache.authority_fencing import (  # noqa: PLC0415 - explicit running only
-            load_cgroup_guard,
-        )
-        from hfcache.database_restore import assert_no_restore_holds  # noqa: PLC0415
+    def _execution_guard(self) -> AuthorityMaintenanceGuard:
+        from hfcache.authority_fencing import load_cgroup_guard  # noqa: PLC0415
 
-        index, controller = self.index, self.controller
-        identity, settings = self.marker.selection, self.server.authority.jobs
-        if index is None or controller is None or identity is None or settings is None:
-            raise unavailable()
-        if self.marker.phase != "selected":
-            raise unavailable()
-        if not self._hub_reference_qualified:
+        identity, settings, controller = (
+            self.marker.selection,
+            self.server.authority.jobs,
+            self.controller,
+        )
+        if identity is None or settings is None or controller is None:
             raise unavailable()
         guard = None if self._maintenance is None else self._maintenance(self.startup_lock)
         if guard is None:
@@ -1047,14 +1055,94 @@ class AuthorityRuntime:
                 ),
                 borrowed_startup=self.startup_lock,
             )
+        original = controller.scope_interlock()
+        return guard if original is None else guard.with_archive(original)
+
+    def _prepare_handover(self, worker_key: Path) -> None:
+        from hfcache.archive_handover import HandoverLedger  # noqa: PLC0415
+        from hfcache.archive_handover_ipc import NativeHandoverServer  # noqa: PLC0415
+        from hfcache.archive_handover_runtime import NativeHandoverBinding  # noqa: PLC0415
+
+        settings = self.server.authority.jobs
+        if settings is None or settings.handover is None or self._maintenance is not None:
+            raise unavailable()
+        control = settings.handover
+        binding = NativeHandoverBinding(self, worker_key)
+        ledger = HandoverLedger(
+            control.approval_directory,
+            control.receipt_directory,
+            snapshot=binding.observe,
+            transition=binding.transition,
+            delivery=binding,
+        )
+        try:
+            ledger.check_startup(release=False)
+        except BaseException:
+            ledger.close()
+            raise
+        self._handover_ledger = ledger
+        self._handover_server = NativeHandoverServer(control.socket, self._handover_ledger)
+
+    def select_archive_execution(self, mode: Literal["global", "scoped"]) -> None:
+        """Trusted local transition under the selected runtime's original interlocks."""
+        if self._handover_ledger is not None:
+            raise unavailable()
+        self.require_writable()
+        self._transition_archive(mode, self._execution_guard())
+
+    def _transition_archive(
+        self,
+        mode: Literal["global", "scoped"],
+        guard: AuthorityMaintenanceGuard,
+        *,
+        delivery_digest: str | None = None,
+        validate_fence: Callable[[TransitionGuard], None] | None = None,
+    ) -> None:
+        identity, controller = self.marker.selection, self.controller
+        if mode not in {"global", "scoped"} or identity is None or controller is None:
+            raise unavailable()
+        self.require_writable()
+        if delivery_digest is None:
+            controller.begin_scope_handover()
+        elif controller.pending_handover_delivery() != delivery_digest:
+            raise unavailable()
+        controller.drain()
+        operation = "scope_enter" if mode == "scoped" else "scope_leave"
+        with guard.hold(operation, identity_digest(identity)) as live:
+            self.require_writable()
+            if validate_fence is not None:
+                validate_fence(live)
+            controller.select_scope_mode(mode, live, delivery_digest=delivery_digest)
+
+    def _resume(self) -> None:
+        from hfcache.database_restore import assert_no_restore_holds  # noqa: PLC0415
+
+        index, controller, identity = self.index, self.controller, self.marker.selection
+        if index is None or controller is None or identity is None:
+            raise unavailable()
+        if self.marker.phase != "selected" or not self._hub_reference_qualified:
+            raise unavailable()
+        guard = self._execution_guard()
         with guard.hold("runtime_start", identity_digest(identity)) as live:
             live.validate()
             self.barrier.validate()
             assert_no_restore_holds(index, generation_id=identity.generation)
             self._recovery_live = live
             try:
+                if self._handover_ledger is not None:
+                    self._handover_ledger.check_startup(release=True)
+                else:
+                    _require(controller.pending_handover_delivery() is None)
                 controller.observe_stopped()
-                controller.recover_stopped(archive_lock=live.borrow_archive_lock())
+                original = live.borrow_archive_lock()
+                holders = controller._attempts()  # noqa: SLF001 - selected lifecycle
+                if holders:
+                    for attempt in holders:
+                        controller.recover_stopped(
+                            archive_lock=original, attempt_id=attempt["attempt_id"]
+                        )
+                else:
+                    controller.reconcile_cancellations()
                 controller.resume()
             finally:
                 self._recovery_live = None
@@ -1131,13 +1219,13 @@ class AuthorityRuntime:
             or settings.qualification_file is None
             or selection is None
             or controller.native_targets is None
-            or not controller._target_owner_current()  # noqa: SLF001
+            or not controller.target_registration_current()
         ):
             raise unavailable()
-        attempt = controller._attempt()  # noqa: SLF001
+        attempt = controller._attempt(hello.attempt_id)  # noqa: SLF001
         if (
             attempt is None
-            or hello.attempt_id != attempt["attempt_id"]
+            or attempt["state"] not in {"claimed", "running", "stopping", "uncertain"}
             or attempt["schema_version"] != TARGET_JOB_VERSION
             or attempt["controller_incarnation_id"] != controller.controller_incarnation_id
         ):
@@ -1180,6 +1268,9 @@ class AuthorityRuntime:
             ),
             borrowed_startup=self.startup_lock,
         )
+        original = controller.scope_interlock()
+        if original is not None:
+            guard = guard.with_archive(original)
         with guard.hold("target_recovery", identity_digest(selection)) as live:
             self.require_writable()
             owner = live.borrow_archive_lock()
@@ -1193,7 +1284,9 @@ class AuthorityRuntime:
                 remote = RemoteInspection(connection, peer, witness, live, original_owner)
                 disposition = None
                 try:
-                    disposition = controller.recover_stopped(archive_lock=owner, remote=remote)
+                    disposition = controller.recover_stopped(
+                        attempt_id=hello.attempt_id, archive_lock=owner, remote=remote
+                    )
                     remote.finish(disposition)
                 finally:
                     remote.join()
@@ -1208,7 +1301,33 @@ class AuthorityRuntime:
         if self.marker.phase != "selected":
             raise unavailable()
 
+    def _settle_handover(self) -> None:
+        if self._handover_ledger is not None:
+            if self.controller is None:
+                raise unavailable()
+            self._handover_ledger.stop_if_settled(self.controller.require_global_handover_settled)
+
+    def await_global_handback(self) -> None:
+        """Keep the ASGI startup context and operator/report peers live during orderly shutdown."""
+        from hfcache.job_protocol import JobProtocolError  # noqa: PLC0415
+
+        if self._handover_ledger is None:
+            return
+        retry = Event()
+        while True:
+            try:
+                self._settle_handover()
+            except JobProtocolError:
+                # Only the original protected handback may settle outstanding custody.
+                # Wait outside server/SQL locks; a timeout never releases ownership.
+                retry.wait(1)
+            else:
+                return
+
     def stop_admission(self) -> None:
+        self._settle_handover()
+        if self._handover_server is not None:
+            self._handover_server.stop_accepting()
         self._provider_stopping.set()
         if self._storage_provider_lane is not None:
             self._storage_provider_lane.stop_admission()
@@ -1220,6 +1339,8 @@ class AuthorityRuntime:
     def drain(self) -> None:
         self.stop_admission()
         # A failed drain deliberately retains SQL ownership and report delivery.
+        if self._handover_server is not None:
+            self._handover_server.drain()
         for channel in self._roles:
             channel.drain()
         if bootstrap := self._provider_bootstrap:
@@ -1239,6 +1360,10 @@ class AuthorityRuntime:
             return
         self.drain()
         _require(self._operator_uncertain_loans is None)
+        if self._handover_server is not None:
+            self._handover_server.close()
+        if self._handover_ledger is not None:
+            self._handover_ledger.close()
         if self._operator_registration is not None and hasattr(self._operator_registration, "_pid"):
             self._operator_registration.close()
         if self._rootless_registration is not None:

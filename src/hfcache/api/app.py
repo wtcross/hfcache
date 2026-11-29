@@ -1277,6 +1277,9 @@ def create_app(  # noqa: PLR0913, PLR0915 - one injectable application factory
                         yield
                     finally:
                         if selected_runtime is not None:
+                            await _finish_owned(
+                                asyncio.to_thread(selected_runtime.await_global_handback)
+                            )
                             selected_runtime.stop_admission()
                         if job_streams is not None:
                             job_streams.stop_admission()

@@ -228,6 +228,18 @@ class BorrowedExclusiveLock:
             raise _borrow_refusal()
         self.validate_descriptor(self._path, self._descriptor)
 
+    def duplicate_for_custody(self, expected: Path) -> int:
+        """Preserve the exact validated OFD across a protected handover (decision 184)."""
+        with self._validity():
+            self._validate(expected)
+            descriptor = os.dup(self._descriptor)
+            try:
+                self.validate_descriptor(expected, descriptor)
+            except BaseException:
+                os.close(descriptor)
+                raise
+            return descriptor
+
     def revalidate(self) -> None:
         """Recheck the original local descriptor and kernel ownership inside its live guard."""
         with self._validity():

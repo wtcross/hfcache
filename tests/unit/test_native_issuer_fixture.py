@@ -54,6 +54,7 @@ from hfcache.storage_provider_issuer_artifact import (
     RUNTIME_PROFILE,
     ProviderIssuerArtifactError,
 )
+from hfcache.storage_sql import SCOPED_JOB_SCHEMA_VERSION
 from tests.fixtures.examples import storage_provider_policy
 from tests.unit.test_authority_import import completed, opened
 
@@ -434,7 +435,7 @@ def _seed_local_selection(base):
         _, identity = completed(service, base)
         assert service.select(identity) == identity
         assert identity.lock_inode == str((base / "database/.owner.lock").stat().st_ino)
-        assert index.runtime["schema_version"] == 19
+        assert index.runtime["schema_version"] == SCOPED_JOB_SCHEMA_VERSION
     (base / "database").rename(base / "index")
     (base / "legacy.toml").rename(base / "archive.toml")
     (base / "runtime/companion.lock").touch(mode=0o600)
@@ -564,7 +565,9 @@ def _set_named_test_approval(prepared, monkeypatch, *, groups=(981,), epoch_matc
     monkeypatch.setattr(os, "getgroups", lambda: list(groups))
 
 
-@pytest.mark.parametrize("mode", ["copy", "other-qualification", "unsigned", "named"])
+@pytest.mark.parametrize(
+    "mode", ["copy", "other-qualification", "unsigned", "named", "handover", "foreign-handover"]
+)
 def test_running_fixture_requires_exact_bootstrap_qualification_and_named_approval(
     tmp_path, monkeypatch, mode
 ):
@@ -595,16 +598,22 @@ def test_running_fixture_requires_exact_bootstrap_qualification_and_named_approv
         raw = raw.replace(
             "[storage_targets]", '[storage_targets]\nprovider="native"\nexecution="native"'
         )
+        if mode in {"handover", "foreign-handover"}:
+            control = tmp_path / ("state-issuer-handover" if mode == "handover" else "other")
+            raw += (
+                f'\n[authority.jobs.handover]\nsocket="{control}/runtime/control.sock"\n'
+                f'approval_directory="{control}/approvals"\nreceipt_directory="{control}/receipts"\n'
+            )
         configuration.write_text(raw)
 
     scopes = _startup_scope(tmp_path, monkeypatch, selected_database=True, configure=configure)
-    if mode in {"copy", "other-qualification"}:
+    if mode in {"copy", "other-qualification", "foreign-handover"}:
         with pytest.raises(fixture.NativeIssuerFixtureError):
             next(scopes)
         return
     scope = next(scopes)
     try:
-        if mode == "named":
+        if mode in {"named", "handover"}:
             _set_named_test_approval(scope, monkeypatch)
             with scope.acquire_original():
                 scope.require_acquired()
@@ -1456,7 +1465,7 @@ def test_typed_fixture_entry_opens_real_sqlite_and_unix_listeners_after_proof(
                     await asyncio.to_thread(_join_bootstrap, runtime)
                     assert runtime.barrier == scope.selection
                     assert runtime.index is not None
-                    assert runtime.index.runtime["schema_version"] == 19
+                    assert runtime.index.runtime["schema_version"] == SCOPED_JOB_SCHEMA_VERSION
                     assert runtime.server.authority.execution_mode == "paused"
                     assert runtime.server.storage_targets.profile == "disabled"
                     assert scope._files[manifest][1][6] == manifest.stat().st_size

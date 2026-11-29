@@ -65,9 +65,10 @@ class UnitBirth:
     cgroup: str
     device: int
     inode: int
+    stopping: bool = False
 
 
-def _show(unit: str) -> dict[str, str]:
+def _show(unit: str, *, allow_stopping: bool = False) -> dict[str, str]:
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9@_.-]{0,220}\.service", unit))
     raw = _command(
         [
@@ -89,8 +90,13 @@ def _show(unit: str) -> dict[str, str]:
         set(result) == set(_SHOW.split(","))
         and result["Id"] == unit
         and result["LoadState"] == "loaded"
-        and result["ActiveState"] == "active"
-        and result["SubState"] == "running"
+        and (
+            (result["ActiveState"], result["SubState"]) == ("active", "running")
+            or (
+                allow_stopping
+                and (result["ActiveState"], result["SubState"]) == ("deactivating", "stop-sigterm")
+            )
+        )
         and result["NeedDaemonReload"] == "no"
         and result["Delegate"] == "no"
         and result["NoNewPrivileges"] == "yes"
@@ -228,9 +234,10 @@ class Enrollment:
 
     @contextmanager
     def observe(
-        self, unit: str, role: str, attempt: str
+        self, unit: str, role: str, attempt: str, *, allow_stopping: bool = False
     ) -> Iterator[tuple[UnitBirth, Callable[[], None]]]:
-        manager = _show(unit)
+        require(not allow_stopping or (role == "controller" and unit == self.controller))
+        manager = _show(unit, allow_stopping=allow_stopping)
         pid = int(manager["MainPID"])
         settings = self.bootstrap.settings
         fd = os.pidfd_open(pid)
@@ -269,7 +276,7 @@ class Enrollment:
                 self._role(role, proc, manager, attempt)
                 require(
                     not poll.poll(0)
-                    and _show(unit) == manager
+                    and _show(unit, allow_stopping=allow_stopping) == manager
                     and cgroup_path(pid) == path
                     and _read_proc(path / "cgroup.procs").split() == [str(pid).encode()]
                     and os.path.samestat(path.stat(follow_symlinks=False), group)
@@ -284,6 +291,7 @@ class Enrollment:
                     cgroup=str(path),
                     device=group.st_dev,
                     inode=group.st_ino,
+                    stopping=manager["ActiveState"] == "deactivating",
                 ),
                 validate,
             )

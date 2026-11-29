@@ -22,7 +22,7 @@ from hfcache.errors import HfcacheError
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.selected_release import _hold
 from tests.fixtures import database_upgrade_process
-from tests.fixtures.database_admin_process import OwnedFactory, seed, workflow
+from tests.fixtures.database_admin_process import OwnedFactory, invoke, seed, workflow
 
 
 @pytest.fixture
@@ -413,9 +413,12 @@ def _check_schema19_rotation(
         assert verify()["current_logical_sha256"] == logical
 
 
-def test_release_selector_accepts_only_the_published_schema_upgrade(tmp_path, monkeypatch):
-    # Make an original cutover using all eighteen unchanged accepted migrations.
-    prefix = read_database.MIGRATIONS[:18]
+@pytest.mark.parametrize("predecessor", [18, 19])
+def test_release_selector_accepts_only_the_published_schema_upgrade(
+    tmp_path, monkeypatch, predecessor
+):
+    # The actual predecessor cutover retains the original guarded service and data.
+    prefix = read_database.MIGRATIONS[:predecessor]
     with monkeypatch.context() as old:
         for module in (read_database, authority_import, database_backup):
             old.setattr(module, "MIGRATIONS", prefix)
@@ -515,3 +518,120 @@ def test_release_selector_accepts_only_the_published_schema_upgrade(tmp_path, mo
         ),
     ):
         pytest.fail("unrelated publication transition accepted")
+
+
+def _publish_step(data, transition):
+    root = data["root"]
+    prefix = root / transition
+    prefix.mkdir(mode=0o700)
+    proposal = root / (".authority.json." + transition + ".proposal")
+    service = prefix / "service.json"
+    assert (
+        invoke(
+            data,
+            "upgrade-freeze",
+            "--transition-id",
+            transition,
+            "--cutover-proposal",
+            data["root_proposal"],
+            "--preimage",
+            prefix / "pre",
+            "--final-backup",
+            prefix / "final",
+            "--service-proposal",
+            service,
+            "--workspace",
+            prefix / "freeze",
+        )
+        == 0
+    )
+    assert (
+        invoke(
+            data,
+            "upgrade-prepare",
+            "--root-proposal",
+            proposal,
+            "--workspace",
+            prefix / "prepare",
+            "--verify-workspace",
+            prefix / "verify",
+        )
+        == 0
+    )
+    assert (
+        invoke(
+            data,
+            "upgrade-publish",
+            "--root-proposal",
+            proposal,
+            "--proposal",
+            service,
+            "--workspace",
+            prefix / "publish",
+        )
+        == 0
+    )
+    return proposal, {
+        key: hashlib.sha256(path.read_bytes()).hexdigest()
+        for key, path in (
+            ("upgrade_root_sha256", proposal),
+            ("upgrade_service_sha256", service),
+            ("upgrade_preimage_sha256", prefix / "pre/manifest.json"),
+            ("upgrade_final_sha256", prefix / "final/manifest.json"),
+        )
+    }
+
+
+def test_release_rechecks_both_protected_upgrades_since_original_cutover(tmp_path, monkeypatch):
+    current = read_database.MIGRATIONS
+    with monkeypatch.context() as old:
+        for module in (read_database, authority_import, database_backup):
+            old.setattr(module, "MIGRATIONS", current[:18])
+        data = seed(tmp_path)
+        workflow(data)
+        for module in (read_database, authority_import, database_backup):
+            old.setattr(module, "MIGRATIONS", current[:19])
+        earlier = _publish_step(data, "a" * 32)
+    later = _publish_step(data, "b" * 32)
+    marker = read_barrier(data["marker"])
+    assert marker is not None
+    settings = _load(
+        argparse.Namespace(server_config=data["server"]), OwnedFactory(tmp_path), data["marker"]
+    )
+    monkeypatch.setattr(selected_release, "_load", lambda *_: settings)
+    inputs = (data["server"], data["root_proposal"], data["prepared"])
+    common = {
+        "approval_sha256": "f" * 64,
+        "marker_sha256": marker.digest,
+        "marker_identity": (marker.metadata[0], marker.metadata[1]),
+    }
+    for i, (before, after) in enumerate(
+        (
+            (None, later),
+            (later, earlier),
+            ((earlier[0], later[1]), later),
+            ((data["root_proposal"], earlier[1]), later),
+        )
+    ):
+        with (
+            pytest.raises((HfcacheError, ValueError)),
+            selected_release.hold_selected_release(
+                *inputs,
+                tmp_path / f"rejected-{i}",
+                **common,
+                schema_upgrade=after,
+                prior_schema_upgrade=before,
+            ),
+        ):
+            pytest.fail("incomplete or unrelated published upgrade admitted")
+    with selected_release.hold_selected_release(
+        *inputs,
+        tmp_path / "verified-both",
+        **common,
+        schema_upgrade=later,
+        prior_schema_upgrade=earlier,
+    ) as verify:
+        proof = verify()
+        assert {key: proof[key] for key in later[1]} == later[1]
+        assert {key: proof["prior_" + key] for key in earlier[1]} == earlier[1]
+        assert proof["upgrade_artifact_identities"] != proof["prior_upgrade_artifact_identities"]

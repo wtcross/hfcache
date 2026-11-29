@@ -725,6 +725,11 @@ Native and rootless delivery differ.
 
 ## Database authority boundary
 
+The optional `authority.jobs.handover` server table commissions the
+local operator endpoint for a qualified native manual writer. Its socket
+and two protected directories are restart-only installation settings.
+The [server configuration](server.md) describes ownership and placement.
+
 The database authority profile separates editable repository intent and supported
 product policy from protected bootstrap. Resource versions govern Save; accepted
 jobs freeze nonsecret policy and versions. Root/UUID, endpoint trust, credential

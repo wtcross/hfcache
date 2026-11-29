@@ -32,6 +32,7 @@ from hfcache.errors import HfcacheError
 from hfcache.job_state import job_usage_sql
 from hfcache.library_state import LibraryState
 from hfcache.read_database import Migration, ReadIndex, ReadIndexError
+from hfcache.scoped_job_schema import SCOPED_GRANT_BYTES
 from tests.fixtures import examples
 from tests.fixtures.authority_import_process import ADMIN, bootstrap, settings
 from tests.fixtures.database_admin_process import OwnedFactory
@@ -460,9 +461,9 @@ def test_actual_queued12_intent_rows_are_preserved_with_adopted14_scope(tmp_path
             "SELECT SUM(byte_count) FROM job_storage_scopes"
         ).fetchone()[0]
         current_bytes = connection.execute(
-            "SELECT (" + job_usage_sql(storage_owned=True) + ")"
+            "SELECT (" + job_usage_sql(storage_owned=True, scoped=True) + ")"
         ).fetchone()[0]
-        assert current_bytes == legacy_bytes + scope_bytes
+        assert current_bytes == legacy_bytes + scope_bytes + 2 * SCOPED_GRANT_BYTES
         assert scope_bytes > 1024
         with pytest.raises(HfcacheError):
             _operational_budget(connection, legacy_bytes)

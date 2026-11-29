@@ -377,9 +377,10 @@ configuration or treat a partial metadata snapshot as the whole Library. If the
 complete metadata cannot fit the execution bound, retain the queued job and refuse
 that claim truthfully; no partial catalog rewrite or execution begins.
 
-Controller restart reconnects exact active attempts and accepts their pending
-acknowledgements. If the connection drops between an acknowledged report and
-the following cancellation check, the original worker can repeat that
+In globally serialized execution, a restarted controller can reconnect an
+eligible original worker and acknowledge its exact pending report. If the
+connection drops between an acknowledged report and the following
+cancellation check, the original worker can repeat that
 read-only check within its existing retry budget. Each attempt validates the
 protected socket, peer, original execution scope and capability. The next
 checkpoint waits for a valid reply. A peer may also close the connection
@@ -405,6 +406,39 @@ Before receiving a lease or sending a report, the original worker may retry
 hello/claim within a bounded deadline against the same protected binding. A lost
 committed grant observes that worker's claimed/zero-sequence attempt; a changed
 binding or already-started attempt cannot become a fresh dispatch.
+
+### Scoped preparation peer
+
+Decision 184 reserves private version 3 for read-only preparation under the
+selected controller's retained original archive flock. An explicit scoped
+peer discovers the custodian over its existing authenticated role socket.
+The peer checks the kernel socket process, boot and start identity, selected
+execution, protected policy and selection digests, private mount namespace
+and the enrolled device and inode of the original exclusive flock. The
+controller independently checks the registered peer, role and current
+transition before granting a single repository on one frozen storage target.
+A grant names the attempt and epoch, worker incarnation, target specification,
+repository, item ordinal for Sync, or exact SHA and publication for revision
+Verify. Broad requests continue to use ordinary serial execution.
+
+The peer retains its shared worker companion through its Started acknowledgement,
+read-only target inspection and drain acknowledgement. It rechecks control,
+the original custodian and its native view before accepting physical evidence.
+Receipt of a preparation grant confers no archive mutation, hashing, publication
+or result-delivery right. Physical inspection cannot run the ordinary Sync or
+Verify command under the controller's observed flock. The selected owner
+keeps the reservation until it proves the original process and descendants
+stopped and reconciles the affected state. The two existing private claim
+formats keep their original lease and report bytes.
+
+If that controller dies with a preparation outstanding, its replacement
+keeps admission held. The original attempt, grant and acknowledged frames
+remain in SQLite. Follow the [stopped-target recovery procedure](recovery.md#recover-a-job-with-a-frozen-storage-target).
+
+The private scoped pull returns `repository_busy` when the first queued
+preparation for that role is waiting for an active attempt on the same
+target and repository. Changing the requested branch or SHA leaves the hold
+in place. The authenticated legacy pull retains its existing `busy` reply.
 
 ### Native target job workers
 

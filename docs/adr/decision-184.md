@@ -105,7 +105,73 @@ processes and descendants joined or independently proven stopped, followed
 by exact transaction and target reconciliation. Unknown effects retain
 ownership even after the worker process dies.
 
+## Protected local custody
+
+One selected controller can coordinate claims under the enrolled exclusive
+archive flock. A protected transition first freezes admission, drains the
+provider and both worker roles and reconciles outstanding attempts. The
+controller duplicates the actual held open file description during this
+transition. Its live process identity, selected profile, kernel flock and
+original linked inode are checked together. Reopening the file cannot perform
+this handover. Passive exclusion after the original process dies grants no
+right to execute or reassign work.
+
+All claim locks are Linux open-file-description byte-range locks on that
+same local inode. Each grant opens a distinct description for its byte locks.
+Disjoint byte bands encode target barriers, repository mutation and target
+commit. The owner and global barrier have fixed offsets. A digest collision
+adds contention. A nonblocking acquisition closes its partial grant on
+conflict. An interrupted target commit keeps its range through reconciliation.
+Taking a fresh protected transition can change scheduling back to global
+under the same flock. The owner keeps its alias across an uncertain SQL
+commit, and transfers release to the still-live transition only after a
+definitive outcome. Existing archive command entry continues to require
+its original global exclusion.
+
+An issued claim can pin the authenticated worker process and its original
+nondelegated unit before reporting readiness. Recovery proves the pidfd,
+session and group stopped and the original unit retired before reconciling
+the exact claim. A newly occupied unit name supplies no such proof. A lost
+reply, failed rollback check or failed reconciliation retains the guard.
+SQL and peer custody do not convey publication or target filesystem rights.
+External transfer or hashing additionally requires independent, continuous
+exclusion across custodian death and a qualified least-privilege launch.
+[Local custody](../../src/hfcache/archive_scope.py) and the
+[kernel contention tests](../../tests/unit/test_archive_scope.py) define
+the control-plane boundary.
+
 ## Budgets and fallback
+
+The selected native controller accepts a local handover only through a
+separately commissioned operator endpoint. A host operator observes the
+original issuer, publishes an immutable root-owned approval and submits its
+ID and digest over that endpoint. The approval binds the exact original
+process, selection, execution, kernel lock identity, protected qualification,
+prior mode and observation revision. The issuer checks the root peer and the
+approval before draining. Worker and provider credentials retain their
+existing authority. No HTTP, MCP or worker message can select a mode.
+
+The controller drains dispatch and reserves the exact delivery digest in one
+SQL transaction before sealing its first receipt. A positive mode change
+releases the physical transition hold. The independent delivery digest keeps
+new admissions blocked until the original pending and completed receipts are
+durable. A restarted issuer checks the selected row even if the operator
+endpoint is absent or its directory was replaced. Guarded startup can settle
+the original completed global return without repeating the transition.
+An exact replay reads the previous disposition. The operator receipts record local
+authorization and delivery. The selected database and original kernel owners
+continue to determine actual execution state. A completed switch leaves job
+dispatch drained. The protected qualification and original lock proofs still
+apply on both edges. A restarted controller cannot reuse an approval addressed
+to its predecessor.
+
+During an orderly stop, the original issuer accepts only a fresh return
+to global mode. Systemd's `deactivating/stop-sigterm` state permits the
+host operator to address that live process for observation and handback.
+Each operation pins the same invocation, pidfd, cgroup and qualified
+artifact as in the running state. Worker enrollment, a new scoped switch
+and provider effect authority continue to require their normal running
+profile. Keep the broker available until the issuer has drained and exited.
 
 The initial runtime budget remains one active workflow with its existing
 bounded producer and configured file worker limit. An initial scoped fixture

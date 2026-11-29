@@ -134,7 +134,7 @@ def epoch(value, generation="e" * 32, *, schema=16):
     return raw, hashlib.sha256(module._canonical(selection)).hexdigest()
 
 
-@pytest.mark.parametrize("schema", [15, 16, 17, 18, 19])
+@pytest.mark.parametrize("schema", [15, 16, 17, 18, 19, 20])
 def test_journal_retains_exact_selected_epoch_across_reopen(store, schema):
     value = message()
     raw, digest = epoch(value, schema=schema)
@@ -151,7 +151,7 @@ def test_journal_retains_exact_selected_epoch_across_reopen(store, schema):
         reopened.close()
 
 
-@pytest.mark.parametrize("schema", [14, 20, True, "19", 19.0, None])
+@pytest.mark.parametrize("schema", [14, 21, True, "19", 19.0, None])
 def test_historical_epoch_rejects_unknown_or_malformed_schema(store, schema):
     value = message()
     raw, digest = epoch(value, schema=schema)

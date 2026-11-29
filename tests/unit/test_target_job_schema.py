@@ -20,6 +20,7 @@ from hfcache.job_target import NativeTargetRegistration
 from hfcache.library_state import LibraryState
 from hfcache.read_database import ReadIndexConstraintError
 from hfcache.reporting import RepositoryRunResult
+from hfcache.scoped_job_schema import SCOPED_JOB_SCHEMA
 from hfcache.storage_job_scope import admitted_job_storage_spec, job_storage_scope_view
 from hfcache.storage_models import (
     BindStorageTarget,
@@ -111,8 +112,24 @@ def test_populated_schema18_rebuild_preserves_global_uncertainty_and_all_evidenc
             (2, "uncertain"),
         ]
         assert target_job_schema_current(native, 19)
-        native.execute("DROP INDEX one_active_archive_workflow")
-        assert not target_job_schema_current(native, 19)
+        _upgrade_with_uncertain_predecessor(native, before)
+
+
+def _upgrade_with_uncertain_predecessor(native, before):
+    native.execute("SAVEPOINT old_catalog")
+    native.execute("DROP INDEX one_active_archive_workflow")
+    assert not target_job_schema_current(native, 19)
+    native.execute("ROLLBACK TO old_catalog")
+    for sql in SCOPED_JOB_SCHEMA:
+        native.execute(sql)
+    assert native.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert target_job_schema_current(native, 20)
+    migrated = _all(native)
+    assert {name: migrated[name] for name in before} == before
+    assert migrated["job_scoped_grants"] == []
+    assert migrated["archive_execution_mode"] == [(1, "global", None, None)]
+    assert migrated["archive_handover_hold"] == [(1, 0, None)]
+    native.execute("RELEASE old_catalog")
 
 
 def test_one_negotiated_library_target_is_sealed_and_mixed_selection_leaves_zero_rows(tmp_path):

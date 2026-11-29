@@ -1,4 +1,4 @@
-"""INV025/026 real protected metadata-only migrations 15 through 19; no Root/NFS/profile proof."""
+"""INV025/026 real protected metadata-only migrations 15 through 20; no Root/NFS/profile proof."""
 
 import hashlib
 import json
@@ -22,6 +22,7 @@ from hfcache.database_backup import _metadata, verify_backup
 from hfcache.database_upgrade_models import UpgradeRootProposal
 from hfcache.errors import OperationError
 from hfcache.read_database import ReadIndex, ReadIndexError
+from hfcache.scoped_job_schema import SCOPED_JOB_SCHEMA, scoped_job_schema_current
 from hfcache.storage_provider_absence_schema import REALIZATION_ABSENCE_SCHEMA
 from hfcache.storage_provider_initialization_absence_schema import (
     INITIALIZATION_ABSENCE_SCHEMA,
@@ -59,8 +60,12 @@ from tests.unit.test_storage_provider_original_checkpoint_sql import (
 from tests.unit.test_storage_provider_state import OwnedStoppedCustody
 
 
-def test_schema19_appends_to_exact_accepted_prefix():
-    assert len(database.MIGRATIONS) == 19
+def test_schema20_appends_to_exact_accepted_prefix():
+    assert len(database.MIGRATIONS) == 20
+    assert (
+        database.MIGRATIONS[18].checksum
+        == "a6af3b2a2a7445c7bcaf60e23f90b4199f3de3775d2cffd75ab67a580c6a2c8b"
+    )
     assert (
         database.MIGRATIONS[17].checksum
         == "360dbee02efcf422508cc5bb20e6acd9e18976ab52f7832c8cfbf5d8d0580003"
@@ -146,7 +151,7 @@ def test_current_schema_keeps_registered_absence_constraints_even_if_empty(tmp_p
         _metadata(image, "a" * 64, deadline=time.monotonic() + 30)
 
 
-@pytest.mark.parametrize("version", [14, 15, 16, 17, 18])
+@pytest.mark.parametrize("version", [14, 15, 16, 17, 18, 19])
 def test_selected_predecessor_refuses_ordinary_open_then_maintenance_preserves_graph(
     tmp_path, version
 ):
@@ -367,28 +372,35 @@ def test_populated_schema16_rebuild_rolls_back_then_preserves_native_history(tmp
     after_catalog, after_rows = _native_catalog_and_rows(image)
     before_catalog, before_rows = before
     assert after_rows == before_rows
-    assert all(
-        after_catalog[name] == sql
-        for name, sql in before_catalog.items()
-        if name
-        not in {
-            *_IDENTITY_TABLES,
-            "storage_provider_realization_absences",
-            "storage_provider_absence_scope",
-            "storage_provider_absence_result",
-            "job_attempts",
-            "job_specifications",
-            "job_storage_scope_insert",
-            "job_storage_scope_capture",
-            "job_storage_scope_seal",
-            "attempt_begin_claimed",
-        }
-    )
-    assert set(after_catalog) - set(before_catalog) == {
-        table + "_filesystem_scheme" for table in _IDENTITY_TABLES
+    assert before_catalog.keys() - after_catalog.keys() == {"one_active_archive_workflow"}
+    changed = {
+        name
+        for name in before_catalog.keys() & after_catalog.keys()
+        if before_catalog[name] != after_catalog[name]
+    }
+    assert changed == {
+        *_IDENTITY_TABLES,
+        "storage_provider_realization_absences",
+        "storage_provider_absence_scope",
+        "storage_provider_absence_result",
+        "job_attempts",
+        "job_specifications",
+        "job_storage_scope_insert",
+        "job_storage_scope_capture",
+        "job_storage_scope_seal",
+        "attempt_begin_claimed",
+        "worker_message_admission",
+    }
+    added = after_catalog.keys() - before_catalog.keys()
+    scheme_triggers = {table + "_filesystem_scheme" for table in _IDENTITY_TABLES}
+    assert scheme_triggers <= added
+    scoped_objects = (added - scheme_triggers) | {"worker_message_admission"}
+    assert {after_catalog[name] for name in scoped_objects} == {
+        sql for sql in SCOPED_JOB_SCHEMA if sql.startswith("CREATE ")
     }
     with closing(sqlite3.connect(image)) as connection:
         assert provider_evidence_schema_current(connection, 18)
+        assert scoped_job_schema_current(connection)
     final = verify_backup(
         tmp_path / "upgrade-final", expected=selected, bootstrap=bootstrap(tmp_path)
     )

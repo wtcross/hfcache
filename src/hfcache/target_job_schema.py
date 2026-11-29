@@ -9,9 +9,10 @@ from hfcache.authority_schema import AUTHORITY_SCHEMA
 from hfcache.database_restore_schema import DATABASE_RESTORE_SCHEMA
 from hfcache.job_recovery_schema import JOB_RECOVERY_SCHEMA
 from hfcache.job_schema import JOB_SCHEMA
+from hfcache.scoped_job_schema import scoped_job_schema_current
 from hfcache.storage_job_schema import JOB_STORAGE_SCHEMA
 from hfcache.storage_provider_schema import STORAGE_PROVIDER_SCHEMA
-from hfcache.storage_sql import TARGET_JOB_SCHEMA_VERSION
+from hfcache.storage_sql import SCOPED_JOB_SCHEMA_VERSION, TARGET_JOB_SCHEMA_VERSION
 
 if TYPE_CHECKING:
     import sqlite3
@@ -142,6 +143,16 @@ _CATALOG_QUERY = (
 
 def target_job_schema_current(connection: sqlite3.Connection, version: int) -> bool:
     """A version marker alone cannot authenticate the reconstructed native fences."""
+    if version >= SCOPED_JOB_SCHEMA_VERSION:
+        retained = tuple(
+            s
+            for s in _CATALOG
+            if not s.startswith("CREATE UNIQUE INDEX one_active_archive_workflow ")
+        )
+        markers = ",".join("?" for _ in retained)
+        return connection.execute(
+            f"SELECT COUNT(*) FROM sqlite_schema WHERE sql IN ({markers})", retained
+        ).fetchone() == (len(retained),) and scoped_job_schema_current(connection)
     return version < TARGET_JOB_SCHEMA_VERSION or connection.execute(
         _CATALOG_QUERY, _CATALOG
     ).fetchone() == (len(_CATALOG),)

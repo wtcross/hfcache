@@ -14,10 +14,11 @@ import stat
 import struct
 import threading
 import time
-from typing import TYPE_CHECKING, Protocol, Self
+from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 
 from hfcache.api.lifecycle import open_directory
-from hfcache.job_process import PeerProcess
+from hfcache.archive_scope_identity import ArchiveCustodyIdentity
+from hfcache.job_process import PeerProcess, observed_process_identity
 from hfcache.job_protocol import (
     MAX_FRAME_BYTES,
     Claimed,
@@ -43,6 +44,12 @@ from hfcache.job_protocol import (
     decode_message,
     payload_digest,
 )
+from hfcache.job_scoped_protocol import (
+    ScopedClaimed,
+    ScopedClaimReply,
+    WorkerScopedClaim,
+    WorkerScopedHello,
+)
 from hfcache.job_target import TARGET_JOB_VERSION, NativeTargetRegistration
 from hfcache.verification_protocol import PrivateSocketUnavailableError, check_peer, connect_private
 
@@ -50,6 +57,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from hfcache.job_scoped_peer import ScopedCustodianPeer
     from hfcache.job_target_recovery import RecoveryHello
 
 _HEADER = struct.Struct("!I")
@@ -66,6 +74,14 @@ class JobHandler(Protocol):
         self, request: WorkerControlRequest, peer: PeerProcess, *, role: WorkerRole
     ) -> WorkerControlReply: ...
     def drain(self) -> None: ...
+
+
+@runtime_checkable
+class ScopedJobHandler(Protocol):
+    def scoped_owner(
+        self, request: WorkerScopedHello, peer: PeerProcess
+    ) -> ArchiveCustodyIdentity: ...
+    def claim_scoped(self, request: WorkerScopedClaim, peer: PeerProcess) -> ScopedClaimReply: ...
 
 
 def _pairs(items: list[tuple[str, object]]) -> dict[str, object]:
@@ -304,6 +320,12 @@ class JobServer:
                     ) as peer:
                         self._recovery(connection, peer, hello)
                     return
+                if isinstance(value, dict) and value.get("action") in {
+                    "hello_scoped",
+                    "claim_scoped",
+                }:
+                    self._scoped_connection(connection, value)
+                    return
                 request = decode_message(WorkerRequest, value)
                 advertised = (
                     request.worker if isinstance(request, WorkerHello | WorkerClaim) else None
@@ -329,6 +351,50 @@ class JobServer:
             with self._mutex:
                 self._clients.discard(threading.current_thread())
             self._capacity.release()
+
+    def _scoped_connection(self, connection: socket.socket, value: dict) -> None:
+        handler = self.handler
+        if not isinstance(handler, ScopedJobHandler):
+            raise JobProtocolError
+        request = (
+            decode_message(WorkerScopedHello, value)
+            if value["action"] == "hello_scoped"
+            else decode_message(WorkerScopedClaim, value)
+        )
+        if (
+            request.role != self.role
+            or request.binding != self.binding
+            or (
+                isinstance(request, WorkerScopedClaim)
+                and request.owner.process != observed_process_identity(self.binding.execution_id)
+            )
+        ):
+            raise JobProtocolError
+        with PeerProcess.from_socket(
+            connection,
+            instance_id=request.worker.instance_id,
+            expected_uid=self.expected_uid,
+            advertised=request.worker,
+        ) as peer:
+            with self._mutex:
+                draining = self._draining
+            if draining and isinstance(request, WorkerScopedClaim):
+                reply = ClaimIdle(schema_version=1, outcome="idle", reason="draining")
+            elif isinstance(request, WorkerScopedHello):
+                if draining:
+                    raise JobProtocolError
+                reply = decode_message(ArchiveCustodyIdentity, handler.scoped_owner(request, peer))
+                if (
+                    reply.process != observed_process_identity(self.binding.execution_id)
+                    or reply.selection_digest != request.target_profile.selection_digest
+                ):
+                    raise JobProtocolError
+            else:
+                reply = decode_message(ScopedClaimReply, handler.claim_scoped(request, peer))
+                if isinstance(reply, ScopedClaimed):
+                    reply.require_request(request)
+            peer.check()
+            send_message(connection, reply, maximum=self.max_frame_bytes)
 
     def _dispatch(self, request: WorkerRequest, peer: PeerProcess) -> object:
         if isinstance(request, WorkerHello):
@@ -432,6 +498,7 @@ class JobClient:
         self.expected_socket_owner_uid = expected_socket_owner_uid
         self.timeout_seconds, self.max_frame_bytes = timeout_seconds, max_frame_bytes
         self._attempt: JobClientAttempt | None = None
+        self._scoped: bool | None = None
         self._draining = False
         self._mutex = threading.RLock()
 
@@ -465,6 +532,17 @@ class JobClient:
         return current
 
     def _exchange(self, message: object, authority: object) -> object:
+        return self.exchange_with_peer(message, authority)
+
+    def exchange_with_peer(
+        self,
+        message: object,
+        authority: object,
+        *,
+        before_send: Callable[[socket.socket], None] | None = None,
+        after_reply: Callable[[socket.socket, object], None] | None = None,
+    ) -> object:
+        """Check the connected issuer before sending a capability and after its reply."""
         try:
             with connect_private(
                 self.path,
@@ -473,11 +551,16 @@ class JobClient:
                 timeout_seconds=self.timeout_seconds,
             ) as connection:
                 deadline = time.monotonic() + self.timeout_seconds
+                if before_send is not None:
+                    before_send(connection)
                 send_message(connection, message, maximum=self.max_frame_bytes)
-                return decode_message(
+                result = decode_message(
                     authority,
                     receive_message(connection, maximum=self.max_frame_bytes, deadline=deadline),
                 )
+                if after_reply is not None:
+                    after_reply(connection, result)
+                return result
         except PrivateSocketUnavailableError, JobTransportInterruptedError:
             raise JobTransportInterruptedError from None
         except Exception:  # noqa: BLE001 - fixed private refusal never echoes token/frame diagnostics
@@ -512,8 +595,9 @@ class JobClient:
         target_profile: NativeTargetRegistration | None = None,
     ) -> ClaimReply:
         with self._mutex:
-            if self.pending is not None or self.lease is not None:
+            if self._scoped or self._attempt is not None:
                 raise JobProtocolError
+            self._scoped = False
             if self.draining:
                 return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
             request = WorkerClaim(
@@ -543,11 +627,37 @@ class JobClient:
                 self._attempt = JobClientAttempt(lease, self._exchange, self._retire_attempt)
             return reply
 
+    def select_preparation(self) -> None:
+        """Pin this process transport to scoped negotiation before the first discovery frame."""
+        with self._mutex:
+            if self._scoped is False or self._attempt is not None:
+                raise JobProtocolError
+            self._scoped = True
+
+    def claim_preparation(self, peer: ScopedCustodianPeer) -> ScopedClaimReply:
+        """Only this original authenticated role and transport may carry its new lease."""
+        with self._mutex:
+            if self._scoped is not True or self._attempt is not None or peer.client is not self:
+                raise JobProtocolError
+            if self.draining:
+                return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
+            try:
+                reply = peer.claim()
+                if isinstance(reply, ScopedClaimed):
+                    self._attempt = JobClientAttempt(
+                        reply.lease, peer.exchange, self._retire_attempt
+                    )
+            except Exception:
+                # A grant may already be durable. This process cannot acquire a replacement.
+                self._draining = True
+                raise
+            return reply
+
     def _retire_attempt(self, attempt: JobClientAttempt, draining: bool) -> None:  # noqa: FBT001
         with self._mutex:
             if self._attempt is not attempt:
                 raise JobProtocolError
-            self._draining |= draining
+            self._draining |= draining or self._scoped is True
             self._attempt = None
 
     def control(self) -> WorkerControlReply:

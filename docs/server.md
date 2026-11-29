@@ -1223,6 +1223,32 @@ the offline verifier boundary remain mandatory; shared UID does not establish
 filesystem or descendant isolation. Other UID/ACL/container profiles need their
 own qualified bindings and are not inferred from a source fixture.
 
+A running native manual writer can also commission an optional
+`[authority.jobs.handover]` table with three absolute local paths. Set
+`socket` in an existing protected service runtime directory. Give
+`approval_directory` to root and allow the service group to read its
+approvals. Give the service sole access to `receipt_directory` (mode 0700)
+on durable local XFS, ext4 or Btrfs. Protect the ancestors of both
+directories from service writes. Keep all three paths separate from the
+archive, managed mounts, database, operation history, credentials and
+worker endpoints. Provision them before starting the issuer. The endpoint
+accepts only the enrolled local host operator and stays unavailable until
+the original issuer has a current native provider registration. The issuer
+binds this socket before resuming worker dispatch. Installations without
+an outstanding operator delivery can omit the table. A retained reservation
+requires both original directories and their matching evidence. See the
+[operator handover procedure](operations.md#hand-over-a-native-archive-controller).
+
+Orderly shutdown keeps the operator socket, worker reports and original
+owners available while a handover is pending or custody is scoped. Keep
+the broker running through the issuer's exit. If systemd has already sent
+the stop signal, the host operator can observe the original live issuer
+and return it to global mode while the unit is in `deactivating/stop-sigterm`.
+The operator must prove the same process, unit invocation, cgroup, protected
+configuration and socket throughout each request. New scoped handovers
+require a running unit. An unconfirmed delivery or a missing original
+owner retains its existing recovery requirements.
+
 To run jobs on multiple native targets, use the enrolled database storage
 profile, select both native provider and native execution, and configure each
 worker with the same protected storage policy. Keep the enrolled API and broker
@@ -1327,9 +1353,12 @@ database file, path or descriptors. No public request starts a worker process.
 
 A healthy API can serve saved configuration and jobs while no executor is
 available. A queued job has not started. A missing heartbeat makes an attempt
-suspect; it neither frees the single active slot nor proves cancellation. Exact
-reconnect accepts the recorded attempt and pending report without executing it
-again. A new worker can dispatch only a fresh claimed attempt with sequence zero.
+suspect. It keeps its slot until completion or proven stop and reconciliation.
+The serialized worker can reconnect its recorded attempt and pending report
+without executing the command again. A scoped preparation requires its
+original controller to acknowledge the report. Losing that controller with
+an outstanding preparation keeps admission held. A new worker can dispatch
+only a fresh claimed attempt with sequence zero.
 Stopped-owner evidence remains uncertain until publication/journal reconciliation.
 See [job troubleshooting](jobs.md#understand-a-job-that-is-not-advancing).
 

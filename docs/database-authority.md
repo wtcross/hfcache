@@ -399,3 +399,40 @@ must still match the freshly stopped live graph. Changed bytes, missing evidence
 failed qualification or an unrelated proposal keep the transition held. There is
 no automatic rollback or old-writer fallback. Publication changes only the schema
 selection identity and does not activate schedules or deploy/start services.
+
+## Repository-scoped attempt authority
+
+Schema 20 retains the global claim high-water mark and the complete predecessor
+graph. Its archive execution mode starts global. A protected handover binds
+scoped mode to the selected execution generation and controller incarnation. The original owner pauses or
+drains execution, then sets the durable handover hold. This closes new job and
+provider admissions and claims while existing queues, acknowledgements and
+recovery remain available. Mode changes require the hold, no active or uncertain
+attempts, no active or unresolved provider and no restore hold. The owner
+releases the hold after verifying custody, then resumes execution. Process and flock custody must also be established by the
+selected controller. Loss of its original incarnation or restoration of another
+execution generation closes dispatch and leaves old grants inert. The protected
+replacement may first return to global mode after verifying a complete drain and
+original custody. A subsequent scoped transition requires fresh qualification.
+
+For a commissioned operator request, the same singleton also stores a SHA-256
+digest identifying the exact accepted delivery. The owner reserves it while
+draining, in the transaction that sets the hold. The digest continues to block
+job and provider admissions, claims and running dispatch after the mode change
+releases the physical handover hold. Only the matching durable completion can
+retire that digest while dispatch remains paused or draining. Backup and restore
+retain the digest with the selected graph. An outstanding digest requires its
+original approval and receipts for reconciliation after process or path changes.
+
+Only an explicitly granted single-repository, target-qualified Sync or pinned
+revision Verify may share execution. Its permanent grant seals the attempt,
+job, controller and worker incarnations, generation, epoch, target, archive,
+storage specification, repository and original item. Distinct grants require
+distinct original workers and disjoint target/repository pairs. A stopped or
+terminal attempt retains evidence but cannot admit fresh messages. An
+uncertain attempt retains its exclusion through fenced reconciliation. For
+an active grant a fresh message must match that exact sealed grant even after
+an independent claim advances the high-water mark. Every new scoped claim,
+including the first, requires a grant. Predecessor attempts retain global
+exclusion and exact current-epoch validation. Legacy or wider execution
+requires a drained handover back to global mode.

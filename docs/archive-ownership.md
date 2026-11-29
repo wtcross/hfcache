@@ -75,6 +75,59 @@ A different target ID can name a different archive yet share a quota, local
 cache or physical storage binding. Physical identity and policy must establish
 independence for each affected resource before work on two targets can overlap.
 
+## Protected control-plane handover
+
+The selected controller can coordinate frozen claims while continuously
+holding the original enrolled archive flock. A protected handover acquires
+the legacy, worker, startup and archive interlocks, proves the original
+cohort stopped, and checks durable work and provider drain. It keeps an
+alias of the very same archive open file description before releasing the
+transition. An independently opened descriptor cannot take over that custody.
+Existing services still require their global command lock before archive
+effects. Authenticated claim readiness alone authorizes no archive write.
+
+A native manual-writer installation can commission a separate local
+operator socket, approval directory and receipt directory under
+`authority.jobs.handover`. The host operator verifies the original API
+process against its enrolled unit, then observes its current mode and
+revision. A create-once root-owned approval names that observation, the
+opposite mode and a bounded expiry on the original boot. The original issuer
+rechecks the qualification and peer. Its single database writer drains new
+admission and records a digest of the exact approval and both original
+directory identities before publishing the pending receipt. That digest
+continues to block dispatch after the physical mode changes. Only a durable
+matching completion permits its release. Completion identifies the final
+mode, original process and remaining dispatch state. Retry delivery with the
+original ID and exact approval digest. A lost reply, a different receipt
+directory or omission of the operator configuration cannot release an
+unresolved database hold. The approval and receipt files remain outside
+the database and archive. Pre-existing installations use global execution
+by default.
+
+A sole local owner holds a fixed exclusive byte on that inode. Each claim
+has its own open file description for its global, target, repository and
+optional short commit ranges. Acquisition is nonblocking and ordered.
+Target maintenance obtains an exclusive target barrier at entry. Conflicting
+commits and different spellings of one repository cannot evade the guard.
+The kernel guards create no files on the target and change no lock file
+contents. Scope checks and physical revalidation run outside SQL. Only the
+in-memory live grant may be checked under a short transaction.
+
+An issued reservation stays with its original attempt on heartbeat loss,
+transport failure or ambiguous SQL disposition. An unissued reservation can
+be retired after a definitive rollback check. Issued work requires exact
+reconciliation and positive stop or join evidence for each admitted producer.
+A credentialed worker's pidfd and its original nondelegated cgroup are
+independent proofs. A surviving descendant keeps the unit live after the
+worker dies. A protected return to global scheduling freezes new claims,
+drains the original grants and provider, rechecks the deployment cohort,
+and retains the very same original flock across the durable mode change.
+The database records both the execution generation and its original controller
+incarnation. A replacement opens paused. Returning an empty abandoned mode
+to global requires the original controller's kernel birth identity in the
+protected stopped cohort, the enrolled original lock and provider registration,
+and an empty durable and physical work set. Unresolved grants keep the hold.
+
 ## Identity, allocation and ordering
 
 - The repository key includes frozen target ID and archive UUID, repository

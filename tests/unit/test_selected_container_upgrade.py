@@ -498,3 +498,37 @@ def test_published_schema_approval_can_rotate_an_evolved_schema19_writer(
         del incomplete[missing]
         with pytest.raises(ValueError, match=r"backup|approval"):
             installer._upgrade_approval(installer.encoded(incomplete))
+
+
+def test_two_published_schema_transitions_bind_separate_approval_evidence(
+    deployment, upgrade, monkeypatch
+):
+    opts = upgrade.options
+    latest = dict.fromkeys(installer._SCHEMA_UPGRADE_DIGESTS, "b" * 64)
+    earlier = dict.fromkeys(installer._SCHEMA_UPGRADE_DIGESTS, "c" * 64)
+    prior = {"prior_" + key: digest for key, digest in earlier.items()}
+    approved = installer.decode(opts.approval.read_bytes()) | {
+        "schema_version": 4,
+        **latest,
+        **prior,
+    }
+    opts.approval.write_bytes(installer.encoded(approved))
+    opts.schema_upgrade_proposal = opts.root_proposal.parent / "latest"
+    with pytest.raises(ValueError, match="prior schema upgrade"):
+        installer.upgrade_selected(opts)
+    opts.prior_schema_upgrade_proposal = opts.root_proposal.parent / "earlier"
+    original = installer._selected_db_hold(None, None)
+
+    @contextlib.contextmanager
+    def hold(*args, schema_upgrade, prior_schema_upgrade, **kwargs):
+        assert schema_upgrade == (opts.schema_upgrade_proposal, latest)
+        assert prior_schema_upgrade == (opts.prior_schema_upgrade_proposal, earlier)
+        with original(*args, **kwargs) as verify:
+            yield lambda: verify() | latest | prior
+
+    monkeypatch.setattr(installer, "_selected_db_hold", lambda *_: hold)
+    target = installer.upgrade_selected(opts)
+    receipt = installer.decode(
+        (deployment.prefix / f".selected-upgrade-{target.name}.complete.json").read_bytes()
+    )
+    assert all(receipt["database"][key] == digest for key, digest in (latest | prior).items())

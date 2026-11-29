@@ -161,6 +161,7 @@ class TransitionGuard:
         qualify: FenceProvider,
         *,
         borrowed_startup: StartupInterlock | None = None,
+        borrowed_archive: StartupInterlock | None = None,
         _issuer: object,
     ) -> None:
         if _issuer is not _ISSUER:
@@ -169,6 +170,7 @@ class TransitionGuard:
         self._descriptors = descriptors
         self._qualify = qualify
         self._borrowed_startup = borrowed_startup
+        self._borrowed_archive = borrowed_archive
         self._mutex = threading.RLock()
         self._live = True
         self._incarnation = uuid4().hex
@@ -199,9 +201,10 @@ class TransitionGuard:
                 raise unavailable()
             return self._binding[0]
 
-    def _observe(self) -> ExternalFence:
-        if self._borrowed_startup is not None:
-            self._borrowed_startup.validate()
+    def _observe(self) -> ExternalFence:  # noqa: PLR0912 - all original enrolled boundaries
+        for borrowed in (self._borrowed_startup, self._borrowed_archive):
+            if borrowed is not None:
+                borrowed.validate()
         for identity, descriptor in zip(self.request.interlocks, self._descriptors, strict=True):
             held = os.fstat(descriptor)
             current = Path(identity.path).stat(follow_symlinks=False)
@@ -214,7 +217,9 @@ class TransitionGuard:
                 or stat.S_IMODE(current.st_mode) != _PRIVATE_MODE
             ):
                 raise unavailable()
-            if identity.role == "startup" and self._borrowed_startup is not None:
+            if (identity.role == "startup" and self._borrowed_startup is not None) or (
+                identity.role == "archive" and self._borrowed_archive is not None
+            ):
                 _verify_startup_flock(Path(identity.path), descriptor)
         boot = current_boot_id()
         for member in self.request.members:
@@ -329,7 +334,7 @@ def _verify_startup_flock(path: Path, descriptor: int) -> None:
 
 
 def _acquire_original(lock: TransitionInterlock, borrowed: StartupInterlock | None) -> int:
-    if lock.role == "startup" and borrowed is not None:
+    if borrowed is not None:
         borrowed.validate()
         original = os.fstat(borrowed.descriptor)
         if (original.st_dev, original.st_ino) != (borrowed.device, borrowed.inode):
@@ -357,6 +362,7 @@ class AuthorityMaintenanceGuard:
         *,
         qualify: FenceProvider | None = None,
         borrowed_startup: StartupInterlock | None = None,
+        borrowed_archive: StartupInterlock | None = None,
     ) -> None:
         roles = tuple(lock.role for lock in interlocks)
         if (
@@ -376,12 +382,30 @@ class AuthorityMaintenanceGuard:
         self._members = members
         self._qualify = qualify
         self._borrowed_startup = borrowed_startup
+        self._borrowed_archive = borrowed_archive
         if borrowed_startup is not None and (
             len([lock for lock in interlocks if lock.role == "startup"]) != 1
             or next(lock.path for lock in interlocks if lock.role == "startup")
             != borrowed_startup.path
         ):
             raise unavailable()
+
+        if borrowed_archive is not None and [
+            lock.path for lock in interlocks if lock.role == "archive"
+        ] != [borrowed_archive.path]:
+            raise unavailable()
+
+    def with_archive(self, original: StartupInterlock) -> AuthorityMaintenanceGuard:
+        """Reenter the same protected factory without dropping the original archive OFD."""
+        if self._borrowed_archive is not None:
+            raise unavailable()
+        return AuthorityMaintenanceGuard(
+            self._interlocks,
+            self._members,
+            qualify=self._qualify,
+            borrowed_startup=self._borrowed_startup,
+            borrowed_archive=original,
+        )
 
     @contextmanager
     def hold(self, operation: str, identity_digest: str) -> Generator[TransitionGuard]:
@@ -396,7 +420,11 @@ class AuthorityMaintenanceGuard:
         live = None
         try:
             for lock in self._interlocks:
-                descriptor = _acquire_original(lock, self._borrowed_startup)
+                borrowed = {
+                    "startup": self._borrowed_startup,
+                    "archive": self._borrowed_archive,
+                }.get(lock.role)
+                descriptor = _acquire_original(lock, borrowed)
                 descriptors.append(descriptor)
                 held = os.fstat(descriptor)
                 expected_uid = os.geteuid() if lock.uid is None else lock.uid
@@ -409,7 +437,7 @@ class AuthorityMaintenanceGuard:
                     or stat.S_IMODE(held.st_mode) != _PRIVATE_MODE
                 ):
                     raise unavailable()
-                if not (lock.role == "startup" and self._borrowed_startup is not None):
+                if borrowed is None:
                     fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 identities.append(
                     InterlockIdentity(
@@ -424,6 +452,7 @@ class AuthorityMaintenanceGuard:
                 tuple(descriptors),
                 self._qualify,
                 borrowed_startup=self._borrowed_startup,
+                borrowed_archive=self._borrowed_archive,
                 _issuer=_ISSUER,
             )
             live.validate()
@@ -618,6 +647,24 @@ class CgroupFenceProvider:
     def qualification_digest(self) -> str:
         return hashlib.sha256(self._raw).hexdigest()
 
+    def guard(
+        self,
+        *,
+        expected_interlocks: tuple[TransitionInterlock, ...] | None,
+        borrowed_startup: StartupInterlock | None,
+    ) -> AuthorityMaintenanceGuard:
+        """Bind the very same qualified receipt to the original runtime guard."""
+        if expected_interlocks is not None and {
+            (item.role, item.path, item.uid) for item in self.interlocks
+        } != {
+            (item.role, item.path, os.geteuid() if item.uid is None else item.uid)
+            for item in expected_interlocks
+        }:
+            raise unavailable()
+        return AuthorityMaintenanceGuard(
+            self.interlocks, self.members, qualify=self, borrowed_startup=borrowed_startup
+        )
+
     def validate_profile(self) -> None:
         """Recheck the enrolled parent even after its retired member unit is gone."""
         value = self._value
@@ -734,13 +781,6 @@ def load_cgroup_guard(
     borrowed_startup: StartupInterlock | None = None,
 ) -> AuthorityMaintenanceGuard:
     provider = CgroupFenceProvider(qualification_file, identity_digest=identity_digest)
-    if expected_interlocks is not None and {
-        (item.role, item.path, item.uid) for item in provider.interlocks
-    } != {
-        (item.role, item.path, os.geteuid() if item.uid is None else item.uid)
-        for item in expected_interlocks
-    }:
-        raise unavailable()
-    return AuthorityMaintenanceGuard(
-        provider.interlocks, provider.members, qualify=provider, borrowed_startup=borrowed_startup
+    return provider.guard(
+        expected_interlocks=expected_interlocks, borrowed_startup=borrowed_startup
     )

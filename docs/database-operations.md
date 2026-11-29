@@ -415,3 +415,15 @@ retains the restore hold. Restore compares checkpointed Verify publications
 and their manifest digests on the admitted target, including older revisions
 and repositories outside the current Library. See
 [job recovery](recovery.md#recover-a-job-with-a-frozen-storage-target).
+
+## Upgrade a selected schema19 owner
+
+Drain the original service, worker and provider owners, retain their original
+guard paths and preserve the complete schema19 preimage. Use the protected
+upgrade freeze, prepare and publish procedure with the matching predecessor
+and successor maintenance releases. Schema 20 appends a global execution
+mode, an open handover hold and empty scoped-grant history. Every existing job, attempt, message,
+epoch and publication keeps its identity. Reopen the selected successor with
+its renewed protected enrollment. The schema19 release refuses schema20.
+A rollback requires the verified predecessor image and compatible release
+under the original fenced owner. Copying a lock does not reproduce custody.

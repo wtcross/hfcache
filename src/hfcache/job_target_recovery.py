@@ -143,6 +143,34 @@ class WorkerUnitPin:
             self.close()
             raise
 
+    def require_live(self, peer: PeerProcess) -> None:
+        """Prove the original peer still occupies this exact nondelegated unit."""
+        peer.check()
+        path = Path(self.origin.worker_cgroup)
+        info = os.fstat(self.fd)
+        require(
+            self.origin.worker == peer.identity
+            and (info.st_dev, info.st_ino)
+            == (self.origin.worker_cgroup_device, self.origin.worker_cgroup_inode)
+            and os.path.samestat(info, nondelegated_group(path))
+            and cgroup_path(peer.identity.pid) == path
+            and str(peer.identity.pid) in (path / "cgroup.procs").read_text().split()
+        )
+        peer.check()
+
+    def retain(self, peer: PeerProcess) -> WorkerUnitPin:
+        """An independent owner keeps its own descriptor for the same original kernel unit."""
+        self.require_live(peer)
+        other = object.__new__(WorkerUnitPin)
+        other.origin = self.origin
+        other.fd = os.dup(self.fd)
+        try:
+            other.require_live(peer)
+        except BaseException:
+            other.close()
+            raise
+        return other
+
     def close(self) -> None:
         if self.fd >= 0:
             descriptor, self.fd = self.fd, -1

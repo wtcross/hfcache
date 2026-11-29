@@ -1728,6 +1728,21 @@ The selected profile has this authority requirement.
   Downgrade cannot revive old writers.
   Imported schedules remain disabled pending separate operator transition.
 
+Under scoped ownership, claim epochs remain globally monotonic. Each
+sealed attempt retains its own immutable worker, target, archive and
+repository grant. A different repository's later claim must preserve that
+grant and its original process pin. Fresh reports and effect requests
+require the active original grant. A mode change requires a drained
+cohort and continuous original archive-lock custody. Native operator
+approvals bind an observed revision to one original controller and
+qualification. Their selected SQL reservation precedes receipt publication
+and blocks new claims through durable completion on the original enrollment.
+A restart observes this reservation even when its configured paths change.
+Orderly shutdown retains its control and worker reporting
+channels until the handback is settled in global mode. See
+[archive ownership](archive-ownership.md) and
+[stopped-attempt recovery](recovery.md#recover-a-job-with-a-frozen-storage-target).
+
 Guarded schema2 Sync intake checks saved entry/policy versions atomically and hashes
 the complete request, while retaining existing schema1 frozen execution intent and
 key compatibility. Matching bindings are observed before current-version checks.
@@ -1894,7 +1909,7 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   installation receipt to a separate client observation of the exact direct
   mount. Its storage identity, sentinel and executor drain require live proof.
   Registered native initialization requires the complete protected
-  three-role program enrollment, a selected schema18 or schema19 owner, and fresh
+  three-role program enrollment, a selected schema18, schema19 or schema20 owner, and fresh
   policy-scoped readiness of the original registration. An existing-child
   terminal refusal binds the original stopped pre-mkdir creator and the
   separately stopped release of its same parent control mount before SQL

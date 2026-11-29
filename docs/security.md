@@ -1655,6 +1655,14 @@ become known credentials while retaining the actual uncertainty classification.
 
 ### Typed worker authority
 
+Native archive handover has a separate, explicitly commissioned Unix socket.
+The issuer authenticates the host-root peer and each message. The operator
+checks the issuer's installed artifact, unit, process birth and selected
+archive. The approval binds that original to one revision, desired mode
+and expiry. Service-private receipts preserve uncertain delivery. Worker
+sockets, public credentials and web assets grant no handover authority.
+See the [native handover procedure](operations.md#hand-over-a-native-archive-controller).
+
 Fixed protected Unix endpoints authenticate the writer and offline verifier roles
 using kernel peer identity. Attempt HMAC capabilities are distinct from public
 REST/MCP and Hub credentials; only their digests enter SQL. Full scope, current

@@ -258,7 +258,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "host.status":
             "1948d56757a403c06863478fa0dd356ea753a37d647f3fa81c47576eb75d01e3",
         "ui.html":
-            "aa287e88923b8668e5fb1b4af661093ecb5f958058456dfd058982b2df05cdb1",
+            "0a132a20fd027358b53296e2248f4ce4f74c63a451e95e191944c1e0a2b6ee61",
         // Decision150 exposes host status reads to granted administrators. Bootstrap
         // advertises that fixed read without consulting the helper or archive.
         // WEB013 registers strict repository presentation routes in the reviewed
@@ -266,7 +266,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         // Native provider selection and the stock authority marker affect daemon
         // startup. UI bootstrap fields and capabilities retain their wire semantics.
         "ui.bootstrap":
-            "193b538cf3e6405a1a11d997bfb418016f25d53e9758e387fe8788f73d1201f9",
+            "adb236520f8b407efd8696614c84fb4446523181911bb0ede88bb08ba0a7b43b",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":

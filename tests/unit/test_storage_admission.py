@@ -8,7 +8,7 @@ import pytest
 
 import hfcache.storage_job_scope as scope_module
 from hfcache.errors import HfcacheError, RequestError
-from hfcache.job_state import _USAGE, job_usage_sql
+from hfcache.job_state import _USAGE, job_usage_sql, selected_job_usage_sql
 from hfcache.storage_models import BindStorageTarget
 from hfcache.storage_state import TargetState
 from tests.fixtures.storage_examples import policy
@@ -61,11 +61,14 @@ def test_storage_scope_bytes_prevent_admission_that_fits_the_old_budget(tmp_path
     (tmp_path / "b").mkdir()
     with _open(tmp_path / "a") as (index, _, jobs):
         _admit(jobs)
-        old_usage = _rows(index, "SELECT " + _USAGE)[0][0]
-        actual_usage = _rows(index, "SELECT " + job_usage_sql(storage_owned=True))[0][0]
+        legacy_usage = _rows(index, "SELECT " + _USAGE)[0][0]
+        schema14_usage = _rows(index, "SELECT " + job_usage_sql(storage_owned=True))[0][0]
         ((scope_bytes,),) = _rows(index, "SELECT byte_count FROM job_storage_scopes")
-        assert actual_usage - old_usage == scope_bytes > 1024
-        old_admission_peak = old_usage + 1024
+        assert schema14_usage - legacy_usage == scope_bytes > 1024
+        with index.snapshot() as view:
+            current_usage = view.query("SELECT " + selected_job_usage_sql(view))[0][0]
+        # Keep every other charge on the selected schema, including its mode and hold rows.
+        old_admission_peak = current_usage - scope_bytes + 1024
     with _open(tmp_path / "b") as (index, _, jobs):
         jobs.limits = replace(jobs.limits, max_bytes=old_admission_peak)
         with pytest.raises(HfcacheError) as error:

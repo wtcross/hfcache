@@ -129,6 +129,71 @@ changed. Keep the original API, broker and mount available while a native
 worker is missing. Follow the [stopped target job procedure](recovery.md#recover-a-job-with-a-frozen-storage-target)
 before replacing the worker or requesting an unmount.
 
+During a protected handover, leave the API, provider registration and original
+lock files in place. New submissions and claims wait while active workers can
+still report and drain. When a scoped preparation stops reporting, the
+scheduler keeps conflicting work queued. Record the job, attempt, target
+and original worker unit so recovery can check the process and any
+surviving children. Return to globally
+serialized scheduling only after all affected attempts have been reconciled.
+See [archive ownership](archive-ownership.md#protected-control-plane-handover).
+
+### Hand over a native archive controller
+
+Use the protected, installed issuer capsule on a commissioned native manual
+writer. Run these commands as the local host operator. Set `capsule` to
+the enrolled artifact directory and `qualification` to the active worker
+qualification file. Add `--bootstrap` with the enrolled bootstrap path on
+a named test installation. Make these changes only in an owned fixture
+while qualifying scoped preparation.
+
+```sh
+"$capsule/bin/python3.14" -I -B -m hfcache.archive_handover_enroll observe \
+  --qualification "$qualification"
+```
+
+Read the current mode, archive identity, controller birth, dispatch state
+and revision from the observation. Record a fresh 32-character lowercase
+hexadecimal request ID. Use the observed revision to authorize the opposite
+mode. Keep the issued ID and approval digest with the original observations.
+
+```sh
+"$capsule/bin/python3.14" -I -B -m hfcache.archive_handover_enroll authorize \
+  --qualification "$qualification" --request-id "$request_id" \
+  --expect-revision "$revision" --mode scoped --expires-seconds 120
+"$capsule/bin/python3.14" -I -B -m hfcache.archive_handover_enroll apply \
+  --qualification "$qualification" --request-id "$request_id" \
+  --approval-sha256 "$approval_sha256"
+```
+
+For the return, observe the same issuer again, record a fresh request ID
+and authorize `--mode global` with the new revision. After either switch,
+require a completed receipt and independently observe the desired mode
+and drained dispatch. Keep scheduled claims paused through inspection. An
+approval can live for 1 to 300 seconds before acceptance. A lost reply
+can be reconciled by delivering the same ID and exact digest to the
+original issuer. A pending result calls for preservation and inspection;
+retain every original approval, receipt, lock inode, broker and worker.
+The database reserves the operation before the first receipt reaches disk.
+An empty receipt directory can therefore accompany a real hold. Keep the
+original directory identities and the selected database together. A running
+configuration with operator control removed or redirected cannot resume an
+outstanding delivery. Under the original enrollment, guarded startup can
+recognize an already completed global return and release its delivery
+reservation. A pending return still requires investigation.
+One enrollment holds at most 64 requests. See
+[recovery evidence](recovery.md#preserve-archive-and-control-authority).
+
+Normally complete and observe the return to global mode before stopping
+the issuer. Keep the original broker serving until the issuer has exited.
+If systemd has already begun stopping a scoped issuer, use the same
+`observe`, `authorize --mode global` and `apply` sequence while that
+original process remains in `deactivating/stop-sigterm`. A successful
+return lets orderly shutdown continue. If the issuer exits before its
+reply is confirmed, preserve the original receipts and compare the
+completed return, selected database mode and original lock evidence in
+the stopped installation before resuming execution.
+
 ## Plan, diagnose and synchronize
 
 Installed `plan` and read-only doctor accept a reader. Both are keyed jobs that

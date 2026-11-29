@@ -36,6 +36,7 @@ from hfcache.library_schema import LIBRARY_SCHEMA
 from hfcache.read_health_schema import HEALTH_SCHEMA
 from hfcache.read_ingest_schema import INGEST_SCHEMA
 from hfcache.read_projection_schema import PROJECTION_SCHEMA
+from hfcache.scoped_job_schema import SCOPED_JOB_SCHEMA, scoped_job_history_current
 from hfcache.storage import read_mount_table
 from hfcache.storage_job_schema import JOB_STORAGE_SCHEMA, seed_job_storage_scopes
 from hfcache.storage_provider_absence_schema import REALIZATION_ABSENCE_SCHEMA
@@ -49,6 +50,7 @@ from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
 from hfcache.storage_sql import (
     INITIALIZATION_ABSENCE_VERSION,
     PHYSICAL_ID_VERSION,
+    SCOPED_JOB_SCHEMA_VERSION,
     TARGET_JOB_SCHEMA_VERSION,
 )
 from hfcache.target_identity import MAX_STORAGE_TARGETS
@@ -286,6 +288,7 @@ MIGRATIONS = (
     Migration(PHYSICAL_ID_SCHEMA),
     Migration(INITIALIZATION_ABSENCE_SCHEMA),
     Migration(TARGET_JOB_SCHEMA),
+    Migration(SCOPED_JOB_SCHEMA),
 )
 
 
@@ -462,6 +465,7 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
                 PHYSICAL_ID_VERSION,
                 INITIALIZATION_ABSENCE_VERSION,
                 TARGET_JOB_SCHEMA_VERSION,
+                SCOPED_JOB_SCHEMA_VERSION,
             } and (
                 not provider_evidence_schema_current(connection, number)
                 or not target_job_schema_current(connection, number)
@@ -1275,6 +1279,8 @@ class ReadIndex:
                 self._expected_schema_version is not None
                 and version != self._expected_schema_version
             ):
+                raise _failure()
+            if version >= SCOPED_JOB_SCHEMA_VERSION and not scoped_job_history_current(connection):
                 raise _failure()
             if version >= _OWNER_LINEAGE_VERSION:
                 _owner_lineage(connection, os.fstat(self._lock))

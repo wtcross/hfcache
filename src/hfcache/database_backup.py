@@ -27,10 +27,12 @@ from hfcache.identity import new_run_id
 from hfcache.job_bootstrap import bootstrap_digest as fingerprint_bootstrap
 from hfcache.job_models import JobEvent
 from hfcache.read_database import APPLICATION_ID, MIGRATIONS, ReadIndex, ReadSnapshot
+from hfcache.scoped_job_schema import scoped_job_history_current
 from hfcache.server_config import ReadIndexConfig
 from hfcache.storage_provider_bootstrap import MAX_FDINFO_BYTES, _require_flock
 from hfcache.storage_provider_initialization_absence_schema import provider_evidence_schema_current
 from hfcache.storage_sql import (
+    SCOPED_JOB_SCHEMA_VERSION,
     STORAGE_PROVIDER_VERSION,
 )
 from hfcache.target_job_schema import target_job_schema_current
@@ -177,6 +179,8 @@ def _metadata(  # noqa: PLR0912, PLR0915 - bounded native lineage and every owne
             or not target_job_schema_current(connection, version)
         ):
             raise unavailable()
+        if version >= SCOPED_JOB_SCHEMA_VERSION and not scoped_job_history_current(connection):
+            raise unavailable()
         checksums = connection.execute(
             "SELECT version,checksum FROM read_index_schema ORDER BY version"
         ).fetchall()
@@ -309,12 +313,12 @@ class _ImageIndex:
 
 
 def _structural_usage_sql(
-    *, storage_owned: bool, provider_owned: bool, absences: bool = False
+    *, storage_owned: bool, provider_owned: bool, absences: bool = False, scoped: bool = False
 ) -> str:
     """ADR-176: bound qualified authority without imposing new limits on old history."""
     from hfcache.job_state import job_usage_sql  # noqa: PLC0415 - one operational accounting base
 
-    usage = job_usage_sql(storage_owned=storage_owned, provider_owned=False)
+    usage = job_usage_sql(storage_owned=storage_owned, provider_owned=False, scoped=scoped)
     if provider_owned:
         from hfcache.storage_provider_schema import (  # noqa: PLC0415 - schema15-only tables
             provider_usage_sql,

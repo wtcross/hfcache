@@ -313,7 +313,7 @@ approved inputs. Preserve their approval and provenance.
 
 Registered initialization is a separate opt-in for a native manual-writer
 release. Follow the [program enrollment procedure](native-provider-programs.md#provisioning-and-activation-checks)
-for all three records and verify the selected schema18 or schema19 owner and fresh
+for all three records and verify the selected schema18, schema19 or schema20 owner and fresh
 initialization readiness after start. An independently enrolled named
 disposable pair also needs its exact systemd principal and original
 API/broker unit bindings. The baseline programs suffice for a deployment

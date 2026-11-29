@@ -64,6 +64,7 @@ Quiet output still retains handles, warnings/errors and explicit event gaps.
 | Scheduled pending handles | Durable original key before the sole POST; existing handle permits lookup/observation only |
 | Selected owned database | Saved Library versions/tombstones/audits, immutable jobs, permanent principal-scoped bindings, attempts/events/results, disabled imported calendars, import provenance and restore/recovery decisions; preserve the complete database-aware image and original owner-lock lineage |
 | Protected external selection and transition proposals | Root-owned authority identity/barrier and exact root/service handoffs, separate from restored SQL; retain original bytes and verify fresh qualification before finishing a transition |
+| Native archive handover | Preserve the original root-owned approvals, the service's durable pending and completed receipts, and the selected execution mode and hold in SQL. Record the original controller birth, provider registration, qualification, interlock identities and every outstanding worker. |
 
 Preserve every applicable family across restart, credential rotation, backup and rollback. API
 state defaults to `/var/lib/hfcache/api`; selected profile paths are explicit in
@@ -75,6 +76,21 @@ Only validated terminal succeeded/failed API history may expire under configured
 retention (30 days by default). Durable job bindings and retained summaries follow
 their separate permanent-history contract. Count/space exhaustion refuses new admission,
 rather than shortening the window or deleting uncertain evidence.
+
+If a native mode switch loses its reply, use the recorded ID and exact
+approval digest with the original issuer. Read its current mode separately
+from any completed historical receipt. If the switch remains pending,
+preserve the original archive and target locks and reconcile the actual
+worker cohort before any conflicting work. A newer process cannot finish
+an older process's approved operation by reusing its ID. Check the selected
+handover hold and its delivery digest even when no file was published or
+the selected mode is already global. Any outstanding digest keeps claims
+closed. Preserve both original directory inodes and the root approval.
+A matching, durable completed return can be recognized under the protected
+startup fence for the same execution, qualification and archive. Missing
+terminal evidence, a substituted directory, an abandoned scoped owner or
+a different execution requires separate reconciliation. Follow the
+[native handover procedure](operations.md#hand-over-a-native-archive-controller).
 
 On legacy API restart, ordinary queued/running work is not requeued. Exact matching live
 verifier state is reattached; exact matching terminal evidence closes the parent
@@ -370,6 +386,30 @@ reads the stopped attempt's journal and publication evidence. The selected API
 records the decision in SQLite. Before starting a replacement worker, read the
 original job outcome and confirm the observer has drained. Keep an unresolved
 attempt and its evidence available for further inspection.
+
+With scoped claims, identify the original attempt individually. A claim for
+another repository can have a higher epoch while both grants remain valid.
+The controller must retain the original peer and cgroup pin for each active
+attempt. A missing heartbeat marks that attempt uncertain and preserves its
+repository hold. Before assigning a replacement, prove retirement of its
+original worker and every producer and reconcile the frozen destination
+and journal. A surviving child in a different session can keep the original
+worker unit populated. A replacement with the same unit name has a different
+cgroup inode.
+
+If the dispatching controller dies with a preparation outstanding, leave
+scheduling paused. The original flock can become available while a worker
+is still alive. The replacement's active-grant list can also be empty while
+the original attempts remain unresolved in SQLite. Without the original
+process and cgroup observations, enrollment exits with code 20. Preserve
+the database, lock inodes and worker evidence. Returning an abandoned
+scoped mode to global requires an empty durable and physical work set and
+a fresh protected fence that includes the original controller.
+
+For a mode change, close admission and dispatch and account for every
+original attempt, its producers and the provider. An unresolved grant keeps
+the transition paused. Preserve the original lock files, selected database,
+queued jobs and recovery evidence through the switch.
 
 For example, an installation may enroll a system service template named
 `hfcache-job-recovery@.service`. Its protected unit runs the installed

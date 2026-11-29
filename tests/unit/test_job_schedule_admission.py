@@ -9,8 +9,7 @@ import pytest
 
 from hfcache.job_identity import JobCommand
 from hfcache.job_schedules import JobSchedules
-from hfcache.job_state import JobState, job_usage_sql
-from hfcache.storage_sql import has_job_storage
+from hfcache.job_state import JobState, selected_job_usage_sql
 from tests.unit.test_job_schedule_runner import scheduled
 from tests.unit.test_job_schedule_state import IDENTIFIER, NOW, save
 from tests.unit.test_job_state import WRITER
@@ -19,7 +18,7 @@ from tests.unit.test_library_state import ADMIN, _edit, _rows
 
 def _usage(index):
     with index.snapshot() as view:
-        expression = job_usage_sql(storage_owned=has_job_storage(view))
+        expression = selected_job_usage_sql(view)
         return view.query("SELECT " + expression)[0][0]
 
 

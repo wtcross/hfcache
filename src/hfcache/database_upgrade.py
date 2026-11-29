@@ -46,19 +46,23 @@ def _checksums() -> tuple[str, ...]:
     return tuple(item.checksum for item in database.MIGRATIONS)
 
 
-def _selection(before: SelectionIdentity) -> SelectionIdentity:
+def _selection(before: SelectionIdentity, version: int | None = None) -> SelectionIdentity:
     return SelectionIdentity.model_validate_json(
-        before.model_copy(update={"schema_version": len(database.MIGRATIONS)}).model_dump_json()
+        before.model_copy(
+            update={"schema_version": len(database.MIGRATIONS) if version is None else version}
+        ).model_dump_json()
     )
 
 
-def _same_graph(before: BackupManifest, after: BackupManifest) -> None:
+def _same_graph(
+    before: BackupManifest, after: BackupManifest, *, version: int | None = None
+) -> None:
     """Every old table survives exactly; migration history appends its suffix."""
     old_identity = before.identity.model_dump(exclude={"schema_version", "migration_checksums"})
     new_identity = after.identity.model_dump(exclude={"schema_version", "migration_checksums"})
     if (
         old_identity != new_identity
-        or after.selection != _selection(cast("SelectionIdentity", before.selection))
+        or after.selection != _selection(cast("SelectionIdentity", before.selection), version)
         or after.execution_id != before.execution_id
         or after.claim_epoch != before.claim_epoch
         or after.generation != before.generation
@@ -69,6 +73,19 @@ def _same_graph(before: BackupManifest, after: BackupManifest) -> None:
 
 def _preserved_tables(before: tuple[BackupTable, ...], after: tuple[BackupTable, ...]) -> None:
     tables = {item.name: item for item in after}
+    # On first migration, detect unexpected new authority even if every old row survives.
+    if "archive_execution_mode" in tables and all(
+        item.name != "archive_execution_mode" for item in before
+    ):
+        for name, row in (
+            ("archive_execution_mode", b'[1,"global",null,null]'),
+            ("archive_handover_hold", b"[1,0,null]"),
+            ("job_scoped_grants", b""),
+        ):
+            item = tables.get(name)
+            digest = hashlib.sha256(len(row).to_bytes(8, "big") + row if row else b"").hexdigest()
+            if item is None or item.row_count != int(bool(row)) or item.sha256 != digest:
+                raise admin._held()
     if any(item.name != "read_index_schema" and tables.get(item.name) != item for item in before):
         raise admin._held()
 
@@ -83,7 +100,9 @@ def _inspect_identity(replica: NativeReplica, settings: admin._Settings) -> Sele
     return identity
 
 
-def _read_root(path: Path, settings: admin._Settings) -> tuple[UpgradeRootProposal, str]:
+def _read_root(
+    path: Path, settings: admin._Settings, *, version: int | None = None
+) -> tuple[UpgradeRootProposal, str]:
     raw = admin._read(path, owner=settings.root_uid)
     root = UpgradeRootProposal.decode(raw)
     owner, gid = settings.service_owner()
@@ -92,7 +111,7 @@ def _read_root(path: Path, settings: admin._Settings) -> tuple[UpgradeRootPropos
         or root.bootstrap_digest != bootstrap_digest(settings.bootstrap)
         or root.database_directory != str(settings.server.read_index.directory)
         or (root.database_owner_uid, root.database_owner_gid) != (owner, gid)
-        or root.target_checksums != _checksums()
+        or root.target_checksums != _checksums()[:version]
         or path != admin._root_path(settings, root.transition_id)
     ):
         raise admin._held()
@@ -189,6 +208,7 @@ def freeze(args: Namespace, settings: admin._Settings) -> dict:
             database_owner_gid=gid,
             cutover_proposal=str(args.cutover_proposal),
             cutover_proposal_digest=original_digest,
+            predecessor_publication_id=marker.transition_id,
             initial_selection=marker.selection,
             preimage_bundle=str(preimage.bundle),
             preimage_manifest=preimage.manifest,
@@ -251,6 +271,10 @@ def repair_freeze(args: Namespace, settings: admin._Settings) -> dict:
         if previous != _frozen(root) and (
             previous.phase != "selected"
             or previous.selection != root.initial_selection
+            or (
+                root.predecessor_publication_id is not None
+                and previous.transition_id != root.predecessor_publication_id
+            )
             or (
                 previous.execution_id is not None
                 and previous.execution_id != preimage.manifest.execution_id
@@ -403,7 +427,7 @@ def _check_service(
         or prepared.root_proposal != str(root_path)
         or prepared.transition_id != root.transition_id
         or prepared.publication_id == root.transition_id
-        or prepared.selection != _selection(root.initial_selection)
+        or prepared.selection != _selection(root.initial_selection, len(root.target_checksums))
         or prepared.final_backup != root.final_backup
         or prepared.final_manifest_digest != verified.manifest_digest
         or prepared.service_guard_digest != verified.manifest.maintenance_digest

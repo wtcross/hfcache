@@ -4,11 +4,11 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 4: Controlled concurrency](2026-11-10-plan-controlled-concurrency.md) |
-| Current task | [CNC-003](tasks/cnc-003-scoped-ownership.md) |
+| Current task | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) |
 | Execution model | `gpt-6.2-astra` with `ultra` reasoning for architecture, review and all other critical work. `gpt-6.2-sol` may handle routine implementation and supporting tasks. |
 | Blocker | None |
 | Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
-| Last completed task | [CNC-002](tasks/cnc-002-isolated-execution-contexts.md) |
+| Last completed task | [CNC-003](tasks/cnc-003-scoped-ownership.md) |
 | Branch | main |
 | Updated | 2026-11-29 |
 

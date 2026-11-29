@@ -202,6 +202,15 @@ def forbidden_paths(  # noqa: PLR0913 - exact independent startup authority inpu
     }
     if server.listener.unix_address is not None:
         paths.add(server.listener.unix_address)
+    jobs = server.authority.jobs
+    if jobs is not None and jobs.handover is not None:
+        paths.update(
+            (
+                jobs.handover.socket,
+                jobs.handover.approval_directory,
+                jobs.handover.receipt_directory,
+            )
+        )
     if hub_token_file is not None:
         paths.update((hub_token_file, hub_token_file.parent))
     credentials = [

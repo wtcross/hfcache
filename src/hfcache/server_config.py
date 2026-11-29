@@ -324,6 +324,23 @@ class ReadIndexConfig(_Strict):
         return self
 
 
+class NativeHandoverConfig(_Strict):
+    """Separately enrolled, host-local operator control for the native issuer."""
+
+    socket: AbsolutePath
+    approval_directory: AbsolutePath
+    receipt_directory: AbsolutePath
+
+    def require_separate_paths(self, protected: tuple[Path, ...]) -> None:
+        paths = (self.socket, self.approval_directory, self.receipt_directory)
+        for pos, path in enumerate(paths):
+            if any(
+                path.is_relative_to(other) or other.is_relative_to(path)
+                for other in (*paths[:pos], *protected)
+            ):
+                _invalid("native handover paths must be separate from protected resources")
+
+
 class JobRuntimeConfig(_Strict):
     """Restart-only private worker bindings; never editable Library intent."""
 
@@ -335,6 +352,7 @@ class JobRuntimeConfig(_Strict):
     writer_uid: int = Field(ge=0)
     verifier_uid: int = Field(ge=0)
     qualification_file: AbsolutePath | None = None
+    handover: NativeHandoverConfig | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def separate_roles(self) -> Self:
@@ -483,6 +501,30 @@ class ServerConfig(_Strict):
             _invalid("authority selection must be outside database and operation state")
         jobs = authority.jobs
         if jobs is not None:
+            if jobs.handover is not None:
+                if (
+                    jobs.qualification_file is None
+                    or authority.execution_mode != "running"
+                    or self.storage_targets.execution != "native"
+                    or self.storage_targets.provider != "native"
+                    or self.host_helper.enabled
+                ):
+                    _invalid("native handover requires qualified native job and provider execution")
+                jobs.handover.require_separate_paths(
+                    (
+                        *roots,
+                        authority.selection_file,
+                        jobs.writer_socket,
+                        jobs.verifier_socket,
+                        jobs.companion_lock,
+                        jobs.instance_lock_directory,
+                        jobs.qualification_file,
+                        self.archive_config,
+                        self.listener.unix_socket,
+                        self.verification.unix_socket,
+                        *((self.web.asset_root,) if self.web.asset_root is not None else ()),
+                    )
+                )
             if any(
                 path.is_relative_to(root)
                 for path in (

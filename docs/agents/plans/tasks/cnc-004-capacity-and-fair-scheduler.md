@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | pending |
+| Status | active |
 | Plan | [Stage 4: Controlled concurrency](../2026-11-10-plan-controlled-concurrency.md) |
 | Depends on | [CNC-003](cnc-003-scoped-ownership.md) |
-| Owner | Unassigned until authorized activation |
+| Owner | Stage 4 capacity and fair scheduling, Astra with ultra reasoning |
 
 ## Outcome
 
@@ -79,10 +79,7 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 
 ## Execution notes and interruption handoff
 
-Not started. This task is part of a draft plan. On authorized activation, confirm its
-dependencies, inspect the actual working tree and record implementation choices,
-owned files, substantive checkpoints, blockers and the next concrete action here.
-Keep ephemeral coordination in the execution system and canonical task status here.
+Activated after the CNC-003 package gate. Preserve the original archive and target owners across delegated execution. Begin with the selected-writer admission transaction, durable fairness and capacity reservations. Qualify physical overlap in the owned fixture after the crash, conflict and maintenance prerequisites pass. The parked diagnostic broker retains its original custody.
 
 ## Completion evidence
 

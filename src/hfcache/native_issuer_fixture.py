@@ -230,10 +230,10 @@ class HeldNativeIssuerFixtureStartup:
         return scope
 
     def _capture_worker_enrollment(self) -> None:
-        from hfcache.storage_sql import TARGET_JOB_SCHEMA_VERSION  # noqa: PLC0415
+        from hfcache.storage_sql import SCOPED_JOB_SCHEMA_VERSION  # noqa: PLC0415
 
         identity = decode_marker(self.selection).selection
-        _need(identity is not None and identity.schema_version == TARGET_JOB_SCHEMA_VERSION)
+        _need(identity is not None and identity.schema_version == SCOPED_JOB_SCHEMA_VERSION)
         self._capture_file(self._worker_qualification_path, protected=True)
         original = self.state.parent / "bootstrap.json"
         self._capture_file(original, protected=True)
@@ -334,6 +334,13 @@ class HeldNativeIssuerFixtureStartup:
             raise NativeIssuerFixtureError(self)
         _need(policy.authority.profile == "database")
         storage = policy.storage_targets
+        if jobs.handover is not None:
+            base = self.state.with_name(f"{self.state.name}-issuer-handover")
+            _need(
+                jobs.handover.socket == base / "runtime/control.sock"
+                and jobs.handover.approval_directory == base / "approvals"
+                and jobs.handover.receipt_directory == base / "receipts"
+            )
         if policy.authority.execution_mode == "running":
             _need(
                 storage.profile == "database" and storage.provider == storage.execution == "native"

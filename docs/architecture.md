@@ -213,7 +213,11 @@ The database authority components use the existing local ReadIndex write owner
 for Library configuration, immutable admission and claimed attempts. The profile
 is not yet deployment-selectable. A short FULL-durability claim binds one queued
 job to its attempt, logical execution epoch, physical worker and domain run ID.
-One active workflow includes uncertain attempts. No SQL lease spans external I/O.
+Global mode counts an uncertain attempt as the active workflow. A protected native
+controller can instead admit two independent, target-bound preparation claims.
+Each claim retains the original worker and its own repository exclusion through
+stopped recovery. No SQL lease spans external I/O. See
+[protected handover](archive-ownership.md#protected-control-plane-handover).
 
 Separate authenticated Unix endpoints admit writer Sync/Plan and credential-free
 offline revision Verify. Workers receive frozen typed intent and protected
@@ -249,8 +253,10 @@ separate target-qualified actual copies; Save cannot move or delete them.
 
 Each target keeps the complete §5 layout on its own filesystem. Existing `FS-01`
 through `FS-04`, `FS-19`, `FS-21` through `FS-23`, `AD-17` and all publication and
-consumer rules apply per target. One global mutation lock and workflow slot still
-serialize all targets. A separate constrained provider realizes approved bindings
+consumer rules apply per target. Archive effects on all targets still require
+the original global lock. The selected controller holds that lock for its
+lifetime in scoped mode and can admit preparations for distinct repositories.
+A separate constrained provider realizes approved bindings
 outside HTTP workers; the old host helper gains no mount authority. Legacy
 single-target protocols remain original-target pinned until explicit versioned
 multi-target activation. See decisions [171](adr/decision-171.md) and

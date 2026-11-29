@@ -285,6 +285,8 @@ def validate_bootstrap_paths(server: ServerConfig, bootstrap: ApplicationConfig)
         jobs.companion_lock,
         jobs.instance_lock_directory,
     )
+    if (handover := getattr(jobs, "handover", None)) is not None:
+        paths += (handover.socket, handover.approval_directory, handover.receipt_directory)
     if any(path.is_relative_to(root) or root.is_relative_to(path) for path in paths):
         raise unavailable()
 

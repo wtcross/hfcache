@@ -1,7 +1,9 @@
 """Actual original worker processes, peer-checked IPC and hermetic domain work."""
 
+import fcntl
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -16,8 +18,9 @@ import pytest
 
 from hfcache import locking, storage
 from hfcache.archive import initialize_archive
+from hfcache.archive_scope_identity import ArchiveCustodyIdentity
 from hfcache.config import RepositoryConfig, load_config
-from hfcache.errors import SafetyError
+from hfcache.errors import OperationError, SafetyError
 from hfcache.identity import CommitSha, new_run_id
 from hfcache.job_bootstrap import bootstrap_digest
 from hfcache.job_contract import LibraryVersion, ProductPolicy, ResolvedItem
@@ -31,6 +34,7 @@ from hfcache.job_models import (
     TargetLibraryIntent,
     TargetVerificationIntent,
 )
+from hfcache.job_process import observed_process_identity
 from hfcache.job_protocol import (
     AttemptScope,
     Claimed,
@@ -42,9 +46,11 @@ from hfcache.job_protocol import (
     TargetAttemptScope,
     WorkerControlReply,
     canonical_bytes,
+    decode_message,
     payload_digest,
 )
 from hfcache.job_recovery_models import FrozenAttemptWork
+from hfcache.job_scoped_protocol import ScopedClaimed
 from hfcache.job_target import AttemptTarget, PhysicalOwner, TargetExecutionFacts
 from hfcache.logging import reset
 from hfcache.paths import ArchiveLayout
@@ -647,8 +653,11 @@ def child(path):
     )
     uncertain = False
     try:
-        executed = worker.run_once()
-    except ExecutionControlLost, JobProtocolError:
+        if fixture["target"] and fixture["target"].get("scoped"):
+            executed = _observe_scoped(worker, fixture["target"], hub)
+        else:
+            executed = worker.run_once()
+    except ExecutionControlLost, OperationError, SafetyError:
         if not fixture["uncertain"]:
             raise
         executed, uncertain = False, True
@@ -671,6 +680,25 @@ def child(path):
             }
         )
     )
+
+
+def _observe_scoped(worker, target, hub):
+    native_facts = TargetExecutionFacts.model_validate(target["facts"])
+    if target.get("drain_during_discovery"):
+        signal.signal(signal.SIGUSR1, lambda *_: worker.drain())
+    with worker.prepare_scoped() as grant:
+        if target.get("drain_during_discovery"):
+            assert grant is None
+            return False
+        assert grant is not None
+        assert grant.worker == worker.identity
+        assert grant.scope.target.target_id == native_facts.spec.target_id
+        with pytest.raises(SafetyError):
+            locking.require_archive_lock()
+        with pytest.raises(SafetyError):
+            locking.require_effect_owner()
+        assert not hub.downloads
+        return True
 
 
 def _fixture_native(config, fixture, monkeypatch):
@@ -711,6 +739,7 @@ def _fixture_native(config, fixture, monkeypatch):
     body = json.dumps(
         _settings()
         | {
+            "archive_lock": str(lock),
             "archive_lock_inode": held.st_ino,
             "archive_lock_device": held.st_dev,
             "original_root": str(config.storage.archive_root),
@@ -941,3 +970,198 @@ def _target_maintenance(config, owned, targets, monkeypatch):
         ref = json.loads(layout.repository(MODEL).revision_ref(CommitSha(SHA_A)).read_bytes())
         assert ref["publication_id"] == repaired.data["replacement_publication_id"]
         assert old_peer == {p: p.read_bytes() for p in other.root.rglob("*") if p.is_file()}
+
+
+class _PreparationController(Controller):
+    """Real AF_UNIX issuer, with a deliberately selectable refusal at each boundary."""
+
+    archive_flock: Path
+    companion_fd: int
+    archive_fd: int
+    fault: str | None
+
+    def scoped_owner(self, request, peer):
+        assert request.worker == peer.identity
+        if self.fault == "drain_during_discovery":
+            os.kill(peer.identity.pid, signal.SIGUSR1)
+        held = self.archive_flock.stat()
+        process = observed_process_identity(self.binding.execution_id)
+        if self.fault == "wrong_birth":
+            process = process.model_copy(update={"start_ticks": process.start_ticks + 1})
+        return ArchiveCustodyIdentity(
+            process=process,
+            selection_digest=request.target_profile.selection_digest,
+            transition_digest="f" * 64,
+            archive_device=held.st_dev,
+            archive_inode=held.st_ino,
+        )
+
+    def claim_scoped(self, request, peer):
+        assert request.worker == peer.identity
+        assert (
+            request.target_profile.mount_namespace
+            == Path(f"/proc/{peer.identity.pid}/ns/mnt").stat().st_ino
+        )
+        claim = super().claim(request, peer)
+        assert isinstance(claim, Claimed)
+        self.prepared = ScopedClaimed.for_lease(claim.lease, request)
+        if self.fault == "busy_companion":
+            fcntl.flock(self.companion_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if self.fault == "replaced_transition":
+            grant = self.prepared.grant
+            altered = grant.owner.model_copy(update={"transition_digest": "d" * 64})
+            return self.prepared.model_copy(
+                update={"grant": grant.model_copy(update={"owner": altered})}
+            )
+        return self.prepared
+
+    def report(self, report, peer, *, role):
+        # A separately opened OFD cannot take companion EX during the original role's report.
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(self.companion_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ack = super().report(report, peer, role=role)
+        if self.fault == "lost_original_flock" and report.payload.kind == "started":
+            fcntl.flock(self.archive_fd, fcntl.LOCK_UN)
+        return ack
+
+    def claim(self, request, peer):
+        pytest.fail("scoped role fell back to a serial claim")
+
+
+@contextmanager
+def _issuer_flock(path, fault):
+    if fault == "other_flock_process":
+        hold = (
+            "import fcntl, sys; f=open(sys.argv[1], 'rb'); "
+            "fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); "
+            "print('held', flush=True); sys.stdin.buffer.read(1)"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", hold, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as other:
+            assert other.stdout is not None
+            assert other.stdin is not None
+            assert other.stdout.readline() == b"held\n"
+            try:
+                yield -1
+            finally:
+                other.stdin.close()
+        assert other.returncode == 0
+    else:
+        with path.open("rb") as descriptor:
+            if fault != "unlocked":
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield descriptor.fileno()
+
+
+@pytest.mark.parametrize(
+    ("command", "fault"),
+    [
+        ("sync", None),
+        ("verify", None),
+        ("sync", "unlocked"),
+        ("sync", "wrong_birth"),
+        ("sync", "other_flock_process"),
+        ("sync", "drain_during_discovery"),
+        ("sync", "busy_companion"),
+        ("verify", "lost_original_flock"),
+        ("verify", "replaced_transition"),
+        ("verify", "underlay"),
+        ("sync", "multi_repository"),
+        ("plan", "unsupported"),
+    ],
+)
+def test_scoped_process_authenticates_original_flock_and_only_prepares(
+    owned, tmp_path, command, fault
+):
+    from tests.unit.test_storage_provider_bootstrap import _settings  # noqa: PLC0415
+
+    default, managed = _target_fixtures(owned, tmp_path)
+    layout, policy, facts, fixture = managed if command == "verify" else default
+    entries = owned[2] if fault == "multi_repository" else owned[2][:1]
+    frozen = (*owned[:2], entries, *owned[3:])
+    publication = new_run_id() if command == "verify" else None
+    intent = _target_intent(frozen, command, facts, publication)
+    controller = _PreparationController(
+        owned[0], intent, None if command == "verify" else owned[3], target=(policy, facts)
+    )
+    controller.binding = controller.binding.model_copy(
+        update={"controller_id": _settings()["controller_id"]}
+    )
+    controller.fault = fault
+    expected = fault is None
+    role = "verifier" if command == "verify" else "writer"
+    lock = locking.lock_path(owned[-1].parent / "command-lock")
+    lock.parent.mkdir(mode=0o700)
+    lock.touch(mode=locking.LOCK_MODE)
+    controller.archive_flock = lock
+    contents = {p: p.read_bytes() for p in layout.root.rglob("*") if p.is_file()}
+    with (
+        _issuer_flock(lock, fault) as archive_fd,
+        owned[-1].open("rb") as companion,
+        serving(tmp_path / "scoped", role, controller) as path,
+    ):
+        controller.archive_fd = archive_fd
+        controller.companion_fd = companion.fileno()
+        result = run_child(
+            owned,
+            path,
+            role,
+            twice=expected,
+            uncertain=not expected,
+            target=fixture
+            | {
+                "scoped": True,
+                "underlay": fault == "underlay",
+                "drain_during_discovery": fault == "drain_during_discovery",
+            },
+        )
+    assert result["executed"] is expected
+    assert result["uncertain"] is (not expected and fault != "drain_during_discovery")
+    assert not result["downloads"]
+    assert not result["second"]
+    assert not result["heartbeat_threads"]
+    assert controller.outcome is None
+    kinds = [item.payload.kind for item, _ack in controller.accepted.values()]
+    if expected:
+        assert kinds[0] == "started"
+        assert kinds[-1] == "drain"
+        assert set(kinds) <= {"started", "heartbeat", "drain"}
+        _assert_scoped_grant(
+            controller.prepared, command, publication, _settings()["controller_id"]
+        )
+    elif fault == "lost_original_flock":
+        assert kinds == ["started"]
+        assert len(controller.requests) == 1
+    elif fault == "underlay":
+        assert kinds == ["drain"]
+        assert controller.claims == 1
+    else:
+        assert not kinds
+        assert controller.claims == (
+            0
+            if fault in {"unlocked", "wrong_birth", "other_flock_process", "drain_during_discovery"}
+            else 1
+        )
+    assert contents == {p: p.read_bytes() for p in layout.root.rglob("*") if p.is_file()}
+
+
+def _assert_scoped_grant(claim, command, publication, other_archive):
+    grant = claim.grant
+    assert grant.repository_id == MODEL.id
+    assert grant.item_ordinal == (None if command == "verify" else 0)
+    assert grant.publication_id == publication
+    assert grant.commit_sha == (SHA_A if command == "verify" else None)
+    for path, change in (
+        (["grant", "scope"], {"epoch": grant.scope.epoch + 1}),
+        (["grant", "scope", "target"], {"archive_id": other_archive}),
+        (["grant"], {"item_ordinal": False}),
+        (["grant"], {"repository_id": "other/model"}),
+    ):
+        forged = claim.model_dump(mode="json")
+        node = forged
+        for field_name in path:
+            node = node[field_name]
+        node.update(change)
+        with pytest.raises(JobProtocolError):
+            decode_message(ScopedClaimed, forged)

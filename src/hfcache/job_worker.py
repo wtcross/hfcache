@@ -7,6 +7,7 @@ services and preserves their filesystem evidence for controller reconciliation.
 import math
 import os
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -36,13 +37,17 @@ from hfcache.job_protocol import (
     StartedPayload,
     TransactionPayload,
 )
+from hfcache.job_scoped_peer import ScopedCustodianPeer
+from hfcache.job_scoped_protocol import RepositoryWait
 from hfcache.job_target import NativeTargetRegistration
 from hfcache.job_target_execution import JobTargetGuard
+from hfcache.locking import download_preparation, own_preparation
 from hfcache.services.commands import CommandServices
 from hfcache.services.context import ExecutionContext
 from hfcache.services.requests import SelectionRequest, VerificationRequest
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from hfcache.config import ApplicationConfig
@@ -58,6 +63,7 @@ if TYPE_CHECKING:
         ReportPayload,
         WorkerIdentity,
     )
+    from hfcache.job_scoped_protocol import ScopedPreparationGrant
     from hfcache.job_target_execution import NativeJobTargets
     from hfcache.services.context import ServiceResult
 
@@ -331,6 +337,13 @@ class _WorkerAttempt:
         self._report(DrainPayload(kind="drain"))
         self.transport.finish()
 
+    def close_preparation(self) -> None:
+        """Join the original heartbeat and acknowledge only its exact pending frame and drain."""
+        self.close_callbacks()
+        if self.transport.pending is not None:
+            self._retry_pending()
+        self.cancel()
+
     def uncertain(self) -> bool:
         self._draining.set()
         self.hooks.lose_control()
@@ -503,6 +516,75 @@ class JobWorker:
             except JobProtocolError:
                 self._dispatch_retry(attempt)
         raise JobProtocolError
+
+    @contextmanager
+    def prepare_scoped(self) -> Iterator[ScopedPreparationGrant | None]:
+        """Hold the exact read-only preparation until the caller releases its observation."""
+        self.client.select_preparation()
+        native = self.native_targets
+        if native is None or observed_identity(self.identity.instance_id) != self.identity:
+            raise JobProtocolError
+        if self._draining.is_set() or self.client.draining:
+            yield None
+            return
+        binding = self.client.hello(
+            self.identity,
+            archive_id=self.bootstrap.storage.archive_id,
+            authority_digest=bootstrap_digest(self.bootstrap),
+        )
+        if self.binding is not None and self.binding != binding:
+            self.drain()
+            raise JobProtocolError
+        self.binding = binding
+        peer = ScopedCustodianPeer(self.client, native, self.identity, binding)
+        if self._draining.is_set() or self.client.draining:
+            yield None
+            return
+        claim = self.client.claim_preparation(peer)
+        if isinstance(claim, ClaimIdle | RepositoryWait):
+            if claim.reason == "draining":
+                self.drain()
+            yield None
+            return
+        transport = self.client.attempt(claim.lease)
+        attempt = _WorkerAttempt(
+            transport,
+            None,
+            self._draining,
+            heartbeat_seconds=self.heartbeat_seconds,
+            report_attempts=self.report_attempts,
+            retry_seconds=self.retry_seconds,
+        )
+
+        def current() -> None:
+            control = transport.control()
+            if control.cancel_requested or transport.draining or self._draining.is_set():
+                raise JobProtocolError
+            attempt.hooks.require_work()
+
+        try:
+            # A busy or substituted companion cannot create a Started acknowledgement.
+            with self.interlock.acquire() as companion:
+                try:
+                    self._validate(claim.lease)
+                    if claim.lease.storage is None:
+                        raise JobProtocolError
+                    guard = JobTargetGuard(native, claim.lease.storage)
+                    with guard.inspect_preparation(current):
+                        attempt.start(
+                            StartedPayload(
+                                kind="started",
+                                companion_device=companion.identity.device,
+                                companion_inode=companion.identity.inode,
+                            )
+                        )
+                        current()
+                        with own_preparation(), download_preparation():
+                            yield claim.grant
+                finally:
+                    attempt.close_preparation()
+        finally:
+            self.drain()
 
     def run_once(self) -> bool:
         claimed = self._claim_ready()

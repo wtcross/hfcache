@@ -165,6 +165,8 @@ def selected(tmp_path, monkeypatch, request):
         runtime.index, runtime.startup_lock = index, startup
         runtime.barrier, runtime.marker = barrier, decode_marker(barrier)
         runtime._opened, runtime._closed = True, False
+        runtime._handover_ledger = None
+        runtime._handover_server = None
         runtime._storage_provider_mutex, runtime._storage_provider_key = Lock(), object()
         runtime._storage_provider_driver = None
         runtime._rootless_registration = runtime._operator_registration = None

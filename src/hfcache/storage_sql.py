@@ -12,6 +12,15 @@ REALIZATION_ABSENCE_VERSION = 16
 PHYSICAL_ID_VERSION = 17
 INITIALIZATION_ABSENCE_VERSION = 18
 TARGET_JOB_SCHEMA_VERSION = 19
+SCOPED_JOB_SCHEMA_VERSION = 20
+
+
+def has_scoped_jobs(snapshot: ReadSnapshot) -> bool:
+    return bool(
+        snapshot.query(
+            "SELECT 1 FROM read_index_schema WHERE version=?", (SCOPED_JOB_SCHEMA_VERSION,)
+        )
+    )
 
 
 def has_storage_authority(snapshot: ReadSnapshot) -> bool:

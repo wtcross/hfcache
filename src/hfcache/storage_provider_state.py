@@ -91,6 +91,7 @@ from hfcache.storage_sql import (
     has_initialization_absences,
     has_job_storage,
     has_realization_absences,
+    has_scoped_jobs,
     has_storage_provider,
 )
 from hfcache.storage_state import _actor
@@ -486,7 +487,10 @@ class StorageProviderState:
             self.has_initialization_absence_schema = has_initialization_absences(snapshot)
             self._provider_usage = provider_usage_sql(qualified=False, absences=self._absences)
             self._usage_sql = job_usage_sql(
-                storage_owned=storage_owned, provider_owned=provider_owned, absences=self._absences
+                storage_owned=storage_owned,
+                provider_owned=provider_owned,
+                absences=self._absences,
+                scoped=has_scoped_jobs(snapshot),
             )
         self._clock = clock or (lambda: datetime.now(UTC))
         validate_storage_provider_state(self.index)

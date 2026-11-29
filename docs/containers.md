@@ -570,9 +570,16 @@ all tables, then checks the stopped source against that backup. The
 original publication manifest and the current backup manifest serve
 distinct purposes and both digests enter the release evidence.
 
+For a schema19 preimage and schema20 successor, follow the same protected
+sequence using the verified schema19 predecessor and schema20 maintenance
+wheel. Preserve both bundles, all original interlock identities, root and
+service proposals and the published marker. The installed maintenance
+package must have the exact module bytes of the wheel in the proposed
+release. Supplying a wheel file alone cannot select the new release.
+
 For approval schema 3, bind the common fields to the original cutover,
 release and locks. Use the device/inode and SHA-256 of the **published
-schema19 marker** for `marker_identity` and `marker_sha256`. Include
+schema19 or schema20 marker** for `marker_identity` and `marker_sha256`. Include
 `upgrade_root_sha256` and `upgrade_service_sha256`, the SHA-256 of the two
 upgrade proposal files, and `upgrade_preimage_sha256` and
 `upgrade_final_sha256`, the SHA-256 of each sealed backup's `manifest.json`.
@@ -581,8 +588,22 @@ below. The verifier connects the two proposals and both complete backups
 to the original import and the new marker. The stopped live replica must match the sealed final image. For a subsequent
 compatible release after the published database has accumulated new observations,
 include both schema-2 current-backup fields in the schema-3 approval. The
-verifier checks that complete evolved image against the published schema19
+verifier checks that complete evolved image against the published schema
 lineage and retains its own backup before the selector changes.
+
+If a schema18 cutover was separately upgraded to schema19 and subsequently
+to schema20, use approval schema 4. Supply the two original protected root
+proposals with `--prior-schema-upgrade-proposal` for 18→19 and
+`--schema-upgrade-proposal` for 19→20. Retain each service proposal and both
+backup bundles at their original paths. In addition to the schema-3 fields,
+supply the four earlier digests as `prior_upgrade_root_sha256`,
+`prior_upgrade_service_sha256`, `prior_upgrade_preimage_sha256` and
+`prior_upgrade_final_sha256`. The second freeze must
+witness the first upgrade's exact published marker. Each transition checks
+the original cutover, its verified preimage, every preserved table and its
+final publication. The
+later preimage may include independently verified intervening activity. The
+current-backup fields apply to subsequent rotations of an evolved schema20.
 
 The current independently qualified deployment descriptor binds its
 `identity_digest` to the SHA-256 of the approval file's exact bytes. Prepare
