@@ -2,10 +2,11 @@
 
 | Field | Value |
 | --- | --- |
-| Status | draft |
+| Status | active |
+| Execution model | `gpt-6.2-astra` with `ultra` reasoning for architecture, review and critical work, including coordination, fencing, safety and acceptance. `gpt-6.2-sol` may handle routine implementation and checks on reviewed designs. |
 | Created | 2026-11-10 |
-| Authorization | Plan drafting only; implementation requires an instruction for this stage |
-| Reviewed baseline | `2488e71025eba5e3e2c9015fa46676148e17dcf3`; revalidate the live checkout before activation |
+| Authorization | CNC-001 through CNC-008, source and authorized disposable fixtures, 2026-11-28 |
+| Reviewed baseline | `2488e71025eba5e3e2c9015fa46676148e17dcf3`; Stage 3 completed at `3fd6b34` before activation |
 | Selector | Existing [current plan](current.md), updated only during authorized activation |
 | Program context | [Bundle router](support/stateful-control-plane/README.md) |
 
@@ -137,16 +138,22 @@ routing table deliberately does not duplicate task status. Default execution is 
 package at a time; authorized independent coding uses isolated worktrees and explicit
 file ownership, not concurrent writers to one checkout.
 
-| Order | Task | Outcome |
-| --- | --- | --- |
-| 1 | [CNC-001](tasks/cnc-001-resource-conflict-contract.md) | Audit shared resources and specify the conflict contract |
-| 2 | [CNC-002](tasks/cnc-002-isolated-execution-contexts.md) | Remove shared mutable execution state |
-| 3 | [CNC-003](tasks/cnc-003-scoped-ownership.md) | Implement scoped conflict ownership and safe claim recovery |
-| 4 | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) | Add bounded concurrency and shared capacity reservations |
-| 5 | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) | Serialize publication and coordinate maintenance safely |
-| 6 | [CNC-006](tasks/cnc-006-concurrency-adversarial.md) | Stress conflict, capacity and stale-worker failure paths |
-| 7 | [CNC-007](tasks/cnc-007-concurrency-ux.md) | Expose simple concurrency controls and queue explanations |
-| 8 | [CNC-008](tasks/cnc-008-concurrency-stage-acceptance.md) | Close stage 4 and validate serialized fallback |
+The model and reasoning effort below apply to the primary work on each task.
+For CNC-002, Sol implements the reviewed isolation contract with scheduling still
+serialized. For CNC-007, Sol carries the reviewed scheduler limits and queue
+reasons through the API and browser. Assign architecture decisions, safety-critical
+changes, review and acceptance to `gpt-6.2-astra` at `ultra` effort.
+
+| Order | Task | Outcome | Model | Reasoning effort |
+| --- | --- | --- | --- | --- |
+| 1 | [CNC-001](tasks/cnc-001-resource-conflict-contract.md) | Audit shared resources and specify the conflict contract | `gpt-6.2-astra` | `ultra` |
+| 2 | [CNC-002](tasks/cnc-002-isolated-execution-contexts.md) | Remove shared mutable execution state | `gpt-6.2-sol` | `high` |
+| 3 | [CNC-003](tasks/cnc-003-scoped-ownership.md) | Implement scoped conflict ownership and safe claim recovery | `gpt-6.2-astra` | `ultra` |
+| 4 | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) | Add bounded concurrency and shared capacity reservations | `gpt-6.2-astra` | `ultra` |
+| 5 | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) | Serialize publication and coordinate maintenance safely | `gpt-6.2-astra` | `ultra` |
+| 6 | [CNC-006](tasks/cnc-006-concurrency-adversarial.md) | Stress conflict, capacity and stale-worker failure paths | `gpt-6.2-astra` | `ultra` |
+| 7 | [CNC-007](tasks/cnc-007-concurrency-ux.md) | Expose simple concurrency controls and queue explanations | `gpt-6.2-sol` | `high` |
+| 8 | [CNC-008](tasks/cnc-008-concurrency-stage-acceptance.md) | Close stage 4 and validate serialized fallback | `gpt-6.2-astra` | `ultra` |
 
 ## Documentation deliverables
 
@@ -215,3 +222,4 @@ separate operator actions, never as implicit implementation steps.
 ## Lifecycle
 
 - 2026-11-10: Drafted at the user's request; no implementation or deployment started.
+- 2026-11-28: Activated after verification of the STG-008 adoption and exact-tree strict gate. CNC-001 audits the serialized runtime.

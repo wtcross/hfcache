@@ -58,6 +58,11 @@ Read only the affected areas:
   server's exact-host export. Mutation and verification share a local exclusive
   lock under `/run/hfcache`; there is no NFS lock or second writer host.
 
+Any finer exclusion within the writer host must account for every effect,
+including producers, cache maintenance, catalog merges and target custody.
+Keep global exclusion for an unresolved effect. See the
+[phase ownership contract](adr/decision-184.md) and [command inventory](archive-ownership.md).
+
 Contract: [architecture §5–§7](architecture.md#5-filesystem-layout),
 [CLI initialization and doctor](cli.md#archive-init), and
 [deployment prerequisites](deployment-centos-stream-10.md).

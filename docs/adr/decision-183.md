@@ -75,3 +75,8 @@ and close-on-exec during file and module startup, respectively. Retain that laun
 identity with the fragment and verify the effective restrictions and real
 IPC in the installed role. This distribution requirement applies to the
 optional native observer.
+
+## Controlled concurrency design
+
+[Decision 184](decision-184.md) retains the selected mount owner and the
+original enrolled lock across any future change to worker scheduling.

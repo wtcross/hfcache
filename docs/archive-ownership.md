@@ -1,0 +1,182 @@
+# Archive execution ownership
+
+One writer host and one global local flock currently serialize archive
+commands across all targets. Database-backed jobs also have one active
+workflow slot shared by the writer and the credential-free verifier. A
+single Sync can already prefetch the next repository while hashing the
+previous one. It owns both activities until its producer joins. There is
+no operator setting for concurrent archive jobs. [AD-17](adr/ad-17.md)
+and [the job execution contract](jobs.md#claimed-execution-and-worker-roles)
+describe the supported mode.
+
+This reference specifies which effects must remain mutually exclusive before
+a later implementation can admit unrelated repositories together. Each entry
+is a minimum exclusion. An executor must retain global exclusion wherever
+the resource, its owner, or the lifetime of its effects cannot be proved.
+The formal phase claims and acquisition order are in
+[decision 184](adr/decision-184.md).
+
+## What a command touches
+
+Every guarded command first takes the original local lock and proves the
+mount, sentinel and storage capabilities. Its probes create, write, fsync,
+link, rename and remove owned entries under `.store/health/probe-*`.
+Copy policy skips the hardlink capability probe. Native target work also
+pins and revalidates the admitted private mount, physical identity, archive
+UUID and original lock inode. These initial effects apply even if the
+command subsequently has nothing to publish or remove.
+[Command services](../src/hfcache/services/commands.py),
+[preflight](../src/hfcache/preflight.py) and
+[target guard](../src/hfcache/job_target_execution.py).
+
+| Operation | Storage effects and required owner |
+| --- | --- |
+| Sync, new SHA | The run owns a journal under `.store/transactions/` and its report under `runs/`. Each publication owns a separate transaction journal, Hub snapshot download and local completeness check, staging tree and pending manifest, immutable tree and manifest, per-SHA and current refs. Hash reuse reads other retained instances of the same repository. The repository owner covers planning through consumption of its snapshot. The target commit owner serializes promotion, refs and catalog publication. Sync may also perform recovery, retention and supplemental writes described below. [Sync](../src/hfcache/sync.py), [publication](../src/hfcache/publication.py). |
+| Sync, retained or disabled | Reobserving a retained SHA can replace current without transferring any bytes. A disabled entry causes no publication or deletion. Even an unchanged run can capture tags and rebuild the **whole** repositories catalog with the complete Library/configuration overlay before persisting its report and closing its journal. The run cannot infer an empty write set from the transfer count. [Sync](../src/hfcache/sync.py), [catalog capture](../src/hfcache/catalog_capture.py). |
+| Verify a revision, a run's new publications, or the full archive | Resolve scope, pin the exact retained publication and manifest digest, hash its tree, write the run report, then merge `published/catalog/verification.json`. The merge rereads prior findings and retained refs across the target. Full mode also supplies the last-full headline. Freeze scope before hashing and revalidate coverage at merge. A fresh narrow result must preserve unrelated findings and the full-run rate. For a run-scoped verification the run describes the SHAs, while resolution observes the currently retained publication for each. Missing or damaged evidence can produce a finding with no pinnable tree. Preserve the wider hold for unresolved scope. The initial candidate takes exclusive repository ownership even for an exact verifier. Full and unresolved multi-repository scope require target-wide exclusion. [Verification](../src/hfcache/verification.py). |
+| Catalog refresh and joined Sync/repair capture | Replace repository tag snapshots and publication-bound observation/card JSON under `published/metadata/{tags,observations,cards}`. Create approved namespace parents and unique temporary siblings. Extraction reads exact refs, manifests and bounded publication content. The writer validates the whole journal namespace, with narrow exceptions for the caller's active Sync or a proved committed repair in grace. Preserve target-wide exclusion for this validation until its proof accounts for other live owners. The repository owns tag replacement and exact-publication pins cover extraction and install. [Capture](../src/hfcache/catalog_capture.py), [refresh](../src/hfcache/catalog_refresh.py) and [writer](../src/hfcache/catalog_storage.py). |
+| Prune, including automatic retention | Select and revalidate the oldest eligible noncurrent revision. Persist the plan, scan/delete from the canonical Hub cache, remove the per-SHA ref, move the exact tree/manifest into transaction trash, rebuild the catalog, commit logically, preserve original manifest and reason under `audit/pruned/`, remove owned trash and empty containers. The repo owner protects selection and current. Target maintenance excludes cache users and active pins before the first destructive effect. [Retention](../src/hfcache/retention.py). |
+| Purge | Recheck unmanaged status, every retained revision and unknown/grace entries under ownership. The per-repository transaction scans/deletes cache revisions together, tombstones the entire refs, revisions and manifest directories, removes empty repository/namespace containers, rebuilds the target catalog and preserves audit for every removed revision. Reconcile and repeat the enumeration for an all-unmanaged request. Parent directories can be shared with other repositories. Use target maintenance. [Purge](../src/hfcache/purge.py). |
+| Repair | The transaction downloads to `.store/repair/<txn>/hub`, hashes against the original manifest, stages and reverifies a replacement, switches the per-SHA ref and any applicable current ref, rebuilds the catalog and records retirement under `audit/repairs/`. It **also deletes the implicated canonical cache revision** and removes its isolated cache and staging. The repair journal stays open through grace. Use target maintenance until these phases can be fenced individually. [Repair](../src/hfcache/repair.py). |
+| Cache garbage collection | Prune, purge and repair invoke the supported Hub scan and deletion strategy. The scan covers the whole target cache and takes SHAs as arguments. Two repositories may contain the same SHA. Drain downloads, queued complete snapshots, local verification, hash/stage readers and copy/link work before the scan, and hold exclusion through strategy execution. Treat Hub locks, partials, blobs and snapshots as one opaque cache. Local Hub home/Xet caches also require a known physical scope or global serialization. [Hub cache adapter](../src/hfcache/hub.py), [same-SHA prefetch fixture](../tests/unit/test_synchronize.py). |
+| Recovery, including command-entry reconciliation | Sync, prune, purge and repair can reconcile journals belonging to a **different repository** before their requested work. Recovery scans transactions and staging/trash/quarantine/repair evidence. Depending on checkpoints it closes or resumes journals, restores or completes refs, manifests, catalogs and prune audit, finishes post-grace retirement, moves evidence into quarantine, and writes a recovery journal/report. A fresh active journal must never be treated as abandoned. Use an exclusive drained target for a proven single-target recovery. Uncertain scope or owner keeps global exclusion. [Recovery](../src/hfcache/recovery.py), [transaction rules](architecture.md#7-transaction-and-crash-recovery-boundaries). |
+| Explicit quarantine cleanup | Recheck original and recovery journals, selected transaction and retained content. Rehash both sides before each individual unlink, then remove only freshly proven empty directories. It reuses original terminal evidence and refuses unexplained or unfinished work. Conflict with replacement, retirement, pruning and GC throughout proof and cleanup. Use target maintenance. [Quarantine](../src/hfcache/quarantine.py). |
+| Probing doctor, confirmed init and provider transitions | Doctor owns its actual probes. One-time initialization owns the entire target, reinspects it, creates and modes required directories, removes only recognized init remnants, fsyncs and writes the sentinel last. Protected provider validation, mount, unmount and initialization also have their own controller, helper, original-lock and descendant custody. Keep the global barrier through transition, stop proof and reconciliation of effects. [Initialization](../src/hfcache/archive.py), [provider boundary](storage-targets.md#provider-and-trust-boundary). |
+
+Read-only doctor, initialization inspection, maintenance previews and verification
+estimates grant no mutation rights. Saved Plan on a managed native target still
+proves its private view under the original flock before inspecting cache and
+estimating cost. Its SQL attempt and its local lock-holder record are distinct
+from archive content. An indexed reader consumes immutable observations. Its
+controller-side collector can stage rows, select a new per-target generation
+and record health. Those short SQL writes grant no archive effect authority.
+[Plan and diagnostics](../src/hfcache/services/commands.py),
+[index ingestion](../src/hfcache/read_ingest.py).
+
+## Conflicts between operations
+
+The following are **candidate phase boundaries**. Each whole command still
+uses its existing common-lock boundary. Today a single command often spans
+both repository work and target-wide work. Preserve whole-command exclusion
+until it can finish one phase, join all of its producers and enter the next
+phase without upgrading a held lock or acting on stale evidence.
+
+| First operation | Second operation on the same target | Required exclusion |
+| --- | --- | --- |
+| Sync or exact Verify | Sync or exact Verify | The same repository is exclusive, including different refs/SHAs. Distinct repositories may overlap transfer/hash preparation only under one target owner, within shared budgets and with proved cache isolation. Their target commit sections serialize. |
+| Sync or Verify | Prune or purge | Target-wide maintenance drains cache writers and readers and waits for affected publication pins. Automatic prune requests follow the same rule. Preserve an otherwise successful publication when retention must wait. |
+| Sync or Verify | Repair | Drain for the canonical-cache scan and global journal/catalog reads. Preserve the exact original and replacement identities during verification, reference switches and grace cleanup. |
+| Prune, purge or repair | Prune, purge or repair, including a second invocation | Target maintenance is exclusive. Shared cache scans, catalogs, namespace parents and recovery evidence conflict even when selectors differ. |
+| Any cache producer or consumer, including a prepared snapshot | Cache GC | Target-wide drain from before scan until deletion returns and the effect is reconciled. No GC/GC overlap. |
+| Scoped preparation or commit | Full Verify, unbounded refresh, quarantine or target recovery | Drain the target. A missing journal binding, unknown original process or ambiguous physical alias expands the hold to the global barrier. |
+| Any target work | Provider/identity transition, restore, lock handover | Global drain and protected original-owner proof precede a change in custody. |
+
+A different target ID can name a different archive yet share a quota, local
+cache or physical storage binding. Physical identity and policy must establish
+independence for each affected resource before work on two targets can overlap.
+
+## Identity, allocation and ordering
+
+- The repository key includes frozen target ID and archive UUID, repository
+  type and canonical repository ID. Resolve an alias once and record its full
+  SHA before transfer. Under that key and compatible admitted intent, share
+  at most one transfer/publication for the resolved SHA and retain each
+  request's own ordering and evidence. Never coalesce across repositories,
+  targets, incompatible intents or repair instances by SHA alone.
+- A new unique SHA needs a repository-scoped durable generation allocation
+  and a fresh publication ID. Repair preserves the original generation and
+  uses a new publication ID. Existing `next_generation` scans only retained
+  refs. Purge may remove them all while audit survives. Bringing back a pruned
+  SHA currently allocates from the retained maximum. Fulfilling the lifetime
+  generation contract, including preservation after purge/recovery and safe
+  gaps, is a prerequisite for narrower publication rights.
+  [Known generation gap](invariants.md#retention-and-repair).
+- Keep an ordered current-ref intent per repository and the expected prior
+  ref. A newer request may deliberately select an older retained generation.
+  Before a switch or replay, compare the active attempt, intent order and
+  exact old/new refs under target commit ownership. A superseded attempt
+  cannot install current or overwrite newer labels. Compare complete
+  Library metadata versions when rebuilding the whole repositories catalog.
+- Pin `(target, archive UUID, repository type/ID, SHA, publication ID,
+  manifest digest)` from selection through the last byte read and report
+  merge. Destructive work rechecks pins and the current ref just before its
+  first effect. Internal operation pins and the retired-instance grace floor
+  of 168 hours apply independently. External read-only consumers retain their
+  existing copy/verification/retry contract. [Consumer behavior](consumers.md#5-repairs-the-grace-period-and-retrying).
+- The current limits are one archive workflow and at most one Hub transfer
+  with `sync.max_workers` file workers (default four), plus the owning
+  thread's hash work. The two-workflow qualification budget is specified
+  in [decision 184](adr/decision-184.md). Account
+  for future worker slots and remaining byte reservations in short controller
+  transactions. Include new cache bytes, copy-mode staging, isolated repair,
+  temporaries, reserve and overlapping retention/grace. Unknown or shared
+  quota consumes one conservative capacity-domain budget. Recheck live free
+  bytes before transfer, copy and publication. Never spend projected GC,
+  hardlink or ZFS savings before space is actually available. Release or
+  resize reservations idempotently after proven effects.
+
+The current Sync process uses a module-level mutex for canonical cache transfer,
+copy-mode allocation and cache deletion. It coordinates the download-ahead
+thread with its owner. A second process has its own copy of the mutex.
+Retain the original flock across processes until reservations and cache
+exclusion cover the same allocation and lifetime windows.
+
+The target owner admits work through its maintenance barrier. Acquire only the
+declared scopes in the [total order](adr/decision-184.md). Resolve a conflict
+by retaining shared target/repository ownership through commit or by
+finishing every outstanding effect before requesting a wider grant. A
+downloaded snapshot, active run journal and unconsumed staging remain
+protected even if the producer has already joined. Drain pins before entry
+to exclusive maintenance so their owners can finish.
+Unfinished or uncertain effects retain their protective holds. Transaction
+journals, staging/trash names, run reports and atomic-write temporary siblings
+belong to their original transaction/run at that scope. A unique name gives
+one operation a destination. It does not authorize a concurrent scanner to
+classify the entry as abandoned. Serialize the target-wide read/derive/write
+of both catalogs with commits which change their inputs. Keep transfers and
+content hashing outside this short commit section.
+
+## SQL claims, drain and fallback
+
+The serial worker acquires its companion flock before entering the service
+flock. Its Started report binds the original device and inode. Both remain
+part of stopped-owner evidence. A producer currently inherits copied context
+and may open the per-publication journal, create its transaction's staging
+and record download checkpoints. Isolate precisely those writes and return
+prepared evidence to the owner. Keep per-attempt hooks, pinned SHAs, target
+guard, heartbeat, cancellation, progress, sequence and pending frame under
+one revocable attempt identity; no callback may use a later lease.
+
+Only the selected controller opens the local writer database. Admission,
+coalescing, target/spec selection, claim/epoch, acknowledgements, progress,
+recovery and finalization use bounded transactions. The worker's authenticated
+callback must match the controller/execution, target/archive, job/item,
+attempt, incarnation, epoch and message sequence. An exact retransmission
+can observe the accepted acknowledgement. A stale callback cannot finalize
+a replacement attempt. Indexed-read observation generations and repository
+publication generations have independent owners. No database transaction may
+wait for a lock, Hub, NFS, subprocess join or provider action.
+[Job controller](../src/hfcache/job_controller.py), [target-pinned recovery](jobs.md#recovery-cancellation-and-retry).
+
+Each target remains on one authorized writer host under exact export policy.
+Keep the original process-lifetime flock or protected loan, mount/sentinel
+proof and effective owner through **all** producer and descendant effects.
+A timeout, free flock, stopped client or missing heartbeat leaves possible
+blocked NFS I/O unresolved. Preserve claims, pins, reservations and originals
+until the original cohort is proved stopped or effectively fenced and the
+exact durable journal, manifest, refs and checkpoints reconcile. An observed
+publication alone cannot invent a successful report or verification result.
+
+The only mode available now is serial. A future authorized switch, in either
+direction, must pause new admissions/claims, stop activation, drain the actual
+writer, verifier, provider/borrowers and all descendants, and reconcile original
+jobs, operations and archive effects. Validate protected mode selection and the
+original lock inodes and target binding while custody is continuous. Begin
+admission in the selected mode only after its owner is established. Preserve
+the selected database, queued intentions, epoch high-water, reservations,
+pins and published identities through fallback. An unresolved owner leaves
+the transition paused. A legacy binary, replacement lock file or second writer
+host cannot provide that handover. Deployment and enabled concurrency require
+separate installed acceptance and operator authorization.
+[Drain and recovery](jobs.md#execution-and-recovery-boundary),
+[target lifecycle](storage-targets.md#disable-or-retire-a-destination).

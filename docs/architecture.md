@@ -583,6 +583,10 @@ nothing here.
 **Consequences.** No leader election, no distributed coordination, no lock files
 on NFS. A second writer host is a design change, not a configuration change.
 
+The [archive ownership inventory](archive-ownership.md) traces the actual
+command phases and target-wide state behind this lock. [Decision 184](adr/decision-184.md)
+specifies the prerequisites for narrowing it within a single host.
+
 ### AD-18 — Ingestion verification hashes bytes; it does not trust identifiers
 
 **Decision.** Every newly introduced unique physical object is read and SHA-256

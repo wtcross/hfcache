@@ -2,18 +2,18 @@
 
 | Field | Value |
 | --- | --- |
-| State | none |
-| Active plan | None |
-| Current task | None |
-| Execution model | `gpt-6.2-sol` for remaining work; completed execution records retain their recorded model |
+| State | active |
+| Active plan | [Stage 4: Controlled concurrency](2026-11-10-plan-controlled-concurrency.md) |
+| Current task | [CNC-002](tasks/cnc-002-isolated-execution-contexts.md) |
+| Execution model | `gpt-6.2-astra` with `ultra` reasoning for architecture, review and all other critical work. `gpt-6.2-sol` may handle routine implementation and supporting tasks. |
 | Blocker | None |
 | Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
-| Last completed task | [STG-008](tasks/stg-008-target-stage-acceptance.md) (this local commit) |
+| Last completed task | [CNC-001](tasks/cnc-001-resource-conflict-contract.md) |
 | Branch | main |
-| Updated | 2026-11-28 |
+| Updated | 2026-11-29 |
 
 The [Stage 3 acceptance record](tasks/stg-008-target-stage-acceptance.md) links the
-installed and source results and the operator rollout boundaries. Stages 4 and 5 remain draft.
+installed and source results and the operator rollout boundaries. Stage 4 is active. Stage 5 remains draft.
 
 ## Earlier execution history
 

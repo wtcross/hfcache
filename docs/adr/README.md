@@ -245,3 +245,4 @@ status and current-contract links before applying a historical choice.
 | 181 | [Provision owned NFS fixtures before Library adoption under separate custody](decision-181.md) and [observe a direct export from the writer](decision-181.md#observe-one-direct-export-creation-from-the-writer) |
 | 182 | [Register a stock rootless owner through a separately enrolled system service](decision-182.md), with separate qualification and original-lock transfer deadlines |
 | 183 | [Keep managed mount ownership with the selected controller during target jobs](decision-183.md) |
+| 184 | [Separate ownership of archive effects from durable scheduling](decision-184.md) |
