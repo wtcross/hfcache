@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hfcache.archive_handover import (
+    DispatchInstruction,
     HandoverApproval,
     HandoverResult,
     HandoverState,
@@ -89,6 +90,32 @@ def _publish_approval(path: Path, raw: bytes, gid: int, validate: Callable[[], N
         os.close(parent)
 
 
+def _dispatch(  # noqa: PLR0913, PLR0917 - one original operator and observation
+    options: argparse.Namespace,
+    controller: UnitBirth,
+    control: NativeHandoverConfig,
+    gid: int,
+    validate: Callable[[], None],
+    observe: Callable[[], HandoverState],
+) -> dict[str, object]:
+    require(not controller.stopping)
+    initial = observe()
+    require(initial.revision == options.expect_revision)
+    instruction = DispatchInstruction(schema_version=2, action=options.action, expected=initial)
+    try:
+        final = exchange(
+            control.socket,
+            instruction.model_dump(mode="json"),
+            controller=controller,
+            gid=gid,
+            validate=validate,
+        )
+    except HandoverReplyLostError:
+        return {"outcome": "unconfirmed", "expected_revision": initial.revision}
+    require(isinstance(final, HandoverState) and instruction.confirms(final))
+    return final.model_dump(mode="json")
+
+
 def _operation(
     options: argparse.Namespace,
     enrollment: Enrollment,
@@ -107,6 +134,8 @@ def _operation(
 
     if options.action == "observe":
         return observe().model_dump(mode="json")
+    if options.action in {"resume", "drain"}:
+        return _dispatch(options, controller, control, gid, validate, observe)
     key = options.request_id
     require(re.fullmatch("[a-f0-9]{32}", key))
     path = control.approval_directory / (key + ".json")
@@ -269,14 +298,15 @@ def run(options: argparse.Namespace) -> dict[str, object]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("observe", "authorize", "apply"):
+    for action in ("observe", "authorize", "apply", "resume", "drain"):
         cmd = commands.add_parser(action)
         cmd.add_argument("--bootstrap", type=Path, default=_DEFAULT)
         cmd.add_argument("--qualification", type=Path, required=True)
-        if action != "observe":
+        if action in {"authorize", "apply"}:
             cmd.add_argument("--request-id", required=True)
-        if action == "authorize":
+        if action in {"authorize", "resume", "drain"}:
             cmd.add_argument("--expect-revision", required=True)
+        if action == "authorize":
             cmd.add_argument("--mode", choices=("global", "scoped"), required=True)
             cmd.add_argument("--expires-seconds", type=int, default=120)
         if action == "apply":

@@ -165,6 +165,14 @@ dispatch drained. The protected qualification and original lock proofs still
 apply on both edges. A restarted controller cannot reuse an approval addressed
 to its predecessor.
 
+A root operator can separately change claim dispatch within the selected mode
+on a commissioned effect-capable issuer. The original listener binds a one-shot
+instruction to the full live observation and consumes its revision on delivery.
+Resume revalidates the whole idle cohort, unchanged lock inodes and current
+selected owner before the guarded SQL commit. Drain closes claims and leaves
+active effects and their reporting channel under original custody. Only a
+separately approved handover changes archive mode.
+
 During an orderly stop, the original issuer accepts only a fresh return
 to global mode. Systemd's `deactivating/stop-sigterm` state permits the
 host operator to address that live process for observation and handback.
@@ -181,6 +189,23 @@ remaining download, staging/copy and uncertainty costs against the same
 underlying quota across targets unless independence is proved. Recheck free
 space before allocating and committing. Paused or uncertain attempts retain
 their unspent reservations. No SQL transaction spans these checks.
+
+The effect-capable worker first obtains a read-only planning ticket bound to
+one admitted intent, registered worker and original controller. Frozen plan
+identity, the latest successful exclusive native validation of the same
+physical target and publication policy under this boot and authority
+selection, and a fresh physical sample are prerequisites for its claim. Admission
+charges the selected capacity domain and aggregate slots in the same writer
+transaction that seals the repository grant. Older planning-only grants and
+effect admissions exclude each other. A capacity revision change invalidates
+a sample taken before the competing transaction. The SQL writer stores the
+exact plan digest and carries forward unresolved charges on restart.
+After a protected stop, the observer may identify an entirely private
+closed spool and prove absence of publication at its SHA. Only explicit
+reconciliation of that exact transaction can relinquish its future use.
+A retry creates a new transaction. Original bytes remain subject to ordinary
+staging grace and exclusive maintenance. Unexplained or partial effects
+continue to hold the original reservation.
 
 A protected handover first holds admission and dispatch, then proves the
 actual provider and workers drained, including pending reports and children.

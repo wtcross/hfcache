@@ -397,6 +397,26 @@ and journal. A surviving child in a different session can keep the original
 worker unit populated. A replacement with the same unit name has a different
 cgroup inode.
 
+For an admitted scoped transfer or Verify, preserve its capacity allocation
+through the recovery observer's own exit. The observer reopens the frozen
+target and compares the original plan and prepared receipt. It checks the
+complete original worker session and each recorded transfer or hashing
+child's session. The issuer checks its retained pidfds, the retired
+original cgroup and the exact observer reply for that attempt. The
+observer repeats the session checks while the issuer holds the archive
+lock. Missing evidence keeps both the repository and its capacity held.
+For a transfer,
+it checks the single staging journal, spool length and member hashes, and
+whether any publication appeared for the planned SHA. A closed private
+spool with no publication can be relinquished after the original worker and
+all delegated producers have joined. The recovery record identifies this
+exact abandoned transaction. A retry uses a new transaction and reads the
+source again. Existing staging-age and quarantine rules govern the original
+bytes under maintenance exclusion. A missing receipt after
+a producer was authorized, a partial spool, or an unexpected public effect
+keeps the attempt held. The observer uses the allocation's original hash
+slot. A completed private transfer alone supplies no terminal Sync result.
+
 If the dispatching controller dies with a preparation outstanding, leave
 scheduling paused. The original flock can become available while a worker
 is still alive. The replacement's active-grant list can also be empty while

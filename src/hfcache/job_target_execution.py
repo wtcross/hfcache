@@ -35,7 +35,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from hfcache.config import ApplicationConfig
+    from hfcache.job_effect_target import NativeTargetExecutor, ScopedTargetAttempt
     from hfcache.locking import BorrowedExclusiveLock
+    from hfcache.storage_provider_identity import InspectedStorageIdentity
 
 _NATIVE_BOOTSTRAP = Path("/etc/hfcache/storage-provider/bootstrap.json")
 
@@ -222,6 +224,25 @@ def transfer_target_check(
 
 
 @dataclass(frozen=True, slots=True)
+class PinnedJobRoot:
+    """Use the original mount descriptor only during the owning inspection context."""
+
+    _identity: InspectedStorageIdentity
+    _check: Callable[[], None]
+
+    @property
+    def path(self) -> Path:
+        return self._identity.root
+
+    @property
+    def descriptor(self) -> int:
+        return self._identity.descriptor
+
+    def revalidate(self) -> None:
+        self._check()
+
+
+@dataclass(frozen=True, slots=True)
 class JobTargetGuard:
     native: NativeJobTargets
     facts: TargetExecutionFacts
@@ -242,7 +263,8 @@ class JobTargetGuard:
         check_lock = capture_archive_lock_check(
             lock_path(), self.native.lock_inode, restore_loan=restore_loan
         )
-        with self._inspect(root, check_lock) as fresh:
+        with self._inspect(root, check_lock) as pinned:
+            fresh = pinned.revalidate
             token = _current_guard.set((self, fresh))
             try:
                 yield fresh
@@ -268,12 +290,37 @@ class JobTargetGuard:
         check_owner()
         root = target_root(self.native.bootstrap, self.facts.spec, self.facts.policy)
         self._require_root(root)
-        with self._inspect(root, check_owner) as fresh:
-            yield fresh
-            fresh()
+        with self._inspect(root, check_owner) as pinned:
+            yield pinned.revalidate
+            pinned.revalidate()
 
     @contextmanager
-    def _inspect(self, root: Path, check_owner: Callable[[], None]) -> Iterator[Callable[[], None]]:
+    def planning_root(self, check_owner: Callable[[], None]) -> Iterator[PinnedJobRoot]:
+        check_owner()
+        root = target_root(self.native.bootstrap, self.facts.spec, self.facts.policy)
+        self._require_root(root)
+        with self._inspect(root, check_owner) as pinned:
+            yield pinned
+            pinned.revalidate()
+
+    @contextmanager
+    def effect_root(
+        self, executor: NativeTargetExecutor, attempt: ScopedTargetAttempt
+    ) -> Iterator[PinnedJobRoot]:
+        from hfcache.job_effect_target import (  # noqa: PLC0415
+            NativeTargetExecutor,
+            ScopedTargetAttempt,
+        )
+
+        require_effect_owner()
+        if type(executor) is not NativeTargetExecutor or type(attempt) is not ScopedTargetAttempt:
+            raise _refusal()
+        with self.planning_root(lambda: executor.require_attempt(attempt, self)) as root:
+            yield root
+            root.revalidate()
+
+    @contextmanager
+    def _inspect(self, root: Path, check_owner: Callable[[], None]) -> Iterator[PinnedJobRoot]:
         namespace = self.native.private_view(os.getpid(), root)
         request = _TargetInspection(self.facts.spec, self.facts.policy)
         inventory = tuple(owner.physical() for owner in self.facts.owners)
@@ -294,4 +341,4 @@ class JobTargetGuard:
                 observed.revalidate(request)
 
             fresh()
-            yield fresh
+            yield PinnedJobRoot(observed, fresh)

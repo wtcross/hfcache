@@ -7,7 +7,7 @@ services and preserves their filesystem evidence for controller reconciliation.
 import math
 import os
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -52,6 +52,8 @@ if TYPE_CHECKING:
 
     from hfcache.config import ApplicationConfig
     from hfcache.identity import CommitSha, RepositoryIdentity, TransactionId
+    from hfcache.job_effect_cohort import PhaseChildren
+    from hfcache.job_effect_protocol import EffectPlanningTicket, WorkerEffectPrepared
     from hfcache.job_execution import ExecutionCheckpoint, ExecutionProgress
     from hfcache.job_ipc import JobClient, JobClientAttempt
     from hfcache.job_measurements import MetricKind
@@ -105,6 +107,7 @@ class _WorkerAttempt:
         self._measurements: dict[tuple[int | None, MetricKind], _Measured] = {}
         self._measurements_sealed = False
         self._accepting = True
+        self._prepared_delivery = False
         self.hooks = self._callbacks(transport.lease)
 
     def _require_callback(self) -> None:
@@ -145,8 +148,14 @@ class _WorkerAttempt:
                     raise
                 return self._retry_pending(attempts=self.report_attempts - 1)
 
-    def start(self, started: StartedPayload) -> None:
+    def start(self, started: StartedPayload, *, heartbeat: bool = True) -> None:
         self._report(started)
+        if heartbeat:
+            self.start_heartbeat()
+
+    def start_heartbeat(self) -> None:
+        if self._heartbeat is not None or self._heartbeat_stop.is_set():
+            raise JobProtocolError
 
         def beat() -> None:
             while not self._heartbeat_stop.wait(self.heartbeat_seconds):
@@ -337,6 +346,44 @@ class _WorkerAttempt:
         self._report(DrainPayload(kind="drain"))
         self.transport.finish()
 
+    def flush_scoped_progress(self) -> None:
+        if self._accepting or self._heartbeat is not None:
+            raise JobProtocolError
+        self.hooks.require_control()
+        self._flush_progress(all_items=True)
+
+    def deliver_prepared(self, peer: ScopedCustodianPeer, request: WorkerEffectPrepared) -> None:
+        from hfcache.job_effect_protocol import EffectPreparedAck  # noqa: PLC0415
+
+        if self._accepting or self.transport.pending is not None or self._prepared_delivery:
+            raise JobProtocolError
+        receipt = request.receipt
+        expected = EffectPreparedAck(
+            schema_version=4,
+            scope=receipt.scope,
+            plan_digest=receipt.plan_digest,
+            receipt_digest=receipt.digest,
+        )
+        self._prepared_delivery = True
+        for attempt in range(self.report_attempts):
+            try:
+                reply = peer.client.exchange_with_peer(
+                    request,
+                    EffectPreparedAck,
+                    before_send=peer.authenticate_owner,
+                    after_reply=lambda conn, _reply: peer.authenticate_owner(conn),
+                )
+            except JobTransportInterruptedError:
+                if attempt + 1 == self.report_attempts:
+                    raise
+                threading.Event().wait(self.retry_seconds)
+            else:
+                if reply != expected:
+                    raise JobProtocolError
+                self.transport.finish_prepared(receipt, expected)
+                return
+        raise JobProtocolError
+
     def close_preparation(self) -> None:
         """Join the original heartbeat and acknowledge only its exact pending frame and drain."""
         self.close_callbacks()
@@ -347,6 +394,8 @@ class _WorkerAttempt:
     def uncertain(self) -> bool:
         self._draining.set()
         self.hooks.lose_control()
+        if self._prepared_delivery:
+            return False  # The custody owner must resolve the exact original prepared delivery.
         try:
             with self._messages:
                 pending = self.transport.pending
@@ -374,6 +423,7 @@ class JobWorker:
         companion_path: Path,
         hub_token_file: Path | None = None,
         native_targets: NativeJobTargets | None = None,
+        effect_children: PhaseChildren | None = None,
         heartbeat_seconds: float = 1.0,
         report_attempts: int = 3,
         retry_seconds: float = 0.1,
@@ -405,6 +455,7 @@ class JobWorker:
             raise JobProtocolError
         self.bootstrap, self.client, self.identity = bootstrap, client, identity
         self.native_targets = native_targets
+        self.effect_children = effect_children
         self.hub_token_file = hub_token_file
         self.interlock = IntentInterlock(companion_path)
         self.heartbeat_seconds = heartbeat_seconds
@@ -585,6 +636,150 @@ class JobWorker:
                     attempt.close_preparation()
         finally:
             self.drain()
+
+    def _decline_plan(
+        self, guards: ExitStack, peer: ScopedCustodianPeer, ticket: EffectPlanningTicket
+    ) -> None:
+        from hfcache.job_effect_protocol import WorkerEffectDecline  # noqa: PLC0415
+
+        try:
+            guards.close()
+            refusal = peer.decline_effect(
+                WorkerEffectDecline(
+                    **ticket.request.model_dump(exclude={"action"}),
+                    action="decline_effect",
+                    ticket_id=ticket.ticket_id,
+                    reason="requires_exclusive",
+                )
+            )
+        except BaseException:
+            # The controller may still count this planner until its original pidfd exits.
+            self.drain()
+            raise
+        if refusal.reason == "draining":
+            self.drain()
+
+    def run_effect_once(self, bootstrap_path: Path, target_socket: Path) -> bool:
+        """A native single-use effect slot negotiates its own ticket and original grant."""
+        from hfcache.errors import HfcacheError  # noqa: PLC0415
+        from hfcache.job_effect_protocol import (  # noqa: PLC0415
+            EffectClaimed,
+            EffectWait,
+            WorkerEffectClaim,
+        )
+        from hfcache.scoped_preparation import plan_scoped_work  # noqa: PLC0415
+
+        self.client.select_effects()
+        native = self.native_targets
+        if native is None or self._draining.is_set():
+            return False
+        binding = self.client.hello(
+            self.identity,
+            archive_id=self.bootstrap.storage.archive_id,
+            authority_digest=bootstrap_digest(self.bootstrap),
+        )
+        if self.binding is not None and self.binding != binding:
+            raise JobProtocolError
+        self.binding = binding
+        peer = ScopedCustodianPeer(self.client, native, self.identity, binding, effect=True)
+        ticket = peer.plan_effect()
+        if isinstance(ticket, EffectWait):
+            if ticket.reason == "draining":
+                self.drain()
+            return False
+        with ExitStack() as guards:
+            try:
+                companion = guards.enter_context(self.interlock.acquire())
+                guards.enter_context(peer.original_trust())
+                config = materialize(
+                    ticket.intent,
+                    self.bootstrap,
+                    spec=ticket.storage.spec,
+                    policy=ticket.storage.policy,
+                )
+                client = None
+                if self.client.role == "writer":
+                    from hfcache.credentials import resolve_token  # noqa: PLC0415
+                    from hfcache.hub import HubClient  # noqa: PLC0415
+
+                    client = HubClient.of(
+                        resolve_token(config.hub, token_file=self.hub_token_file),
+                        endpoint=config.hub.endpoint,
+                    )
+                    client.require_identity(config.hub.expected_account)
+                target = JobTargetGuard(native, ticket.storage)
+                with target.planning_root(lambda: peer.check_planner(ticket)) as pinned:
+                    proposal, plan = plan_scoped_work(ticket, config, root=pinned, client=client)
+            except HfcacheError, OSError, ValueError, JobProtocolError:
+                self._decline_plan(guards, peer, ticket)
+                return False
+            request = WorkerEffectClaim(
+                **ticket.request.model_dump(exclude={"action"}),
+                action="claim_effect",
+                ticket_id=ticket.ticket_id,
+                proposal=proposal,
+            )
+            claim = self.client.claim_effect(peer, ticket, request)
+            if not isinstance(claim, EffectClaimed):
+                if claim.reason == "draining":
+                    self.drain()
+                return False
+            # A claimed slot always exits after this attempt, including a lost delivery.
+            self.drain()
+            transport = self.client.attempt(claim.lease)
+            attempt = _WorkerAttempt(
+                transport,
+                None,
+                threading.Event(),
+                heartbeat_seconds=self.heartbeat_seconds,
+                report_attempts=self.report_attempts,
+                retry_seconds=self.retry_seconds,
+            )
+            try:
+                self._validate(claim.lease)
+                attempt.start(
+                    StartedPayload(
+                        kind="started",
+                        companion_device=companion.identity.device,
+                        companion_inode=companion.identity.inode,
+                    ),
+                    heartbeat=False,
+                )
+                from hfcache.job_effect_work import execute_preparation  # noqa: PLC0415
+
+                execute_preparation(
+                    peer,
+                    claim,
+                    attempt,
+                    target,
+                    plan,
+                    config,
+                    client,
+                    bootstrap_path,
+                    target_socket,
+                    self.effect_children,
+                )
+            except BaseException:
+                attempt.close_callbacks()
+                attempt.uncertain()
+                raise
+        return True
+
+    def run_effect_slot(
+        self, stop: threading.Event, bootstrap_path: Path, target_socket: Path, *, once: bool
+    ) -> None:
+        """Wait for enrollment or work, then exit after the original attempt or dispatch drain."""
+        while not stop.is_set() and not self._draining.is_set() and not self.client.draining:
+            try:
+                ready = self.run_effect_once(bootstrap_path, target_socket)
+            except JobProtocolError:
+                # An ambiguous claim must retire this slot without negotiating a replacement.
+                if self.client.lease is not None or self.client.draining:
+                    raise
+                ready = False
+            if ready or once or self._draining.is_set() or self.client.draining:
+                return
+            stop.wait(0.5)
 
     def run_once(self) -> bool:
         claimed = self._claim_ready()

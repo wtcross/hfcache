@@ -18,6 +18,28 @@ from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 
 from hfcache.api.lifecycle import open_directory
 from hfcache.archive_scope_identity import ArchiveCustodyIdentity
+from hfcache.job_effect_protocol import (
+    EffectClaimed,
+    EffectClaimReply,
+    EffectOwnerAck,
+    EffectPinReceipt,
+    EffectPlanningTicket,
+    EffectPlanReply,
+    EffectPreparationReceipt,
+    EffectPreparedAck,
+    EffectResizeReply,
+    EffectSampleReply,
+    EffectWait,
+    WorkerEffectCapacity,
+    WorkerEffectClaim,
+    WorkerEffectDecline,
+    WorkerEffectOwner,
+    WorkerEffectPins,
+    WorkerEffectPlan,
+    WorkerEffectPrepared,
+    WorkerEffectSample,
+    require_resize_reply,
+)
 from hfcache.job_process import PeerProcess, observed_process_identity
 from hfcache.job_protocol import (
     MAX_FRAME_BYTES,
@@ -57,6 +79,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from hfcache.archive_scope import ArchiveScopeReservation
     from hfcache.job_scoped_peer import ScopedCustodianPeer
     from hfcache.job_target_recovery import RecoveryHello
 
@@ -82,6 +105,29 @@ class ScopedJobHandler(Protocol):
         self, request: WorkerScopedHello, peer: PeerProcess
     ) -> ArchiveCustodyIdentity: ...
     def claim_scoped(self, request: WorkerScopedClaim, peer: PeerProcess) -> ScopedClaimReply: ...
+
+
+@runtime_checkable
+class EffectJobHandler(Protocol):
+    def plan_effect(self, request: WorkerEffectPlan, peer: PeerProcess) -> EffectPlanReply: ...
+    def decline_effect(self, request: WorkerEffectDecline, peer: PeerProcess) -> EffectWait: ...
+    def claim_effect(self, request: WorkerEffectClaim, peer: PeerProcess) -> EffectClaimReply: ...
+    def finish_effect_preparation(
+        self, request: WorkerEffectPrepared, peer: PeerProcess
+    ) -> EffectPreparedAck: ...
+    def authorize_effect_slot(
+        self, request: WorkerEffectOwner, peer: PeerProcess
+    ) -> EffectOwnerAck: ...
+    def effect_pins(
+        self, request: WorkerEffectPins, peer: PeerProcess
+    ) -> ArchiveScopeReservation: ...
+    def confirm_effect_pins(self, request: WorkerEffectPins, peer: PeerProcess) -> None: ...
+    def effect_sample(
+        self, request: WorkerEffectSample, peer: PeerProcess
+    ) -> EffectSampleReply: ...
+    def effect_capacity(
+        self, request: WorkerEffectCapacity, peer: PeerProcess
+    ) -> EffectResizeReply: ...
 
 
 def _pairs(items: list[tuple[str, object]]) -> dict[str, object]:
@@ -277,7 +323,7 @@ class JobServer:
                 connection.close()
                 self._draining = True
 
-    def _connection(self, connection: socket.socket) -> None:
+    def _connection(self, connection: socket.socket) -> None:  # noqa: PLR0911 - disjoint wire versions
         try:
             with connection:
                 connection.settimeout(self.timeout_seconds)
@@ -321,6 +367,42 @@ class JobServer:
                         self._recovery(connection, peer, hello)
                     return
                 if isinstance(value, dict) and value.get("action") in {
+                    "arm_effect_leaf",
+                    "effect_leaf",
+                    "join_effect_leaf",
+                }:
+                    from hfcache.job_effect_leaves import leaf_connection  # noqa: PLC0415
+
+                    dispatcher = getattr(self.handler, "effect_dispatch", None)
+                    if dispatcher is None:
+                        raise JobProtocolError  # noqa: TRY301 - no effect protocol under a legacy handler
+                    leaf_connection(
+                        dispatcher,
+                        connection,
+                        value,
+                        self.role,
+                        self.expected_uid,
+                        self.binding,
+                        self.timeout_seconds,
+                    )
+                    return
+                if isinstance(value, dict) and value.get("action") == "effect_prepared":
+                    self._prepared_connection(connection, value)
+                    return
+                if isinstance(value, dict) and value.get("action") == "authorize_effect_slot":
+                    self._effect_owner_connection(connection, value)
+                    return
+                if isinstance(value, dict) and value.get("action") in {
+                    "plan_effect",
+                    "decline_effect",
+                    "claim_effect",
+                    "effect_pins",
+                    "effect_capacity",
+                    "effect_sample",
+                }:
+                    self._effect_connection(connection, value)
+                    return
+                if isinstance(value, dict) and value.get("action") in {
                     "hello_scoped",
                     "claim_scoped",
                 }:
@@ -351,6 +433,123 @@ class JobServer:
             with self._mutex:
                 self._clients.discard(threading.current_thread())
             self._capacity.release()
+
+    def _prepared_connection(self, connection: socket.socket, value: dict) -> None:
+        handler = getattr(self.handler, "effect_dispatch", None)
+        request = decode_message(WorkerEffectPrepared, value)
+        receipt = request.receipt
+        if (
+            request.role != self.role
+            or receipt.scope.binding() != self.binding
+            or not isinstance(handler, EffectJobHandler)
+        ):
+            raise JobProtocolError
+        with PeerProcess.from_socket(
+            connection,
+            instance_id=receipt.scope.worker_incarnation_id,
+            expected_uid=self.expected_uid,
+        ) as peer:
+            ack = handler.finish_effect_preparation(request, peer)
+            expected = EffectPreparedAck(
+                schema_version=4,
+                scope=receipt.scope,
+                plan_digest=receipt.plan_digest,
+                receipt_digest=receipt.digest,
+            )
+            if ack != expected:
+                raise JobProtocolError
+            peer.check()
+            send_message(connection, ack, maximum=self.max_frame_bytes)
+
+    def _effect_owner_connection(self, connection: socket.socket, value: dict) -> None:
+        handler = getattr(self.handler, "effect_dispatch", None)
+        request = decode_message(WorkerEffectOwner, value)
+        if (
+            self.role != "writer"
+            or not isinstance(handler, EffectJobHandler)
+            or request.grant.scope.binding() != self.binding
+        ):
+            raise JobProtocolError
+        with PeerProcess.from_socket(
+            connection,
+            instance_id=request.executor.instance_id,
+            expected_uid=self.expected_uid,
+            advertised=request.executor,
+        ) as peer:
+            result = handler.authorize_effect_slot(request, peer)
+            if result != EffectOwnerAck.for_request(request):
+                raise JobProtocolError
+            peer.check()
+            send_message(connection, result, maximum=self.max_frame_bytes)
+
+    def _effect_connection(self, connection: socket.socket, value: dict) -> None:  # noqa: PLR0912
+        handler = getattr(self.handler, "effect_dispatch", None)
+        if not isinstance(handler, EffectJobHandler):
+            raise JobProtocolError
+        request = decode_message(
+            WorkerEffectPlan
+            | WorkerEffectDecline
+            | WorkerEffectClaim
+            | WorkerEffectPins
+            | WorkerEffectCapacity
+            | WorkerEffectSample,
+            value,
+        )
+        discovery = isinstance(request, WorkerEffectPlan | WorkerEffectDecline | WorkerEffectClaim)
+        worker = request.worker if discovery else None
+        binding = request.binding if discovery else request.scope.binding()
+        if request.role != self.role or binding != self.binding:
+            raise JobProtocolError
+        if discovery and request.owner.process != observed_process_identity(binding.execution_id):
+            raise JobProtocolError
+        instance = request.worker.instance_id if discovery else request.scope.worker_incarnation_id
+        with PeerProcess.from_socket(
+            connection, instance_id=instance, expected_uid=self.expected_uid, advertised=worker
+        ) as peer:
+            with self._mutex:
+                draining = self._draining
+            if isinstance(request, WorkerEffectPlan | WorkerEffectClaim) and draining:
+                reply = EffectWait(schema_version=4, outcome="idle", reason="draining")
+            elif isinstance(request, WorkerEffectPlan):
+                reply = decode_message(EffectPlanReply, handler.plan_effect(request, peer))
+                if isinstance(reply, EffectPlanningTicket):
+                    reply.require_request(request)
+            elif isinstance(request, WorkerEffectDecline):
+                reply = decode_message(EffectWait, handler.decline_effect(request, peer))
+            elif isinstance(request, WorkerEffectClaim):
+                reply = decode_message(EffectClaimReply, handler.claim_effect(request, peer))
+                if isinstance(reply, EffectClaimed):
+                    reply.require_request(request)
+            elif isinstance(request, WorkerEffectSample):
+                reply = decode_message(EffectSampleReply, handler.effect_sample(request, peer))
+                if reply.scope != request.scope or reply.plan_digest != request.plan_digest:
+                    raise JobProtocolError
+            elif isinstance(request, WorkerEffectCapacity):
+                reply = decode_message(EffectResizeReply, handler.effect_capacity(request, peer))
+                require_resize_reply(reply, request)
+            else:
+                grant = handler.effect_pins(request, peer)
+                if grant.scope != request.scope:
+                    raise JobProtocolError
+                grant.donate_producer_pins(connection, peer, request)
+                expected = EffectPinReceipt(
+                    **request.model_dump(exclude={"action", "role", "capability"}), state="sealed"
+                )
+                received = decode_message(
+                    EffectPinReceipt,
+                    receive_message(
+                        connection,
+                        maximum=self.max_frame_bytes,
+                        deadline=time.monotonic() + self.timeout_seconds,
+                    ),
+                )
+                if received != expected:
+                    raise JobProtocolError
+                grant.require_producer(peer)
+                handler.confirm_effect_pins(request, peer)
+                reply = expected.model_copy(update={"state": "confirmed"})
+            peer.check()
+            send_message(connection, reply, maximum=self.max_frame_bytes)
 
     def _scoped_connection(self, connection: socket.socket, value: dict) -> None:
         handler = self.handler
@@ -499,6 +698,7 @@ class JobClient:
         self.timeout_seconds, self.max_frame_bytes = timeout_seconds, max_frame_bytes
         self._attempt: JobClientAttempt | None = None
         self._scoped: bool | None = None
+        self._effects = False
         self._draining = False
         self._mutex = threading.RLock()
 
@@ -630,14 +830,19 @@ class JobClient:
     def select_preparation(self) -> None:
         """Pin this process transport to scoped negotiation before the first discovery frame."""
         with self._mutex:
-            if self._scoped is False or self._attempt is not None:
+            if self._effects or self._scoped is False or self._attempt is not None:
                 raise JobProtocolError
             self._scoped = True
 
     def claim_preparation(self, peer: ScopedCustodianPeer) -> ScopedClaimReply:
         """Only this original authenticated role and transport may carry its new lease."""
         with self._mutex:
-            if self._scoped is not True or self._attempt is not None or peer.client is not self:
+            if (
+                self._effects
+                or self._scoped is not True
+                or self._attempt is not None
+                or peer.client is not self
+            ):
                 raise JobProtocolError
             if self.draining:
                 return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
@@ -649,6 +854,33 @@ class JobClient:
                     )
             except Exception:
                 # A grant may already be durable. This process cannot acquire a replacement.
+                self._draining = True
+                raise
+            return reply
+
+    def select_effects(self) -> None:
+        """Choose the explicit single-use effect protocol before any claim."""
+        with self._mutex:
+            if (self._scoped is not None and not self._effects) or self._attempt is not None:
+                raise JobProtocolError
+            self._scoped = self._effects = True
+
+    def claim_effect(
+        self, peer: ScopedCustodianPeer, ticket: EffectPlanningTicket, request: WorkerEffectClaim
+    ) -> EffectClaimReply:
+        with self._mutex:
+            if not self._effects or self._attempt is not None or peer.client is not self:
+                raise JobProtocolError
+            request.require_ticket(ticket)
+            if self.draining:
+                return EffectWait(schema_version=4, outcome="idle", reason="draining")
+            try:
+                reply = peer.claim_effect(ticket, request)
+                if isinstance(reply, EffectClaimed):
+                    self._attempt = JobClientAttempt(
+                        reply.lease, peer.exchange_effect, self._retire_attempt
+                    )
+            except Exception:
                 self._draining = True
                 raise
             return reply
@@ -770,6 +1002,20 @@ class JobClientAttempt:
             self._draining |= reply.control == "drain"
             self._pending_bytes = None
             return reply
+
+    def finish_prepared(self, receipt: EffectPreparationReceipt, ack: EffectPreparedAck) -> None:
+        with self._mutex:
+            self._require_current()
+            if (
+                self.pending is not None
+                or receipt.scope != self.lease.scope
+                or ack.scope != receipt.scope
+                or ack.plan_digest != receipt.plan_digest
+                or ack.receipt_digest != receipt.digest
+            ):
+                raise JobProtocolError
+            self._finished = True
+        self._retire(self, True)  # noqa: FBT003 - positive prepared delivery retires this one-use slot
 
     def finish(self) -> None:
         with self._mutex:

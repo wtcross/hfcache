@@ -1,30 +1,35 @@
 # Archive execution ownership
 
-One writer host and one global local flock currently serialize archive
-commands across all targets. Database-backed jobs also have one active
-workflow slot shared by the writer and the credential-free verifier. A
-single Sync can already prefetch the next repository while hashing the
-previous one. It owns both activities until its producer joins. There is
-no operator setting for concurrent archive jobs. [AD-17](adr/ad-17.md)
+One writer host owns the original local flock across all targets.
+The default database execution profile serializes archive commands and
+shares one active workflow slot between the writer and credential-free
+verifier. A single Sync can prefetch the next repository while hashing
+the previous one. It owns both activities until its producer joins.
+A protected native handover can select bounded preparation for unrelated
+repositories in a separately commissioned cohort. Publication, catalog
+updates, whole-target maintenance and unknown effects retain their wider
+exclusion. [AD-17](adr/ad-17.md)
 and [the job execution contract](jobs.md#claimed-execution-and-worker-roles)
 describe the supported mode.
 
-This reference specifies which effects must remain mutually exclusive before
-a later implementation can admit unrelated repositories together. Each entry
-is a minimum exclusion. An executor must retain global exclusion wherever
-the resource, its owner, or the lifetime of its effects cannot be proved.
+Each entry below specifies the minimum exclusion for an archive effect.
+An executor retains global exclusion wherever the resource, its owner or the
+lifetime of its effects cannot be proved.
 The formal phase claims and acquisition order are in
 [decision 184](adr/decision-184.md).
 
 ## What a command touches
 
-Every guarded command first takes the original local lock and proves the
-mount, sentinel and storage capabilities. Its probes create, write, fsync,
-link, rename and remove owned entries under `.store/health/probe-*`.
+In the globally serialized profile, a guarded archive command takes the
+original local lock and proves the mount, sentinel and storage capabilities.
+Its probes create, write, fsync, link, rename and remove owned entries
+under `.store/health/probe-*`.
 Copy policy skips the hardlink capability probe. Native target work also
 pins and revalidates the admitted private mount, physical identity, archive
-UUID and original lock inode. These initial effects apply even if the
-command subsequently has nothing to publish or remove.
+UUID and original lock inode. These probes can write even when the whole command has nothing to publish
+or remove. A scoped planning ticket inspects the target passively. Its issuer
+requires an earlier successful exclusive validation for the same target,
+policy and boot before granting physical work.
 [Command services](../src/hfcache/services/commands.py),
 [preflight](../src/hfcache/preflight.py) and
 [target guard](../src/hfcache/job_target_execution.py).
@@ -156,12 +161,14 @@ and an empty durable and physical work set. Unresolved grants keep the hold.
   first effect. Internal operation pins and the retired-instance grace floor
   of 168 hours apply independently. External read-only consumers retain their
   existing copy/verification/retry contract. [Consumer behavior](consumers.md#5-repairs-the-grace-period-and-retrying).
-- The current limits are one archive workflow and at most one Hub transfer
-  with `sync.max_workers` file workers (default four), plus the owning
-  thread's hash work. The two-workflow qualification budget is specified
-  in [decision 184](adr/decision-184.md). Account
-  for future worker slots and remaining byte reservations in short controller
-  transactions. Include new cache bytes, copy-mode staging, isolated repair,
+- Globally serialized execution admits one archive workflow. One Sync can
+  use up to `sync.max_workers` file workers (default four) alongside its
+  owning thread's hash work. A commissioned scoped issuer charges the
+  workflow, transfer and hash slots and remaining byte obligations in its
+  selected writer transaction. Each aggregate limit defaults to one and
+  can be raised to two in the qualified profile.
+  [Concurrency configuration](configuration.md#database-authority-boundary)
+  and [decision 184](adr/decision-184.md) specify those limits. Include new cache bytes, copy-mode staging, isolated repair,
   temporaries, reserve and overlapping retention/grace. Unknown or shared
   quota consumes one conservative capacity-domain budget. Recheck live free
   bytes before transfer, copy and publication. Never spend projected GC,
@@ -232,8 +239,113 @@ until the original cohort is proved stopped or effectively fenced and the
 exact durable journal, manifest, refs and checkpoints reconcile. An observed
 publication alone cannot invent a successful report or verification result.
 
-The only mode available now is serial. A future authorized switch, in either
-direction, must pause new admissions/claims, stop activation, drain the actual
+A preparation claim does not delegate its lock descriptors. Effect-bearing
+delegation requires separate negotiation with the selected custodian and
+positive authentication of the original process that will receive the
+descriptors. The recipient verifies the exact original local inode and the
+kernel locks on three distinct open file descriptions: the original archive
+FLOCK, the sole custodian range and the complete attempt grant. It retains
+each through an inaccessible, sealed, private Linux mapping and closes the
+descriptors before domain work. The mappings survive controller loss until
+the receiving process exits. The recipient must be a single-use enrolled
+process. All of its descendants, threads and callbacks and any outstanding
+storage I/O belong to the same retirement proof. A mapping receipt alone
+cannot authorize work, confirm storage completion or release an allocation.
+
+### Native effect slots
+
+A separately commissioned native writer supervisor retains the original
+`writer.lock` for every target it serves. The verifier supervisor retains
+`verifier.lock`. Each supervisor starts a fixed cohort of single-use
+sessions with the protected worker entry's `--effect-slots` option.
+Ordinary native workers keep their existing service entry. Each slot holds
+the original shared companion from planning through prepared receipt or
+drain. A writer supervisor accepts only the original slot on its local
+owner socket and obtains a fresh acknowledgement from the selected
+controller on the writer endpoint. The controller independently checks
+both process births, private namespaces, unit inodes and invocations,
+qualified executable and original role locks. The supervisor runs under a
+local read-only filesystem policy with a narrow exception for its listener.
+Only an authorized slot can open its pinned target for preparation. Scoped Sync
+accepts at most 4,096 file entries and 8,192 total upstream tree entries, including
+directories, with a 4 MiB limit on retained member and ancestor path bytes.
+The first excess entry ends scoped listing and requires exclusive planning. The worker checks the original planning
+ticket before listing, after each 64 entries, and on completion.
+
+The controller records each direct helper's immutable identity and phase
+before sending its three original descriptions. The transfer helper
+receives a repository transport and a bounded output channel. The hash
+helper receives the completed read-only spool. The verifier receives the
+exact read-only tree and manifest. Fixed subprocess entry points inspect
+inheritance before runtime imports and install the phase's syscall and
+filesystem restrictions before touching payload data. A positive join
+requires the original pidfd, empty session/process group and exact durable
+leaf receipt. An uncertain leaf or callback keeps its reservation and
+requires wider recovery. The commissioned slots share the supervisor's
+original nondelegated role unit. Healthy retirement drains the bounded
+cohort, stops that original unit and checks deletion of the pinned
+cgroup before releasing conflicts. Keep the writer supervisor until the
+separately enrolled verifier slots have drained. A prepared receipt binds the closed workspace or
+the verifier's measured result to the original plan. Publication, catalog
+mutation and whole-target maintenance need their separate ownership.
+
+If the selected SQL writer loses its recovery or capacity-retirement reply,
+the original controller checks the committed records while it still holds
+the archive interlock, reservation and enrolled observer's pidfd and cgroup.
+It compares the original recovery ID, scope, stop proof, fence and decision
+bytes, and confirms the matching retirement revision before freeing conflicts.
+An unavailable local reader keeps these originals held. A mismatched record
+or loss of that original custody leaves the attempt fenced.
+
+#### Commissioning a disposable native effect cohort
+
+The Root commissioning entry is `python -IB -m hfcache.job_effect_enroll
+authorize` in the selected installed capsule. Supply the protected
+`--bootstrap`, `--qualification`, `--execution`, `--storage-policy`,
+one or more approved `--spec-file` inputs, `--writer-unit`, `--role-unit`,
+`--role` and the original `--slot-pid`. Supply the independent source
+holder's `--guard-unit` and `--guard-lock`, the actual
+`--uid-allocator-unit`, its independently qualified original
+`--uid-reservation` receipt, and every `--activation-unit` and
+`--legacy-user` covered by the protected deployment qualification.
+The original launchers, UID allocator and qualification must already
+provide the exclusive host activation boundary. Each listed unit's
+Root-owned qualified fragment must inhibit its next start with
+`ConditionPathExists=!<provider-state-directory>/effect-inhibit-<execution>.json`.
+The original UID allocator may instead use the single negative
+`ConditionPathExistsGlob` for `effect-inhibit-*.json` in the same
+protected state directory. That unit starts before the execution ID
+exists. Commissioning checks the manager's loaded condition and its
+original qualified fragment.
+The Root source holder must remain in its manager-reported unit. The stock
+system storage broker can move its original MainPID into the unit's direct
+`broker` cgroup. Enrollment checks both nondelegated directories, the
+isolated MainPID's membership and the original group inode before each
+receipt. Both directories must lie outside the worker cohort.
+The Root source holder must keep its actual local exclusive FLOCK in an
+independent nondelegated unit. The protected provider state directory must
+reside on a persistent local filesystem.
+
+Commissioning checks live unit invocations and the installed capsule. It
+matches the original dedicated UID issuer's invocation, live process,
+credential vector and nondelegated cgroup to the independently qualified
+reservation, archive inode and cohort. It observes host target traversal
+using that UID and each actual legacy user's UID and groups,
+requires permission denial or a read-only target, checks host mount
+identity and refuses an unexplained writable alias. Before any pin
+donation it publishes the original denials, restart inhibitor, activation
+certificate and per-slot enrollment in the protected provider state
+directory. A missing original, changed mount, existing mismatched receipt
+or changed artifact closes admission. Retain all four receipts and the
+independent UID/launch hold across unknown work, process death and restart.
+A later host observation or a quiet NFS client supplies no completion proof.
+The external holder retires the one-use deployment only after the protected
+return to global operation, original process/descendant joins and physical
+reconciliation. Installed qualification must independently exercise this
+inhibition with real legacy credentials and the actual selected export.
+
+Serial execution is the default. A protected switch in a commissioned native
+cohort must pause new admissions and claims, stop activation, drain the actual
 writer, verifier, provider/borrowers and all descendants, and reconcile original
 jobs, operations and archive effects. Validate protected mode selection and the
 original lock inodes and target binding while custody is continuous. Begin
@@ -245,3 +357,98 @@ host cannot provide that handover. Deployment and enabled concurrency require
 separate installed acceptance and operator authorization.
 [Drain and recovery](jobs.md#execution-and-recovery-boundary),
 [target lifecycle](storage-targets.md#disable-or-retire-a-destination).
+
+On a commissioned issuer with a restricted proc filesystem, an independently
+enrolled Root observer performs the hidden original-process and host-mount
+checks. Its fixed installed service accepts one bounded request from the
+original selected issuer on a protected local Unix socket. Each request
+names the selected execution, boot, immutable activation and inhibitor
+digests, optional enrolled target and a fresh challenge. The observer
+uses only protected local enrollment, the kernel host mount table, the
+original cgroups and the actual original guard. It returns a challenge-bound
+receipt after revalidating the original peers and complete target alias
+inventory. The issuer independently checks both original pidfs objects,
+the live guard FLOCK and same-UID allocator. The observer provides no
+target paths, descriptors or operation authority to the caller.
+The optional `--witness-unit` and `--witness-socket` enrollment arguments
+must identify the original Root service running the installed
+`hfcache.job_effect_witness` module with `--bootstrap`, `--execution`
+and `--socket`. The observer creates its own Root-owned socket with mode
+0660 and the dedicated service group. Its parent must be a protected local
+directory. The kernel restricts the observer's filesystem access to local
+read-only control inputs, read-only kernel metadata and removing the local
+socket. Its unit and executable must be in the existing qualification.
+The publisher retains the original issuer, observer and holder pidfs
+identities with the exact selected execution and original socket inode.
+
+Before accepting a leaf's joined result, the issuer observes the original
+pidfd signal and the disappearance of its process group. A restricted
+issuer also asks the enrolled observer to check the leaf's complete
+session in the host PID namespace. The fresh reply binds the original
+parent, leaf, phase, attempt, plan and target to that observation. Missing
+membership or a remaining session member keeps the reservation held.
+The qualified worker unit must still retire before recovery can release
+the conflicting ownership.
+
+For a bounded native effect cohort, each original process enters its
+installed role's Landlock rules at its own PID. Linux resolves the role's
+`/proc/self` rule when that process installs it. Its own live lock fdinfo,
+process identity and mount table must remain readable for the lifetime of
+the original actor. Other roles' proc files remain inaccessible. Before
+the role starts, the immutable, capability-free launcher constructs one
+direct slot per configured position and a single direct helper for each
+allowed phase. The launcher accepts only the protected unit's fixed role
+and capsule command. It opens no archive or credential source. Every
+branch executes the original setpriv policy before importing the product
+or communicating workload data. Unused helpers wait on private, single-use
+parent channels. The slot joins every helper on exit. A commissioned role
+authenticates a registered peer against the original kernel pidfs object
+from protected enrollment. The issuer independently verifies the live full
+process, fixed command, original cgroup, private mount and role interlock.
+
+Before starting a qualified effect role, provision a local
+`effect-role-enrollments` directory inside the protected provider state.
+Root owns it with mode 0750 and the dedicated service group. Bind only
+this directory read-only at
+`/etc/hfcache/storage-provider/effect-role-enrollments` in both worker
+roles. Provision a private 0700 `effect-owner` directory belonging to the
+service UID and GID under the role instance directory. A shared directory
+may be bind-mounted there in both roles. Only the writer's profile can
+create and remove sockets in that directory. The canonical renderer adds
+the v4-only rules and read-only receipt projection when passed the
+versioned `--effect-launcher` and bounded `--effect-slots`. Keep the
+role's unrelated SQL, control state, credential and opposite interlock
+masks. Its proc policy includes the kernel lock table and its own proc
+directory. On a fresh canonical installation with service group `hfcache`,
+create both directories under the qualified parents during protected
+provisioning, before activating the roles.
+
+```sh
+install -d -o root -g hfcache -m 0750 /var/lib/hfcache-storage-provider/effect-role-enrollments
+install -d -o hfcache -g hfcache -m 0700 /run/hfcache/instances/effect-owner
+```
+
+The role namespace must have a directory at the fixed public mount
+destination. A fixture uses its qualified private locations and dedicated
+UID and GID. Preserve existing case evidence and the persistent inhibitor
+when reprovisioning a runtime directory after boot.
+
+The Root installer publishes the original slot enrollment, then a
+byte-identical capability-free receipt in the projected directory using
+single-publication, fsynced files. The issuer compares both copies on
+admission and the role authenticates peers against the protected projected
+record. Retry an interrupted publication with the same original process
+and immutable inputs. Retain both records with the unit, UID and case
+evidence through physical reconciliation. They can be removed with the
+retired case after return to global ownership. A changed or missing
+record closes new admissions.
+
+The enrolled writer's single CA input comes from its protected unit.
+The canonical CentOS CA bundle symlink resolves to the system's protected
+extracted PEM. A site-specific plain CA must be a Root-owned file in the
+qualification artifact inventory. Enrollment binds its resolved inode
+and content digest. The original writer checks that binding before
+planning or arming physical work. It loads the authenticated PEM from a
+close-on-exec, kernel-sealed anonymous file, retains that file through the
+joined workflow, then restores the unit environment. Offline helpers
+receive no CA setting or certificate descriptor.

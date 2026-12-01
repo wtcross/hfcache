@@ -113,6 +113,43 @@ def _issue(f, **fields):
     return request, hashlib.sha256(body).hexdigest(), name
 
 
+def test_dispatch_consumes_original_revision_without_changing_mode(enrollment):
+    f = enrollment
+    calls = []
+
+    def dispatch(instruction, current):
+        current()
+        calls.append(instruction.action)
+        state = "draining" if instruction.action == "drain" else "running"
+        f.state = f.state.model_copy(update={"dispatch": state})
+
+    f.ledger._dispatch = dispatch
+    for action in ("drain", "resume"):
+        before = f.ledger.observe()
+        request = wire.DispatchInstruction(schema_version=2, action=action, expected=before)
+        final = f.ledger.dispatch(request, lambda: None)
+        assert request.confirms(final)
+        assert final == f.ledger.observe()
+        assert final.mode == before.mode
+        with pytest.raises(JobProtocolError):
+            f.ledger.dispatch(request, lambda: None)
+    assert calls == ["drain", "resume"]
+
+
+def test_dispatch_refuses_uncommissioned_ledger_and_pending_delivery(enrollment):
+    f = enrollment
+    request = wire.DispatchInstruction(
+        schema_version=2, action="drain", expected=f.ledger.observe()
+    )
+    with pytest.raises(JobProtocolError):
+        f.ledger.dispatch(request, lambda: None)
+    f.ledger._dispatch = lambda *_: pytest.fail("effect with pending delivery")
+    f.token = "c" * 64
+    with pytest.raises(JobProtocolError):
+        f.ledger.dispatch(request, lambda: None)
+    assert f.ledger.observe().held
+
+
 def test_exact_completed_reply_survives_epoch_change_and_reopen(enrollment):
     f = enrollment
     original = f.ledger.observe()

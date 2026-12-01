@@ -230,10 +230,10 @@ class HeldNativeIssuerFixtureStartup:
         return scope
 
     def _capture_worker_enrollment(self) -> None:
-        from hfcache.storage_sql import SCOPED_JOB_SCHEMA_VERSION  # noqa: PLC0415
+        from hfcache.storage_sql import CAPACITY_SCHEMA_VERSION  # noqa: PLC0415
 
         identity = decode_marker(self.selection).selection
-        _need(identity is not None and identity.schema_version == SCOPED_JOB_SCHEMA_VERSION)
+        _need(identity is not None and identity.schema_version == CAPACITY_SCHEMA_VERSION)
         self._capture_file(self._worker_qualification_path, protected=True)
         original = self.state.parent / "bootstrap.json"
         self._capture_file(original, protected=True)

@@ -32,6 +32,7 @@ from hfcache.job_process import observed_process_identity
 from hfcache.models import ArchiveSentinel, Reference, format_timestamp
 from hfcache.read_database import DATABASE_NAME, MIGRATIONS, ReadIndex, Statement
 from hfcache.storage_sql import (
+    CAPACITY_SCHEMA_VERSION,
     REALIZATION_ABSENCE_VERSION,
     SCOPED_JOB_SCHEMA_VERSION,
     STORAGE_PROVIDER_VERSION,
@@ -261,6 +262,7 @@ def _operational_budget(connection: sqlite3.Connection, maximum: int) -> None:
         provider_owned=version >= STORAGE_PROVIDER_VERSION,
         absences=version >= REALIZATION_ABSENCE_VERSION,
         scoped=version >= SCOPED_JOB_SCHEMA_VERSION,
+        capacity=version >= CAPACITY_SCHEMA_VERSION,
     )
     if connection.execute("SELECT (" + usage + ")<=?", (maximum,)).fetchone() != (1,):
         raise unavailable()
@@ -1014,6 +1016,7 @@ class DatabaseRestore:
             generation_id=self.selection.generation,
         )
         from hfcache.storage_sql import (  # noqa: PLC0415 - SQL-only schema witnesses
+            has_capacity_jobs,
             has_job_storage,
             has_realization_absences,
             has_scoped_jobs,
@@ -1025,6 +1028,7 @@ class DatabaseRestore:
             provider_owned = has_storage_provider(view)
             absences = has_realization_absences(view)
             scoped = has_scoped_jobs(view)
+            capacity = has_capacity_jobs(view)
             row = view.query(
                 "SELECT maintenance_digest,current_backup_digest,current_owned_digest,"
                 "snapshot_owned_digest,evidence_json FROM database_restores WHERE restore_id=?",
@@ -1231,6 +1235,7 @@ class DatabaseRestore:
             provider_owned=provider_owned,
             absences=absences,
             scoped=scoped,
+            capacity=capacity,
         )
         units.append(
             Statement(

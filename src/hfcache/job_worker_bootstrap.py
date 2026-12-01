@@ -11,6 +11,7 @@ import stat
 import sys
 import threading
 import tomllib
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from hfcache.config import ApplicationConfig
+    from hfcache.job_effect_cohort import PhaseChildren
 
 _CONFIG_BYTES = 1024 * 1024
 _DENIED_EVENTS = frozenset(
@@ -70,6 +72,11 @@ def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--expected-socket-owner-uid", type=int)
     parser.add_argument("--hub-token-file", type=Path)
     parser.add_argument("--storage-policy", type=Path)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--effect-slots", type=int)
+    group.add_argument("--effect-slot-id")
+    parser.add_argument("--effect-tree", action="store_true")
+    parser.add_argument("--effect-channel", action="append", default=[])
     parser.add_argument("--once", action="store_true")
     return parser.parse_args(argv)
 
@@ -77,8 +84,14 @@ def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     """Audit inherited FDs before reading config or touching credential sources."""
     try:
-        require_clean_inheritance()
         options = _arguments(argv)
+        # Collect only fixed inherited channel numbers before any third-party import.
+        channels = [int(item.rsplit(":", 1)[1]) for item in options.effect_channel]
+        require_clean_inheritance(frozenset((0, 1, 2, *channels)))
+        if options.effect_tree != (options.effect_slots is not None) or bool(channels) != (
+            options.effect_slot_id is not None
+        ):
+            return 20
         if options.role == "verifier":
             if options.hub_token_file is not None:
                 return 20
@@ -89,16 +102,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             os.setsid()
         # Audit policy is process-wide only in this dedicated original process.
         sys.addaudithook(deny_domain_process_creation)
-        return _run(options)
+        with ExitStack() as cohort:
+            leaves = None
+            if channels:
+                from hfcache.job_effect_cohort import (  # noqa: PLC0415
+                    PhaseChildren,
+                    inherited_channels,
+                )
+
+                leaves = PhaseChildren(options.role, inherited_channels(options.effect_channel))
+                cohort.callback(leaves.close)
+            return _run(options, leaves)
     except Exception:  # noqa: BLE001 - early refusal precedes all runtime/credential imports
         return 20
 
 
-def _run(options: argparse.Namespace) -> int:
+def _run(options: argparse.Namespace, leaves: PhaseChildren | None = None) -> int:  # noqa: PLR0915 - explicit protected original role
     from hfcache import locking  # noqa: PLC0415 - offline mode precedes shared engine imports
     from hfcache.api.lifecycle import instance_lock  # noqa: PLC0415
     from hfcache.errors import HfcacheError  # noqa: PLC0415
     from hfcache.identity import new_run_id  # noqa: PLC0415
+    from hfcache.job_effect_role_inputs import OWNER_DIRECTORY_NAME  # noqa: PLC0415
     from hfcache.job_ipc import JobClient  # noqa: PLC0415
     from hfcache.job_process import observed_identity  # noqa: PLC0415
     from hfcache.job_protocol import JobProtocolError  # noqa: PLC0415
@@ -132,14 +156,30 @@ def _run(options: argparse.Namespace) -> int:
             )
             native.private_view(os.getpid())
         stop = threading.Event()
-        identity = observed_identity(new_run_id())
+        identity = observed_identity(options.effect_slot_id or new_run_id())
         client = JobClient(
             options.controller_socket,
             role=options.role,
             expected_uid=options.expected_controller_uid,
             expected_socket_owner_uid=options.expected_socket_owner_uid,
         )
-        with instance_lock(options.instance_lock):
+        from contextlib import nullcontext  # noqa: PLC0415
+
+        if (options.effect_slots is not None or options.effect_slot_id is not None) and (
+            native is None or options.instance_lock.name != f"{options.role}.lock"
+        ):
+            raise JobProtocolError
+        with (
+            instance_lock(options.instance_lock)
+            if options.effect_slot_id is None
+            else nullcontext()
+        ) as held:
+            if options.effect_slots is not None:
+                from hfcache.job_effect_supervisor import run_supervisor  # noqa: PLC0415
+
+                if held is None or native is None:
+                    raise JobProtocolError
+                return run_supervisor(options, native, held, client)
             worker = JobWorker(
                 config,
                 client,
@@ -147,6 +187,7 @@ def _run(options: argparse.Namespace) -> int:
                 companion_path=options.companion_lock,
                 hub_token_file=options.hub_token_file,
                 native_targets=native,
+                effect_children=leaves,
             )
 
             def stopping(*_args: object) -> None:
@@ -155,7 +196,14 @@ def _run(options: argparse.Namespace) -> int:
 
             signal.signal(signal.SIGINT, stopping)
             signal.signal(signal.SIGTERM, stopping)
-            if options.once:
+            if options.effect_slot_id is not None:
+                worker.run_effect_slot(
+                    stop,
+                    options.config,
+                    options.instance_lock.parent / OWNER_DIRECTORY_NAME / "owner.sock",
+                    once=options.once,
+                )
+            elif options.once:
                 worker.run_once()
             else:
                 worker.run(stop)

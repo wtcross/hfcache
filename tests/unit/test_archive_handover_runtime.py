@@ -102,6 +102,38 @@ def test_handover_requires_qualified_native_execution(missing):
         validate_server_config_mapping(schema)
 
 
+def test_effect_budgets_are_optional_across_existing_configuration_and_bound_to_commissioning():
+    schema = _native()
+    jobs = schema["authority"]["jobs"]
+    assert (
+        "concurrency"
+        not in validate_server_config_mapping(schema).model_dump()["authority"]["jobs"]
+    )
+    jobs["concurrency"] = {}
+    with pytest.raises(ConfigurationError):
+        validate_server_config_mapping(schema)
+    jobs["handover"] = _control()
+    configured = validate_server_config_mapping(schema).authority.jobs
+    assert configured is not None
+    limits = configured.concurrency
+    assert limits is not None
+    assert limits.model_dump() == {"max_workflows": 1, "max_transfers": 1, "max_hashes": 1}
+    jobs["concurrency"] = dict.fromkeys(type(limits).model_fields, 2)
+    configured = validate_server_config_mapping(schema).authority.jobs
+    assert configured is not None
+    assert configured.concurrency is not None
+    assert configured.concurrency.max_workflows == 2
+
+
+@pytest.mark.parametrize("field", ["max_workflows", "max_transfers", "max_hashes"])
+@pytest.mark.parametrize("value", [0, 3, True, 1.5, "2"])
+def test_effect_budgets_require_a_supported_integer(field, value):
+    schema = _native()
+    schema["authority"]["jobs"].update(handover=_control(), concurrency={field: value})
+    with pytest.raises(ConfigurationError):
+        validate_server_config_mapping(schema)
+
+
 def test_injected_source_guard_cannot_create_a_native_control():
     schema = _native()
     schema["authority"]["jobs"]["handover"] = _control()

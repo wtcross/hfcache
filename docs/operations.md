@@ -184,6 +184,25 @@ reservation. A pending return still requires investigation.
 One enrollment holds at most 64 requests. See
 [recovery evidence](recovery.md#preserve-archive-and-control-authority).
 
+On a writer commissioned with aggregate limits, use the same enrolled
+operator and a fresh observation to resume work in the selected mode.
+Start the role workers after the resume. The issuer checks the stopped
+roles, settled deliveries, original interlocks and restore state before the
+selected database accepts another claim.
+
+```sh
+"$capsule/bin/python3.14" -I -B -m hfcache.archive_handover_enroll resume \
+  --qualification "$qualification" --expect-revision "$revision"
+```
+
+Before handback, run `drain` in place of `resume` with a fresh revision.
+The response confirms closure to new claims. Wait for joined workers and
+reconciled effects, retire the role units and observe the issuer again before
+authorizing the global return. A lost dispatch reply requires a fresh
+observation. Compare the controller birth, revision, mode and dispatch state
+before issuing another instruction. The observation and dispatch operations
+can never change archive mode.
+
 Normally complete and observe the return to global mode before stopping
 the issuer. Keep the original broker serving until the issuer has exited.
 If systemd has already begun stopping a scoped issuer, use the same

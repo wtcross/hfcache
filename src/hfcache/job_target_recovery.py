@@ -19,6 +19,7 @@ from pydantic import Field, JsonValue
 
 from hfcache.authority_fencing import CgroupFenceProvider
 from hfcache.job_contract import JobModel
+from hfcache.job_effect_recovery import PhysicalInspection, PhysicalRecovery
 from hfcache.job_execution import ExecutionCheckpoint
 from hfcache.job_ipc import receive_message, send_message
 from hfcache.job_process import PeerProcess, StoppedOwnerProof, observed_process_identity
@@ -219,16 +220,29 @@ class Inspection(JobModel):
     transactions: Annotated[tuple[TransactionIdField, ...], Field(max_length=1024)]
     checkpoints: Annotated[tuple[EvidenceCheckpoint, ...], Field(max_length=10000)]
     cancellation_requested: bool
+    effect: PhysicalInspection | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Inspected(JobModel):
     challenge: RunIdField
     stopped: StoppedOwnerProof
+    stopped_children: Annotated[tuple[StoppedOwnerProof, ...], Field(max_length=2)] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
     disposition: Literal["retry_ready", "hold", "complete"]
     evidence: dict[str, JsonValue]
     publications: Annotated[tuple[EvidenceCheckpoint, ...], Field(max_length=10000)]
     report: RunReport | None
     report_path: str | None
+
+    def require_original(self, request: Inspection) -> None:
+        require(
+            self.challenge == request.challenge
+            and self.stopped.worker == request.worker
+            and tuple(p.worker for p in self.stopped_children)
+            == (request.effect.children if request.effect is not None else ())
+            and all(value in request.checkpoints for value in self.publications)
+        )
 
 
 class Recheck(JobModel):
@@ -410,6 +424,70 @@ class RemoteInspection:
         self.original_owner = original_owner
         self.challenge: str | None = None
         self.drained = False
+        self.effect_observer_joined = False
+        self.recovery: PhysicalRecovery | None = None
+        self._stopped_scope: TargetAttemptScope | None = None
+        self._stopped_members: tuple[StoppedOwnerProof, ...] = ()
+
+    def stopped_members(self, scope: TargetAttemptScope) -> tuple[StoppedOwnerProof, ...]:
+        """Proofs from the authenticated observer for this exact original physical inspection."""
+        if self._stopped_scope != scope:
+            return ()
+        return self._stopped_members
+
+    @contextmanager
+    def effect_observer(self, *, required: bool) -> Iterator[None]:
+        """Retain the original observer cgroup even when its unit name is later reused."""
+        if not required:
+            yield
+            return
+        self.owner()
+        grant = self.witness.grant
+        group = os.open(
+            self.witness.observer_group, os.O_DIRECTORY | os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
+        )
+        try:
+            info = os.fstat(group)
+            require(
+                (info.st_dev, info.st_ino)
+                == (
+                    grant.observer_cgroup_device,
+                    grant.observer_cgroup_inode,
+                )
+            )
+            self.owner()
+            try:
+                yield
+            finally:
+                if self.challenge is not None:
+                    with suppress(OSError):
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    self.peer.wait_exit()
+                    while True:
+                        try:
+                            events = os.open(
+                                "cgroup.events", os.O_RDONLY | os.O_CLOEXEC, dir_fd=group
+                            )
+                            with os.fdopen(events, "rb") as stream:
+                                values = dict(
+                                    line.split() for line in stream.read(4096).splitlines()
+                                )
+                            if values.get(b"populated") == b"0":
+                                break
+                        except OSError as error:
+                            if error.errno not in {errno.ENOENT, errno.ENODEV} or (
+                                Path(f"/proc/self/fd/{group}").readlink()
+                                != Path(str(self.witness.observer_group) + " (deleted)")
+                            ):
+                                raise
+                            break
+                        time.sleep(0.2)
+                    self.effect_observer_joined = True
+                    if self.recovery is not None:
+                        self.recovery.settle()
+        finally:
+            self.effect_observer_joined = False
+            os.close(group)
 
     def join(self) -> None:
         if self.challenge is None or self.drained:
@@ -456,12 +534,11 @@ class RemoteInspection:
             Inspected,
             receive_message(self.connection, maximum=MAXIMUM, deadline=time.monotonic() + TIMEOUT),
         )
-        require(
-            answer.challenge == request.challenge
-            and answer.stopped.worker == request.worker
-            and all(value in request.checkpoints for value in answer.publications)
-        )
+        answer.require_original(request)
         self.recheck()
+        if request.effect is not None:
+            self._stopped_scope = request.scope
+            self._stopped_members = (answer.stopped, *answer.stopped_children)
         decision = ArtifactDecision(
             answer.disposition,
             {

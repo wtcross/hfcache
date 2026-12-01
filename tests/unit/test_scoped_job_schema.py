@@ -65,7 +65,7 @@ def _started(db, attempt):
     )
 
 
-def _admitted(root):
+def _admitted(root, *, provider_policy=None):
     data = seed(root)
     workflow(data)
     config = bootstrap(root)
@@ -76,7 +76,7 @@ def _admitted(root):
         require_existing=True,
     ) as index:
         jobs = JobState(LibraryState(index, config))
-        TargetState(index, config, policy(root)).bind(
+        TargetState(index, config, provider_policy or policy(root)).bind(
             "default",
             BindStorageTarget(expected_version=1, expected_spec_version=1, binding_id="original"),
             ADMIN,
@@ -114,7 +114,7 @@ def _admitted(root):
         ]
 
 
-def _begin(db, job, worker, *, grant=True):
+def _begin(db, job, worker, *, grant=True, allocation=None):
     command, digest, target, archive, events = db.execute(
         "SELECT j.command,j.intent_digest,s.target_id,s.archive_id,j.event_sequence "
         "FROM jobs j JOIN job_storage_scopes s USING(job_id) WHERE j.job_id=?",
@@ -158,6 +158,9 @@ def _begin(db, job, worker, *, grant=True):
     db.execute("INSERT INTO job_attempt_work VALUES(?,?,?)", (attempt, work, _digest(work)))
     if grant:
         assert db.execute(SCOPED_GRANT_INSERT_SQL, (attempt,)).rowcount == 1
+    if allocation is not None:
+        for unit in allocation(row):
+            db.execute(unit.sql, unit.parameters)
     db.execute("UPDATE execution_control SET claim_epoch=claim_epoch+1")
     db.execute(
         "UPDATE jobs SET state='running',state_version=state_version+1 WHERE job_id=?", (job,)
@@ -169,7 +172,13 @@ def _begin(db, job, worker, *, grant=True):
             "sequence": events + 1,
             "kind": "attempt",
             "at": NOW,
-            "data": {"attempt_id": attempt, "epoch": epoch},
+            "data": {
+                "attempt_id": attempt,
+                "epoch": epoch,
+                "worker_role": "writer" if command == "sync" else "verifier",
+                "domain_run_id": row["domain_run_id"],
+                "action": "claimed",
+            },
         }
     )
     _event(db, job, events + 1, "attempt", event=event)

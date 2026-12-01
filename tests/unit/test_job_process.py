@@ -168,8 +168,11 @@ print('clean private worker imports')
     assert child.stdout == "clean private worker imports\n"
 
 
-@pytest.mark.parametrize("escaped", [False, True])
-def test_living_session_descendant_blocks_proof_after_original_peer_exits(tmp_path, escaped):
+@pytest.mark.parametrize(
+    "child_options",
+    ["close_fds=True", "close_fds=True,process_group=0", "close_fds=True,start_new_session=True"],
+)
+def test_living_session_descendant_blocks_proof_after_original_peer_exits(tmp_path, child_options):
     path = tmp_path / "descendant.sock"
     # The dedicated driver is a subreaper only for its own disposable descendants.
     # It reaps both children so the test leaves no orphan/zombie process behind.
@@ -198,11 +201,7 @@ finally:
   except ProcessLookupError: pass
 """.replace(
         "WORKER",
-        repr(
-            _WORKER.replace("close_fds=True)", "close_fds=True,start_new_session=True)")
-            if escaped
-            else _WORKER
-        ),
+        repr(_WORKER.replace("close_fds=True)", child_options + ")")),
     )
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
         listener.bind(str(path))
@@ -230,14 +229,17 @@ finally:
                     process.stdin.write(b"exit leader\n")
                     process.stdin.flush()
                     assert process.stdout.readline() == b"leader gone\n"
-                    if escaped:
+                    if child_options.endswith("start_new_session=True"):
                         assert peer.stop_proof() is not None  # Narrow session coverage only.
                     else:
                         assert peer.stop_proof() is None
+                        assert job_process.stopped_identity(identity) is None
+                    assert peer.original_group_exited() == (child_options != "close_fds=True")
                     process.stdin.write(b"stop descendant\n")
                     process.stdin.flush()
                     assert process.stdout.readline() == b"descendant gone\n"
                     assert peer.stop_proof() is not None
+                    assert job_process.stopped_identity(identity) is not None
                     process.stdin.write(b"exit\n")
                     process.stdin.flush()
             stdout, stderr = process.communicate(timeout=5)

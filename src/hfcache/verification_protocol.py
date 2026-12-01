@@ -248,7 +248,7 @@ def connect_private(
     connected = False
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        parent = open_directory(path.parent)
+        parent = open_directory(path.parent, search_only=True)
         directory = os.fstat(parent)
         if directory.st_uid not in {0, os.geteuid()} or stat.S_IMODE(directory.st_mode) & 0o022:
             raise unavailable()

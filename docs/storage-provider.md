@@ -248,7 +248,7 @@ initialization evidence before performing normal sentinel/semantic validation.
 Only that separate validation can report Ready. Receipt bytes, observed absence
 or a missing sentinel cannot construct any of the live phase capabilities.
 
-The ordinary native API requires selected schema18, schema19 or schema20 and a fresh, separately
+The ordinary native API requires a selected owner on schema 18 through 21 and a fresh, separately
 authenticated initialization capability before admitting a new request or
 offering a queued request. The capability requires a qualified receiver for
 the entire control and archive sequence and the complete optional group of

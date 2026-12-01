@@ -11,6 +11,8 @@ from typing import Any, cast
 import pytest
 
 from hfcache.errors import OperationError, RequestError
+from hfcache.job_effect_admission import validated_target_operation
+from hfcache.job_target import PhysicalOwner, TargetExecutionFacts
 from hfcache.read_database import ReadIndexConstraintError
 from hfcache.storage_models import (
     BindStorageTarget,
@@ -247,6 +249,47 @@ def test_qualified_success_requires_private_identity_and_commits_it_atomically(k
     assert owner.query("SELECT COUNT(*) FROM storage_provider_identity_evidence") == ((2,),)
     assert state.targets.get(operation.target_id).health.status == "ready"
     validate_storage_provider_state(owner.index)
+
+
+def test_effect_admission_requires_current_private_capability_evidence(known_original):
+    owner, _, _, _, state = known_original
+    operation = admitted(known_original)
+    request = state.request(operation.operation_id)
+    context = state.claim_with_context(
+        operation.operation_id, "2" * 32, request.digest, scope=SCOPE
+    )
+    proof, custody = publication(state, operation, "2" * 32, context=context)
+    physical = PhysicalOwner(
+        target_id=request.target_id,
+        archive_id=request.spec.archive_id,
+        endpoint=proof.facts.endpoint,
+        filesystem_id=proof.facts.filesystem_id,
+        root_inode=int(proof.facts.root_inode),
+    )
+    original = PhysicalOwner(
+        target_id="default",
+        archive_id=state.targets.get("default").archive_id,
+        endpoint=proof.facts.endpoint,
+        filesystem_id="0x11",
+        root_inode=9,
+    )
+    storage = TargetExecutionFacts(
+        spec=request.spec,
+        policy=request.policy,
+        owners=tuple(sorted((original, physical), key=lambda o: o.target_id)),
+    )
+    mode, boot = request.publication_mode, proof.facts.boot_id
+    assert validated_target_operation(owner.index, storage, mode, SCOPE, boot) is None
+    commit_identity(state, operation, proof, custody)
+    assert (
+        validated_target_operation(owner.index, storage, mode, SCOPE, boot)
+        == operation.operation_id
+    )
+    other_mode = "copy" if mode == "hardlink" else "hardlink"
+    assert validated_target_operation(owner.index, storage, other_mode, SCOPE, boot) is None
+    assert validated_target_operation(owner.index, storage, mode, SCOPE, "wrong-boot") is None
+    changed = ProviderInventoryScope(SCOPE.controller_id, SCOPE.selection_digest, "6" * 64)
+    assert validated_target_operation(owner.index, storage, mode, changed, boot) is None
 
 
 def test_failure_of_final_insert_rolls_back_identity_result_health_and_lane(known_original):

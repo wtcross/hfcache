@@ -11,6 +11,29 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from hfcache.job_process import StoppedOwnerProof
+    from hfcache.job_target_recovery import Inspection
+
+
+def _stopped_children(request: Inspection) -> tuple[StoppedOwnerProof, ...]:
+    from hfcache.job_process import stopped_identity  # noqa: PLC0415 - after inheritance check
+    from hfcache.job_protocol import JobProtocolError  # noqa: PLC0415
+
+    children = () if request.effect is None else request.effect.children
+    if len({child.pid for child in children}) != len(children):
+        raise JobProtocolError
+    result = []
+    for child in children:
+        if (
+            child.pid == request.worker.pid
+            or child.uid != request.worker.uid
+            or child.boot_id != request.worker.boot_id
+            or (proof := stopped_identity(child)) is None
+        ):
+            raise JobProtocolError
+        result.append(proof)
+    return tuple(result)
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     try:
@@ -161,23 +184,40 @@ def _run(opts: argparse.Namespace) -> int:  # noqa: PLR0915 - keep the supervise
         ):
             stopped = stopped_identity(request.worker)
             require(stopped is not None)
+            checkpoints = tuple(
+                RecoveryCheckpoint(c.ordinal, c.checkpoint) for c in request.checkpoints
+            )
             decision = reconcile_attempt(
                 ArchiveLayout(root),
                 archive_id=spec.archive_id,
                 domain_run_id=request.domain_run_id,
                 config_fingerprint=request.config_fingerprint,
                 transactions=request.transactions,
-                checkpoints=tuple(
-                    RecoveryCheckpoint(c.ordinal, c.checkpoint) for c in request.checkpoints
-                ),
+                checkpoints=checkpoints,
                 cancellation_requested=request.cancellation_requested,
             )
+            if request.effect is not None:
+                from hfcache.job_effect_recovery import (  # noqa: PLC0415
+                    observe_workspace,
+                    reconcile_scoped_preparation,
+                )
+
+                with target.planning_root(target.revalidate) as pinned:
+                    workspace = observe_workspace(pinned, request.effect, request.domain_run_id)
+                decision = reconcile_scoped_preparation(
+                    request.effect,
+                    workspace,
+                    decision,
+                    transactions=request.transactions,
+                    checkpoints=checkpoints,
+                )
             send_message(
                 conn,
                 Inspected.model_validate(
                     {
                         "challenge": request.challenge,
                         "stopped": stopped,
+                        "stopped_children": _stopped_children(request),
                         "disposition": decision.disposition,
                         "evidence": decision.evidence,
                         "publications": tuple(
@@ -203,6 +243,7 @@ def _run(opts: argparse.Namespace) -> int:  # noqa: PLR0915 - keep the supervise
                 captured.validate()
                 target.revalidate()
                 require(stopped_identity(request.worker) is not None)
+                _stopped_children(request)
                 send_message(conn, Recheck(action="checked", challenge=request.challenge))
         send_message(conn, Recheck(action="drained", challenge=request.challenge))
         return 20 if response.disposition == "hold" else 0

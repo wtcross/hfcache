@@ -30,7 +30,7 @@ PREDECESSORS = {
 
 def selected_predecessor(root: Path, *, version: int = 14, legacy_state: str | None = None) -> dict:
     """Exercise the accepted predecessor migration prefix and protected cutover."""
-    assert version in {14, 15, 16, 17, 18, 19}
+    assert version in {14, 15, 16, 17, 18, 19, 20}
     assert legacy_state is None or version == 14
     chain = database.MIGRATIONS[:version]
     with (

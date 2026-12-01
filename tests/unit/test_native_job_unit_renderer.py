@@ -157,3 +157,45 @@ def test_refuses_invalid_or_conflicting_inputs_without_output(tmp_path, role, op
     result = invoke(tmp_path, role, *options)
     assert result.returncode != 0
     assert not result.stdout
+
+
+@pytest.mark.parametrize("role", ["writer", "verifier"])
+def test_effect_unit_projects_only_public_receipts_and_private_socket_directory(tmp_path, role):
+    launcher = "/opt/hfcache/releases/0.3.13/scripts/launch-native-effect-cohort.py"
+    result = invoke(
+        tmp_path,
+        role,
+        "--cohort-slice",
+        "hfcachejobs.slice",
+        "--effect-launcher",
+        launcher,
+        "--effect-slots",
+        "2",
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    public = "/etc/hfcache/storage-provider/effect-role-enrollments"
+    assert "InaccessiblePaths=/var/lib/hfcache-storage-provider" in lines
+    assert (
+        f"BindReadOnlyPaths=/var/lib/hfcache-storage-provider/effect-role-enrollments:{public}"
+        in lines
+    )
+    assert "InaccessiblePaths=/var/lib/hfcache/read-index" in lines
+    (raw,) = (line.removeprefix("ExecStart=") for line in lines if line.startswith("ExecStart="))
+    args = shlex.split(raw)
+    assert args[:6] == [
+        "/usr/bin/setpriv",
+        "--no-new-privs",
+        "/usr/bin/python3.12",
+        "-ISB",
+        launcher,
+        "/usr/bin/setpriv",
+    ]
+    assert f"path-beneath:read-file:{public}" in args
+    assert "path-beneath:read-file:/proc/locks" in args
+    assert "path-beneath:read-file:/var/lib/hfcache-storage-provider" not in args
+    directory = "/run/hfcache/instances/effect-owner"
+    assert (f"path-beneath:read-file,make-sock,remove-file:{directory}" in args) == (
+        role == "writer"
+    )
+    assert (f"ReadWritePaths={directory}" in lines) == (role == "writer")

@@ -961,7 +961,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ("hfcache.api.auth", "eec8243c530fa132d93f6167ad72ab9b72b3433c7e7e9343690a67d07f8e8653"),
         (
             "hfcache.server_config",
-            "d0125f6dc7b0742bf8073e6b9226ba2e97501fdd14a0baeeb12084be0bb5af98",
+            "6790378e728b69eb901d842c0bd0f41be58a0d65d17bb16636577f69a4e59532",
         ),
         (
             "hfcache.api.ui_serving",
@@ -1107,7 +1107,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.verification",
-            "514f20c1bf4fb8cc185a804bddb9b0f6c28bf895a2bb8c888b1892c4bae26251",
+            "e34d09935ea98dda5b4dc5a7423deeb0bf609b8a46eb7521ccf8ff54c821c5cc",
         ),
         (
             "pydantic._internal._generate_schema",

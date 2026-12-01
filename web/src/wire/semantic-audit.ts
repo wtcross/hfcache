@@ -266,7 +266,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         // Native provider selection and the stock authority marker affect daemon
         // startup. UI bootstrap fields and capabilities retain their wire semantics.
         "ui.bootstrap":
-            "adb236520f8b407efd8696614c84fb4446523181911bb0ede88bb08ba0a7b43b",
+            "6ce76105f36fc933e48b1532022fa8af6ab4df34cad428a8de0f3e0b53831c58",
         "hfcache.ui_models._subject":
             "95f069e06fd22ae562ee1796f9ce50868994ae13c79c56261f76d2835e732d44",
         "hfcache.ui_models._prefix":

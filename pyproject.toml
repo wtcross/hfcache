@@ -123,6 +123,7 @@ src = ["src", "tests"]
 "tests/unit/test_storage_provider_fixture_initial_transition_native.py" = "py312"
 "scripts/host-helper.py" = "py312"
 "scripts/install-container-release.py" = "py312"
+"scripts/launch-native-effect-cohort.py" = "py312"
 "scripts/prepare-host-helper.py" = "py312"
 "src/hfcache/host_protocol.py" = "py312"
 "src/hfcache/host_policy.py" = "py312"

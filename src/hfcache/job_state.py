@@ -15,6 +15,7 @@ from hfcache.api.auth import Capability, require_capability
 from hfcache.database_restore_schema import RESTORE_USAGE
 from hfcache.errors import HfcacheError, OperationError, RequestError
 from hfcache.identity import new_run_id, parse_run_id
+from hfcache.job_capacity_schema import CAPACITY_USAGE_SQL, FAIR_JOB_BYTES
 from hfcache.job_contract import ItemState
 from hfcache.job_contract import JobState as Lifecycle
 from hfcache.job_identity import (
@@ -58,6 +59,7 @@ from hfcache.models import format_timestamp
 from hfcache.read_database import Statement
 from hfcache.scoped_job_schema import SCOPED_USAGE_SQL
 from hfcache.storage_sql import (
+    has_capacity_jobs,
     has_job_storage,
     has_realization_absences,
     has_scoped_jobs,
@@ -178,6 +180,7 @@ def job_usage_sql(
     provider_owned: bool = False,
     absences: bool = False,
     scoped: bool = False,
+    capacity: bool = False,
 ) -> str:
     """One fixed operational budget expression for current or historical SQL.
 
@@ -192,6 +195,8 @@ def job_usage_sql(
             "(" + _USAGE + "+(SELECT COALESCE(SUM(1024+length(CAST(snapshot_json AS BLOB))),0) "
             "FROM job_storage_scopes))"
         )
+    if capacity:
+        usage = f"({usage}+{CAPACITY_USAGE_SQL})"
     if scoped:
         usage = f"({usage}+{SCOPED_USAGE_SQL})"
     if provider_owned:
@@ -210,6 +215,7 @@ def selected_job_usage_sql(snapshot: ReadSnapshot) -> str:
         provider_owned=has_storage_provider(snapshot),
         absences=has_realization_absences(snapshot),
         scoped=has_scoped_jobs(snapshot),
+        capacity=has_capacity_jobs(snapshot),
     )
 
 
@@ -723,6 +729,9 @@ class JobState:
             provider_owned = has_storage_provider(snapshot)
             absences = has_realization_absences(snapshot)
             scoped = has_scoped_jobs(snapshot)
+            capacity = has_capacity_jobs(snapshot)
+        if capacity:
+            extra_bytes += FAIR_JOB_BYTES
         storage_capture = None
         coalesce_sql = _COALESCE
         usage_sql = job_usage_sql(
@@ -730,6 +739,7 @@ class JobState:
             provider_owned=provider_owned,
             absences=absences,
             scoped=scoped,
+            capacity=capacity,
         )
         if storage_owned:
             from hfcache.storage_job_scope import (  # noqa: PLC0415 - historical schema12 seam

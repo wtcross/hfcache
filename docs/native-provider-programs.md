@@ -74,7 +74,7 @@ partial effects retain custody for recovery under the original operation.
    startup. The broker checks the approved release sources and each role's
    selected controller, selection, libc and actual protected source bytes
    against the approved capsule.
-3. Verify that the selected owner uses schema18, schema19 or schema20 and that the
+3. Verify that the selected owner uses schema 18 through 21 and that the
    broker holds the original API and SQL lock loans. Check fresh authenticated
    initialization readiness for the selected policy. For a separately enrolled named
    disposable service pair, verify the captured systemd principal, original

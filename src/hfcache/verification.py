@@ -891,7 +891,11 @@ class VerificationOutcome:
 
 
 def verify_targets(
-    resolved: Sequence[Resolved], *, started_at: datetime, now: datetime | None = None
+    resolved: Sequence[Resolved],
+    *,
+    started_at: datetime,
+    now: datetime | None = None,
+    content_progress: Callable[[ExecutionProgress], None] | None = None,
 ) -> VerificationOutcome:
     """Verify everything that resolved, and account for what it cost.
 
@@ -903,6 +907,7 @@ def verify_targets(
     reads = ReadSet()
     covered = []
     hooks = current_execution()
+    progress = hooks.record_progress if hooks is not None else content_progress
     read_totals: dict[RepositoryIdentity, int] = {}
     failed: set[RepositoryIdentity] = set()
     for item in resolved:
@@ -910,11 +915,11 @@ def verify_targets(
             continue
         before = reads.bytes_read
         target = item.target
-        if target is not None and hooks is not None:
+        if target is not None and progress is not None:
             identity = target.identity
 
             def measured(delta: int, identity: RepositoryIdentity = identity) -> None:
-                hooks.record_progress(
+                progress(
                     ExecutionProgress(
                         repository_type=identity.type,
                         repository_id=identity.id,
@@ -935,11 +940,11 @@ def verify_targets(
             read_totals[target.identity] = (
                 read_totals.get(target.identity, 0) + reads.bytes_read - before
             )
-    if hooks is not None:
+    if progress is not None:
         for identity, total in sorted(read_totals.items()):
             if identity in failed:
                 continue
-            hooks.record_progress(
+            progress(
                 ExecutionProgress(
                     repository_type=identity.type,
                     repository_id=identity.id,

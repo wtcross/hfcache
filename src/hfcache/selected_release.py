@@ -53,6 +53,7 @@ from hfcache.storage_provider_bootstrap import (
     _local,
 )
 from hfcache.storage_sql import (
+    CAPACITY_SCHEMA_VERSION,
     INITIALIZATION_ABSENCE_VERSION,
     SCOPED_JOB_SCHEMA_VERSION,
     TARGET_JOB_SCHEMA_VERSION,
@@ -400,6 +401,9 @@ class _PublishedUpgrade:
                 (INITIALIZATION_ABSENCE_VERSION, TARGET_JOB_SCHEMA_VERSION),
                 (INITIALIZATION_ABSENCE_VERSION, SCOPED_JOB_SCHEMA_VERSION),
                 (TARGET_JOB_SCHEMA_VERSION, SCOPED_JOB_SCHEMA_VERSION),
+                (INITIALIZATION_ABSENCE_VERSION, CAPACITY_SCHEMA_VERSION),
+                (TARGET_JOB_SCHEMA_VERSION, CAPACITY_SCHEMA_VERSION),
+                (SCOPED_JOB_SCHEMA_VERSION, CAPACITY_SCHEMA_VERSION),
             }
         )
         if not settings.fixture:
@@ -480,6 +484,7 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
     require_current_backup: bool = False,
     schema_upgrade: tuple[Path, dict[str, str]] | None = None,
     prior_schema_upgrade: tuple[Path, dict[str, str]] | None = None,
+    first_schema_upgrade: tuple[Path, dict[str, str]] | None = None,
 ) -> Generator[ReleaseCheck]:
     _require(
         (current_backup is None) == (current_logical_sha256 is None)
@@ -490,19 +495,26 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
         )
     )
     _require(prior_schema_upgrade is None or schema_upgrade is not None)
-    upgrade = prior = None
-    if schema_upgrade is not None:
-        upgrade = _PublishedUpgrade.read(settings, schema_upgrade[0], version=len(MIGRATIONS))
-        _require(upgrade.hashes == schema_upgrade[1])
-    if prior_schema_upgrade is not None and upgrade is not None:
-        prior = _PublishedUpgrade.read(
-            settings, prior_schema_upgrade[0], version=upgrade.root.initial_selection.schema_version
-        )
-        _require(
-            prior.hashes == prior_schema_upgrade[1]
-            and upgrade.root.predecessor_publication_id == prior.prepared.publication_id
-        )
-    chain = tuple(step for step in (prior, upgrade) if step is not None)
+    _require(first_schema_upgrade is None or prior_schema_upgrade is not None)
+    verified: list[tuple[str, _PublishedUpgrade]] = []
+    version = len(MIGRATIONS)
+    for prefix, supplied in (
+        ("", schema_upgrade),
+        ("prior_", prior_schema_upgrade),
+        ("first_", first_schema_upgrade),
+    ):
+        if supplied is None:
+            break
+        step = _PublishedUpgrade.read(settings, supplied[0], version=version)
+        _require(step.hashes == supplied[1])
+        if verified:
+            _require(
+                verified[-1][1].root.predecessor_publication_id == step.prepared.publication_id
+            )
+        verified.append((prefix, step))
+        version = step.root.initial_selection.schema_version
+    chain = tuple(step for _, step in reversed(verified))
+    upgrade = chain[-1] if chain else None
     cutover_schema = chain[0].root.initial_selection.schema_version if chain else len(MIGRATIONS)
     root, root_digest, service = _bound_proposals(
         settings, root_path, service_path, cutover_schema=cutover_schema
@@ -676,26 +688,17 @@ def _hold(  # noqa: PLR0913, PLR0915, PLR0917 - one retained deployment/SQL lock
                 "sql_lock": list(sql),
                 "backup_manifest_sha256": image.manifest_digest,
                 **current_proof,
-                **(
-                    {
-                        **{"prior_" + key: value for key, value in prior.hashes.items()},
-                        "prior_upgrade_artifact_identities": [
-                            list(facts[:2]) for facts in _original_files(prior.paths())
-                        ],
-                    }
-                    if prior is not None
-                    else {}
-                ),
-                **(
-                    {
-                        **upgrade.hashes,
-                        "upgrade_artifact_identities": [
-                            list(facts[:2]) for facts in _original_files(upgrade.paths())
-                        ],
-                    }
-                    if upgrade is not None
-                    else {}
-                ),
+                **{
+                    prefix + key: value
+                    for prefix, step in verified
+                    for key, value in step.hashes.items()
+                },
+                **{
+                    prefix + "upgrade_artifact_identities": [
+                        list(facts[:2]) for facts in _original_files(step.paths())
+                    ]
+                    for prefix, step in verified
+                },
             }
 
         check()
@@ -717,6 +720,7 @@ def hold_selected_release(  # noqa: PLR0913 - independently bound installer appr
     require_current_backup: bool = False,
     schema_upgrade: tuple[Path, dict[str, str]] | None = None,
     prior_schema_upgrade: tuple[Path, dict[str, str]] | None = None,
+    first_schema_upgrade: tuple[Path, dict[str, str]] | None = None,
 ) -> Generator[ReleaseCheck]:
     """Called by the independently installed maintenance runtime, after external drain.
 
@@ -746,5 +750,6 @@ def hold_selected_release(  # noqa: PLR0913 - independently bound installer appr
         require_current_backup=require_current_backup,
         schema_upgrade=schema_upgrade,
         prior_schema_upgrade=prior_schema_upgrade,
+        first_schema_upgrade=first_schema_upgrade,
     ) as verify:
         yield verify

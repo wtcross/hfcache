@@ -1236,6 +1236,7 @@ _SCHEMA_UPGRADE_DIGESTS = {
     "upgrade_final_sha256",
 }
 _PRIOR_UPGRADE_DIGESTS = {"prior_" + key for key in _SCHEMA_UPGRADE_DIGESTS}
+_FIRST_UPGRADE_DIGESTS = {"first_" + key for key in _SCHEMA_UPGRADE_DIGESTS}
 _HELPER_POLICY = Path("/etc/hfcache/host-helper-policy.json")
 _HELPER_DEPLOYMENT = Path("/etc/hfcache/host-helper-deployment.json")
 _STOCK_SOCKETS = tuple(
@@ -1277,15 +1278,18 @@ def _upgrade_approval(raw):
         refuse("invalid independent selected release approval")
     digests = _UPGRADE_DIGESTS
     version = value["schema_version"]
-    if version not in {1, 2, 3, 4}:
+    if version not in {1, 2, 3, 4, 5}:
         refuse("invalid independent selected release approval")
-    if version in {3, 4}:  # separately published selected database upgrade
+    if version in {3, 4, 5}:  # separately published selected database upgrade
         fields |= _SCHEMA_UPGRADE_DIGESTS
         digests = digests | _SCHEMA_UPGRADE_DIGESTS
-    if version == 4:  # noqa: PLR2004 - independently approved original 18 through 19 upgrade
+    if version in {4, 5}:
         fields |= _PRIOR_UPGRADE_DIGESTS
         digests = digests | _PRIOR_UPGRADE_DIGESTS
-    if version == 2 or (version in {3, 4} and "current_backup" in value):  # noqa: PLR2004
+    if version == 5:  # noqa: PLR2004 - three separately protected schema publications
+        fields |= _FIRST_UPGRADE_DIGESTS
+        digests = digests | _FIRST_UPGRADE_DIGESTS
+    if version == 2 or (version in {3, 4, 5} and "current_backup" in value):  # noqa: PLR2004
         fields |= {"current_backup", "current_logical_sha256"}
         digests = digests | {"current_logical_sha256"}
         name = value.get("current_backup")
@@ -1682,6 +1686,9 @@ def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capabilit
     prior = getattr(options, "prior_schema_upgrade_proposal", None)
     if (prior is not None) != ("prior_upgrade_root_sha256" in approval):
         refuse("prior schema upgrade requires its separate approval and root proposal")
+    first = getattr(options, "first_schema_upgrade_proposal", None)
+    if (first is not None) != ("first_upgrade_root_sha256" in approval):
+        refuse("first schema upgrade requires its separate approval and root proposal")
     old = approval["previous_release"]
     previous_dir = local(PREFIX / "releases" / old)
     previous = _verify_stage(previous_dir)
@@ -1729,6 +1736,16 @@ def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capabilit
         **current_backup,
         **(
             {
+                "first_schema_upgrade": (
+                    local(first),
+                    {key: approval["first_" + key] for key in _SCHEMA_UPGRADE_DIGESTS},
+                )
+            }
+            if first is not None
+            else {}
+        ),
+        **(
+            {
                 "prior_schema_upgrade": (
                     local(prior),
                     {key: approval["prior_" + key] for key in _SCHEMA_UPGRADE_DIGESTS},
@@ -1751,7 +1768,11 @@ def upgrade_selected(options):  # noqa: PLR0912, PLR0915 - one stopped capabilit
         proof = verify()
         if schema_upgrade is not None and any(
             proof.get(key) != approval[key]
-            for key in (_SCHEMA_UPGRADE_DIGESTS | (_PRIOR_UPGRADE_DIGESTS if prior else set()))
+            for key in (
+                _SCHEMA_UPGRADE_DIGESTS
+                | (_PRIOR_UPGRADE_DIGESTS if prior else set())
+                | (_FIRST_UPGRADE_DIGESTS if first else set())
+            )
         ):
             refuse("published schema lineage differs from independent approval")
         if current_backup:
@@ -1869,6 +1890,7 @@ def main():  # noqa: PLR0912 - four separately guarded installation modes and lo
         "service-proposal",
         "schema-upgrade-proposal",
         "prior-schema-upgrade-proposal",
+        "first-schema-upgrade-proposal",
         "workspace",
         "maintenance-wheel",
     ):

@@ -194,16 +194,17 @@ class StartupOFDLoan:
         self._owner._validate_loan(self)  # noqa: SLF001 - original owner validates its loan
 
 
-def open_directory(path: Path) -> int:
+def open_directory(path: Path, *, search_only: bool = False) -> int:
     """Open every directory component without following symlinks."""
     if not path.is_absolute() or ".." in path.parts:
         raise OSError
-    descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    access = os.O_PATH if search_only else os.O_RDONLY
+    descriptor = os.open("/", access | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         for part in path.parts[1:]:
             following = os.open(
                 part,
-                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                access | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                 dir_fd=descriptor,
             )
             os.close(descriptor)

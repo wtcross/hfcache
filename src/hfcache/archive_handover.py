@@ -66,6 +66,29 @@ class HandoverState(JobModel):
     revision: RunIdField
 
 
+class DispatchInstruction(JobModel):
+    """Fresh host-root request to change claim dispatch within the observed archive mode."""
+
+    schema_version: Annotated[int, Field(strict=True, ge=2, le=2)]
+    action: Literal["resume", "drain"]
+    expected: HandoverState
+
+    @model_validator(mode="after")
+    def changes_dispatch(self) -> Self:
+        if self.expected.held or (self.expected.dispatch == "running") != (self.action == "drain"):
+            message = "dispatch instruction requires a settled observation and a change of state"
+            raise ValueError(message)
+        return self
+
+    def confirms(self, final: HandoverState) -> bool:
+        return final.revision != self.expected.revision and final == self.expected.model_copy(
+            update={
+                "revision": final.revision,
+                "dispatch": "running" if self.action == "resume" else "draining",
+            }
+        )
+
+
 class HandoverApproval(JobModel):
     schema_version: _VERSION = 1
     request_id: RunIdField
@@ -235,7 +258,7 @@ def completed_handover(approval: HandoverApproval, final: HandoverState) -> bool
 class HandoverLedger:
     """Receipts record delivery. Only the supplied original controller may transition SQL."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - independent enrolled controls and delivery fence
         self,
         approval_directory: Path,
         receipt_directory: Path,
@@ -243,9 +266,11 @@ class HandoverLedger:
         snapshot: Callable[[str], HandoverState],
         transition: Callable[[HandoverApproval, str, Callable[[], None]], None],
         delivery: DeliveryFence,
+        dispatch: Callable[[DispatchInstruction, Callable[[], None]], None] | None = None,
     ) -> None:
         self._snapshot = snapshot
         self._transition = transition
+        self._dispatch = dispatch
         self._delivery = delivery
         self._revision = new_run_id()
         self._pid = os.getpid()
@@ -305,6 +330,31 @@ class HandoverLedger:
                 state = state.model_copy(update={"held": True})
             self._validate()
             return state
+
+    def dispatch(
+        self, request: DispatchInstruction, validate_peer: Callable[[], None]
+    ) -> HandoverState:
+        with self._guard():
+            perform = self._dispatch
+            if perform is None or self._stopped or self._return_only:
+                raise JobProtocolError
+            self._settled(release=False)
+            _need(self._delivery.outstanding() is None)
+            _need(request.expected == self._state(self._revision))
+            # Consume the revision even if the SQL commit or its response is ambiguous.
+            self._revision = new_run_id()
+
+            def current() -> None:
+                validate_peer()
+                self._validate()
+                _need(self._delivery.outstanding() is None)
+                _need(request.expected == self._state(request.expected.revision))
+
+            current()
+            perform(request, current)
+            final = self._state(self._revision)
+            _need(request.confirms(final))
+            return final
 
     def _approved(self, request_id: str) -> tuple[HandoverApproval, _Acceptance]:
         body, info = _read(self._approval, request_id + ".json", approval=True)

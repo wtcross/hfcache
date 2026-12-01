@@ -427,3 +427,15 @@ epoch and publication keeps its identity. Reopen the selected successor with
 its renewed protected enrollment. The schema19 release refuses schema20.
 A rollback requires the verified predecessor image and compatible release
 under the original fenced owner. Copying a lock does not reproduce custody.
+
+## Upgrade a selected schema20 owner
+
+Drain the selected owner and use the protected freeze, prepare and publish
+sequence with the complete predecessor image. Schema 21 preserves the first
+twenty checksums, every scoped grant, the mode and the handover hold. Renew
+the protected enrollment for the new selected schema. Capacity and scheduler
+metadata start empty, with a zero observation revision. An unresolved old
+attempt holds new allocations until its original producers and effects are
+reconciled. A restart or an elapsed lease never credits its space. A restored
+image retains scheduler state and physical obligations under paused dispatch.
+See [scoped capacity and scheduling](database-authority.md#scoped-capacity-and-scheduling).

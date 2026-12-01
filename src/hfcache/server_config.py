@@ -341,6 +341,14 @@ class NativeHandoverConfig(_Strict):
                 _invalid("native handover paths must be separate from protected resources")
 
 
+class JobConcurrencyConfig(_Strict):
+    """Aggregate limits for the qualified two-slot native worker profile."""
+
+    max_workflows: int = Field(default=1, ge=1, le=2)
+    max_transfers: int = Field(default=1, ge=1, le=2)
+    max_hashes: int = Field(default=1, ge=1, le=2)
+
+
 class JobRuntimeConfig(_Strict):
     """Restart-only private worker bindings; never editable Library intent."""
 
@@ -352,10 +360,13 @@ class JobRuntimeConfig(_Strict):
     writer_uid: int = Field(ge=0)
     verifier_uid: int = Field(ge=0)
     qualification_file: AbsolutePath | None = None
+    concurrency: JobConcurrencyConfig | None = Field(default=None, exclude_if=lambda v: v is None)
     handover: NativeHandoverConfig | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def separate_roles(self) -> Self:
+        if self.concurrency is not None and self.handover is None:
+            _invalid("concurrency limits require a commissioned native handover endpoint")
         paths = (self.writer_socket, self.verifier_socket, self.companion_lock)
         if len(set(paths)) != len(paths):
             _invalid("private worker endpoints and companion lock must be distinct")

@@ -95,6 +95,8 @@ if TYPE_CHECKING:
     from hfcache.archive_scope import ArchiveScopeReservation
     from hfcache.archive_scope_identity import ArchiveCustodyIdentity
     from hfcache.authority_fencing import StartupInterlock
+    from hfcache.job_effect_admission import AdmittedEffect, JobEffectDispatcher
+    from hfcache.job_effect_protocol import WorkerEffectClaim, WorkerEffectDecline, WorkerEffectPlan
     from hfcache.job_models import JobPrincipal, StoredJobDetail
     from hfcache.job_process import PeerProcess, StoppedOwnerProof
     from hfcache.job_protocol import ProcessIdentity, WorkerIdentity, WorkerRole
@@ -107,6 +109,7 @@ if TYPE_CHECKING:
     )
     from hfcache.locking import BorrowedExclusiveLock
     from hfcache.read_database import SQLRow
+    from hfcache.server_config import JobConcurrencyConfig
     from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
 
 _ACTIVE = "('claimed','running','stopping','uncertain')"
@@ -219,6 +222,7 @@ class JobController:
         authorize_scheduled: Callable[[str], bool] | None = None,
         native_targets: NativeJobTargets | None = None,
         recovery_qualification: Path | None = None,
+        concurrency: JobConcurrencyConfig | None = None,
     ) -> None:
         if (
             type(worker_secret) is not bytes
@@ -235,6 +239,9 @@ class JobController:
             self._usage_sql = selected_job_usage_sql(view)
             self._has_provider_schema = bool(
                 view.query("SELECT 1 FROM sqlite_master WHERE name='storage_provider_requests'")
+            )
+            self._has_capacity_schema = bool(
+                view.query("SELECT 1 FROM sqlite_master WHERE name='job_capacity_allocations'")
             )
             self._has_scope_schema = bool(
                 view.query("SELECT 1 FROM sqlite_master WHERE name='archive_execution_mode'")
@@ -258,6 +265,13 @@ class JobController:
         self.native_targets = native_targets
         self._target_provider: SelectedNativeProviderLane | None = None
         self.recovery_qualification = recovery_qualification
+        self._effects: JobEffectDispatcher | None = None
+        if concurrency is not None:
+            from hfcache.job_effect_admission import JobEffectDispatcher  # noqa: PLC0415
+
+            if native_targets is None or recovery_qualification is None:
+                raise JobProtocolError
+            self._effects = JobEffectDispatcher(self, concurrency)
         self._origin_pins: dict[str, WorkerUnitPin] = {}
         self._target_peers: dict[tuple[WorkerRole, str], tuple[PeerProcess, int]] = {}
         self._closed = False
@@ -473,6 +487,8 @@ class JobController:
                 validate_source()
                 if self._provider_owns_slot():
                     raise JobProtocolError
+            if self._effects is not None:
+                self._effects.invalidate_tickets()
             self._write(
                 (
                     Statement(
@@ -524,6 +540,7 @@ class JobController:
                     "SELECT held,delivery_digest FROM archive_handover_hold WHERE singleton=1"
                 )
                 != ((expected_hold, delivery_digest),)
+                or self._planning_work()
                 or self._attempts()
                 or self._reservations
                 or self._origin_pins
@@ -602,6 +619,14 @@ class JobController:
     def _register(self, identity: ProcessIdentity, role: str) -> str:
         physical = tuple(getattr(identity, name) for name in _PHYSICAL)
         where = "role=? AND " + " AND ".join(name + "=?" for name in _PHYSICAL)
+        # The original incarnation rows are immutable. Repeated authenticated progress and
+        # capacity checks need no write transaction. Concurrent first registrations still
+        # converge on the one selected writer below.
+        existing = self._query(
+            "SELECT incarnation_id FROM execution_incarnations WHERE " + where, (role, *physical)
+        )
+        if len(existing) == 1:
+            return existing[0][0]
         rows = self._write(
             (
                 Statement(
@@ -691,8 +716,58 @@ class JobController:
             raise JobProtocolError
         return True
 
+    def drain_dispatch(self, current: Callable[[], None]) -> None:
+        """Compare with the observed owner under the same exclusion as worker claims."""
+        with self._dispatch:
+            current()
+            self._check_dispatch_mode()
+            self.stop_accepting()
+
+    def resume_dispatch(self, live: TransitionGuard, current: Callable[[], None]) -> None:
+        """Resume this mode only with its original interlocks and no unfinished effects."""
+        from hfcache.database_restore import assert_no_restore_holds  # noqa: PLC0415
+
+        native = self.native_targets
+        if (
+            native is None
+            or type(live) is not TransitionGuard
+            or live.request.operation != "runtime_start"
+            or live.request.identity_digest != native.settings.selection_digest
+            or [(g.device, g.inode) for g in live.request.interlocks if g.role == "archive"]
+            != [native.lock_inode]
+        ):
+            raise JobProtocolError
+        with self._dispatch:
+            current()
+            self._check_dispatch_mode()
+            assert_no_restore_holds(self.index)
+            if (
+                self._closed
+                or self._attempts()
+                or self._origin_pins
+                or self._reservations
+                or self._provider_owns_slot()
+            ):
+                raise JobProtocolError
+            proof = live.validate()
+            statement = Statement(
+                "UPDATE execution_control SET mode='running' WHERE singleton=1 "
+                "AND mode IN ('paused','draining') AND current_incarnation_id=? "
+                "AND execution_id=? RETURNING mode",
+                (self.controller_incarnation_id, self.binding.execution_id),
+                require_rows=True,
+            )
+            if self.index.submit(
+                (statement,),
+                guard=lambda: live.commit_guard(proof),
+                before_commit=self._provider_dispatch_idle,
+            ).result() != (("running",),):
+                raise JobProtocolError
+
     def stop_accepting(self) -> None:
         with self._dispatch:
+            if self._effects is not None:
+                self._effects.invalidate_tickets()
             self._write(
                 (
                     Statement(
@@ -772,7 +847,13 @@ class JobController:
         return True
 
     def _register_target_peer(
-        self, request: WorkerClaim | WorkerScopedHello, peer: PeerProcess
+        self,
+        request: WorkerClaim
+        | WorkerScopedHello
+        | WorkerEffectPlan
+        | WorkerEffectClaim
+        | WorkerEffectDecline,
+        peer: PeerProcess,
     ) -> bool:
         native = self.native_targets
         profile = request.target_profile
@@ -806,9 +887,7 @@ class JobController:
             registered = [k for k in self._target_peers if k[0] == role]
             if len(registered) >= _MAX_REGISTERED_ROLE_PEERS:
                 for candidate in registered:
-                    try:
-                        self._target_peers[candidate][0].check()
-                    except JobProtocolError:
+                    if self._target_peers[candidate][0].original_exited():
                         self._target_peers.pop(candidate)[0].close()
                         break
                 else:
@@ -990,8 +1069,17 @@ class JobController:
             schema_version=request.schema_version,
             scope=scope,
             cancel_requested=bool(rows[0][0]),
-            control="continue" if self._control()[2] == "running" else "drain",
+            control=self._report_control(scope.attempt_id, self._control()[2]),
         )
+
+    def _report_control(self, attempt_id: str, mode: str) -> Literal["continue", "drain"]:
+        if mode == "running" or (
+            mode == "draining"
+            and self._effects is not None
+            and self._effects.may_finish_during_drain(attempt_id)
+        ):
+            return "continue"
+        return "drain"
 
     def claim(self, request: WorkerClaim, peer: PeerProcess) -> ClaimReply:
         request = decode_message(WorkerClaim, request)
@@ -1005,6 +1093,12 @@ class JobController:
                     schema_version=1, outcome="idle", reason="draining" if held else "busy"
                 )
             return self._pull(request, peer)
+
+    @property
+    def effect_dispatch(self) -> JobEffectDispatcher:
+        if self._effects is None:
+            raise JobProtocolError
+        return self._effects
 
     def scoped_owner(self, request: WorkerScopedHello, peer: PeerProcess) -> ArchiveCustodyIdentity:
         request = decode_message(WorkerScopedHello, request)
@@ -1032,6 +1126,9 @@ class JobController:
                 return ClaimIdle(schema_version=1, outcome="idle", reason="draining")
             if not self._check_dispatch_mode():
                 raise JobProtocolError
+            if self._effects is not None:
+                self._peer(request.worker, peer, request.role)
+                return ClaimIdle(schema_version=1, outcome="idle", reason="authorization")
             negotiated = WorkerClaim(
                 schema_version=TARGET_JOB_VERSION,
                 action="claim",
@@ -1380,7 +1477,7 @@ class JobController:
             "action": action,
         }
 
-    def _claim(
+    def _claim(  # noqa: PLR0913 - charge physical admission with its leased attempt
         self,
         detail: StoredJobDetail,
         request: WorkerClaim | WorkerScopedClaim,
@@ -1388,6 +1485,7 @@ class JobController:
         *,
         peer: PeerProcess | None = None,
         before_commit: Callable[[], bool] | None = None,
+        effect: AdmittedEffect | None = None,
     ) -> Claimed | None:
         now = self._now()
         execution_id, epoch, mode = self._control()
@@ -1429,7 +1527,7 @@ class JobController:
             "target_id": detail.intent.target_id,
             "archive_id": detail.intent.archive_id,
             "specification_digest": detail.job.intent_digest,
-            "domain_run_id": new_run_id(),
+            "domain_run_id": new_run_id() if effect is None else effect.ticket.domain_run_id,
             "config_fingerprint": materialize_job(
                 self.index, detail.job.job_id, detail.intent, self.jobs.library.bootstrap
             ).fingerprint(),
@@ -1466,6 +1564,16 @@ class JobController:
                 raise JobProtocolError
             scope_units = (Statement(SCOPED_GRANT_INSERT_SQL, identifier),)
             size += SCOPED_GRANT_BYTES
+            if self._has_capacity_schema:
+                from hfcache.job_capacity_schema import (  # noqa: PLC0415
+                    CAPACITY_ROW_BYTES,
+                    CONTROL_ROW_BYTES,
+                )
+
+                size += CONTROL_ROW_BYTES if effect is None else CAPACITY_ROW_BYTES
+            if effect is not None:
+                effect.reply(lease)
+                scope_units += effect.units(lease.scope.attempt_id)
             # The schema checks the exact sealed grant for each incumbent and the
             # candidate in the same transaction. The owner already holds its local guards.
             exclusion = (
@@ -1473,6 +1581,12 @@ class JobController:
                 "ON c.execution_id=m.execution_id AND "
                 "c.current_incarnation_id=m.controller_incarnation_id WHERE m.mode='scoped') "
             )
+        proof_parameters: tuple[str, ...] = ()
+        if effect is not None:
+            from hfcache.job_effect_admission import LATEST_VALIDATION  # noqa: PLC0415
+
+            exclusion += "AND (" + LATEST_VALIDATION + ")=? "
+            proof_parameters = (effect.ticket.intent.target_id, effect.validation_operation)
         units = (
             Statement(
                 "INSERT INTO job_attempts("
@@ -1496,6 +1610,7 @@ class JobController:
                     execution_id,
                     epoch,
                     self.controller_incarnation_id,
+                    *proof_parameters,
                     detail.job.job_id,
                     number - 1,
                     detail.job.job_id,
@@ -1708,7 +1823,9 @@ class JobController:
             pinned.require_retired()
             return pinned.origin
 
-    def release_origin(self, attempt_id: str) -> None:
+    def release_origin(
+        self, attempt_id: str, *, joined_observer: RemoteInspection | None = None
+    ) -> None:
         with self._mutex:
             if grant := self._reservations.get(attempt_id):
 
@@ -1724,8 +1841,25 @@ class JobController:
                     ) != ((1,),):
                         raise JobProtocolError
 
-                grant.retire(reconciled)
+                    if self._has_capacity_schema:
+                        from hfcache.job_capacity import read_allocation  # noqa: PLC0415
+
+                        if joined_observer is not None and joined_observer.recovery is not None:
+                            original = joined_observer.recovery
+                            if (
+                                original.observer is not joined_observer
+                                or original.reservation is not grant
+                                or original.controller is not self
+                            ):
+                                raise JobProtocolError
+                            original.retire()
+                        elif read_allocation(self.index, attempt_id) is not None:
+                            raise JobProtocolError
+
+                grant.retire(reconciled, observer=joined_observer)
                 del self._reservations[attempt_id]
+                if self._effects is not None:
+                    self._effects.forget_reconciled(attempt_id)
             if pin := self._origin_pins.pop(attempt_id, None):
                 pin.close()
             if peer := self._peers.pop(attempt_id, None):
@@ -1762,9 +1896,10 @@ class JobController:
     ) -> ArchiveScopeReservation | None:
         if not attempt["scoped"]:
             return None
-        # Preparation cannot drive mutation checkpoints or authorize an outcome.
         if not isinstance(report.payload, StartedPayload | HeartbeatPayload | DrainPayload):
-            raise JobProtocolError
+            if self._effects is None:
+                raise JobProtocolError
+            self._effects.require_report(report, peer)
         if attempt["state"] not in {"claimed", "running"} and not isinstance(
             report.payload, DrainPayload
         ):
@@ -1801,7 +1936,7 @@ class JobController:
             if (
                 reservation is not None
                 and ack.control == "continue"
-                and self._control()[2] != "running"
+                and self._report_control(scope.attempt_id, self._control()[2]) != "continue"
             ):
                 raise JobProtocolError
             return ack
@@ -1832,8 +1967,8 @@ class JobController:
             sequence=report.sequence,
             payload_digest=digest,
             control="drain"
-            if mode != "running" or isinstance(report.payload, DrainPayload)
-            else "continue",
+            if isinstance(report.payload, DrainPayload)
+            else self._report_control(scope.attempt_id, mode),
         )
         encoded_ack = _json(ack)
         guard, parameters = (
@@ -1856,6 +1991,15 @@ class JobController:
                 "AND a.state=? AND c.mode=?) "
             )
             phase_parameters = (scope.attempt_id, attempt["state"], mode)
+            if mode == "draining" and ack.control == "continue":
+                # Beginning a protected handover can leave the dispatch mode 'draining'.
+                # Recheck its independent hold and cancellation in the same transaction.
+                phase_guard += (
+                    "AND EXISTS(SELECT 1 FROM archive_handover_hold WHERE singleton=1 "
+                    "AND held=0 AND delivery_digest IS NULL) AND EXISTS(SELECT 1 FROM jobs "
+                    "WHERE job_id=? AND cancellation_requested=0) "
+                )
+                phase_parameters += (scope.job_id,)
         units = (
             Statement(
                 "INSERT INTO job_worker_messages(message_id,attempt_id,sequence,job_id,"
@@ -2852,6 +2996,7 @@ class JobController:
         protected descendant qualification and archive observations happen before
         one guarded SQL unit records their durable decision.
         """
+        from hfcache.job_effect_recovery import RecoveryRecord  # noqa: PLC0415
         from hfcache.job_execution import ExecutionCheckpoint  # noqa: PLC0415
         from hfcache.job_observation import JobObservations  # noqa: PLC0415
         from hfcache.paths import ArchiveLayout  # noqa: PLC0415
@@ -2874,6 +3019,13 @@ class JobController:
             self._scope_owner is None or attempt["attempt_id"] not in self._reservations
         ):
             return "hold"
+        inspection = None
+        if attempt["scoped"] and self._has_capacity_schema:
+            from hfcache.job_effect_recovery import physical_inspection  # noqa: PLC0415
+
+            inspection = physical_inspection(self.index, attempt["attempt_id"])
+            if inspection is not None and remote is None:
+                return "hold"
         worker = self._worker_identity(attempt)
         if remote is None:
             if self._fencing is None or not self._observe_stopped(attempt):
@@ -2967,8 +3119,13 @@ class JobController:
                             for c in checkpoints
                         ),
                         cancellation_requested=requested,
+                        effect=inspection,
                     )
                 )
+                if inspection is not None:
+                    from hfcache.job_effect_recovery import qualify_stopped_effect  # noqa: PLC0415
+
+                    decision = qualify_stopped_effect(self, scope, remote, decision, inspection)
                 if not self._record_stopped(attempt, proof):
                     return "hold"
                 # Recording the original stop advances its durable event sequence.
@@ -3074,6 +3231,19 @@ class JobController:
             parameters = (recovery_id,)
             fence_body = _json(fence)
             cost = len(proof.encode()) + len(fence_body.encode()) + 8192 + len(detail.items) * 8192
+            record = RecoveryRecord(
+                recovery_id,
+                detail.job.job_id,
+                attempt["attempt_id"],
+                self.controller_incarnation_id,
+                disposition,
+                original[0][0],
+                hashlib.sha256(fence_body.encode()).hexdigest(),
+                fence_body,
+                proof_digest,
+                proof,
+                format_timestamp(now),
+            )
             units = [
                 Statement(
                     (
@@ -3085,17 +3255,7 @@ class JobController:
                     + self._usage_sql
                     + "+?<=?",
                     (
-                        recovery_id,
-                        detail.job.job_id,
-                        attempt["attempt_id"],
-                        self.controller_incarnation_id,
-                        disposition,
-                        original[0][0],
-                        hashlib.sha256(fence_body.encode()).hexdigest(),
-                        fence_body,
-                        proof_digest,
-                        proof,
-                        format_timestamp(now),
+                        *record,
                         attempt["attempt_id"],
                         attempt["last_sequence"],
                         cost,
@@ -3289,23 +3449,53 @@ class JobController:
                     "SELECT disposition FROM job_recovery_records WHERE recovery_id=?", parameters
                 )
             )
+            if remote is not None and inspection is not None:
+                from hfcache.job_capacity import read_allocation  # noqa: PLC0415
+                from hfcache.job_effect_recovery import PhysicalRecovery  # noqa: PLC0415
+
+                reservation = self._reservations.get(attempt["attempt_id"])
+                peer = self._peers.get(attempt["attempt_id"])
+                pin = self._origin_pins.get(attempt["attempt_id"])
+                allocation = read_allocation(self.index, attempt["attempt_id"])
+                stopped_digest = decision.evidence.get("effect_stop_digest")
+                if (
+                    reservation is None
+                    or allocation is None
+                    or allocation.released
+                    or allocation.plan_digest != inspection.proposal.plan_digest
+                    or peer is None
+                    or pin is None
+                    or not isinstance(stopped_digest, str)
+                    or remote.recovery is not None
+                ):
+                    raise JobProtocolError
+                remote.recovery = PhysicalRecovery(
+                    self, reservation, remote, peer, pin, allocation, record, stopped_digest
+                )
             if remote is not None:
                 remote.recheck()
             elif target is not None:
                 target.revalidate()
-            if self._write(tuple(units)) != ((disposition,),):
+            if remote is not None and remote.recovery is not None:
+                if not remote.recovery.commit(tuple(units)):
+                    raise _capacity()
+            elif self._write(tuple(units)) != ((disposition,),):
                 raise _capacity()
             if remote is None and disposition in {"adopted", "cancelled", "retry_ready"}:
                 self.release_origin(attempt["attempt_id"])
             return disposition
 
+    def _planning_work(self) -> bool:
+        return self._effects is not None and bool(self._effects.planning_jobs())
+
     def drain(self) -> None:
         self.stop_accepting()
         deadline = time.monotonic() + self.limits.drain_seconds
-        while self._attempts() or self._reservations:
+        while self._attempts() or self._reservations or self._planning_work():
             if (
                 self.observe_stopped()
                 and not self._reservations
+                and not self._planning_work()
                 and not any(attempt["scoped"] for attempt in self._attempts())
             ):
                 return

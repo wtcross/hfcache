@@ -287,6 +287,7 @@ class AuthorityRuntime:
                 self.jobs,
                 worker_secret=secret,
                 intent_lock_path=settings.companion_lock,
+                concurrency=getattr(settings, "concurrency", None),
                 authorize=self.authorize,
                 fencing=self._fence,
                 native_targets=self._native_job_targets(bootstrap, identity),
@@ -1074,6 +1075,7 @@ class AuthorityRuntime:
             snapshot=binding.observe,
             transition=binding.transition,
             delivery=binding,
+            dispatch=binding.dispatch,
         )
         try:
             ledger.check_startup(release=False)
@@ -1282,16 +1284,22 @@ class AuthorityRuntime:
                     controller.recovery_origin(hello.attempt_id)
 
                 remote = RemoteInspection(connection, peer, witness, live, original_owner)
+                physical = False
+                if attempt["scoped"] and controller._has_capacity_schema:  # noqa: SLF001
+                    from hfcache.job_capacity import read_allocation  # noqa: PLC0415
+
+                    physical = read_allocation(controller.index, hello.attempt_id) is not None
                 disposition = None
                 try:
-                    disposition = controller.recover_stopped(
-                        attempt_id=hello.attempt_id, archive_lock=owner, remote=remote
-                    )
-                    remote.finish(disposition)
+                    with remote.effect_observer(required=physical):
+                        disposition = controller.recover_stopped(
+                            attempt_id=hello.attempt_id, archive_lock=owner, remote=remote
+                        )
+                        remote.finish(disposition)
                 finally:
                     remote.join()
-                    if disposition in {"adopted", "cancelled", "retry_ready"}:
-                        controller.release_origin(hello.attempt_id)
+                    if not physical and disposition in {"adopted", "cancelled", "retry_ready"}:
+                        controller.release_origin(hello.attempt_id, joined_observer=remote)
 
     def require_writable(self) -> None:
         try:

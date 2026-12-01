@@ -2338,6 +2338,40 @@ result allowance. Final item facts use a separate compact versioned classificati
 and digest of the validated repository result. They neither truncate nor replace
 the full original result, including long errors and warnings.
 
+### Scoped resource accounting
+
+Schema 21 retains one `job_capacity_allocations` row per physical v4 attempt
+and one `job_capacity_controls` marker per newly sealed control-only v3
+attempt.
+The grant's primary key identifies the exact attempt, epoch, execution,
+controller, worker and frozen storage scope. The allocation records its
+revision, remaining bytes, reserved transfer/hash slots, admission limits,
+live free-space observation and safety floor. `capacity_clock` orders live
+samples and changes to physical obligations. The scheduler keeps bounded
+per-job visit and queue information. All these tables belong to the selected
+writer and the whole-image backup. Reservation values use nonnegative SQLite
+integers. Job metadata limits charge the finite SQL rows independently of the
+physical space they describe.
+
+The original physical proposal is canonical UTF-8 JSON, at most 4 KiB.
+Its SHA-256 covers the exact stored bytes. It carries the plan digest and
+commit, the Sync transaction or Verify publication and manifest, the
+captured root device and inode, geometry, sizing and requested slots.
+The proposal survives every later sample or resize. Frozen storage scope
+supplies target identity and quota domain. A missing domain and the
+protected names `unknown` and `original-unknown` require exclusive use
+across every potentially shared domain.
+
+Parent and child phase pins retain separate immutable challenges. Each
+standalone child records the exact parent and child boot, UID, PID, start
+ticks, session and process group. A Sync joins its transfer child before
+arming its hash child under the original parent pin. Verify has one child.
+A joined preparation stores one bounded canonical receipt and its digest.
+It compares the exact original child joins and retains the allocation.
+The protected retirement ties every parent pin and child challenge to the
+original stopped effect proof and frozen target reconciliation. The whole
+image preserves these records with scheduler cursors and queue reasons.
+
 ### Measured progress and event retention
 
 Migration 8 appends current measurement rows and permanent event-retention floors.

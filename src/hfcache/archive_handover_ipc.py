@@ -13,7 +13,7 @@ from contextlib import ExitStack, closing, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hfcache.archive_handover import HandoverResult, HandoverState
+from hfcache.archive_handover import DispatchInstruction, HandoverResult, HandoverState
 from hfcache.host_protocol import (
     HostProtocolError,
     LivePeer,
@@ -58,7 +58,9 @@ def _require_operator(peer: LivePeer) -> None:
     peer.check()
 
 
-def _request(value: dict[str, object]) -> tuple[str, str] | None:
+def _request(value: dict[str, object]) -> tuple[str, str] | DispatchInstruction | None:
+    if value.get("action") in ("resume", "drain"):
+        return decode_message(DispatchInstruction, value)
     _require(type(value.get("schema_version")) is int and value["schema_version"] == 1)
     if value.get("action") == "observe" and set(value) == {"action", "schema_version"}:
         return None
@@ -192,7 +194,12 @@ class NativeHandoverServer:
             peer.check()
             response: dict[str, object]
             try:
-                result = self.ledger.observe() if request is None else self.ledger.apply(*request)
+                if isinstance(request, DispatchInstruction):
+                    result = self.ledger.dispatch(request, lambda: _require_operator(peer))
+                elif request is None:
+                    result = self.ledger.observe()
+                else:
+                    result = self.ledger.apply(*request)
             except JobProtocolError:
                 response = _REFUSED
             else:
@@ -294,8 +301,10 @@ def exchange(
                     and reply["schema_version"] == 1
                     and reply["outcome"] == "ok"
                 )
-                if instruction is None:
-                    return decode_message(HandoverState, reply["data"])
+                if instruction is None or isinstance(instruction, DispatchInstruction):
+                    state = decode_message(HandoverState, reply["data"])
+                    _require(instruction is None or instruction.confirms(state))
+                    return state
                 result = decode_message(HandoverResult, reply["data"])
                 _require((result.request_id, result.approval_sha256) == instruction)
                 return result

@@ -391,6 +391,11 @@ process lifetime uncertain. They cannot release the active slot. Controller-vali
 descendant evidence, plus required artifact reconciliation, precedes any replacement.
 Workers retain the archive lock and independent companion lease through joined
 execution. Drain stops new claims while preserving active reports and ownership.
+During an ordinary dispatch drain, a native effect slot that already confirmed
+its original phase can finish its sealed preparation under the same capacity
+checks. An unconfirmed slot cannot start its first phase. Cancellation or a
+protected lock handover stops further allocations and helper starts. Joined
+helpers can still report their original completion evidence.
 The companion remains held while the original outcome or drain is acknowledged.
 After the command joins its producers, the worker seals its domain callbacks
 and takes its final progress snapshot before sending the outcome. Reports and
@@ -439,6 +444,57 @@ The private scoped pull returns `repository_busy` when the first queued
 preparation for that role is waiting for an active attempt on the same
 target and repository. Changing the requested branch or SHA leaves the hold
 in place. The authenticated legacy pull retains its existing `busy` reply.
+
+### Scoped transfer and verification admission
+
+Private protocol version 4 first offers one read-only planning ticket to the
+registered worker. The ticket identifies the frozen job, original worker,
+target and revision of the capacity ledger. It carries no execution lease.
+Planning and admitted attempts share the workflow limit. If a planner
+exits before admission, its original pidfd lets the scheduler offer that
+place again. Draining invalidates pending tickets. Their places remain charged
+until the original worker returns its completed plan or declines the ticket,
+or its pidfd confirms exit. A protected change of mode waits for these planners.
+During listing, a worker sends the original request and the ID of the ticket
+it holds. The controller returns the same frozen ticket after checking both
+the ID and the original request. A cancelled job or
+revoked ticket closes the bounded listing and the worker acknowledges its return.
+If the companion lock, original trust or read-only plan is unavailable, the
+worker releases its planning guards and declines that exact ticket. If guard
+release or delivery of the decline is uncertain, that slot exits. The selected
+writer can reclaim an outstanding seat once the original pidfd confirms exit.
+Releasing a physical reservation requires the separate producer termination
+and reconciliation checks.
+The worker resolves the immutable source or publication and measures the
+target filesystem before asking the selected writer for an attempt. Admission
+checks that the ticket, plan and target still match. An exclusive native
+provider validation must have completed successfully for the frozen target,
+physical filesystem, provider policy and publication mode during this boot
+and authority selection. The most recent target observation must still name
+that operation. Hardlink publication requires a positive hardlink probe.
+Workers recheck the mount, identity and free space passively during scoped
+work. Run a fresh provider Validate under the maintenance barrier if the
+matching evidence is missing. One SQL transaction
+then assigns the repository, workflow, file-transfer and hash slots and the
+remaining physical byte reservation. The worker can start the admitted
+phase only after authenticating the original custodian and receiving its
+kernel exclusion for that attempt.
+
+Scheduling rotates among eligible targets and repositories. Each bounded
+selection page excludes jobs already offered to a live planner. A job waiting
+for free space leaves unrelated candidates eligible on the next visit.
+If a peer changes the shared ledger between a physical sample and its SQL
+update, the worker samples the same pinned filesystem again. A superseded
+allocation, genuine space refusal or uncertain commit stops new work. An unknown shared
+quota is charged against every possibly related reservation. The owner
+rechecks space at each physical allocation and before publication. A failed
+check stops further allocation and keeps private state with its attempt
+until its producers have stopped and its effects have been reconciled.
+A lost claim or lock-delivery reply stays with the original attempt through
+fencing and reconciliation. Private version 3 retains its preparation-only grant.
+An idle slot exits when dispatch reports a drain. It makes no further claims.
+The protected [aggregate limits](configuration.md#database-authority-boundary)
+apply across all active attempts, including attempts awaiting reconciliation.
 
 ### Native target job workers
 
@@ -521,6 +577,11 @@ site=("$CAPSULE_SHA256" --server-copy "$SERVER_COPY" --policy-copy "$POLICY_COPY
 "$python" -IB "$renderer" observer "${site[@]}" --observer-guard "$RELEASE/scripts/restrict-native-observer-ioctl.py" > hfcache-job-recovery@.service
 systemd-analyze verify hfcache-job-writer.service hfcache-job-verifier.service 'hfcache-job-recovery@.service'
 ```
+
+For a scoped fixture, add `--effect-launcher "$RELEASE/scripts/launch-native-effect-cohort.py" --effect-slots 1`
+to the writer and verifier render commands. Qualify a single slot first.
+Increase the slot count only within the qualified workflow and phase budgets
+after drain, conflict exclusion and stale-owner recovery have been demonstrated.
 
 Use the canonical `hfcache:hfcache` account with the enrolled service UID/GID,
 and both `authority.jobs` UIDs equal to the API UID. The writer and verifier use

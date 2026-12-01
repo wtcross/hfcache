@@ -32,7 +32,7 @@ def _refuse() -> ConfigurationError:
 def _parent(path: Path) -> tuple[int, tuple[tuple[int, int], ...]]:
     if not path.is_absolute() or str(path) == "/" or ".." in path.parts:
         raise _refuse()
-    descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    descriptor = os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
     lineage = []
     try:
         root = os.fstat(descriptor)
@@ -42,7 +42,7 @@ def _parent(path: Path) -> tuple[int, tuple[tuple[int, int], ...]]:
         for part in path.parent.parts[1:]:
             child = os.open(
                 part,
-                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                 dir_fd=descriptor,
             )
             os.close(descriptor)

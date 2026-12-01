@@ -543,7 +543,7 @@ The protected JSON approval contains the following shared fields.
 
 | Field | Independent original or target observation |
 | --- | --- |
-| `schema_version`, `previous_release` | Integer 1, 2 or 3 and the exact previously selected manual-writer release ID |
+| `schema_version`, `previous_release` | Approval version (1 through 5) and the exact previously selected manual-writer release ID |
 | `previous_index_sha256`, `target_manifest_sha256`, `target_index_sha256` | SHA-256 of the respective complete raw files |
 | `app_image`, `caddy_image` | Verified locally imported target IDs, each prefixed with `sha256:` |
 | `marker_identity`, `marker_sha256` | Selected marker's numeric device/inode pair and raw SHA-256 |
@@ -570,16 +570,16 @@ all tables, then checks the stopped source against that backup. The
 original publication manifest and the current backup manifest serve
 distinct purposes and both digests enter the release evidence.
 
-For a schema19 preimage and schema20 successor, follow the same protected
-sequence using the verified schema19 predecessor and schema20 maintenance
-wheel. Preserve both bundles, all original interlock identities, root and
+For a 19→20 or 20→21 upgrade, follow the same protected sequence using the
+verified predecessor and the maintenance wheel for the selected successor.
+Preserve both bundles, all original interlock identities, root and
 service proposals and the published marker. The installed maintenance
 package must have the exact module bytes of the wheel in the proposed
 release. Supplying a wheel file alone cannot select the new release.
 
 For approval schema 3, bind the common fields to the original cutover,
 release and locks. Use the device/inode and SHA-256 of the **published
-schema19 or schema20 marker** for `marker_identity` and `marker_sha256`. Include
+successor marker** for `marker_identity` and `marker_sha256`. Include
 `upgrade_root_sha256` and `upgrade_service_sha256`, the SHA-256 of the two
 upgrade proposal files, and `upgrade_preimage_sha256` and
 `upgrade_final_sha256`, the SHA-256 of each sealed backup's `manifest.json`.
@@ -604,6 +604,12 @@ the original cutover, its verified preimage, every preserved table and its
 final publication. The
 later preimage may include independently verified intervening activity. The
 current-backup fields apply to subsequent rotations of an evolved schema20.
+
+For three separate publications (18→19→20→21), use approval schema 5.
+Supply the 18→19 proposal with `--first-schema-upgrade-proposal` and the
+four corresponding `first_upgrade_*` digests. Supply 19→20 as the prior
+proposal and 20→21 as the latest. The selected release verifier retains and
+checks every original publication, its predecessor link and both images.
 
 The current independently qualified deployment descriptor binds its
 `identity_digest` to the SHA-256 of the approval file's exact bytes. Prepare

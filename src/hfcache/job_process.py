@@ -343,6 +343,18 @@ class PeerProcess:
         if not any(events & select.POLLIN for _, events in poller.poll()):
             raise JobProtocolError
 
+    def original_exited(self) -> bool:
+        """Check only the registered process, never its descendants or outstanding effects."""
+        if self._pidfd < 0:
+            raise JobProtocolError
+        poller = select.poll()
+        poller.register(self._pidfd, select.POLLIN)
+        return any(events & select.POLLIN for _, events in poller.poll(0))
+
+    def original_group_exited(self) -> bool:
+        """The original pidfd signalled and its kernel process group is absent."""
+        return self.original_exited() and _kernel_group_absent(self.identity.process_group)
+
     def stop_proof(self) -> StoppedOwnerProof | None:
         """Original death plus two empty observations; unknown facts never pass."""
         try:

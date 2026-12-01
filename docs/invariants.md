@@ -1738,6 +1738,11 @@ approvals bind an observed revision to one original controller and
 qualification. Their selected SQL reservation precedes receipt publication
 and blocks new claims through durable completion on the original enrollment.
 A restart observes this reservation even when its configured paths change.
+Effect admission binds the original worker, frozen plan and remaining byte
+charge to the sealed claim. The selected writer accounts for every potentially
+shared capacity domain and the aggregate worker budgets before granting a
+physical phase. Planning tickets grant no phase or write rights. A stopped
+worker retains its charge through independent producer and target reconciliation.
 Orderly shutdown retains its control and worker reporting
 channels until the handback is settled in global mode. See
 [archive ownership](archive-ownership.md) and
@@ -1883,8 +1888,10 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   mutation. Missing/aliased/overlapping/wrong bindings never fall back locally or
   initialize from missing identity. Disable/retire/unmount requires drained work,
   reconciled effects and proven stopped/fenced executors. Timeouts cannot prove
-  blocked NFS I/O ended. Preserve one global mutation slot, SQL authority,
-  consumer/whole-Library trust and fourteen read-only MCP tools. Distinct exports
+  blocked NFS I/O ended. The global profile has one mutation slot. A commissioned
+  scoped issuer retains the original global lock, one effective executor per
+  target and exclusive ownership of each mutating repository. Both preserve one
+  SQL writer, consumer/whole-Library trust and fourteen read-only MCP tools. Distinct exports
   do not prove independent capacity domains. Backups/restore retain exact target
   references; unavailable evidence holds affected work, never substitutes a root.
   A qualified read groups observed copies by repository. Each locator binds
@@ -1909,7 +1916,7 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   installation receipt to a separate client observation of the exact direct
   mount. Its storage identity, sentinel and executor drain require live proof.
   Registered native initialization requires the complete protected
-  three-role program enrollment, a selected schema18, schema19 or schema20 owner, and fresh
+  three-role program enrollment, a selected owner on schema 18 through 21, and fresh
   policy-scoped readiness of the original registration. An existing-child
   terminal refusal binds the original stopped pre-mkdir creator and the
   separately stopped release of its same parent control mount before SQL

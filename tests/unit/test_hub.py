@@ -34,6 +34,7 @@ from huggingface_hub.errors import (
     RevisionNotFoundError,
 )
 
+from hfcache import scoped_preparation
 from hfcache.credentials import RepositoryScope, ResolvedToken, TokenSource
 from hfcache.errors import ExitCode, SynchronizationError
 from hfcache.hub import (
@@ -50,6 +51,7 @@ from hfcache.hub import (
     verify_tls,
 )
 from hfcache.identity import CommitSha, RepositoryIdentity
+from hfcache.job_protocol import JobProtocolError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -905,3 +907,69 @@ def test_client_skips_identity_request_when_no_account_is_configured():
     client(api).require_identity("")
 
     assert api.calls == []
+
+
+@pytest.mark.parametrize(
+    ("rows", "accepted", "visited"),
+    [
+        (("dir/", "dir/b", "other/", "other/a"), True, 4),
+        (("dir/", "dir/a", "dir/b", "dir/c", "never"), False, 4),
+        (("a/", "b/", "c/", "d/", "f", "never"), False, 5),
+        (("a/", "a/f", "b/", "c/", "b/f", "never"), False, 5),
+    ],
+)
+def test_scoped_listing_stops_at_first_excess_file_or_row(rows, accepted, visited, monkeypatch):
+    monkeypatch.setattr(scoped_preparation, "_MAX_FILES", 2)
+    seen = []
+    closed = []
+
+    def listing():
+        try:
+            for name in rows:
+                seen.append(name)
+                yield Entry(name.rstrip("/"), None if name.endswith("/") else 1)
+        finally:
+            closed.append(True)
+
+    api = FakeApi(tree=listing())
+    context = client(api).scoped_tree(
+        MODEL, CommitSha(SHA), maximum_rows=4, check_current=lambda: None
+    )
+    if accepted:
+        with context as stream:
+            assert [item.path for item in scoped_preparation._freeze_members(stream)] == [
+                "dir/b",
+                "other/a",
+            ]
+    else:
+        with context as stream, pytest.raises((SynchronizationError, JobProtocolError)):
+            scoped_preparation._freeze_members(stream)
+    assert len(seen) == visited
+    assert closed == [True]
+
+
+def test_scoped_listing_closes_original_sdk_iterator_on_revocation():
+    seen = []
+    closed = []
+
+    def listing():
+        try:
+            for n in range(130):
+                seen.append(n)
+                yield Entry(str(n), None)
+        finally:
+            closed.append(True)
+
+    def current():
+        if len(seen) == 64:
+            raise JobProtocolError
+
+    with (
+        client(FakeApi(tree=listing())).scoped_tree(
+            MODEL, CommitSha(SHA), maximum_rows=130, check_current=current
+        ) as stream,
+        pytest.raises(JobProtocolError),
+    ):
+        list(stream)
+    assert seen == list(range(64))
+    assert closed == [True]

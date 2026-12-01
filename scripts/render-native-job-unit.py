@@ -8,6 +8,7 @@ ARCHIVE = Path("/srv/hfcache")
 GLOBAL = Path("/run/hfcache/hfcache.lock")
 BOOTSTRAP = "/etc/hfcache/storage-provider/bootstrap.json"
 VOLUMES = "/etc/hfcache/storage-provider/kernel/nfs-volumes"
+MAX_EFFECT_SLOTS = 16
 READ = "read-file"
 WRITE = READ + ",write-file,truncate"
 TREE = WRITE + ",remove-dir,remove-file,make-dir,make-reg,make-sym,refer"
@@ -154,6 +155,22 @@ def site_selection(args):
     ):
         msg = "observer requires its protected versioned native release launcher"
         raise ValueError(msg)
+    launcher = getattr(args, "effect_launcher", None)
+    slots = getattr(args, "effect_slots", None)
+    if (launcher is None) != (slots is None) or (
+        launcher is not None
+        and (
+            observer
+            or type(slots) is not int
+            or not 1 <= slots <= MAX_EFFECT_SLOTS
+            or not re.fullmatch(
+                r"/opt/hfcache/releases/[0-9]+(?:\.[0-9]+){2}/scripts/launch-native-effect-cohort\.py",
+                launcher,
+            )
+        )
+    ):
+        msg = "the bounded worker requires a qualified versioned cohort launcher and slot count"
+        raise ValueError(msg)
     if args.hub_credential and not writer:
         msg = "only the writer accepts an encrypted Hub credential source"
         raise ValueError(msg)
@@ -169,7 +186,22 @@ def site_selection(args):
     return server, jobs, policy
 
 
-def render(args):
+def effect_projection(jobs, writer, lines, rules):
+    public = "/etc/hfcache/storage-provider/effect-role-enrollments"
+    sockets = checked_path(jobs.instance_lock_directory / "effect-owner")
+    lines.append(
+        f"BindReadOnlyPaths=/var/lib/hfcache-storage-provider/effect-role-enrollments:{public}"
+    )
+    rules[READ].extend(["/proc/locks", public])
+    if writer:
+        lines.append(f"ReadWritePaths={sockets}")
+        rules["read-file,make-sock,remove-file"] = [sockets]
+    else:
+        lines.append(f"ReadOnlyPaths={sockets}")
+        rules[READ].append(sockets)
+
+
+def render(args):  # noqa: PLR0912, PLR0915 - one ordered systemd unit
     server, jobs, policy = site_selection(args)
     writer = args.role == "writer"
     observer = args.role == "observer"
@@ -247,6 +279,8 @@ def render(args):
                 str(jobs.writer_uid),
             ]
         )
+    if getattr(args, "effect_launcher", None):
+        effect_projection(jobs, writer, lines, rules)
     if writer:
         ca = "/etc/pki/tls/certs/ca-bundle.crt"
         rules[READ].extend([ca, "/etc/hosts", "/etc/resolv.conf", "/etc/nsswitch.conf"])
@@ -289,6 +323,16 @@ def render(args):
             str(GLOBAL.parent),
         ]
     )
+    if getattr(args, "effect_launcher", None):
+        entry.extend(["--effect-slots", str(args.effect_slots)])
+        command = [
+            "/usr/bin/setpriv",
+            "--no-new-privs",
+            "/usr/bin/python3.12",
+            "-ISB",
+            args.effect_launcher,
+            *command,
+        ]
     if observer:
         command = [
             "/usr/bin/setpriv",
@@ -317,6 +361,8 @@ def main():
     parser.add_argument(
         "--observer-guard", help="Absolute versioned path to the observer ioctl launcher"
     )
+    parser.add_argument("--effect-launcher", help="Qualified versioned finite-cohort launcher")
+    parser.add_argument("--effect-slots", type=int, help="Number of original one-use role slots")
     parser.add_argument("--cohort-slice", help="Qualified nondelegated writer/verifier slice")
     parser.add_argument(
         "--mask", action="append", default=[], help="Additional site-private path to hide"

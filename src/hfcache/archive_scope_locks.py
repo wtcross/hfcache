@@ -84,6 +84,34 @@ def _operation(descriptor: int, offset: int, kind: int) -> None:
     )
 
 
+def require_ranges(descriptor: int, expected: dict[int, int]) -> None:
+    info = os.fstat(descriptor)
+    with Path(f"/proc/self/fdinfo/{descriptor}").open("rb") as stream:
+        body = stream.read(_MAX_FDINFO + 1)
+    if len(body) > _MAX_FDINFO:
+        raise unavailable()
+    ranges = {}
+    for line in body.splitlines():
+        fields = line.split()
+        if (
+            len(fields) != _LOCK_FIELDS
+            or fields[0] != b"lock:"
+            or fields[2:4] != [b"OFDLCK", b"ADVISORY"]
+        ):
+            continue
+        major, minor, inode = fields[6].split(b":")
+        if (
+            fields[5] != b"-1"
+            or (int(major, 16), int(minor, 16), int(inode))
+            != (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
+            or fields[7] != fields[8]
+        ):
+            raise unavailable()
+        ranges[int(fields[7])] = {b"WRITE": fcntl.F_WRLCK, b"READ": fcntl.F_RDLCK}[fields[4]]
+    if ranges != expected:
+        raise unavailable()
+
+
 class KernelRanges:
     """A separate description for each grant; closing another job cannot release it."""
 
@@ -108,31 +136,7 @@ class KernelRanges:
     def require(self) -> None:
         if self.fd < 0 or not self._expected:
             raise unavailable()
-        info = os.fstat(self.fd)
-        with Path(f"/proc/self/fdinfo/{self.fd}").open("rb") as stream:
-            body = stream.read(_MAX_FDINFO + 1)
-        if len(body) > _MAX_FDINFO:
-            raise unavailable()
-        ranges = {}
-        for line in body.splitlines():
-            fields = line.split()
-            if (
-                len(fields) != _LOCK_FIELDS
-                or fields[0] != b"lock:"
-                or fields[2:4] != [b"OFDLCK", b"ADVISORY"]
-            ):
-                continue
-            major, minor, inode = fields[6].split(b":")
-            if (
-                fields[5] != b"-1"
-                or (int(major, 16), int(minor, 16), int(inode))
-                != (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
-                or fields[7] != fields[8]
-            ):
-                raise unavailable()
-            ranges[int(fields[7])] = {b"WRITE": fcntl.F_WRLCK, b"READ": fcntl.F_RDLCK}[fields[4]]
-        if ranges != self._expected:
-            raise unavailable()
+        require_ranges(self.fd, self._expected)
 
     def release_last(self, offset: int) -> None:
         self.require()

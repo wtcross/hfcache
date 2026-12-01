@@ -28,6 +28,7 @@ from hfcache.authority_schema import AUTHORITY_SCHEMA
 from hfcache.database_restore_schema import DATABASE_RESTORE_SCHEMA
 from hfcache.errors import HfcacheError, SafetyError
 from hfcache.job_attempt_schema import JOB_ATTEMPT_SCHEMA
+from hfcache.job_capacity_schema import CAPACITY_SCHEMA, capacity_schema_current
 from hfcache.job_progress_schema import JOB_PROGRESS_SCHEMA
 from hfcache.job_recovery_schema import JOB_RECOVERY_SCHEMA
 from hfcache.job_schedule_schema import JOB_SCHEDULE_SCHEMA
@@ -48,6 +49,7 @@ from hfcache.storage_provider_physical_schema import PHYSICAL_ID_SCHEMA
 from hfcache.storage_provider_schema import STORAGE_PROVIDER_SCHEMA
 from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
 from hfcache.storage_sql import (
+    CAPACITY_SCHEMA_VERSION,
     INITIALIZATION_ABSENCE_VERSION,
     PHYSICAL_ID_VERSION,
     SCOPED_JOB_SCHEMA_VERSION,
@@ -289,6 +291,7 @@ MIGRATIONS = (
     Migration(INITIALIZATION_ABSENCE_SCHEMA),
     Migration(TARGET_JOB_SCHEMA),
     Migration(SCOPED_JOB_SCHEMA),
+    Migration(CAPACITY_SCHEMA),
 )
 
 
@@ -393,6 +396,7 @@ def _schema_identity(
         or not 1 <= version <= len(MIGRATIONS)
         or not provider_evidence_schema_current(connection, version)
         or not target_job_schema_current(connection, version)
+        or not capacity_schema_current(connection, version)
     ):
         raise _failure()
     held = connection.execute("SELECT version,checksum FROM read_index_schema ORDER BY version")
@@ -466,9 +470,11 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
                 INITIALIZATION_ABSENCE_VERSION,
                 TARGET_JOB_SCHEMA_VERSION,
                 SCOPED_JOB_SCHEMA_VERSION,
+                CAPACITY_SCHEMA_VERSION,
             } and (
                 not provider_evidence_schema_current(connection, number)
                 or not target_job_schema_current(connection, number)
+                or not capacity_schema_current(connection, number)
                 or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
             ):
                 raise _failure()  # noqa: TRY301 - validate within this transactional migration

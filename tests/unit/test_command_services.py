@@ -12,16 +12,21 @@ from typer.testing import CliRunner
 
 from hfcache import locking, storage
 from hfcache.archive import initialize_archive
+from hfcache.archive_scope import ArchiveScopeOwner
+from hfcache.authority_fencing import AuthorityMaintenanceGuard
 from hfcache.cli import app
 from hfcache.config import ApplicationConfig
 from hfcache.errors import ExitCode, IntegrityError
+from hfcache.identity import RepositoryIdentity
 from hfcache.redaction import register_secret
 from hfcache.reporting import RecoveryReport
 from hfcache.services import commands
 from hfcache.services.context import ExecutionContext
 from hfcache.storage import parse_mount_table, read_model
 from tests.api_cli import api_cli
+from tests.unit.test_archive_scope import _EXECUTION, _checked, _contender, _reserve
 from tests.unit.test_command_locking import _assert_lock_owned
+from tests.unit.test_database_authority_fencing import IDENTITY, interlocks, qualification
 from tests.unit.test_verification import ARCHIVE_ID, MODEL, SHA_A, nfs_line, publish
 
 
@@ -99,6 +104,61 @@ def test_initialization_refuses_busy_writer_but_inspection_remains_available(ser
     assert inspected.exit_code == ExitCode.SUCCESS
     assert inspected.data["initializable"]
     assert not service.layout.sentinel.exists()
+
+
+def test_scoped_repository_holds_exclude_ordinary_maintenance_until_global_handback(service):
+    _initialize(service)
+    directory = locking.lock_path().parent
+    directory.mkdir(mode=0o700, exist_ok=True)
+    fixture = interlocks(directory)
+    lock = next(row for row in fixture if row.role == "archive")
+    lock.path.rename(locking.lock_path())
+    fixture = tuple(
+        replace(row, path=locking.lock_path()) if row is lock else row for row in fixture
+    )
+    original = locking.lock_path().stat()
+    factory = AuthorityMaintenanceGuard(fixture, (), qualify=qualification)
+    with factory.hold("scope_enter", IDENTITY) as guard:
+        owner = ArchiveScopeOwner.acquire(guard, execution_id=_EXECUTION, check_drained=_checked)
+
+    def files():
+        return {
+            p.relative_to(service.layout.root): p.read_bytes()
+            for p in service.layout.root.rglob("*")
+            if p.is_file()
+        }
+
+    before = files()
+    first = _reserve(owner)
+    second = _reserve(owner, RepositoryIdentity.of("dataset", "fixture/other"))
+    first.issue()
+    second.issue()
+    try:
+        applied = commands.MaintenanceRequest(apply=True)
+        replies = (
+            service.prune(applied),
+            service.purge(commands.MaintenanceRequest(apply=True, all_unmanaged=True)),
+            service.recover(applied),
+            service.verify(commands.VerificationRequest(full=True)),
+            service.repair(commands.RepairRequest(f"model:fixture/other@{SHA_A}")),
+            service.refresh_catalog(commands.CatalogRefreshRequest()),
+        )
+        for reply in replies:
+            assert [problem.code for problem in reply.errors] == ["HFMNT010"], reply.command
+        assert files() == before
+    finally:
+        first.retire(_checked)
+        second.retire(_checked)
+        with factory.with_archive(owner.transition_interlock()).hold(
+            "scope_leave", IDENTITY
+        ) as guard:
+            owner.fallback(guard, check_drained=_checked)
+            assert _contender(locking.lock_path(), -1) == 73
+            owner.close(guard, check_drained=_checked)
+    assert _contender(locking.lock_path(), -1) == 0
+    after = locking.lock_path().stat()
+    assert (original.st_dev, original.st_ino) == (after.st_dev, after.st_ino)
+    assert service.prune(commands.MaintenanceRequest(apply=True)).exit_code == ExitCode.SUCCESS
 
 
 def test_probing_doctor_locks_without_requiring_a_sentinel(service, monkeypatch):

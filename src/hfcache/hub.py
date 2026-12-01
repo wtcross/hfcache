@@ -32,12 +32,13 @@ of *files and metadata* and is treated as nothing else.
 
 import socket
 import ssl
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self, final, overload
 from urllib.parse import urlsplit
 
-from huggingface_hub import HfApi
+from huggingface_hub import HfApi, try_to_load_from_cache
 from huggingface_hub.errors import (
     GatedRepoError,
     HfHubHTTPError,
@@ -60,10 +61,12 @@ from hfcache.locking import require_effect_owner
 from hfcache.offline import OFFLINE_VARIABLE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 
     from hfcache.credentials import ResolvedToken
     from hfcache.identity import RepositoryIdentity
+    from hfcache.scoped_hub import RepositoryTransport
+    from hfcache.scoped_preparation import ScopedSyncPlan
 
 __all__ = [
     "CONNECT_TIMEOUT_SECONDS",
@@ -264,6 +267,68 @@ class HubApi(Protocol):
     ) -> str: ...
 
 
+def scoped_member_url(plan: ScopedSyncPlan, member: str) -> str:
+    from huggingface_hub import hf_hub_url  # noqa: PLC0415 - public SDK adapter
+
+    return hf_hub_url(
+        plan.scope.repository_id,
+        member,
+        repo_type=plan.scope.repository_type,
+        revision=plan.scope.commit_sha,
+        endpoint=plan.endpoint,
+    )
+
+
+def scoped_member_reader(
+    plan: ScopedSyncPlan,
+    transport: RepositoryTransport,
+) -> Callable[[TreeEntry, Callable[[bytes], None]], None]:
+    """Preload the no-cache public SDK reader in a dedicated single-use interpreter."""
+    import httpx  # noqa: PLC0415
+    from huggingface_hub import HfFileSystem, set_client_factory  # noqa: PLC0415
+
+    from hfcache.scoped_stream import CHUNK  # noqa: PLC0415
+
+    client = httpx.Client(transport=transport, trust_env=False)
+    set_client_factory(lambda: client)
+    scope = plan.scope
+    prefix = "datasets/" if scope.repository_type == "dataset" else ""
+    fixed_files = {
+        f"{prefix}{scope.repository_id}@{scope.commit_sha}/{m.path}" for m in plan.members
+    }
+
+    class FrozenFileSystem(HfFileSystem):  # type: ignore[misc]  # upstream fsspec has no typing
+        def isdir(self, path: str) -> bool:
+            # The public filesystem's url() asks if its input is a directory.
+            # Planning already froze these exact ordinary file names. A fresh
+            # listing would admit a different set or an unbounded tree read.
+            if path not in fixed_files:
+                message = "Scoped SDK request differs from its immutable member set"
+                raise SynchronizationError.single(message, code="HFSYN004")
+            return False
+
+    fs = FrozenFileSystem(endpoint=plan.endpoint, token=False, skip_instance_cache=True)
+
+    def read(member: TreeEntry, consume: Callable[[bytes], None]) -> None:
+        remaining = member.size
+        path = f"{prefix}{scope.repository_id}@{scope.commit_sha}/{member.path}"
+        with fs.open(
+            path, mode="rb", revision=scope.commit_sha, block_size=0, cache_type="none"
+        ) as source:
+            while remaining:
+                chunk = source.read(min(remaining, CHUNK))
+                if not isinstance(chunk, bytes) or not chunk or len(chunk) > remaining:
+                    message = "Scoped Hub member length differs from the frozen listing"
+                    raise SynchronizationError.single(message, code="HFSYN003")
+                consume(chunk)
+                remaining -= len(chunk)
+            if source.read(1):
+                message = "Scoped Hub member exceeds its frozen length"
+                raise SynchronizationError.single(message, code="HFSYN003")
+
+    return read
+
+
 class _ProgressSink:
     """Discard SDK display output without retaining raw descriptions or URLs."""
 
@@ -393,6 +458,27 @@ class HubClient:
 
         return cls(api=open_api(), token=token, endpoint=endpoint, transfer_api=open_api)
 
+    def cold_members(
+        self,
+        identity: RepositoryIdentity,
+        commit_sha: CommitSha,
+        tree: Sequence[TreeEntry],
+        *,
+        cache_dir: Path,
+    ) -> bool:
+        """Inspect only the frozen members through the SDK's read-only public cache API."""
+        return all(
+            try_to_load_from_cache(
+                identity.id,
+                entry.path,
+                revision=commit_sha,
+                repo_type=identity.type,
+                cache_dir=cache_dir,
+            )
+            is None
+            for entry in tree
+        )
+
     def for_transfer(self) -> HubClient:
         """Give prefetch its own real SDK adapter. An injected shared API must be thread-safe."""
         api = self.api if self.transfer_api is None else self.transfer_api()
@@ -466,19 +552,49 @@ class HubClient:
         there — outside the block, it would escape as a library exception rather
         than as a coded problem.
         """
+        return tree_entries(list(self._tree_rows(identity, commit_sha)), identity=identity)
+
+    def _tree_rows(self, identity: RepositoryIdentity, commit_sha: CommitSha) -> Generator[object]:
         try:
-            raw = list(
-                self.api.list_repo_tree(
-                    identity.id,
-                    recursive=True,
-                    revision=commit_sha,
-                    repo_type=identity.type,
-                    token=self.token.hub_argument,
-                )
+            yield from self.api.list_repo_tree(
+                identity.id,
+                recursive=True,
+                revision=commit_sha,
+                repo_type=identity.type,
+                token=self.token.hub_argument,
             )
         except Exception as exc:
             raise SynchronizationError([self._problem(exc, identity=identity)]) from exc
-        return tree_entries(raw, identity=identity)
+
+    @contextmanager
+    def scoped_tree(
+        self,
+        identity: RepositoryIdentity,
+        commit_sha: CommitSha,
+        *,
+        maximum_rows: int,
+        check_current: Callable[[], None],
+    ) -> Iterator[Iterator[TreeEntry]]:
+        """Stream normalized files while bounding all upstream rows, including directories."""
+
+        def members(rows: Iterator[object]) -> Iterator[TreeEntry]:
+            check_current()
+            for count, row in enumerate(rows, 1):
+                if count > maximum_rows:
+                    message = "the tree exceeds the scoped planning row limit"
+                    raise SynchronizationError.single(
+                        message,
+                        code="HFHUB008",
+                        location=identity.selector,
+                    )
+                if entry := _tree_file(row, identity):
+                    yield entry
+                if count % 64 == 0:
+                    check_current()
+            check_current()
+
+        with closing(self._tree_rows(identity, commit_sha)) as rows:
+            yield members(rows)
 
     def estimate(
         self,
@@ -810,28 +926,28 @@ def tree_entries(
     as such; whether an empty revision is worth publishing is a question for the
     package that publishes one, not for the call that reads the metadata.
     """
-    entries = []
-    for item in raw:
-        if getattr(item, "size", None) is None:
-            continue
-        path = str(getattr(item, "path", "") or "")
-        if not path:
-            where = identity.selector if identity else None
-            message = (
-                f"the Hub returned a file entry with no path for {where or 'the repository'}; "
-                f"the tree listing is the exact path set every later step is built from"
-            )
-            raise SynchronizationError.single(message, code="HFHUB008", location=where)
-        entries.append(
-            TreeEntry(
-                path=path,
-                size=int(getattr(item, "size", 0) or 0),
-                git_oid=_text(getattr(item, "blob_id", None)),
-                lfs_sha256=_text(getattr(getattr(item, "lfs", None), "sha256", None)),
-                xet_hash=_text(getattr(item, "xet_hash", None)),
-            )
-        )
+    entries = (entry for item in raw if (entry := _tree_file(item, identity)) is not None)
     return tuple(sorted(entries, key=lambda entry: entry.path))
+
+
+def _tree_file(item: object, identity: RepositoryIdentity | None) -> TreeEntry | None:
+    if getattr(item, "size", None) is None:
+        return None
+    path = str(getattr(item, "path", "") or "")
+    if not path:
+        where = identity.selector if identity else None
+        message = (
+            f"the Hub returned a file entry with no path for {where or 'the repository'}; "
+            f"the tree listing is the exact path set every later step is built from"
+        )
+        raise SynchronizationError.single(message, code="HFHUB008", location=where)
+    return TreeEntry(
+        path=path,
+        size=int(getattr(item, "size", 0) or 0),
+        git_oid=_text(getattr(item, "blob_id", None)),
+        lfs_sha256=_text(getattr(getattr(item, "lfs", None), "sha256", None)),
+        xet_hash=_text(getattr(item, "xet_hash", None)),
+    )
 
 
 def _text(value: object) -> str | None:

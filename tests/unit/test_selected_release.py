@@ -413,7 +413,7 @@ def _check_schema19_rotation(
         assert verify()["current_logical_sha256"] == logical
 
 
-@pytest.mark.parametrize("predecessor", [18, 19])
+@pytest.mark.parametrize("predecessor", [18, 19, 20])
 def test_release_selector_accepts_only_the_published_schema_upgrade(
     tmp_path, monkeypatch, predecessor
 ):
@@ -582,7 +582,10 @@ def _publish_step(data, transition):
     }
 
 
-def test_release_rechecks_both_protected_upgrades_since_original_cutover(tmp_path, monkeypatch):
+@pytest.mark.parametrize("three", [False, True])
+def test_release_rechecks_all_protected_upgrades_since_original_cutover(
+    tmp_path, monkeypatch, three
+):
     current = read_database.MIGRATIONS
     with monkeypatch.context() as old:
         for module in (read_database, authority_import, database_backup):
@@ -592,6 +595,12 @@ def test_release_rechecks_both_protected_upgrades_since_original_cutover(tmp_pat
         for module in (read_database, authority_import, database_backup):
             old.setattr(module, "MIGRATIONS", current[:19])
         earlier = _publish_step(data, "a" * 32)
+        first = None
+        if three:
+            first = earlier
+            for module in (read_database, authority_import, database_backup):
+                old.setattr(module, "MIGRATIONS", current[:20])
+            earlier = _publish_step(data, "c" * 32)
     later = _publish_step(data, "b" * 32)
     marker = read_barrier(data["marker"])
     assert marker is not None
@@ -630,8 +639,11 @@ def test_release_rechecks_both_protected_upgrades_since_original_cutover(tmp_pat
         **common,
         schema_upgrade=later,
         prior_schema_upgrade=earlier,
+        first_schema_upgrade=first,
     ) as verify:
         proof = verify()
         assert {key: proof[key] for key in later[1]} == later[1]
         assert {key: proof["prior_" + key] for key in earlier[1]} == earlier[1]
         assert proof["upgrade_artifact_identities"] != proof["prior_upgrade_artifact_identities"]
+        if first:
+            assert {key: proof["first_" + key] for key in first[1]} == first[1]

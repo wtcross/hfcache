@@ -88,6 +88,7 @@ from hfcache.storage_provider_stopped_ack import (
     stopped_result_columns,
 )
 from hfcache.storage_sql import (
+    has_capacity_jobs,
     has_initialization_absences,
     has_job_storage,
     has_realization_absences,
@@ -491,6 +492,7 @@ class StorageProviderState:
                 provider_owned=provider_owned,
                 absences=self._absences,
                 scoped=has_scoped_jobs(snapshot),
+                capacity=has_capacity_jobs(snapshot),
             )
         self._clock = clock or (lambda: datetime.now(UTC))
         validate_storage_provider_state(self.index)

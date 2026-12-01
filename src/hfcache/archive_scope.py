@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import socket
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,6 +31,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from hfcache.authority_fencing import StartupInterlock
+    from hfcache.job_effect_protocol import EffectPhase, WorkerEffectLeaf, WorkerEffectPins
+    from hfcache.job_target_execution import NativeJobTargets
+    from hfcache.job_target_recovery import RemoteInspection
 
 _ISSUER = object()
 _DUPFD_QUERY = 1027  # Linux F_DUPFD_QUERY compares struct file, including across dup.
@@ -265,6 +269,10 @@ class ArchiveScopeReservation:
         self._ranges, self._target, self._claim = ranges, check_target, check_claim
         self._issued = self._retiring = False
         self._commit = "none"
+        self._parent_pin: WorkerEffectPins | None = None
+        self._leaves: dict[EffectPhase, tuple[WorkerEffectLeaf, PeerProcess]] = {}
+        self._sent_leaves: set[EffectPhase] = set()
+        self._joined_leaves: dict[EffectPhase, WorkerEffectLeaf] = {}
         self._producer: tuple[PeerProcess, WorkerUnitPin] | None = None
 
     def _member(self) -> None:
@@ -363,6 +371,165 @@ class ArchiveScopeReservation:
             if not after:
                 self.revalidate()
 
+    def parent_pin(self, leaf: WorkerEffectLeaf) -> WorkerEffectPins:
+        """Look up the original confirmed parent request without disclosing it to a leaf."""
+        with self.commit_guard():
+            self._available()
+            if self._parent_pin is None or self._parent_pin.scope != leaf.scope:
+                raise unavailable()
+            return self._parent_pin
+
+    def original_producer(self, leaf: WorkerEffectLeaf) -> PeerProcess:
+        with self.commit_guard():
+            self._available()
+            if (
+                self._parent_pin is None
+                or self._producer is None
+                or self._producer[0].identity != leaf.parent
+            ):
+                raise unavailable()
+            return self._producer[0].retain()
+
+    def arm_leaf(self, leaf: WorkerEffectLeaf, parent: PeerProcess) -> None:
+        from hfcache.job_target_recovery import cgroup_path  # noqa: PLC0415
+
+        self.require_producer(parent)
+        if (self.scope, parent.identity) != (leaf.scope, leaf.parent):
+            raise unavailable()
+        with self.commit_guard():
+            self._available()
+            if (
+                self._producer is None
+                or self._parent_pin is None
+                or leaf.phase in self._sent_leaves
+                or self._leaves
+            ):
+                raise unavailable()
+            child = PeerProcess(leaf.child, os.pidfd_open(leaf.child.pid))
+            try:
+                child.check()
+                proc = Path("/proc") / str(leaf.child.pid)
+                # Both original sessions are captured; every child starts directly in the
+                # very same protected unit and cannot place any new task outside it.
+                from hfcache.job_effect_enrollment import require_leaf_bootstrap  # noqa: PLC0415
+
+                require_leaf_bootstrap(leaf)
+                fields = (proc / "stat").read_bytes().rpartition(b") ")[2].split()
+                if (
+                    int(fields[1]) != parent.identity.pid
+                    or cgroup_path(leaf.child.pid) != Path(self._producer[1].origin.worker_cgroup)
+                    or (proc / "ns/mnt").stat().st_ino
+                    != (Path("/proc") / str(parent.identity.pid) / "ns/mnt").stat().st_ino
+                ):
+                    raise unavailable()  # noqa: TRY301 - retain the original peer only after the unit check
+                child.check()
+                self._leaves[leaf.phase] = leaf, child
+            except BaseException:
+                child.close()
+                raise
+
+    def donate_leaf_pins(
+        self, connection: socket.socket, leaf: WorkerEffectLeaf, child: PeerProcess
+    ) -> None:
+        with self.original_producer(leaf) as parent:
+            self.require_producer(parent)
+            with self.commit_guard():
+                self._available()
+                self._check_locks()
+                expected = self._leaves.get(leaf.phase)
+                if (
+                    expected is None
+                    or expected[0] != leaf
+                    or expected[1].identity != child.identity
+                    or child.identity != leaf.child
+                    or self._commit != "none"
+                    or leaf.phase in self._sent_leaves
+                ):
+                    raise unavailable()
+                from hfcache.job_effect_enrollment import require_leaf_bootstrap  # noqa: PLC0415
+
+                require_leaf_bootstrap(leaf)
+                child.check()
+                expected[1].check()
+                self._sent_leaves.add(leaf.phase)
+                descriptors = [
+                    self._owner._original.descriptor,
+                    self._owner._ranges.fd,
+                    self._ranges.fd,
+                ]
+            if socket.send_fds(connection, [b"P"], descriptors) != 1:
+                raise unavailable()
+            self.require_producer(parent)
+            child.check()
+
+    def require_joined_leaf(
+        self, leaf: WorkerEffectLeaf, parent: PeerProcess, native: NativeJobTargets | None
+    ) -> None:
+        self.require_producer(parent)
+        with self.commit_guard():
+            if self._joined_leaves.get(leaf.phase) == leaf:
+                return
+            original = self._leaves.get(leaf.phase)
+            if original is None or original[0] != leaf or leaf.phase not in self._sent_leaves:
+                raise unavailable()
+            child = original[1]
+        if not child.original_group_exited():
+            raise unavailable()
+        if child.stop_proof() is None:
+            from hfcache.job_effect_witness import require_leaf_session_witness  # noqa: PLC0415
+
+            if native is None:
+                raise unavailable()
+            require_leaf_session_witness(native, leaf)
+            if not child.original_group_exited():
+                raise unavailable()
+        self.require_producer(parent)
+
+    def finish_leaf(self, leaf: WorkerEffectLeaf) -> None:
+        with self.commit_guard():
+            if self._joined_leaves.get(leaf.phase) == leaf:
+                return
+            origin = self._leaves.get(leaf.phase)
+            if origin is None or origin[0] != leaf:
+                raise unavailable()
+            self._joined_leaves[leaf.phase] = leaf
+            del self._leaves[leaf.phase]
+            origin[1].close()
+
+    def donate_producer_pins(
+        self, connection: socket.socket, peer: PeerProcess, request: WorkerEffectPins
+    ) -> None:
+        """One authenticated v4 original gets the three existing descriptions, before effects."""
+        self.require_producer(peer)
+        with self.commit_guard():
+            self._available()
+            self._check_locks()
+            if (
+                self._parent_pin is not None
+                or request.scope != self.scope
+                or self._commit != "none"
+                or self.repository is None
+            ):
+                raise unavailable()
+            self._parent_pin = request
+            # No network wait while the custodian serializes its local ledger.
+            # Retirement requires this live origin's pidfd and unit to have retired.
+            descriptors = [
+                self._owner._original.descriptor,
+                self._owner._ranges.fd,
+                self._ranges.fd,
+            ]
+        with PeerProcess.from_socket(
+            connection,
+            instance_id=peer.identity.instance_id,
+            expected_uid=peer.identity.uid,
+            advertised=peer.identity,
+        ) as original:
+            self.require_producer(original)
+            if socket.send_fds(connection, [b"P"], descriptors) != 1:
+                raise unavailable()
+            self.require_producer(original)
+
     @contextmanager
     def target_commit(self) -> Iterator[None]:
         """Record/pointer conflict grant only; the target executor separately owns effects."""
@@ -390,6 +557,9 @@ class ArchiveScopeReservation:
 
     def _release(self) -> None:
         self._check_locks()
+        for _leaf, child in self._leaves.values():
+            child.close()
+        self._leaves.clear()
         self._ranges.close()
         del self._owner._live[self.scope.attempt_id]
         if self._producer is not None:
@@ -405,11 +575,13 @@ class ArchiveScopeReservation:
             self._retiring = True
         check_rollback()
         with self.commit_guard():
-            if self._issued:
+            if self._issued or self._leaves:
                 raise unavailable()
             self._release()
 
-    def retire(self, check_reconciled: Callable[[], None]) -> None:
+    def retire(
+        self, check_reconciled: Callable[[], None], *, observer: RemoteInspection | None = None
+    ) -> None:
         """Retire issued or ambiguously committed work after exact stopped reconciliation."""
         self._owner.revalidate()
         with self.commit_guard():
@@ -417,11 +589,23 @@ class ArchiveScopeReservation:
                 raise unavailable()
             self._retiring = True
             original = self._producer
+            children = tuple(peer for _, peer in self._leaves.values())
         if original is not None:
             peer, unit = original
-            if peer.stop_proof() is None:
-                raise unavailable()
             unit.require_retired()
+            peers = (peer, *children)
+        else:
+            peers = children
+        witnessed = (
+            tuple(proof.worker for proof in observer.stopped_members(self.scope))
+            if observer is not None and observer.effect_observer_joined
+            else ()
+        )
+        for peer in peers:
+            if not peer.original_group_exited() or (
+                peer.identity not in witnessed and peer.stop_proof() is None
+            ):
+                raise unavailable()
         check_reconciled()
         with self.commit_guard():
             if self._producer is not original or self._commit == "active":

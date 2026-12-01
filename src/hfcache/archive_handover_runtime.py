@@ -15,7 +15,7 @@ from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES, _parent_chain, parse_mou
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from hfcache.archive_handover import HandoverApproval, HandoverState
+    from hfcache.archive_handover import DispatchInstruction, HandoverApproval, HandoverState
     from hfcache.authority_fencing import TransitionGuard
     from hfcache.authority_runtime import AuthorityRuntime
     from hfcache.storage_mounts import MountRecord
@@ -178,6 +178,30 @@ class NativeHandoverBinding:
                 raise unavailable()
             live.validate()
         self.controller.finish_handover_delivery(digest, final)
+
+    def dispatch(self, instruction: DispatchInstruction, current: Callable[[], None]) -> None:
+        runtime, controller = self.runtime, self.controller
+        jobs = runtime.server.authority.jobs
+        if jobs is None or jobs.concurrency is None or not runtime._opened:  # noqa: SLF001
+            raise unavailable()
+        self._origin()
+        if instruction.action == "drain":
+            controller.drain_dispatch(current)
+            return
+        if (
+            runtime.marker.phase != "selected" or not runtime._hub_reference_qualified  # noqa: SLF001 - same proof as startup
+        ):
+            raise unavailable()
+        archive = controller.scope_interlock()
+        guard = self.guard if archive is None else self.guard.with_archive(archive)
+        with guard.hold("runtime_start", self.provider.identity_digest) as live:
+            if (
+                live.qualification != "deployment"
+                or live.profile_digest != self.provider.profile_digest
+            ):
+                raise unavailable()
+            runtime.barrier.validate()
+            controller.resume_dispatch(live, current)
 
     def transition(
         self, approval: HandoverApproval, digest: str, original: Callable[[], None]

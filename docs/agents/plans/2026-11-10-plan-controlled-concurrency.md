@@ -138,22 +138,22 @@ routing table deliberately does not duplicate task status. Default execution is 
 package at a time; authorized independent coding uses isolated worktrees and explicit
 file ownership, not concurrent writers to one checkout.
 
-The model and reasoning effort below apply to the primary work on each task.
-For CNC-002, Sol implements the reviewed isolation contract with scheduling still
-serialized. For CNC-007, Sol carries the reviewed scheduler limits and queue
-reasons through the API and browser. Assign architecture decisions, safety-critical
-changes, review and acceptance to `gpt-6.2-astra` at `ultra` effort.
+The November 30 resumption assigns one agent to CNC-004 through CNC-008.
+Where model selection is available, use Sol at medium for implementation and
+low for routine checks. Reserve Astra at medium for focused review of ownership,
+publication or recovery. High effort requires a specific unresolved correctness
+issue. The first three rows preserve the assignments for completed work.
 
 | Order | Task | Outcome | Model | Reasoning effort |
 | --- | --- | --- | --- | --- |
 | 1 | [CNC-001](tasks/cnc-001-resource-conflict-contract.md) | Audit shared resources and specify the conflict contract | `gpt-6.2-astra` | `ultra` |
 | 2 | [CNC-002](tasks/cnc-002-isolated-execution-contexts.md) | Remove shared mutable execution state | `gpt-6.2-sol` | `high` |
 | 3 | [CNC-003](tasks/cnc-003-scoped-ownership.md) | Implement scoped conflict ownership and safe claim recovery | `gpt-6.2-astra` | `ultra` |
-| 4 | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) | Add bounded concurrency and shared capacity reservations | `gpt-6.2-astra` | `ultra` |
-| 5 | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) | Serialize publication and coordinate maintenance safely | `gpt-6.2-astra` | `ultra` |
-| 6 | [CNC-006](tasks/cnc-006-concurrency-adversarial.md) | Stress conflict, capacity and stale-worker failure paths | `gpt-6.2-astra` | `ultra` |
-| 7 | [CNC-007](tasks/cnc-007-concurrency-ux.md) | Expose simple concurrency controls and queue explanations | `gpt-6.2-sol` | `high` |
-| 8 | [CNC-008](tasks/cnc-008-concurrency-stage-acceptance.md) | Close stage 4 and validate serialized fallback | `gpt-6.2-astra` | `ultra` |
+| 4 | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) | Add bounded concurrency and shared capacity reservations | `gpt-6.2-sol` | `medium` |
+| 5 | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) | Serialize publication and coordinate maintenance safely | `gpt-6.2-sol` | `medium` |
+| 6 | [CNC-006](tasks/cnc-006-concurrency-adversarial.md) | Stress conflict, capacity and stale-worker failure paths | `gpt-6.2-sol` | `medium` |
+| 7 | [CNC-007](tasks/cnc-007-concurrency-ux.md) | Expose simple concurrency controls and queue explanations | `gpt-6.2-sol` | `medium` |
+| 8 | [CNC-008](tasks/cnc-008-concurrency-stage-acceptance.md) | Close stage 4 and validate serialized fallback | `gpt-6.2-sol` | `medium` |
 
 ## Documentation deliverables
 

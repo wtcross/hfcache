@@ -74,18 +74,39 @@ def _same_graph(
 def _preserved_tables(before: tuple[BackupTable, ...], after: tuple[BackupTable, ...]) -> None:
     tables = {item.name: item for item in after}
     # On first migration, detect unexpected new authority even if every old row survives.
+    old_names = {item.name for item in before}
+    seeds: list[tuple[str, bytes]] = []
+    if "capacity_clock" in tables and "capacity_clock" not in old_names:
+        seeds.extend(
+            (
+                ("capacity_clock", b"[1,0,0]"),
+                ("job_capacity_allocations", b""),
+                ("job_capacity_controls", b""),
+                ("job_capacity_retirements", b""),
+                ("job_capacity_pins", b""),
+                ("job_capacity_prepared", b""),
+                ("job_capacity_leaves", b""),
+                ("job_capacity_limits", b""),
+                ("job_capacity_waits", b""),
+                ("job_fair_visits", b""),
+                ("job_fair_cursors", b""),
+            )
+        )
     if "archive_execution_mode" in tables and all(
         item.name != "archive_execution_mode" for item in before
     ):
-        for name, row in (
-            ("archive_execution_mode", b'[1,"global",null,null]'),
-            ("archive_handover_hold", b"[1,0,null]"),
-            ("job_scoped_grants", b""),
-        ):
-            item = tables.get(name)
-            digest = hashlib.sha256(len(row).to_bytes(8, "big") + row if row else b"").hexdigest()
-            if item is None or item.row_count != int(bool(row)) or item.sha256 != digest:
-                raise admin._held()
+        seeds.extend(
+            (
+                ("archive_execution_mode", b'[1,"global",null,null]'),
+                ("archive_handover_hold", b"[1,0,null]"),
+                ("job_scoped_grants", b""),
+            )
+        )
+    for name, row in seeds:
+        item = tables.get(name)
+        digest = hashlib.sha256(len(row).to_bytes(8, "big") + row if row else b"").hexdigest()
+        if item is None or item.row_count != int(bool(row)) or item.sha256 != digest:
+            raise admin._held()
     if any(item.name != "read_index_schema" and tables.get(item.name) != item for item in before):
         raise admin._held()
 

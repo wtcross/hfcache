@@ -730,6 +730,28 @@ local operator endpoint for a qualified native manual writer. Its socket
 and two protected directories are restart-only installation settings.
 The [server configuration](server.md) describes ownership and placement.
 
+A commissioned native writer can set aggregate limits in the protected server
+configuration. Each omitted limit in the table defaults to one. Omitting the
+entire table preserves the existing worker protocol. Changes take effect when
+the issuer restarts. Selecting scoped execution and resuming dispatch each
+require the local operator and the original lock evidence.
+
+```toml
+[authority.jobs.concurrency]
+max_workflows = 2
+max_transfers = 2
+max_hashes = 2
+```
+
+These limits cover the whole selected controller. Each accepts one or two
+in the qualified two-slot profile. A Sync also respects its admitted
+`sync.max_workers` setting. Two writable exports backed by the same quota
+use one capacity domain. Keep the same protected capacity-domain name on
+both targets. Each observation counts free space once, with the configured
+safety floor and all remaining reservations deducted. The downloaded
+logical byte count can be smaller than the required physical space for
+rounded files, private staging and copy-mode publication.
+
 The database authority profile separates editable repository intent and supported
 product policy from protected bootstrap. Resource versions govern Save; accepted
 jobs freeze nonsecret policy and versions. Root/UUID, endpoint trust, credential

@@ -436,3 +436,45 @@ an independent claim advances the high-water mark. Every new scoped claim,
 including the first, requires a grant. Predecessor attempts retain global
 exclusion and exact current-epoch validation. Legacy or wider execution
 requires a drained handover back to global mode.
+
+## Scoped capacity and scheduling
+
+Schema 21 records a physical reservation with every v4 scoped attempt seal.
+A new v3 preparation receives an explicit control-only marker. The physical
+lane and active v3 preparations exclude each other. The attempt's frozen
+storage scope supplies its target and protected capacity-domain identity.
+A global monotone revision fences live observations across all domains.
+The controller reads that revision before probing the admitted target and
+supplies the stricter observed free space and safety floor to the writer.
+Any intervening allocation, resize or release requires a fresh observation.
+The writer subtracts other remaining obligations in the shared domain before
+granting bytes. A target with unknown independence must run alone. A change
+of domain name on an occupied target requires a drain. Aggregate workflow,
+transfer and hash slots stay charged through uncertainty.
+
+The database stores remaining physical bytes independently of its own metadata
+budget. An original attempt can resize its obligation with a fresh live sample
+and its current revision. Shrinking requires verified physical progress or a
+safe discard. Replays use the same attempt, expected revision and request.
+Only the current protected reconciler can release bytes or slots. It proves
+the original effect-slot and descendant shutdown, reconciles the target and
+records its recovery ID, plan digest, effect-stop digest and every confirmed
+parent and child phase challenge. An ordinary worker outcome, joined result
+or prepared receipt retains the debt. Unresolved predecessor attempts without
+measured bytes hold admission. Physical debt blocks a global handback and
+provider execution even after the job has left its active state.
+Backup, restore and restart preserve every obligation and its original scope.
+Restoration and a new controller incarnation confer no resize authority.
+
+Each worker role first rotates eligible targets, then repositories within its
+target. Within a repository, the oldest unvisited job receives the next turn.
+Inspecting a job advances its durable turn, including provisionally offering
+it to a planner. Subsequent bounded pulls reach work beyond the first page. Queue observations consume
+no workflow or producer slots. A feasible older job waiting on incumbent
+obligations may drain its pool after four later same-pool admissions. A full
+planning cohort or a stale capacity sample preserves its last measured demand
+and bypass count. A fresh changed estimate or infeasible solo demand resets
+that priority. A job
+that exceeds its live solo capacity receives no bypass protection. Other
+domains continue.
+Queue reasons change independently of transfer telemetry.

@@ -13,6 +13,15 @@ PHYSICAL_ID_VERSION = 17
 INITIALIZATION_ABSENCE_VERSION = 18
 TARGET_JOB_SCHEMA_VERSION = 19
 SCOPED_JOB_SCHEMA_VERSION = 20
+CAPACITY_SCHEMA_VERSION = 21
+
+
+def has_capacity_jobs(snapshot: ReadSnapshot) -> bool:
+    return bool(
+        snapshot.query(
+            "SELECT 1 FROM read_index_schema WHERE version=?", (CAPACITY_SCHEMA_VERSION,)
+        )
+    )
 
 
 def has_scoped_jobs(snapshot: ReadSnapshot) -> bool:

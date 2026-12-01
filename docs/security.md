@@ -950,6 +950,25 @@ Return typed metadata rather than library response objects to storage code.
 Cache inspection and revision deletion also use the adapter; never infer
 backing blobs from private cache-directory names.
 
+Scoped cold preparation freezes the complete file listing and its requested
+revision before admission. The original credentialed peer first checks each
+pinned member endpoint for a direct identity-encoded response of the declared
+size. Redirected or unbounded responses require the ordinary exclusive path.
+A confined transfer process streams each listed
+member through the public Hub filesystem API at the resolved SHA. It receives
+a transport restricted to that repository and revision. The target executor
+alone allocates its transaction-private storage. It checks the member length,
+remaining byte allowance and live capacity before writing. Progress identifies
+the original producer and measures the work performed. Only the target owner
+may accept joined, fsynced bytes. Before publication it must validate canonical
+cache custody and complete the normal ingestion and publication checkpoints.
+A scoped Verify reads the exact retained tree and manifest under the original
+publication pin. The original executor and later recovery check clean byte and
+object counts against the retained manifest using the ordinary hardlink and
+copy rules. A finding may account for a partial read. Its verifier has no
+network, credential or writable archive descriptor. Both phases leave retention, publication and catalog changes to
+their respective exclusive owners. [Archive execution ownership](archive-ownership.md).
+
 Anonymous calls pass `token=False`; authenticated calls pass the exact
 validated selected credential. Never pass `None` where implicit discovery
 could use a cached credential. The Xet transfer cache is disposable, not

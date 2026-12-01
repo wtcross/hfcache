@@ -126,6 +126,59 @@ def test_protected_handover_preserves_jobs_and_original_global_flock(tmp_path):
         )
 
 
+def test_resume_uses_same_custodian_and_refuses_a_live_companion(tmp_path, monkeypatch):
+    _, queued = _admitted(tmp_path)
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    enrolled = interlocks(locks)
+    archive = next(lock.path for lock in enrolled if lock.role == "archive")
+    companion = next(lock.path for lock in enrolled if lock.role == "worker")
+    for directory, mode in (("approvals", 0o750), ("receipts", 0o700)):
+        (tmp_path / directory).mkdir(mode=mode)
+    monkeypatch.setattr(handover, "_ROOT_UID", os.geteuid())
+    with _selected_controller(tmp_path, archive, companion) as (jobs, controller):
+        ledger = _receipt_ledger(tmp_path, controller, enrolled)
+        factory = AuthorityMaintenanceGuard(enrolled, (), qualify=qualification)
+
+        def dispatch(request, current):
+            if request.action == "drain":
+                controller.drain_dispatch(current)
+                return
+            original = controller.scope_interlock()
+            guard = factory if original is None else factory.with_archive(original)
+            with guard.hold("runtime_start", IDENTITY) as live:
+                controller.resume_dispatch(live, current)
+
+        ledger._dispatch = dispatch
+        try:
+            for mode in ("scoped", "global"):
+                result = ledger.apply(*_write_approval(tmp_path, ledger, mode))
+                assert result.outcome == "completed"
+                assert result.state is not None
+                assert result.state.dispatch == "draining"
+                before = ledger.observe()
+                stale = handover.DispatchInstruction(
+                    schema_version=2, action="resume", expected=before
+                )
+                with _worker(companion), pytest.raises(JobProtocolError):
+                    ledger.dispatch(stale, lambda: None)
+                assert ledger.observe().dispatch == "draining"
+                with pytest.raises(JobProtocolError):
+                    ledger.dispatch(stale, lambda: None)
+                start = stale.model_copy(update={"expected": ledger.observe()})
+                running = ledger.dispatch(start, lambda: None)
+                assert running.mode == mode
+                assert running.dispatch == "running"
+                assert _contender(archive, -1) == (73 if mode == "scoped" else 0)
+                stop = handover.DispatchInstruction(
+                    schema_version=2, action="drain", expected=running
+                )
+                assert ledger.dispatch(stop, lambda: None).dispatch == "draining"
+                assert all(jobs.get(job).job.state.value == "queued" for job in queued)
+        finally:
+            ledger.close()
+
+
 def _original_controller(root, enrolled, pipe):
     archive = next(lock.path for lock in enrolled if lock.role == "archive")
     companion = next(lock.path for lock in enrolled if lock.role == "worker")
