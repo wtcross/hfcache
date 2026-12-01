@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | pending |
+| Status | active |
 | Plan | [Stage 4: Controlled concurrency](../2026-11-10-plan-controlled-concurrency.md) |
 | Depends on | [CNC-004](cnc-004-capacity-and-fair-scheduler.md) |
-| Owner | Unassigned until authorized activation |
+| Owner | Stage 4 publication and maintenance, one agent under the November 30 assignment |
 
 ## Outcome
 
@@ -67,10 +67,10 @@ do not prove those properties. Full details are in the
 
 | Layer | Required procedure | Result | Evidence |
 | --- | --- | --- | --- |
-| Unit | Test expected-reference checks, generation uniqueness, pins, maintenance conflict rules and stale finalization. | not_run | Planning-only bundle; no implementation executed. |
+| Unit | Test expected-reference checks, generation uniqueness, pins, maintenance conflict rules and stale finalization. | partial | Generation, purge, publication, Sync, retention and crash regression suites passed on the local generation change. Scoped commit and stale-finalization checks remain. |
 | Integration | Inject crashes around publication/ref/SQL commits while unrelated jobs run and maintenance competes. | not_run | Planning-only bundle; required fixture and commands must be recorded during execution. |
-| Functional | Run actual disposable NFS concurrent sync/verify/prune/repair scenarios and independently verify completed consumer copies. | not_run | Planning-only bundle; owned validation only, not production authorization. |
-| Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | not_run | Must accompany the behavior change. |
+| Functional | Run actual disposable NFS concurrent sync/verify/prune/repair scenarios and independently verify completed consumer copies. | blocked before child creation | Both approved creator calls returned `EACCES`. Receipt `8f8845f63832` records clean withdrawal of test-3 and test-4. |
+| Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | partial | Updated architecture, invariants, AD-05 and archive ownership for lifetime generation allocation. Updated storage-provider and decision 181 for the fixture profiles. Documentation alignment passed for 244 human documents and 45 helpers. |
 | Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | not_run | Record actual command, tree identity, date and outcome. |
 
 Preserve failed attempts. Required missing checks leave the task blocked with a
@@ -79,10 +79,29 @@ acceptance. Privileged/live/NFS/cluster work needs the appropriate explicit scop
 
 ## Execution notes and interruption handoff
 
-Not started. This task is part of a draft plan. On authorized activation, confirm its
-dependencies, inspect the actual working tree and record implementation choices,
-owned files, substantive checkpoints, blockers and the next concrete action here.
-Keep ephemeral coordination in the execution system and canonical task status here.
+Activated after CNC-004 commit `0567075` passed its full gate. The original
+test-export patch from fixture tree `4c004b8ae9f946d7c293e65bb78599ab412e6ad2`
+applied cleanly to that commit. Its historical export profiles and the shared
+capacity domain for test-3 and test-4 are retained. The last protected creator
+attempt returned `EACCES` on each export. The original test-2 mount and lock
+remain in their original custody pending the documented recovery prerequisites.
+
+On December 1, the local Sync/purge rehearsal under the original writer lock
+preserved generation 1 for a returning SHA, assigned generation 3 to the next
+new SHA and preserved all four audit files byte for byte. The previous writer
+had reused generation 1 after whole-repository purge. Missing or inconsistent
+historical assignments now hold the affected repository. The local receipt is
+`generation-replay/observation.json` in the protected resume directory
+`/var/tmp/c4.i2IkZE/stage4-resume.7qQ7d1B8`.
+
+The focused pytest run over `tests/unit/test_purge.py`, `test_publish_revision.py`,
+`test_synchronize.py`, `test_retention.py` and `test_crash_injection.py`
+passed all 272 tests. The four storage-provider fixture suites for plan,
+creator, stage and recovery passed 285 tests. The browser wire check passed
+338 definitions after updating the audited source digest for repository paths.
+The first generation-test fixture produced a catalog conflict before reaching
+the allocator. The replacement fixture exercises both conflicts across a real
+whole-repository purge.
 
 ## Completion evidence
 

@@ -4,13 +4,13 @@
 | --- | --- |
 | State | active |
 | Active plan | [Stage 4: Controlled concurrency](2026-11-10-plan-controlled-concurrency.md) |
-| Current task | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) |
-| Execution model | `gpt-6.2-astra` with `ultra` reasoning for architecture, review and all other critical work. `gpt-6.2-sol` may handle routine implementation and supporting tasks. |
-| Blocker | None |
+| Current task | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) |
+| Execution model | One agent. Where selectable, Sol medium for implementation and low for routine checks, Astra medium for focused ownership, publication or recovery review. High requires a specific unresolved correctness issue. |
+| Blocker | Installed CNC-005 validation requires the approved child-creation grant for UID/GID 1000:1000 on test-3 and test-4. Local publication work is active. |
 | Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
-| Last completed task | [CNC-003](tasks/cnc-003-scoped-ownership.md) |
+| Last completed task | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) |
 | Branch | main |
-| Updated | 2026-11-29 |
+| Updated | 2026-12-01 |
 
 The [Stage 3 acceptance record](tasks/stg-008-target-stage-acceptance.md) links the
 installed and source results and the operator rollout boundaries. Stage 4 is active. Stage 5 remains draft.

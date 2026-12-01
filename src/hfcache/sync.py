@@ -1401,7 +1401,7 @@ def _finish_ingest(  # noqa: PLR0913 - the the ingestion contract sequence's inp
         requested_revision=repository.revision,
         commit_sha=facts.commit_sha,
         publication_id=new_publication_id(),
-        publication_generation=next_generation(layout, identity),
+        publication_generation=next_generation(layout, identity, facts.commit_sha),
         publication_mode=config.storage.publication_mode,
         tree=tree,
         hashed=hashed,

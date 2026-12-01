@@ -2244,11 +2244,7 @@ def test_a_prune_leaves_no_empty_container_behind(client, layout, config, hub):
 def test_a_pruned_sha_that_returns_is_republished_into_a_fresh_container(
     client, layout, config, hub
 ):
-    """The container is removed, so a later re-observation has to recreate it.
-
-    This is not hypothetical: it is what the live archive did on 2026-07-26, when
-    a pruned dataset SHA was re-synced and became generation 7 (decision 62).
-    """
+    """Reintroducing a pruned SHA preserves its lifetime generation in a fresh instance."""
     published = heads_through(client, layout, config, hub, 6)
     repository = RepositoryLayout(archive=layout, identity=MODEL)
     pruned = CommitSha(published[0])
@@ -2260,8 +2256,12 @@ def test_a_pruned_sha_that_returns_is_republished_into_a_fresh_container(
     assert repository.revision(pruned).is_dir(), "the returning SHA rebuilt its container"
     reference = read_reference(layout, repository.revision_ref(pruned))
     assert reference.commit_sha == str(pruned)
-    # A new generation, because the old one was retired and is never reissued.
-    assert reference.publication_generation == 7
+    assert reference.publication_generation == 1
+    assert (
+        reference.publication_id
+        != next(repository.pruned_records(pruned).glob("*.prune.json")).name.split(".")[0]
+    )
+    assert read_reference(layout, repository.current_ref) == reference
 
 
 def test_the_pruned_revision_leaves_durable_evidence(client, layout, config, hub):

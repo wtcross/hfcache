@@ -140,7 +140,9 @@ def publish(  # noqa: PLR0913 - a test helper standing in for the caller `SYNC-0
         commit_sha=CommitSha(commit_sha),
         publication_id=new_publication_id(),
         publication_generation=(
-            generation if generation is not None else next_generation(layout, identity)
+            generation
+            if generation is not None
+            else next_generation(layout, identity, CommitSha(commit_sha))
         ),
         publication_mode="hardlink",
         tree=TREE,

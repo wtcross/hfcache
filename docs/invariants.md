@@ -194,19 +194,13 @@ History: `Hub access` (`45f1ccf`) established physical-object hashing;
   original locator for at least 168 hours. Post-grace evidence enters
   quarantine and is never automatically deleted.
 
-**Known conformance gap.** The lifetime-generation and audit-union
-requirements above remain the declared `AD-05`/`FS-20` contract, but current
-implementation evidence does not establish them.
-[`next_generation`](../src/hfcache/publication.py) scans retained references
-only. The regression test
-`test_a_pruned_sha_that_returns_is_republished_into_a_fresh_container` in
-[the sync suite](../tests/unit/test_synchronize.py) explicitly expects a pruned
-SHA to return with a fresh generation of 7. Retained-SHA reobservation and repair
-preserve their generation. Whole purge can empty retained references while audit
-survives. The stronger lifetime/audit-aware allocation requirement remains an
-explicit conformance gap, not a deployed guarantee. Current cannot be reconstructed
-solely from maximum generation: valid sync can return to an older retained SHA.
-
+Generation allocation checks the repository's retained manifests, references
+and paired prune or purge audit. A returning SHA keeps its generation even
+after a whole purge. Earlier releases could assign a second generation to a
+SHA or reuse a generation for another SHA. Conflicting or incomplete evidence
+holds new publication in that repository for investigation. Existing consumer
+references and audit remain available. Current may deliberately select an
+older retained SHA. [AD-05](adr/ad-05.md).
 
 Contract: [architecture retention, purge, and repair](architecture.md#74-prune-transaction),
 [storage policy](configuration.md#4-storage), and
@@ -2007,6 +2001,9 @@ manager metadata alone supplies no containment or stopped capability.
 provisioning from ordinary Library grants. Actual fixture lease, captured plan,
 shared kernel slot, durable effects and exclusive empty-owned creation are
 required; no fake original, empty inventory or privileged HTTP bypass follows.
+The two-binding site archive payload requires one complete approved export
+pair and charges both bindings to their common capacity domain. The captured
+plan and the binding index identify the sole export for each dispatch.
 The physical parent slot/name ledger survives wrapper close/reopen and refuses
 recreated pathname generations; fork copies refuse before inherited mutexes.
 Fixture journal phases and copied proc/mount facts remain data. Unknown owned

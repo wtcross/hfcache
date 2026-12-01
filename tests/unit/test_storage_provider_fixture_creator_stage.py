@@ -1,5 +1,6 @@
 """Local fixture creator bootstrap checks with explicitly substituted mount views."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -54,25 +55,14 @@ def test_fixture_stage_refuses_unrelocated_application():
         stage._capsule()
 
 
-@pytest.mark.parametrize("kind", ["probe", "archive", "unbound", "wrong-plan"])
-def test_direct_source_gets_only_probe_confinement(tmp_path, monkeypatch, kind):
-    plan, admission, capture = sources()
-    launch = json.loads(input_frame(plan, admission, capture))
-    if kind == "archive":
-        launch.update(kind="operator-fixture-archive-work", action="initialize")
-    elif kind in {"unbound", "wrong-plan"}:
-        changes = {"schema_version": 2} if kind == "unbound" else {"bindings": []}
-        launch["plan"] = json.dumps(json.loads(plan) | changes)
-    path = tmp_path / "sealed-input"
+def _select(tmp_path, monkeypatch, plan_id, launch):
+    path = tmp_path / hashlib.sha256(json.dumps(launch).encode()).hexdigest()
     path.write_text(json.dumps(launch))
     path.chmod(0o400)
-    plan_id = json.loads(plan)["plan_id"]
 
     def bounded(path, _limit):
         if path.name == "mountinfo":
             return b"71 1 0:1 / / rw - tmpfs tmpfs rw\n"
-        if path.name == "49":
-            return f"Pid: {os.getppid()}\n".encode()
         return b"mnt_id: 71\n"
 
     with path.open("rb") as handle:
@@ -85,14 +75,28 @@ def test_direct_source_gets_only_probe_confinement(tmp_path, monkeypatch, kind):
                 st_mode=stamp.st_mode, st_uid=0, st_nlink=1, st_size=stamp.st_size
             )
 
-        monkeypatch.setattr(os, "fstat", root_file)
-        monkeypatch.setattr(stage, "_bounded_proc", bounded)
-        monkeypatch.setattr(stage, "_approved_module", lambda *_: storage_mounts)
-        if kind != "probe":
-            with pytest.raises(ValueError, match="fixture-creator-stage-unavailable"):
-                stage._selector(tmp_path, plan_id, descriptor)
-            return
-        selector = stage._selector(tmp_path, plan_id, descriptor)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "fstat", root_file)
+            patch.setattr(stage, "_bounded_proc", bounded)
+            patch.setattr(stage, "_approved_module", lambda *_: storage_mounts)
+            return stage._selector(tmp_path, plan_id, descriptor)
+
+
+@pytest.mark.parametrize("kind", ["probe", "archive", "unbound", "wrong-plan"])
+def test_direct_source_gets_only_probe_confinement(tmp_path, monkeypatch, kind):
+    plan, admission, capture = sources()
+    launch = json.loads(input_frame(plan, admission, capture))
+    if kind == "archive":
+        launch.update(kind="operator-fixture-archive-work", action="initialize")
+    elif kind in {"unbound", "wrong-plan"}:
+        changes = {"schema_version": 2} if kind == "unbound" else {"bindings": []}
+        launch["plan"] = json.dumps(json.loads(plan) | changes)
+    plan_id = json.loads(plan)["plan_id"]
+    if kind != "probe":
+        with pytest.raises(ValueError, match="fixture-creator-stage-unavailable"):
+            _select(tmp_path, monkeypatch, plan_id, launch)
+        return
+    selector = _select(tmp_path, monkeypatch, plan_id, launch)
     assert selector.export_probe
     assert selector.action is None
     grants = {}
@@ -102,7 +106,62 @@ def test_direct_source_gets_only_probe_confinement(tmp_path, monkeypatch, kind):
     monkeypatch.setattr(stage, "_approved_module", lambda *_: sandbox)
     point = Path(f"/run/hfcache-stage3-fixture-{plan_id}/managed/binding-0")
     monkeypatch.setattr(stage, "_table_scope", lambda *_: point)
-    stage._confine(tmp_path, plan_id, 49, 51, 53, selector=selector)
+    donor = os.pidfd_open(os.getppid())
+    try:
+        stage._confine(tmp_path, plan_id, donor, 51, 53, selector=selector)
+    finally:
+        os.close(donor)
     assert grants["writable"] == ()
     assert grants["fixture"] == FixtureSandboxRules(51, create_at=point)
     assert Path("/proc/self/net/nfsfs/volumes") in grants["read_only"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ((1, 2), 0, 1, True),
+        ((3, 4), 0, 3, True),
+        ((3, 4), 1, 4, True),
+        ((1, 4), 1, 4, False),
+        ((3,), 0, 3, False),
+        ((3, 4), 0, 4, False),
+    ],
+)
+def test_creator_selects_only_one_member_of_an_approved_pair(tmp_path, monkeypatch, case):
+    pair, index, selected, allowed = case
+    plan_raw, admission_raw, _ = sources()
+    plan, admission = json.loads(plan_raw), json.loads(admission_raw)
+    del plan["export_probe"]
+    original = admission["body"]["binding"]
+
+    def binding(number):
+        return original | {
+            "export": f"/mnt/tank/huggingface-archive-test-{number}",
+            "capacity_domain": "nas-lab-tank-test-shared",
+        }
+
+    plan.update(schema_version=2, bindings=[binding(number) for number in pair])
+    encoded_plan = json.dumps(plan)
+    admission["body"].update(
+        binding=binding(selected),
+        binding_index=index,
+        plan_sha256=hashlib.sha256(encoded_plan.encode()).hexdigest(),
+    )
+    launch = {
+        "kind": "operator-fixture-create-child-input",
+        "plan": encoded_plan,
+        "admission": json.dumps(admission),
+    }
+    if allowed:
+        result = _select(tmp_path, monkeypatch, plan["plan_id"], launch)
+        assert (result.index, result.export, result.export_probe) == (
+            index,
+            binding(selected)["export"],
+            False,
+        )
+        launch["plan"] = encoded_plan + " "
+        with pytest.raises(ValueError, match="fixture-creator-stage-unavailable"):
+            _select(tmp_path, monkeypatch, plan["plan_id"], launch)
+    else:
+        with pytest.raises(ValueError, match="fixture-creator-stage-unavailable"):
+            _select(tmp_path, monkeypatch, plan["plan_id"], launch)

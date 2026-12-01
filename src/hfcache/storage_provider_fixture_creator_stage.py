@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -18,6 +19,11 @@ if TYPE_CHECKING:
     from types import ModuleType
 
 _SCRIPT = "libexec/hfcache-fixture-create-child.py"
+_ARCHIVE_PLAN_VERSION = 2
+_SITE_ARCHIVE_PAIRS = (
+    ("/mnt/tank/huggingface-archive-test-1", "/mnt/tank/huggingface-archive-test-2"),
+    ("/mnt/tank/huggingface-archive-test-3", "/mnt/tank/huggingface-archive-test-4"),
+)
 _SITE = "lib/python3.14/site-packages"
 _CUSTODY_PARENT = Path("/var/tmp")  # noqa: S108 - fixed operator fixture ancestry
 _DIAGNOSTIC = "fixture-creator-stage-unavailable"
@@ -155,16 +161,38 @@ def _selector(artifact: Path, plan_id: str, descriptor: int) -> _MountSelection:
     # This bootstrap runs before application imports. Allow the direct source only
     # with the captured diagnostic plan and the directory-only creator profile.
     export_probe = export == "/mnt/tank/huggingface-archive-test-1/read-only-test"
+    encoded_plan = launch["plan"].encode()
+    _need(hashlib.sha256(encoded_plan).hexdigest() == admission["plan_sha256"])
+    plan = json.loads(encoded_plan)
+    _need(plan["plan_id"] == plan_id)
     if export_probe:
         _need(action is None and index == 0)
-        plan = json.loads(launch["plan"])
         _need(type(plan["schema_version"]) is int and plan["schema_version"] == 4)  # noqa: PLR2004
-        _need(plan["plan_id"] == plan_id and plan["bindings"] == [binding])
+        _need(plan["bindings"] == [binding])
         _need(type(plan["export_probe"]) is dict)
     else:
+        # This independent bootstrap selects confinement before the application decoder runs.
+        rows = plan["bindings"]
         _need(
-            export
-            in {"/mnt/tank/huggingface-archive-test-1", "/mnt/tank/huggingface-archive-test-2"}
+            type(plan["schema_version"]) is int and plan["schema_version"] == _ARCHIVE_PLAN_VERSION
+        )
+        _need(type(rows) is list and tuple(row["export"] for row in rows) in _SITE_ARCHIVE_PAIRS)
+        _need(
+            rows[index] == binding
+            and "export_probe" not in plan
+            and "selected_original_sha256" not in plan
+        )
+        _need(
+            type(plan.get("payload_artifact_sha256")) is str
+            and re.fullmatch(r"[0-9a-f]{64}", plan["payload_artifact_sha256"])
+        )
+        _need(
+            all(
+                (row["server"], row["capacity_domain"], row["capacity_policy_version"])
+                == ("nas.lab.cross.solutions", "nas-lab-tank-test-shared", 1)
+                and type(row["capacity_policy_version"]) is int
+                for row in rows
+            )
         )
     options = tuple(binding["mount_options"])
     _need(options in {_CONTROL_OPTIONS, tuple(sorted((*_CONTROL_OPTIONS, "nconnect=4")))})

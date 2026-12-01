@@ -375,9 +375,14 @@ class RepositoryLayout:
         """The manifest's own `tree` field, which is archive-relative (§3.1)."""
         return self.archive.archive_relative(self.instance(commit_sha, publication_id))
 
+    @property
+    def pruned_audit(self) -> Path:
+        """The repository's lifetime prune and purge evidence."""
+        return self.archive.pruned_audit.joinpath(*self._key)
+
     def pruned_records(self, commit_sha: CommitSha) -> Path:
         """`audit/pruned/<type>/<org>/<repo>/<sha>` — provenance that outlives the data."""
-        return self.archive.pruned_audit.joinpath(*self._key) / _sha(commit_sha)
+        return self.pruned_audit / _sha(commit_sha)
 
     def pruned_manifest(self, commit_sha: CommitSha, publication_id: PublicationId) -> Path:
         """The pruned instance's manifest, preserved byte-for-byte."""

@@ -153,6 +153,26 @@ class OperatorFixtureApproval:
     export_probe: OperatorFixtureExportProbe | None = None
 
 
+def site_archive_payload(approval: OperatorFixtureApproval) -> bool:
+    """Only a captured payload plan for one complete, ordered site pair can run."""
+    exports = tuple(item.export for item in approval.bindings)
+    pairs = (
+        ("/mnt/tank/huggingface-archive-test-1", "/mnt/tank/huggingface-archive-test-2"),
+        ("/mnt/tank/huggingface-archive-test-3", "/mnt/tank/huggingface-archive-test-4"),
+    )
+    return (
+        approval.payload_artifact_sha256 is not None
+        and approval.export_probe is None
+        and approval.selected_original_sha256 is None
+        and exports in pairs
+        and all(
+            (item.server, item.capacity_domain, item.capacity_policy_version)
+            == ("nas.lab.cross.solutions", "nas-lab-tank-test-shared", 1)
+            for item in approval.bindings
+        )
+    )
+
+
 def _binding(value: object) -> OperatorFixtureBinding:
     row = _object(
         value,

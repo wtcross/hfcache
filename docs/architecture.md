@@ -349,13 +349,14 @@ distinct SHAs may never share a generation. Generation allocation reads the unio
 of retained manifests and pruned-revision records so a prune-then-crash cannot
 reissue a value.
 
-**Known conformance gap.** AD-05/FS-20 require lifetime generations and allocation
-against retained manifests plus pruned audit. The current allocator scans retained
-references only; a pruned/reintroduced SHA receives a fresh generation and whole
-purge can empty its allocation set while audit survives. See
-[AD-05 rationale and source/test evidence](adr/ad-05.md). Repair and retained-SHA
-reobservation preserve generation. This limitation is explicit; the stronger
-requirement is not claimed as implemented or weakened here.
+Allocation reads the repository's retained publication manifests and the
+original manifests and reason records preserved by prune and whole-repository
+purge. A returning SHA keeps its first generation and receives a fresh
+publication ID. Before allocating, the writer checks that each SHA has one
+generation and each generation names one SHA. Incomplete or conflicting
+historical evidence holds publication for operator investigation. Current can
+still name an older generation after an explicit selection.
+[Allocation and compatibility](adr/ad-05.md).
 
 ### AD-06 — Upstream disappearance never deletes local content
 

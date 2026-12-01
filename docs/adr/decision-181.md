@@ -76,6 +76,18 @@ unprivileged captured payload. Never run application, SQLite or Pydantic code as
 Root. A missing sentinel grants nothing. Observe the resulting unchanged UUID,
 binding and required semantics; retain durable creation and effect provenance.
 
+For the site archive payload, the protected schema-2 plan binds one complete
+ordered export pair on `nas.lab.cross.solutions`. The permitted pairs under
+`/mnt/tank` are `huggingface-archive-test-1` with `huggingface-archive-test-2`,
+or `huggingface-archive-test-3` with `huggingface-archive-test-4`. The latter
+pair allows an independently commissioned rehearsal while earlier fixtures
+retain their original custody. Both pairs use capacity policy version 1 in
+`nas-lab-tank-test-shared`. Bind the chosen pair to the captured plan, the
+individual binding index and the freshly qualified program and payload. Apply
+the existing mount, alias, created-child and stop checks to both bindings.
+Separate export identities can still consume the same free space. The
+single-export observer continues to require its own protected diagnostic plan.
+
 The existing initializer requires its archive root to be an actual mountpoint.
 Therefore fence the service creator, drain and ordinarily unmount the control
 export, and durably prove control absence before mounting the exact recorded

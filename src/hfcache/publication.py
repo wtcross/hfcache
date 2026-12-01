@@ -54,6 +54,7 @@ from hfcache.locking import require_effect_owner
 from hfcache.manifests import RevisionManifest
 from hfcache.models import Reference
 from hfcache.paths import RepositoryLayout, resolve_within
+from hfcache.publication_generations import next_generation
 from hfcache.reporting import (
     CatalogRevision,
     CurrentRevision,
@@ -604,18 +605,6 @@ def retained_references(
         )
     ]
     return tuple(sorted(references, key=lambda reference: reference.publication_generation))
-
-
-def next_generation(layout: ArchiveLayout, identity: RepositoryIdentity) -> int:
-    """The generation a newly published unique SHA receives (docs/cli.md sync contract).
-
-    `max(existing) + 1`, never `count + 1`. A prune removes the oldest revision
-    and its reference, so counting would reissue a generation that a pruned
-    revision already held and break the ordering that retention depends on.
-    Gaps after a crash are explicitly acceptable (AD-05); collisions are not.
-    """
-    references = retained_references(layout, identity)
-    return max((reference.publication_generation for reference in references), default=0) + 1
 
 
 def rebuild_catalog(

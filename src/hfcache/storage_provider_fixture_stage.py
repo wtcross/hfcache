@@ -378,7 +378,10 @@ def _archive(value: object, admission: dict[str, Any]) -> None:
     _need(binding["server"] == "nas.lab.cross.solutions")
     _need(
         binding["export"]
-        in {"/mnt/tank/huggingface-archive-test-1", "/mnt/tank/huggingface-archive-test-2"}
+        in (
+            ("/mnt/tank/huggingface-archive-test-1", "/mnt/tank/huggingface-archive-test-3"),
+            ("/mnt/tank/huggingface-archive-test-2", "/mnt/tank/huggingface-archive-test-4"),
+        )[admission["binding_index"]]
     )
     _need(
         (binding["capacity_domain"], binding["capacity_policy_version"])
@@ -929,7 +932,7 @@ def _selected(
         _need(launch["selected_original"]["approval_sha256"] == selected)
     _entry_unmount(launch)  # Closed effect/launch-version pairing, never ordinary launch1 unmount.
     if launch["schema_version"] == _ARCHIVE_VERSION:
-        _need(approval.payload_artifact_sha256 is not None and approval.export_probe is None)
+        _need(modules["storage_provider_fixture_plan"].site_archive_payload(approval))
     return approval, record
 
 

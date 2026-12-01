@@ -10,12 +10,17 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from hfcache import storage_provider_fixture_journal as journal
 from hfcache import storage_provider_fixture_plan as module
 from hfcache import storage_provider_fixture_stage as stage
+from hfcache.storage_provider_fixture_archive_phase import (
+    FixtureArchivePhaseError,
+    _admitted_binding,
+)
 from hfcache.storage_provider_fixture_cgroup import FixtureHelperPhase
 from hfcache.storage_provider_fixture_journal import FixtureAction
 from hfcache.storage_provider_fixture_pipeline import (
@@ -31,9 +36,14 @@ from hfcache.storage_provider_fixture_plan import (
     decode_operator_fixture_plan,
 )
 from tests.fixtures.examples import (
+    storage_provider_fixture_admission,
     storage_provider_fixture_export_probe_plan,
     storage_provider_fixture_plan,
 )
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
 
 _GOLDEN = Path(__file__).parents[1] / "fixtures/schemas/private/storage-provider-fixture-plan.json"
 _EXPORT_PROBE_GOLDEN = _GOLDEN.with_name("storage-provider-fixture-export-probe-plan.json")
@@ -174,6 +184,77 @@ def test_export_probe_budget_covers_one_name_no_payload_bytes_and_all_cleanup_co
     assert budget.payload_names == 1
     assert budget.files == 159
     assert budget.bytes == 3_752_584
+
+
+@pytest.mark.parametrize(
+    ("numbers", "server", "domain", "allowed"),
+    [
+        ((1, 2), "nas.lab.cross.solutions", "nas-lab-tank-test-shared", True),
+        ((3, 4), "nas.lab.cross.solutions", "nas-lab-tank-test-shared", True),
+        ((1, 4), "nas.lab.cross.solutions", "nas-lab-tank-test-shared", False),
+        ((2, 3), "nas.lab.cross.solutions", "nas-lab-tank-test-shared", False),
+        ((3,), "nas.lab.cross.solutions", "nas-lab-tank-test-shared", False),
+        ((3, 4), "other.example.org", "nas-lab-tank-test-shared", False),
+        ((3, 4), "nas.lab.cross.solutions", "independent", False),
+    ],
+)
+def test_site_payload_requires_one_complete_approved_pair(numbers, server, domain, allowed):
+    body = config()
+    body.update(schema_version=2, payload_artifact_sha256="b" * 64)
+    original = body["bindings"][0]
+    body["bindings"] = [
+        original
+        | {
+            "export": f"/mnt/tank/huggingface-archive-test-{number}",
+            "server": server,
+            "capacity_domain": domain,
+        }
+        for number in numbers
+    ]
+    body["boot_id"] = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    encoded = raw(body)
+    approval = decode_operator_fixture_plan(encoded)
+    if allowed:
+        assert _plan_profile(approval).bindings == 2
+    else:
+        with pytest.raises(FixturePipelineError):
+            _plan_profile(approval)
+    modules: dict[str, ModuleType] = {
+        "storage_provider_fixture_plan": module,
+        "storage_provider_fixture_journal": journal,
+    }
+    for index, binding in enumerate(body["bindings"]):
+        admitted = storage_provider_fixture_admission()
+        admitted.update(
+            plan_id=approval.plan_id,
+            boot_id=approval.boot_id,
+            program_profile_sha256=approval.program_profile_sha256,
+            binding=binding,
+            binding_index=index,
+            plan_sha256=hashlib.sha256(encoded).hexdigest(),
+            child_name=f".hfcache-stage3-{approval.plan_id}-" + "2" * 32,
+            target=f"/run/hfcache-stage3-fixture-{approval.plan_id}/managed/binding-{index}",
+        )
+        admitted["lease"].update(uid=approval.service_uid, gid=approval.service_gid)
+        wire = journal.encode_fixture_admission(admitted)
+        record = journal.decode_fixture_admission(wire)
+        launch = {
+            "schema_version": 4,
+            "phase": "mount-archive",
+            "admission_json": wire.decode(),
+            "plan_sha256": record.plan_sha256,
+            "program_sha256": approval.program_profile_sha256,
+        }
+        if allowed:
+            chosen, point = _admitted_binding(approval, record, creator=True)
+            assert chosen == approval.bindings[index]
+            assert str(point) == admitted["target"]
+            assert stage._selected(launch, {"plan": encoded}, modules) == (approval, record)
+        else:
+            with pytest.raises(FixtureArchivePhaseError):
+                _admitted_binding(approval, record, creator=True)
+            with pytest.raises(stage.FixtureStageError):
+                stage._selected(launch, {"plan": encoded}, modules)
 
 
 def test_version_two_artifact_plan_cannot_reserve_direct_export_probe():

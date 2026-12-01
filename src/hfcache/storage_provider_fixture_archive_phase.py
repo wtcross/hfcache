@@ -23,6 +23,7 @@ from hfcache.storage_provider_fixture_plan import (
     OperatorFixtureBinding,
     _paths,
     decode_operator_fixture_plan,
+    site_archive_payload,
 )
 from hfcache.storage_provider_fixture_resource import (
     _mount_record,
@@ -39,12 +40,6 @@ if TYPE_CHECKING:
 
 
 MAX_ARCHIVE_PHASE_BYTES = 4096
-_STAGE_SERVER = "nas.lab.cross.solutions"
-_APPROVED_EXPORTS = (
-    "/mnt/tank/huggingface-archive-test-1",
-    "/mnt/tank/huggingface-archive-test-2",
-)
-_CAPACITY = ("nas-lab-tank-test-shared", 1)
 _ARCHIVE_PHASES = {FixtureHelperPhase.MOUNT_ARCHIVE, FixtureHelperPhase.UNMOUNT_ARCHIVE}
 _CREATION_KIND = "operator-fixture-created-child"
 _CREATION_DOMAIN = b"hfcache-fixture-child-creation-v1\0"
@@ -132,9 +127,7 @@ def _admitted_binding(
         # The plan decoder enforces the single dedicated export. Its child is never an archive.
         _need(creator and record.binding_index == 0)
     else:
-        for binding in plan.bindings:
-            _need(binding.server == _STAGE_SERVER and binding.export in _APPROVED_EXPORTS)
-            _need((binding.capacity_domain, binding.capacity_policy_version) == _CAPACITY)
+        _need(site_archive_payload(plan))
     binding = plan.bindings[record.binding_index]
     mountpoint = _paths(plan)[1] / f"binding-{record.binding_index}"
     row = json.loads(record.body)["body"]

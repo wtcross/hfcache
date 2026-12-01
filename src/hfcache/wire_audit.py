@@ -1051,7 +1051,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.paths",
-            "ecaa9beea0e5d7aad4add915fe68e59de0f6edf11eb22dc23940675c6dd69f1a",
+            "c2ebd80209a7a976ae557f1f69a3b78bbc1ae2b5f4a328521e77f3ebcd55d1b5",
         ),
         (
             "hfcache.preflight",

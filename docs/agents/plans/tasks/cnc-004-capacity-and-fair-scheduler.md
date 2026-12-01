@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | active |
+| Status | completed |
 | Plan | [Stage 4: Controlled concurrency](../2026-11-10-plan-controlled-concurrency.md) |
 | Depends on | [CNC-003](cnc-003-scoped-ownership.md) |
 | Owner | Stage 4 capacity and fair scheduling, one agent under the November 30 assignment |
@@ -71,7 +71,7 @@ do not prove those properties. Full details are in the
 | Integration | Real SQLite races, external pressure, restart and copy-mode obligations. | passed locally | The two-target pressure run passed 48 independent checks. The selected writer retained both debts after restart. |
 | Functional | Bounded transfer and Verify overlap, queue reasons and near-full behavior. | passed locally | Two physical transfer/Verify runs and the selected same-target joint case passed. The installed NFS work has separate prerequisites. |
 | Documentation | Contracts, links, examples and ordinary operator journey. | passed | Alignment covered 244 human documents and 45 helpers. All 79 ownership contract tests passed. The documented configuration, role units, drain and resume commands and commissioner flags were exercised. |
-| Repository gate | Run `scripts/check.sh` under the current development contract. | pending | The final stage also requires the strict web/build gate. |
+| Repository gate | Run `scripts/check.sh` under the current development contract. | passed | Gate 22 on the committed tree passed the offline suite, build and all three installation profiles. |
 
 Preserve failed attempts. Required missing checks leave the task blocked with a
 concrete prerequisite; do not invent success or call them not-applicable to bypass
@@ -574,8 +574,18 @@ holder remains in custody. The second observation is
 
 ## Completion evidence
 
-None. Before marking completed, record the final relevant source/tree identity,
-acceptance outcomes, exact unit/integration/functional/gate commands, human-document
-dispositions, remaining separately authorized operator actions and commit or explicit
-uncommitted-delivery state. Update the existing selector/progress handoff as required
-without duplicating task status into a second tracker.
+Local commit `05670754c3c7cdf0b5a73c03d0da1ec21297bde0` contains
+tree `4716c8b1a07a52527de1a7c58b142fc42522328a`. Gate 22 ran the complete
+`scripts/check.sh`. It passed 19,575 tests with 52 deselected in 9,497.26 seconds,
+built the sdist and wheel, and passed the base, server and server-plus-MCP
+installation, import, help and version checks. The detached manifest reverified
+and the original unit retired. The log is `/var/tmp/c4.i2IkZE/22/check.log`,
+SHA-256 `0694f375c7e4df65226e8dd66dcfb4232da785117e938df901212d7ec650d0da`.
+The four earlier planning edits on main matched the saved patch after delivery.
+
+Gate 21 on the same tree had 19,574 passes and one fixture setup error. Its
+stale-health SQLite read returned `HFAPI005`. All 36 module tests passed in a
+focused run. A separate replay of that read returned all 256 uncached samples
+under the normal 1,000 ms deadline, with p95 1.37 ms and a maximum of 2.57 ms.
+The complete gate then passed with the same source and limits. The installed
+NFS scenario proceeds under CNC-005. CNC-008 owns the strict integrated gate.

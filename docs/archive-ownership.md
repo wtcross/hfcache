@@ -143,12 +143,11 @@ and an empty durable and physical work set. Unresolved grants keep the hold.
   targets, incompatible intents or repair instances by SHA alone.
 - A new unique SHA needs a repository-scoped durable generation allocation
   and a fresh publication ID. Repair preserves the original generation and
-  uses a new publication ID. Existing `next_generation` scans only retained
-  refs. Purge may remove them all while audit survives. Bringing back a pruned
-  SHA currently allocates from the retained maximum. Fulfilling the lifetime
-  generation contract, including preservation after purge/recovery and safe
-  gaps, is a prerequisite for narrower publication rights.
-  [Known generation gap](invariants.md#retention-and-repair).
+  uses a new publication ID. The writer derives lifetime order from retained
+  publication evidence and paired prune or purge audits. A returning SHA keeps
+  its original generation. Conflicting historical assignments hold allocation
+  for that repository. Inspect this evidence under repository ownership before
+  preparing the manifest. [Retention and repair](invariants.md#retention-and-repair).
 - Keep an ordered current-ref intent per repository and the expected prior
   ref. A newer request may deliberately select an older retained generation.
   Before a switch or replay, compare the active attempt, intent order and

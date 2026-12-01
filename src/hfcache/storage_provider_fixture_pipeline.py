@@ -10,11 +10,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from hfcache.storage_provider_cgroup import _MAX_NAMES
-from hfcache.storage_provider_fixture_archive_phase import (
-    _APPROVED_EXPORTS,
-    _CAPACITY,
-    _STAGE_SERVER,
-)
 from hfcache.storage_provider_fixture_cgroup import FixtureHelperPhase
 from hfcache.storage_provider_fixture_journal import (
     ATTEMPT_RESERVATION,
@@ -33,6 +28,7 @@ from hfcache.storage_provider_fixture_plan import (
     FIXTURE_PAYLOAD_SENTINEL_BYTES,
     MAX_FIXTURE_CUSTODY_BYTES,
     MAX_FIXTURE_FILES,
+    site_archive_payload,
 )
 from hfcache.storage_provider_fixture_stage import MAX_FIXTURE_LAUNCH_BYTES
 from hfcache.storage_provider_issuer_artifact import ProtectedProviderIssuerArtifact
@@ -170,17 +166,17 @@ def _need(value: object) -> None:
 
 def _plan_profile(approval: OperatorFixtureApproval) -> _PipelineProfile:
     _need(approval.payload_artifact_sha256 is not None)
-    bindings = {
-        (item.server, item.export, item.capacity_domain, item.capacity_policy_version)
-        for item in approval.bindings
-    }
     if approval.export_probe is not None:
         profile = _EXPORT_PROBE_PROFILE
-        _need(bindings == {(PORTABLE_SERVER, PORTABLE_EXPORT, *FIXTURE_EXPORT_PROBE_CAPACITY)})
+        bindings = tuple(
+            (item.server, item.export, item.capacity_domain, item.capacity_policy_version)
+            for item in approval.bindings
+        )
+        _need(bindings == ((PORTABLE_SERVER, PORTABLE_EXPORT, *FIXTURE_EXPORT_PROBE_CAPACITY),))
         _need(approval.limits.max_attempts == approval.limits.max_bytes == 1)
     else:
         profile = _ARCHIVE_PROFILE
-        _need(bindings == {(_STAGE_SERVER, export, *_CAPACITY) for export in _APPROVED_EXPORTS})
+        _need(site_archive_payload(approval))
         _need(approval.limits.max_attempts >= _PIPELINE_BINDINGS)
     _need(len(approval.bindings) == profile.bindings)
     cohorts_per_binding = sum(profile.native_cohorts.values()) + len(profile.payload_cohorts)

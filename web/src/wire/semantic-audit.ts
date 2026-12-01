@@ -34,7 +34,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "qualified.profile":
             "fada79339825ec9d449246a333458a576fd12be44beabd8dabb7d2fed1a66660",
         "qualified.response":
-            "52f700ccef616d91594df6d321f9da076397e74ecd5c22d9827779f12b6935d9",
+            "9d33c7a386b544083b474ce5ad954bd96a1794b86804c456aa1a9183229f17ae",
         "hfcache.storage_provider_contract._confirmed":
             "4f38341b55434ab5ff3ddd6028245e458c3e3f7052aaa9be3b29f9a37da1709a",
         "hfcache.storage_provider_contract.StorageInitializationConfirmation.new_target":
@@ -310,11 +310,11 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         // WEB009 adds a separate card namespace; existing manifest/reference
         // path construction and public validation behavior are unchanged.
         "publication.manifest":
-            "6bdf0f476fb7047211bd0f147c5df79e3b9c50a99d51ee20c61713ff7501ad39",
+            "e11fcb3e8f6551ab4a8c59714b61ee7dd25de03add84110e40933ffa0b5bce33",
         "publication.card":
-            "cfd603f4bdb6778dcabfbb28dd00adeb2c17cc4a7d1b215e8fb2d1a81efd7bdf",
+            "a8c7b950424e76a13f46b8f53983040c1876dfb74eb171b81ffd430421abedb1",
         "publication.reference":
-            "217f940bf4a5e067372a49632c127608ac117a542543335dda12278ad939e09a",
+            "c7411894c80a08c1dc4fbc49d3ed7f3ef8cce6896712c4d0ba73e42b04d11281",
         "run.report":
             "36dcb9de7e04dc10744442227bedfa7159d3b73110185b3fabda13e5065f2630",
         "hfcache.api.command_models.CatalogRefreshSubmission.canonical":

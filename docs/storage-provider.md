@@ -1208,6 +1208,17 @@ precede unchanged SQL adoption. Existing contents, permissions and NAS policy
 remain intact. Actual fixture/backend qualification does not replace complete
 inventory or full provider/client/profile acceptance.
 
+For the two-archive site payload, choose a complete pair on
+`nas.lab.cross.solutions`. Use `/mnt/tank/huggingface-archive-test-1` and
+`/mnt/tank/huggingface-archive-test-2`, or
+`/mnt/tank/huggingface-archive-test-3` and
+`/mnt/tank/huggingface-archive-test-4`, in that order. Each pair shares
+`nas-lab-tank-test-shared` under capacity policy version 1. Capture a fresh
+protected two-binding plan and qualify its program and payload before
+dispatch. The creator needs permission to make its one new child. A successful
+writable mount alone establishes only the client mount mode. The creator's
+actual result and the original fenced helper determine the creation outcome.
+
 Create and initialize are separate service processes. The creator exclusively
 makes the admission's recorded child beneath the genuine captured export root;
 it never enumerates or changes existing export contents. Record actual mapped

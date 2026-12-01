@@ -8,7 +8,7 @@ import pytest
 
 import hfcache.purge as purge_module
 from hfcache.archive import initialize_archive
-from hfcache.errors import RetentionError
+from hfcache.errors import IntegrityError, RetentionError
 from hfcache.hub import delete_cache_revisions
 from hfcache.identity import (
     CommitSha,
@@ -22,6 +22,7 @@ from hfcache.identity import (
 from hfcache.models import Reference
 from hfcache.paths import ArchiveLayout, RepositoryLayout
 from hfcache.publication import (
+    next_generation,
     publish_catalog,
     publish_current_reference,
     publish_revision_reference,
@@ -58,9 +59,9 @@ def layout(tmp_path: Path) -> ArchiveLayout:
     return built
 
 
-def place(layout: ArchiveLayout, generation: int) -> Reference:
+def place(layout: ArchiveLayout, generation: int, *, commit: CommitSha | None = None) -> Reference:
     repository = RepositoryLayout(archive=layout, identity=MODEL)
-    commit = CommitSha(sha(generation))
+    commit = CommitSha(sha(generation)) if commit is None else commit
     publication = PublicationId(new_publication_id())
     tree = repository.instance(commit, publication)
     tree.mkdir(parents=True)
@@ -222,6 +223,56 @@ def test_cache_removal_uses_one_supported_multi_revision_strategy(
 
     assert freed == 123
     assert calls == [(sha(1), sha(2)), "execute"]
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing_manifest", "missing_reason", "different_generation", "redirected_manifest"]
+)
+def test_whole_purge_preserves_lifetime_order_and_refuses_ambiguous_evidence(
+    layout, monkeypatch, damage
+):
+    plan = prepared(layout)
+    monkeypatch.setattr(purge_module, "delete_cache_revisions", lambda *_args: 0)
+    records = apply_purge(layout, plan, envelope=envelope(), now=NOW)
+    first = min(records, key=lambda record: record.publication_generation)
+    commit, publication = CommitSha(first.commit_sha), PublicationId(first.publication_id)
+    assert next_generation(layout, MODEL, commit) == first.publication_generation
+    assert (
+        next_generation(layout, MODEL)
+        == max(record.publication_generation for record in records) + 1
+    )
+
+    repository = layout.repository(MODEL)
+    manifest = repository.pruned_manifest(commit, publication)
+    reason = repository.prune_record(commit, publication)
+    if damage == "missing_manifest":
+        manifest.unlink()
+    elif damage == "missing_reason":
+        reason.unlink()
+    elif damage == "redirected_manifest":
+        moved = layout.root / "preserved-manifest"
+        manifest.rename(moved)
+        manifest.symlink_to(moved)
+    else:
+        reason.write_text(first.model_copy(update={"publication_generation": 99}).model_dump_json())
+    with pytest.raises(IntegrityError):
+        next_generation(layout, MODEL, commit)
+
+
+@pytest.mark.parametrize("same_sha", [True, False])
+def test_conflicting_lifetime_assignments_across_a_whole_purge_hold_the_repository(
+    layout, monkeypatch, same_sha
+):
+    plan = prepared(layout)
+    monkeypatch.setattr(purge_module, "delete_cache_revisions", lambda *_args: 0)
+    original = apply_purge(layout, plan, envelope=envelope(), now=NOW)[0]
+    # Older writers could start again at one or give a returning SHA a second generation.
+    if same_sha:
+        place(layout, 99, commit=CommitSha(original.commit_sha))
+    else:
+        place(layout, original.publication_generation, commit=CommitSha("f" * 40))
+    with pytest.raises(IntegrityError, match="generation evidence"):
+        next_generation(layout, MODEL)
 
 
 def test_apply_removes_publication_and_preserves_audit(
