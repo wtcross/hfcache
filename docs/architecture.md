@@ -1120,7 +1120,7 @@ there is no queue-wide durable state or commit point.
 | 1 | `staging_created` | — | Staging directory path under `.store/staging/<txn>/` |
 | 2 | `download_completed` | — | Cache revision present; local-only completeness passed |
 | 3 | `content_hashed` | — | Digest count, hashed bytes, reused-digest count |
-| 4 | `staging_built` | — | Staging tree path, file count, pending manifest digest |
+| 4 | `staging_built` | — | Staging tree path, file count, pending manifest digest and reference comparison |
 | 5 | `revision_tree_renamed` | rename dir | Published tree path, file count |
 | 6 | `manifest_published` | rename file | Manifest path, manifest SHA-256 |
 | 7 | `revision_ref_published` | rename file | `refs/revisions/<sha>.json`, publication ID |
@@ -1132,8 +1132,22 @@ The pending manifest is written into staging at step 4, **before** the tree is
 renamed. That ordering is what makes a crash between 5 and 6 recoverable: the
 published tree can still be validated against a manifest that already exists.
 
-The last checkpoint discards the staging area, because by then it holds only a
-redundant copy of a manifest step 6 published. A directory under
+Step 4 records the proposed reference, the SHA-256 of the staged manifest and
+the previous byte digests of current and the per-SHA reference. A null digest
+records an absent reference. The writer checks both previous values before
+promotion. Recovery checks the expected values at the recorded checkpoint and
+recognizes a replacement that reached disk immediately before its checkpoint.
+It preserves conflicting bytes for inspection. Checkpoints written before this
+comparison was introduced retain their serialized recovery rules.
+
+The writer keeps the original recovery manifest in staging, prepares an
+identical file for publication, hashes it and keeps its descriptor open.
+Step 6 renames the pinned file to the immutable manifest location and fsyncs
+both parents. The reference commit performs no payload or manifest hashing.
+Recovery can find the final manifest from step 4 even if the rename reached
+disk before step 6 was recorded.
+
+The last checkpoint discards the finished staging area. A directory under
 `.store/staging` is how §7.8 recognises *unfinished* work, so one left behind by
 a committed transaction reports a finished revision as outstanding and warns
 `HFWRN004` about it once it ages past `sync.stale_staging_age_hours`. This is why
@@ -1149,7 +1163,7 @@ resolution.
 | Before 5 | Staging tree and cache partials only; no published change | Roll back. Quarantine the staging directory if it matches the naming contract and exceeds the stale age; the cache keeps its partials for the next resumable download |
 | After 5, before 6 | Published tree exists, unreferenced, no published manifest | Roll forward if the staged manifest survives: validate the tree against it, then continue from 6. If the staged manifest is gone, the tree cannot be validated — quarantine it and report; never publish an unvalidated tree |
 | After 6, before 7 | Tree and manifest published; no per-SHA reference | Roll forward: validate tree against manifest, publish the reference, continue |
-| After 7, before 8 | Revision retained and discoverable, not current | Roll forward: replace `current.json` if this generation is the newest for the repository, then continue |
+| After 7, before 8 | Revision retained and discoverable, current switch outstanding | Complete the recorded reference comparison, including a deliberate return to an older SHA. For older journals without the comparison, replace current only for the newest retained generation. |
 | After 8, before 9 | Revision is current; catalog stale | Roll forward: rebuild the catalog, which is derived and always reconstructible (`FS-16`) |
 | After 9, before 10 | Everything published; journal open | Close the journal. No filesystem change |
 
@@ -1167,7 +1181,7 @@ after lowering the limit until no eligible excess remains.
 
 | # | Checkpoint | Atomic act | Evidence |
 | --- | --- | --- | --- |
-| 1 | `plan_persisted` | rename file | The validated `PrunePlan` inside the journal |
+| 1 | `plan_persisted` | rename file | Validated plan and, for single-revision pruning, original manifest digest and reference comparison |
 | 2 | `cache_revision_deleted` | — | Cache scan shows the revision absent |
 | 3 | `revision_ref_removed` | unlink | `refs/revisions/<sha>.json` absent |
 | 4 | `tree_tombstoned` | rename dir | `.store/trash/<txn>/tree` present, file count |

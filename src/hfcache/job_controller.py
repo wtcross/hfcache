@@ -206,6 +206,31 @@ def _capacity() -> OperationError:
     )
 
 
+def _current_selection_order(scope: TargetAttemptScope) -> Statement:
+    """Compare sealed request order in the transaction that acknowledges the pointer checkpoint."""
+    return Statement(
+        """SELECT 1 FROM jobs original
+           JOIN job_items item ON item.job_id=original.job_id AND item.ordinal=?
+           JOIN job_storage_scopes selected ON selected.job_id=original.job_id
+           WHERE original.job_id=? AND selected.target_id=? AND selected.archive_id=?
+             AND NOT EXISTS (
+               SELECT 1 FROM jobs later
+               JOIN job_storage_scopes storage ON storage.job_id=later.job_id
+               JOIN job_items other ON other.job_id=later.job_id
+               JOIN job_attempt_checkpoints recorded
+                 ON recorded.job_id=later.job_id AND recorded.ordinal=other.ordinal
+               WHERE later.job_number>original.job_number AND later.command='sync'
+                 AND storage.target_id=selected.target_id AND storage.archive_id=selected.archive_id
+                 AND other.repository_key=item.repository_key
+                 AND (recorded.phase='publishing' OR (recorded.phase='reconciling'
+                      AND recorded.evidence_json->>'$.phase' IN ('retained_reference','committed')))
+             )""",
+        (scope.item_ordinal, scope.job_id, scope.target.target_id, scope.target.archive_id),
+        require_rows=True,
+        conflict_if_empty=True,
+    )
+
+
 class JobController:
     """Trusted lifecycle methods and one SQL-authoritative pull-worker lane."""
 
@@ -2254,6 +2279,12 @@ class JobController:
             }
             units = [unit]
             if detail.intent.command == "sync":
+                if isinstance(scope, TargetAttemptScope) and checkpoint.phase in {
+                    "publishing",
+                    "retained_reference",
+                    "committed",
+                }:
+                    units.insert(0, _current_selection_order(scope))
                 units.append(
                     Statement(
                         "UPDATE job_items SET state=? WHERE job_id=? AND ordinal=? AND " + guard,

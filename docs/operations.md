@@ -303,6 +303,12 @@ still apply to both inspection and workloads.
 Choose exactly one of `--dry-run` and `--apply`; neither defaults. Review the exact
 selection and current evidence before each deliberate apply.
 
+Prune and purge require active target producers and verification pins to
+drain. Under the maintenance owner, apply checks the current selection and
+retained revisions again before opening a journal or deleting cache data.
+If a publication or repair changed the proposed removal, inspect the new
+dry run. A purge also rechecks for unexplained repository entries.
+
 Prune handles configured retention only. Three revisions is the default, five is
 an explicit compatible policy. After reducing `storage.maximum_revisions`, review
 and repeat one round at a time: each invocation removes at most one eligible

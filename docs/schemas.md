@@ -799,6 +799,22 @@ rather than replaying intentions (`AD-14`).
 | `checkpoints[].evidence` | object | Archive-relative paths and durable facts that can be re-observed to confirm the checkpoint |
 | `error` | object \| null | `{ "code", "message", "at" }`; message is redacted of any secret |
 
+For publication, `staging_built.evidence.reference_comparison` records the
+proposed and previous current references, the staged manifest SHA-256 and the two previous
+reference digests (`current` and `revision`). Either old digest can be
+null when its file was absent. The writer reads at most 64 KiB per reference
+for this comparison and holds an oversized reference for inspection. Its
+sibling `reference_comparison_version` is 1.
+Recovery requires the complete pair and checks both values. Older
+journals omit it. Finish or reconcile any interrupted publication with its
+original writer version before rolling back to a writer that predates this check.
+
+For single-revision pruning, `plan_persisted.evidence.removal_comparison`
+records the selected per-SHA reference, old current, their byte digests and
+the selected manifest digest. `removal_comparison_version` is 1. Recovery
+compares these values before restoring a reference or clearing a tombstone.
+An earlier journal uses its original selection and physical checkpoint evidence.
+
 Schema-1 preserves the exact successful committed prune sequence produced before
 2026-07-27: today's steps1–9 followed by `prune_completed`, with no
 `containers_removed`. The compatibility exception requires `state="committed"`,

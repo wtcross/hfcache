@@ -19,7 +19,7 @@ from hfcache.identity import (
     new_run_id,
     new_transaction_id,
 )
-from hfcache.models import Reference
+from hfcache.models import PrunePlan, Reference
 from hfcache.paths import ArchiveLayout, RepositoryLayout
 from hfcache.publication import (
     next_generation,
@@ -30,6 +30,7 @@ from hfcache.publication import (
 )
 from hfcache.purge import apply_purge, complete_purge, plan_purge, rollback_purge
 from hfcache.recovery import apply_recovery, plan_recovery
+from hfcache.retention import apply_prune, plan_prune
 from hfcache.storage import parse_mount_table
 from hfcache.transactions import open_transaction, read_journal
 from tests.fixtures import examples
@@ -196,6 +197,57 @@ def test_plan_refuses_an_unrecognized_repository_entry(layout: ArchiveLayout):
 
     assert [problem.code for problem in caught.value.problems] == ["HFRET001"]
     assert unknown.read_text(encoding="utf-8") == "preserve me"
+
+
+@pytest.mark.parametrize("change", ["new_current", "replacement", "extra_revision", "unknown_file"])
+def test_retirement_rechecks_the_original_plan_before_any_effect(layout, change):
+    first, *_, last = [place(layout, i) for i in range(1, 5)]
+    repo = layout.repository(MODEL)
+    is_prune = change in {"new_current", "replacement"}
+    if is_prune:
+        plan = plan_prune(layout, MODEL, maximum=3, generated_at=NOW)
+    else:
+        plan = plan_purge(layout, MODEL, generated_at=NOW)
+    assert plan is not None
+    if change == "new_current":
+        publish_current_reference(layout, first)
+    elif change == "replacement":
+        place(layout, 1)
+        publish_current_reference(layout, last)
+    elif change == "extra_revision":
+        place(layout, 5)
+    else:
+        (repo.directory / "unexplained").write_bytes(b"keep the original")
+
+    def evidence():
+        return {
+            path.relative_to(layout.root): path.read_bytes() if path.is_file() else None
+            for path in layout.root.rglob("*")
+        }
+
+    def apply_original():
+        if isinstance(plan, PrunePlan):
+            apply_prune(layout, plan, envelope=envelope(), now=NOW)
+        else:
+            apply_purge(layout, plan, envelope=envelope(), now=NOW)
+
+    before = evidence()
+    with pytest.raises(RetentionError) as refused:
+        apply_original()
+    assert refused.value.problems[0].code == "HFRET001"
+    assert evidence() == before
+
+
+def test_prune_apply_honors_the_current_retention_limit(layout):
+    for generation in range(1, 5):
+        place(layout, generation)
+    plan = plan_prune(layout, MODEL, maximum=3, generated_at=NOW)
+    assert plan is not None
+    with pytest.raises(RetentionError) as refused:
+        apply_prune(layout, plan, maximum=5, envelope=envelope(), now=NOW)
+    assert refused.value.problems[0].code == "HFRET001"
+    assert not list(layout.transactions.iterdir())
+    assert (layout.root / plan.selected.tree).is_dir()
 
 
 def test_cache_removal_uses_one_supported_multi_revision_strategy(

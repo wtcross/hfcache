@@ -428,6 +428,7 @@ def promote_staging(layout: ArchiveLayout, staging: StagingPaths, destination: P
         destination.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
         staging.tree.rename(destination)
         fsync_directory(destination.parent)
+        fsync_directory(staging.directory)
     except OSError as exc:
         message = (
             f"publishing {staging.tree} to {destination} failed: {exc.strerror}; the previous "

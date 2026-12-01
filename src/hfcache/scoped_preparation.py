@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import stat
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -33,16 +34,18 @@ from hfcache.paths import (
     find_path_collisions,
     parse_repository_relative,
 )
+from hfcache.publication_pins import pin_publication_object
 from hfcache.storage import effective_reserve
 from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES, parse_mountinfo
 from hfcache.verification import Resolved, VerificationTarget, estimate_resolved
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from hfcache.config import ApplicationConfig, StorageConfig
     from hfcache.hub import HubClient, TreeEntry
     from hfcache.job_effect_protocol import EffectPlanningTicket, EffectProposal
+    from hfcache.publication_pins import PublicationPin
 
 
 # A larger plan remains on the existing whole-command path. Bound memory,
@@ -333,7 +336,7 @@ def _metadata(root: PinnedRoot) -> MetadataReader:
 
 def _verify_target(
     root: PinnedRoot, identity: RepositoryIdentity, commit: str, publication: str
-) -> tuple[VerificationTarget, str]:
+) -> tuple[VerificationTarget, str, os.stat_result]:
     repo = RepositoryLayout(archive=ArchiveLayout(root.path), identity=identity)
     sha, instance = CommitSha(commit), PublicationId(publication)
     ref, path, tree = (
@@ -366,13 +369,16 @@ def _verify_target(
         raise JobProtocolError
     descriptor = reader.open(tree, directory=True)
     try:
-        if os.fstat(descriptor).st_dev != os.fstat(root.descriptor).st_dev:
+        tree_info = os.fstat(descriptor)
+        if tree_info.st_dev != os.fstat(root.descriptor).st_dev:
             raise JobProtocolError
     finally:
         os.close(descriptor)
-    return VerificationTarget(
-        identity=identity, reference=reference, manifest=manifest, tree=tree
-    ), hashlib.sha256(raw).hexdigest()
+    return (
+        VerificationTarget(identity=identity, reference=reference, manifest=manifest, tree=tree),
+        hashlib.sha256(raw).hexdigest(),
+        tree_info,
+    )
 
 
 def require_clean_coverage(
@@ -394,10 +400,9 @@ def revalidate_verify(plan: ScopedVerifyPlan, root: PinnedRoot) -> VerificationT
     s = os.fstat(root.descriptor)
     if (s.st_dev, s.st_ino) != (plan.scope.root_device, plan.scope.root_inode):
         raise JobProtocolError
-    target, digest = _verify_target(
+    target, digest, tree = _verify_target(
         root, plan.scope.identity, plan.scope.commit_sha, plan.publication_id
     )
-    tree = target.tree.stat(follow_symlinks=False)
     if (
         digest != plan.manifest_sha256
         or target.reference.publication_generation != plan.publication_generation
@@ -408,6 +413,44 @@ def revalidate_verify(plan: ScopedVerifyPlan, root: PinnedRoot) -> VerificationT
         raise JobProtocolError
     root.revalidate()
     return target
+
+
+@dataclass(frozen=True, slots=True)
+class PinnedVerification:
+    root: PinnedRoot
+    plan: ScopedVerifyPlan
+    target: VerificationTarget
+    reference: PublicationPin
+    manifest: PublicationPin
+    tree: PublicationPin
+
+    def revalidate(self) -> None:
+        """Observe each original object and its current root-relative directory entry."""
+        self.root.revalidate()
+        reader = _metadata(self.root)
+        for entry in (self.reference, self.manifest, self.tree):
+            if not entry.current(reader):
+                raise JobProtocolError
+        self.root.revalidate()
+
+
+@contextmanager
+def pin_verification(plan: ScopedVerifyPlan, root: PinnedRoot) -> Iterator[PinnedVerification]:
+    """Keep the exact physical objects alive until the foreground verifier seals its receipt."""
+    root.revalidate()
+    repo = RepositoryLayout(archive=ArchiveLayout(root.path), identity=plan.scope.identity)
+    sha, instance = CommitSha(plan.scope.commit_sha), PublicationId(plan.publication_id)
+    reader = _metadata(root)
+    with (
+        pin_publication_object(reader, repo.revision_ref(sha)) as reference,
+        pin_publication_object(reader, repo.manifest(sha, instance)) as manifest,
+        pin_publication_object(reader, repo.instance(sha, instance), directory=True) as tree,
+    ):
+        target = revalidate_verify(plan, root)
+        result = PinnedVerification(root, plan, target, reference, manifest, tree)
+        result.revalidate()
+        yield result
+        result.revalidate()
 
 
 def plan_scoped_work(
@@ -436,10 +479,9 @@ def plan_scoped_work(
         selector = parse_selector(request.revision)
         if selector.commit_sha is None:
             raise JobProtocolError
-        target, manifest = _verify_target(
+        target, manifest, tree = _verify_target(
             root, selector.identity, selector.commit_sha, request.publication_id
         )
-        tree = target.tree.stat(follow_symlinks=False)
         if tree.st_dev != sample.root_device or not stat.S_ISDIR(tree.st_mode):
             raise JobProtocolError
         plan = ScopedVerifyPlan(

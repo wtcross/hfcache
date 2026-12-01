@@ -39,12 +39,20 @@ correct resolution, and guessing at one is how an archive loses data.
 
 import shutil
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, Final, Literal, final
 
-from hfcache.errors import ExitCode, IntegrityError, Problem, RetentionError, SafetyError
+from hfcache.errors import (
+    ExitCode,
+    HfcacheError,
+    IntegrityError,
+    Problem,
+    RetentionError,
+    SafetyError,
+)
+from hfcache.hashing import sha256_file
 from hfcache.identity import (
     OPAQUE_ID_LENGTH,
     CommitSha,
@@ -57,8 +65,10 @@ from hfcache.identity import (
 from hfcache.locking import require_effect_owner
 from hfcache.logging import emit
 from hfcache.manifests import RevisionManifest
+from hfcache.metadata import MetadataReader
 from hfcache.models import PrunedRevisionRecord, PrunePlan, PurgePlan, Reference
 from hfcache.paths import RepositoryLayout
+from hfcache.prune_comparison import checked_prune_reference
 from hfcache.publication import (
     PUBLISHED_DIRECTORY_MODE,
     PUBLISHED_FILE_MODE,
@@ -70,6 +80,12 @@ from hfcache.publication import (
     rebuild_catalog,
     retained_references,
 )
+from hfcache.publication_comparison import (
+    PublicationComparison,
+    recorded_comparison,
+    reference_for,
+    require_legacy_publication,
+)
 from hfcache.purge import complete_purge, rollback_purge
 from hfcache.repair import (
     PendingCleanup,
@@ -78,7 +94,7 @@ from hfcache.repair import (
     unreadable_retirements,
 )
 from hfcache.reporting import RecoveryReport, Remediation
-from hfcache.retention import remove_empty_containers
+from hfcache.retention import pruned_record, remove_empty_containers, sha256_bytes
 from hfcache.storage import (
     BYTES_PER_GIB,
     atomic_write_bytes,
@@ -105,7 +121,6 @@ if TYPE_CHECKING:
 
     from hfcache.config import StorageConfig
     from hfcache.identity import RunId
-    from hfcache.metadata import MetadataReader
     from hfcache.models import TransactionJournal
     from hfcache.paths import ArchiveLayout
     from hfcache.transactions import JournalFile
@@ -425,6 +440,7 @@ class PlannedRemediation:
     remedy: Remedy
     reason: str
     problems: tuple[Problem, ...] = ()
+    journal_sha256: str | None = None
 
     def as_payload(self) -> dict[str, Any]:
         """Render for a `--json` payload."""
@@ -493,7 +509,12 @@ def plan_recovery(
     skip = frozenset(exclude)
     return RecoveryPlan(
         remediations=tuple(
-            _remediation(layout, file, stale_staging_age_hours=stale_staging_age_hours, now=moment)
+            replace(
+                _remediation(
+                    layout, file, stale_staging_age_hours=stale_staging_age_hours, now=moment
+                ),
+                journal_sha256=sha256_bytes(file.to_bytes()),
+            )
             for file in open_journals(layout)
             if file.journal.transaction_id not in skip
         )
@@ -545,7 +566,8 @@ def _remediation(  # noqa: PLR0911 - one return per state §7 gives a resolution
             ),
         )
 
-    if journal.operation in CHECKPOINTS and names == list(CHECKPOINTS[journal.operation]):
+    complete = journal.operation in CHECKPOINTS and names == list(CHECKPOINTS[journal.operation])
+    if complete and journal.operation != "publication":
         return PlannedRemediation(
             transaction_id=journal.transaction_id,
             operation=journal.operation,
@@ -556,13 +578,36 @@ def _remediation(  # noqa: PLR0911 - one return per state §7 gives a resolution
         )
 
     if journal.operation == "publication":
-        if _before_the_tree_was_renamed(names):
-            return _staging_remediation(
-                layout, journal, last, stale_staging_age_hours=stale_staging_age_hours, now=now
+        try:
+            comparison = recorded_comparison(layout, journal)
+            renamed = not _before_the_tree_was_renamed(names)
+            if comparison is not None:
+                repository = layout.repository(comparison.proposed.identity)
+                comparison.require_references(repository, names)
+                renamed = comparison.renamed(repository, journal)
+                if complete and comparison.manifest(repository, journal) is None:
+                    message = "the completed publication has no validated manifest"
+                    raise SafetyError.single(message, code="HFTXN003")
+            if complete:
+                return PlannedRemediation(
+                    transaction_id=journal.transaction_id,
+                    operation=journal.operation,
+                    state=journal.state,
+                    last_checkpoint=last,
+                    remedy="close_journal",
+                    reason="the publication recorded all checkpoints",
+                )
+            if renamed:
+                return _publication_remediation(layout, journal, last, comparison)
+        except SafetyError as exc:
+            return blocked(
+                reason="publication evidence conflicts with its journal", problems=exc.problems
             )
-        return _publication_remediation(layout, journal, last)
+        return _staging_remediation(
+            layout, journal, last, stale_staging_age_hours=stale_staging_age_hours, now=now
+        )
     if journal.operation == "prune":
-        return _prune_remediation(journal, last)
+        return _prune_remediation(layout, journal, last)
     if journal.operation == "repair":
         return _repair_remediation(layout, journal, last, now=now)
     if journal.operation == "sync":
@@ -614,7 +659,10 @@ def _before_the_tree_was_renamed(names: list[str]) -> bool:
 
 
 def _publication_remediation(
-    layout: ArchiveLayout, journal: TransactionJournal, last: str | None
+    layout: ArchiveLayout,
+    journal: TransactionJournal,
+    last: str | None,
+    comparison: PublicationComparison | None = None,
 ) -> PlannedRemediation:
     """A publication whose tree was renamed: roll forward, or quarantine it.
 
@@ -635,7 +683,12 @@ def _publication_remediation(
         "state": journal.state,
         "last_checkpoint": last,
     }
-    if _publication_manifest(layout, journal) is None:
+    manifest = (
+        comparison.manifest(layout.repository(comparison.proposed.identity), journal)
+        if comparison is not None
+        else _publication_manifest(layout, journal)
+    )
+    if manifest is None:
         return PlannedRemediation(
             **common,
             remedy="quarantine_tree",
@@ -644,6 +697,8 @@ def _publication_remediation(
                 "is preserved as evidence rather than published"
             ),
         )
+    if comparison is None:
+        require_legacy_publication(layout, journal, manifest)
     return PlannedRemediation(
         **common,
         remedy="complete_publication",
@@ -695,7 +750,9 @@ def _publication_manifest(
     return None
 
 
-def _prune_remediation(journal: TransactionJournal, last: str | None) -> PlannedRemediation:
+def _prune_remediation(
+    layout: ArchiveLayout, journal: TransactionJournal, last: str | None
+) -> PlannedRemediation:
     """A prune, resolved by which side of its commit point it stopped on (§7.4).
 
     Checkpoint 7 divides the transaction into two opposite regimes, and the
@@ -712,6 +769,27 @@ def _prune_remediation(journal: TransactionJournal, last: str | None) -> Planned
         "state": journal.state,
         "last_checkpoint": last,
     }
+    try:
+        committed = "prune_logically_committed" in names
+        removal = _prune_plan(journal, committed=committed)
+        if isinstance(removal, PrunePlan):
+            checked_prune_reference(layout, journal, removal, committed=committed)
+            if committed:
+                _checked_prune_audit(layout, removal, TransactionId(journal.transaction_id))
+    except HfcacheError as exc:
+        return PlannedRemediation(
+            **common,
+            remedy=BLOCKED,
+            reason="prune evidence conflicts with its journal",
+            problems=exc.problems,
+        )
+    except KeyError, OSError, ValueError:
+        return PlannedRemediation(
+            **common,
+            remedy=BLOCKED,
+            reason="the original prune selection cannot be established",
+            problems=(Problem(code="HFTXN003", message="original prune evidence is unavailable"),),
+        )
     if "prune_logically_committed" in names:
         return PlannedRemediation(
             **common,
@@ -889,6 +967,15 @@ def apply_recovery(
     require_effect_owner()
     if plan.blocked:
         raise SafetyError(list(plan.problems))
+    for entry in plan.remediations:
+        path = layout.journal(TransactionId(entry.transaction_id))
+        if sha256_bytes(read_journal(layout, path).to_bytes()) != entry.journal_sha256:
+            message = "transaction changed after the recovery preview"
+            raise SafetyError.single(
+                message,
+                code="HFTXN003",
+                location=str(layout.archive_relative(path)),
+            )
 
     run_id = new_run_id() if run_id is None else run_id
     transaction = open_transaction(
@@ -1066,6 +1153,18 @@ def _quarantine_tree(layout: ArchiveLayout, transaction_id: TransactionId) -> di
 
 def _published_tree(layout: ArchiveLayout, journal: TransactionJournal) -> Path | None:
     """Where checkpoint 5 renamed the tree to, from its own evidence."""
+    comparison = recorded_comparison(layout, journal)
+    if comparison is not None:
+        ref = comparison.proposed
+        repository = layout.repository(ref.identity)
+        comparison.require_references(repository, {c.name for c in journal.checkpoints})
+        if (
+            not comparison.renamed(repository, journal)
+            or comparison.manifest(repository, journal) is not None
+        ):
+            msg = "publication no longer matches the quarantine plan"
+            raise SafetyError.single(msg, code="HFTXN003")
+        return repository.instance(CommitSha(ref.commit_sha), PublicationId(ref.publication_id))
     value = next(
         (
             checkpoint.evidence["published_tree_path"]
@@ -1087,16 +1186,22 @@ def _complete_publication(layout: ArchiveLayout, transaction_id: TransactionId) 
     at checkpoint 5 can be checked against something. A tree that does not match
     is never referenced — recovery reports it and changes nothing (`AD-16`).
 
-    Steps 6 through 9 are then re-performed unconditionally rather than resumed
-    from the recorded checkpoint. Each is an atomic write of a value derived from
-    the manifest, so re-doing one that already happened writes the same bytes to
-    the same place (`TX-04`), and deciding *which* to skip would be one more
-    thing to get wrong.
+    Writers that recorded the reference comparison resume from that comparison.
+    Older journals follow the serialized generation-based crash matrix.
     """
-    journal = read_journal(layout, layout.journal(transaction_id)).journal
-    manifest = _publication_manifest(layout, journal)
-    if manifest is None:  # pragma: no cover - the plan chose quarantine instead
-        return {}
+    file = read_journal(layout, layout.journal(transaction_id))
+    journal = file.journal
+    comparison = recorded_comparison(layout, journal)
+    manifest = (
+        comparison.manifest(layout.repository(comparison.proposed.identity), journal)
+        if comparison is not None
+        else _publication_manifest(layout, journal)
+    )
+    if manifest is None:
+        msg = "the manifest required by the recovery plan is unavailable"
+        raise SafetyError.single(msg, code="HFTXN003")
+    if comparison is None:
+        require_legacy_publication(layout, journal, manifest)
     identity = manifest.identity
     repository = RepositoryLayout(archive=layout, identity=identity)
     commit = CommitSha(manifest.commit_sha)
@@ -1106,7 +1211,7 @@ def _complete_publication(layout: ArchiveLayout, transaction_id: TransactionId) 
     findings = verify_target(
         VerificationTarget(
             identity=identity,
-            reference=_reference_for(repository, manifest),
+            reference=reference_for(repository, manifest),
             manifest=manifest,
             tree=instance,
         ),
@@ -1128,43 +1233,101 @@ def _complete_publication(layout: ArchiveLayout, transaction_id: TransactionId) 
             ]
         )
 
-    published_manifest = repository.manifest(commit, publication)
-    published_manifest.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
-    write_model(
-        published_manifest,
-        manifest,
-        mode=PUBLISHED_FILE_MODE,
-        code="HFRET010",
-        error=RetentionError,
-    )
-    reference = _reference_for(repository, manifest)
-    publish_revision_reference(layout, reference)
-    publish_current_if_newest(layout, identity, reference)
-    publish_catalog(layout, rebuild_catalog(layout, generated_at=datetime.now(UTC)))
-    # The transaction's own last act, performed here for the same reason the rest
-    # of steps 6-9 are (decision 56): a completion that left staging behind would
-    # leave the finished publication reading as unfinished work forever, and this
-    # is the only place that will ever run those steps for this transaction.
-    discard_staging(layout, transaction_id)
+    if comparison is not None:
+        _resume_compared_publication(Transaction(layout=layout, file=file), comparison, manifest)
+    else:
+        published_manifest = repository.manifest(commit, publication)
+        published_manifest.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
+        write_model(
+            published_manifest,
+            manifest,
+            mode=PUBLISHED_FILE_MODE,
+            code="HFRET010",
+            error=RetentionError,
+        )
+        reference = reference_for(repository, manifest)
+        publish_revision_reference(layout, reference)
+        publish_current_if_newest(layout, identity, reference)
+        publish_catalog(layout, rebuild_catalog(layout, generated_at=datetime.now(UTC)))
+        discard_staging(layout, transaction_id)
     return {
         "published_tree_path": str(layout.archive_relative(instance)),
         "publication_id": manifest.publication_id,
     }
 
 
-def _reference_for(repository: RepositoryLayout, manifest: RevisionManifest) -> Reference:
-    """The reference a published manifest implies, field for field."""
-    commit = CommitSha(manifest.commit_sha)
-    publication = PublicationId(manifest.publication_id)
-    return Reference(
-        commit_sha=commit,
-        manifest=str(repository.manifest_reference(commit, publication)),
-        publication_generation=manifest.publication_generation,
-        publication_id=publication,
-        repository_id=manifest.repository_id,
-        repository_type=manifest.repository_type,
-        tree=str(repository.tree_reference(commit, publication)),
-        updated_at=manifest.published_at,
+def _resume_compared_publication(
+    transaction: Transaction, comparison: PublicationComparison, manifest: RevisionManifest
+) -> None:
+    layout = transaction.layout
+    ref = comparison.proposed
+    repository = layout.repository(ref.identity)
+    sha, publication = CommitSha(ref.commit_sha), PublicationId(ref.publication_id)
+    if not comparison.renamed(repository, transaction.journal):
+        msg = "the verified publication tree is no longer present"
+        raise SafetyError.single(msg, code="HFTXN003")
+    names = {c.name for c in transaction.journal.checkpoints}
+    revised, current = comparison.require_references(repository, names)
+    if "revision_tree_renamed" not in names:
+        fsync_directory(repository.instance(sha, publication).parent)
+        fsync_directory(
+            layout.staging_for(TransactionId(transaction.journal.transaction_id)).directory
+        )
+        transaction.checkpoint(
+            "revision_tree_renamed",
+            published_tree_path=str(layout.archive_relative(repository.instance(sha, publication))),
+            file_count=manifest.file_count,
+        )
+    if "manifest_published" not in names:
+        path = repository.manifest(sha, publication)
+        if not path.exists():
+            path.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
+            write_model(
+                path, manifest, mode=PUBLISHED_FILE_MODE, code="HFRET010", error=RetentionError
+            )
+        else:
+            fsync_directory(path.parent)
+        transaction.checkpoint(
+            "manifest_published",
+            manifest_path=str(layout.archive_relative(path)),
+            manifest_sha256=comparison.manifest_sha256,
+        )
+    if "revision_ref_published" not in names:
+        if not revised:
+            publish_revision_reference(layout, ref)
+        else:
+            fsync_directory(repository.revision_ref(sha).parent)
+        transaction.checkpoint(
+            "revision_ref_published",
+            revision_ref_path=str(layout.archive_relative(repository.revision_ref(sha))),
+            publication_id=publication,
+        )
+    if "current_ref_replaced" not in names:
+        if not current:
+            publish_current_reference(layout, ref)
+        else:
+            fsync_directory(repository.current_ref.parent)
+        old = comparison.previous
+        transaction.checkpoint(
+            "current_ref_replaced",
+            current_ref_path=str(layout.archive_relative(repository.current_ref)),
+            new=[sha, publication],
+            previous=[old.commit_sha, old.publication_id] if old else None,
+        )
+    if "catalog_rebuilt" not in names:
+        catalog = rebuild_catalog(layout, generated_at=datetime.now(UTC))
+        path = publish_catalog(layout, catalog)
+        transaction.checkpoint(
+            "catalog_rebuilt",
+            catalog_path=str(layout.archive_relative(path)),
+            catalog_sha256=sha256_file(path).digest,
+        )
+    txn_id = TransactionId(transaction.journal.transaction_id)
+    discard_staging(layout, txn_id)
+    transaction.checkpoint(
+        "publication_committed",
+        state="committed",
+        staging_absent=str(layout.archive_relative(layout.staging_for(txn_id).directory)),
     )
 
 
@@ -1195,9 +1358,10 @@ def _rollback_prune(layout: ArchiveLayout, transaction_id: TransactionId) -> dic
     either. Over-retention is reportable; a deletion is not reversible (`TX-06`).
     """
     journal = read_journal(layout, layout.journal(transaction_id)).journal
-    plan = _prune_plan(journal)
+    plan = _prune_plan(journal, committed=False)
     if isinstance(plan, PurgePlan):
         return rollback_purge(layout, plan, transaction_id)
+    reference, already_retained = checked_prune_reference(layout, journal, plan, committed=False)
     identity = RepositoryIdentity.of(plan.repository_type, plan.repository_id)
     repository = RepositoryLayout(archive=layout, identity=identity)
     commit = CommitSha(plan.selected.commit_sha)
@@ -1208,13 +1372,8 @@ def _rollback_prune(layout: ArchiveLayout, transaction_id: TransactionId) -> dic
         trash.manifest, repository.manifest(commit, publication), mode=PUBLISHED_DIRECTORY_MODE
     )
     _restore(trash.tree, repository.instance(commit, publication), mode=PUBLISHED_DIRECTORY_MODE)
-    manifest = read_model(
-        repository.manifest(commit, publication),
-        RevisionManifest,
-        error=IntegrityError,
-        code="HFVER007",
-    )
-    publish_revision_reference(layout, _reference_for(repository, manifest))
+    if not already_retained:
+        publish_revision_reference(layout, reference)
     publish_catalog(layout, rebuild_catalog(layout, generated_at=datetime.now(UTC)))
     if trash.directory.is_dir() and not any(trash.directory.iterdir()):
         trash.directory.rmdir()
@@ -1236,9 +1395,10 @@ def _complete_prune(layout: ArchiveLayout, transaction_id: TransactionId) -> dic
     the tombstone, and both are idempotent.
     """
     journal = read_journal(layout, layout.journal(transaction_id)).journal
-    plan = _prune_plan(journal)
+    plan = _prune_plan(journal, committed=True)
     if isinstance(plan, PurgePlan):
         return complete_purge(layout, plan, transaction_id)
+    checked_prune_reference(layout, journal, plan, committed=True)
     identity = RepositoryIdentity.of(plan.repository_type, plan.repository_id)
     repository = RepositoryLayout(archive=layout, identity=identity)
     commit = CommitSha(plan.selected.commit_sha)
@@ -1246,21 +1406,19 @@ def _complete_prune(layout: ArchiveLayout, transaction_id: TransactionId) -> dic
     trash = layout.trash_for(transaction_id)
 
     audit = repository.pruned_records(commit)
-    audit.mkdir(mode=REPORT_DIRECTORY_MODE, parents=True, exist_ok=True)
     archived = repository.pruned_manifest(commit, publication)
+    record = repository.prune_record(commit, publication)
+    expected, recorded = _checked_prune_audit(layout, plan, transaction_id)
+    audit.mkdir(mode=REPORT_DIRECTORY_MODE, parents=True, exist_ok=True)
     if trash.manifest.is_file() and not archived.is_file():
-        # Byte for byte, exactly as the prune would have: it is the evidence of
-        # what was there, and this release's rendering of it is not the bytes the
-        # archive published (`FS-06`).
         atomic_write_bytes(archived, trash.manifest.read_bytes(), mode=REPORT_MODE)
         fsync_directory(audit)
-    record = repository.prune_record(commit, publication)
-    if not record.is_file():
+    if not recorded:
         # The timestamps are recovery's own clock, and honestly so: they record
         # when the record was written, which is when this ran (§9.1).
         write_model(
             record,
-            _pruned_record(plan, transaction_id=transaction_id, now=datetime.now(UTC)),
+            expected,
             mode=REPORT_MODE,
             code="HFRET010",
             error=RetentionError,
@@ -1284,32 +1442,44 @@ def _complete_prune(layout: ArchiveLayout, transaction_id: TransactionId) -> dic
     }
 
 
-def _pruned_record(
-    plan: PrunePlan, *, transaction_id: TransactionId, now: datetime
-) -> PrunedRevisionRecord:
-    """The §9.1 record a prune writes at checkpoint 8, rebuilt from its plan."""
-    return PrunedRevisionRecord(
-        commit_sha=plan.selected.commit_sha,
-        file_count=plan.selected.file_count,
-        logical_bytes=plan.selected.logical_bytes,
-        manifest_archived_at=now,
-        plan_id=plan.plan_id,
-        publication_generation=plan.selected.publication_generation,
-        publication_id=plan.selected.publication_id,
-        pruned_at=now,
-        reason=plan.reason,
-        repository_id=plan.repository_id,
-        repository_type=plan.repository_type,
-        retained_after=tuple(
-            summary for summary in plan.retained if summary.commit_sha != plan.selected.commit_sha
-        ),
-        transaction_id=transaction_id,
-        tree=plan.selected.tree,
+def _checked_prune_audit(
+    layout: ArchiveLayout, plan: PrunePlan, transaction_id: TransactionId
+) -> tuple[PrunedRevisionRecord, bool]:
+    repository = layout.repository(RepositoryIdentity.of(plan.repository_type, plan.repository_id))
+    path = repository.prune_record(
+        CommitSha(plan.selected.commit_sha), PublicationId(plan.selected.publication_id)
     )
+    expected = pruned_record(plan, transaction_id=transaction_id, now=datetime.now(UTC))
+    if not path.exists(follow_symlinks=False):
+        return expected, False
+    existing = MetadataReader(layout.root).model(path, PrunedRevisionRecord)
+    if (
+        existing.model_copy(
+            update={
+                "pruned_at": expected.pruned_at,
+                "manifest_archived_at": expected.manifest_archived_at,
+            }
+        )
+        != expected
+    ):
+        message = "prune audit record conflicts with the original selection"
+        raise SafetyError.single(
+            message,
+            code="HFTXN003",
+            location=str(path),
+        )
+    return existing, True
 
 
-def _prune_plan(journal: TransactionJournal) -> PrunePlan | PurgePlan:
-    """The validated plan checkpoint 1 persisted, which names everything else."""
+def _prune_plan(journal: TransactionJournal, *, committed: bool) -> PrunePlan | PurgePlan:
+    """Read the original selection and refuse a remedy across its commit point."""
+    if committed != any(cp.name == "prune_logically_committed" for cp in journal.checkpoints):
+        message = "prune commit point disagrees with the selected recovery action"
+        raise SafetyError.single(
+            message,
+            code="HFTXN003",
+            location=journal.transaction_id,
+        )
     payload = next(
         (
             checkpoint.evidence["plan"]
@@ -1336,6 +1506,7 @@ def _restore(source: Path, destination: Path, *, mode: int) -> None:
         destination.parent.mkdir(mode=mode, parents=True, exist_ok=True)
         if source.exists() and not destination.exists():
             source.rename(destination)
+            fsync_directory(source.parent)
         fsync_directory(destination.parent)
     except OSError as exc:
         message = f"{source} could not be restored to {destination}: {exc.strerror}"
@@ -1367,7 +1538,7 @@ def _complete_repair(layout: ArchiveLayout, transaction_id: TransactionId) -> di
     repository = RepositoryLayout(archive=layout, identity=identity)
     commit = CommitSha(manifest.commit_sha)
     publication = PublicationId(manifest.publication_id)
-    reference = _reference_for(repository, manifest)
+    reference = reference_for(repository, manifest)
     findings = verify_target(
         VerificationTarget(
             identity=identity,

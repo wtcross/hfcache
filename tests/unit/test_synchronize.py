@@ -62,6 +62,7 @@ from hfcache.publication import (
     rebuild_catalog,
     retained_references,
 )
+from hfcache.publication_selection import retained_selection
 from hfcache.reporting import RepositoriesCatalog, RunReport
 from hfcache.retention import plan_prune
 from hfcache.server_config import InstalledPolicy
@@ -944,6 +945,55 @@ def test_returning_to_a_retained_sha_moves_the_reference_without_downloading(
     assert outcome.report.totals.published_bytes == 0
     repository = RepositoryLayout(archive=layout, identity=MODEL)
     assert read_reference(layout, repository.current_ref).commit_sha == SHA_A
+
+
+@pytest.mark.parametrize("changed", ["manifest", "per_sha", "current"])
+def test_retained_alias_revalidates_after_the_sql_checkpoint(client, layout, config, hub, changed):
+    run(client, layout, config)
+    hub.heads[MODEL.selector] = SHA_B
+    run(client, layout, config)
+    repo = layout.repository(MODEL)
+    old = repo.current_ref.read_bytes()
+    recorded = []
+    with (
+        retained_selection(repo, CommitSha(SHA_A)) as selection,
+        pytest.MonkeyPatch.context() as patch,
+    ):
+        assert selection is not None
+        artifact = {
+            "manifest": layout.published / selection.comparison.proposed.manifest,
+            "per_sha": repo.revision_ref(CommitSha(SHA_A)),
+            "current": repo.current_ref,
+        }[changed]
+
+        def acknowledged(checkpoint):
+            recorded.append(checkpoint.phase)
+            if changed == "current":
+                artifact.write_bytes(old + b"\n")
+            else:
+                replacement = artifact.with_suffix(".new")
+                replacement.write_bytes(artifact.read_bytes())
+                replacement.replace(artifact)
+
+        patch.setattr(sync_module, "acknowledge", acknowledged)
+        patch.setattr(sync_module, "current_execution", object)
+        entry = next(row for row in config.repositories if row.identity == MODEL)
+        with pytest.raises(SafetyError) as refused:
+            sync_module._retained_result(entry, selection, datetime.now(UTC))
+    assert refused.value.problems[0].code == "HFTXN003"
+    assert recorded == ["retained_reference"]
+    assert repo.current_ref.read_bytes() == (old + b"\n" if changed == "current" else old)
+
+
+def test_foreign_per_sha_reference_cannot_select_another_repository(client, layout, config):
+    run(client, layout, config)
+    repo, other = layout.repository(MODEL), layout.repository(DATASET)
+    sha = CommitSha(SHA_A)
+    original = (repo.current_ref.read_bytes(), other.current_ref.read_bytes())
+    repo.revision_ref(sha).write_bytes(other.current_ref.read_bytes())
+    with pytest.raises(SafetyError), retained_selection(repo, sha):
+        pytest.fail("foreign repository reference was accepted")
+    assert (repo.current_ref.read_bytes(), other.current_ref.read_bytes()) == original
 
 
 def test_re_observing_a_sha_does_not_reorder_retention(client, layout, config, hub):

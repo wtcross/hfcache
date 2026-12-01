@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, final
 
+from hfcache.config import MAXIMUM_REVISIONS
 from hfcache.errors import IntegrityError, Problem, RetentionError
 from hfcache.hub import delete_cache_revision
 from hfcache.identity import (
@@ -45,6 +46,7 @@ from hfcache.publication import (
     rebuild_catalog,
     retained_references,
 )
+from hfcache.publication_selection import retained_selection
 from hfcache.storage import atomic_write_bytes, fsync_directory, read_model, write_model
 from hfcache.transactions import open_transaction
 
@@ -52,8 +54,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from typing import Any
 
+    from hfcache.identity import TransactionId
     from hfcache.models import Reference
     from hfcache.paths import ArchiveLayout
+    from hfcache.publication_comparison import PublicationComparison
 
 __all__ = [
     "RetainedRevision",
@@ -63,6 +67,7 @@ __all__ = [
     "plan_all",
     "plan_prune",
     "prune_candidate",
+    "pruned_record",
     "remove_empty_containers",
     "require_valid_selection",
     "selection_of",
@@ -405,11 +410,55 @@ def remove_empty_containers(
     return {"removed": sorted(removed), "retained": sorted(retained)}
 
 
+def _removal_comparison(
+    repository: RepositoryLayout, plan: PrunePlan, maximum: int
+) -> PublicationComparison:
+    layout, identity = repository.archive, repository.identity
+    fresh = plan_prune(layout, identity, maximum=maximum, generated_at=plan.generated_at)
+    if fresh is None or fresh.model_copy(update={"plan_id": plan.plan_id}) != plan:
+        message = "retention policy or retained publications changed before pruning"
+        raise RetentionError.single(message, code="HFRET001", repository=identity.selector)
+    commit, publication = (
+        CommitSha(plan.selected.commit_sha),
+        PublicationId(plan.selected.publication_id),
+    )
+    with retained_selection(repository, commit) as selected:
+        if selected is None or selected.comparison.proposed.publication_id != publication:
+            message = "the selected publication changed before the prune checkpoint"
+            raise RetentionError.single(message, code="HFRET001", repository=identity.selector)
+        return selected.comparison
+
+
+def pruned_record(
+    plan: PrunePlan, *, transaction_id: TransactionId, now: datetime
+) -> PrunedRevisionRecord:
+    """The §9.1 record a prune writes at checkpoint 8, rebuilt from its plan."""
+    return PrunedRevisionRecord(
+        commit_sha=plan.selected.commit_sha,
+        file_count=plan.selected.file_count,
+        logical_bytes=plan.selected.logical_bytes,
+        manifest_archived_at=now,
+        plan_id=plan.plan_id,
+        publication_generation=plan.selected.publication_generation,
+        publication_id=plan.selected.publication_id,
+        pruned_at=now,
+        reason=plan.reason,
+        repository_id=plan.repository_id,
+        repository_type=plan.repository_type,
+        retained_after=tuple(
+            summary for summary in plan.retained if summary.commit_sha != plan.selected.commit_sha
+        ),
+        transaction_id=transaction_id,
+        tree=plan.selected.tree,
+    )
+
+
 def apply_prune(
     layout: ArchiveLayout,
     plan: PrunePlan,
     *,
     envelope: Mapping[str, Any],
+    maximum: int = MAXIMUM_REVISIONS,
     now: datetime | None = None,
 ) -> PrunedRevisionRecord:
     """Execute one validated prune, checkpoint by checkpoint (§7.4).
@@ -440,6 +489,7 @@ def apply_prune(
     commit = CommitSha(plan.selected.commit_sha)
     publication = PublicationId(plan.selected.publication_id)
 
+    comparison = _removal_comparison(repository, plan, maximum)
     transaction_id = new_transaction_id()
     transaction = open_transaction(
         layout,
@@ -453,7 +503,12 @@ def apply_prune(
         commit_sha=plan.selected.commit_sha,
         publication_id=plan.selected.publication_id,
     )
-    transaction.checkpoint("plan_persisted", plan=plan.model_dump(mode="json"))
+    transaction.checkpoint(
+        "plan_persisted",
+        plan=plan.model_dump(mode="json"),
+        removal_comparison_version=1,
+        removal_comparison=comparison.model_dump(mode="json"),
+    )
 
     freed = delete_cache_revision(layout.hub_cache, commit)
     transaction.checkpoint("cache_revision_deleted", commit_sha=commit, expected_freed_bytes=freed)
@@ -500,24 +555,7 @@ def apply_prune(
     # the remaining revisions are what consumers see and that is now the truth.
     transaction.checkpoint("prune_logically_committed", retained=len(plan.retained) - 1)
 
-    record = PrunedRevisionRecord(
-        commit_sha=plan.selected.commit_sha,
-        file_count=plan.selected.file_count,
-        logical_bytes=plan.selected.logical_bytes,
-        manifest_archived_at=stamp,
-        plan_id=plan.plan_id,
-        publication_generation=plan.selected.publication_generation,
-        publication_id=plan.selected.publication_id,
-        pruned_at=stamp,
-        reason=plan.reason,
-        repository_id=plan.repository_id,
-        repository_type=plan.repository_type,
-        retained_after=tuple(
-            summary for summary in plan.retained if summary.commit_sha != plan.selected.commit_sha
-        ),
-        transaction_id=transaction_id,
-        tree=plan.selected.tree,
-    )
+    record = pruned_record(plan, transaction_id=transaction_id, now=stamp)
     audit = repository.pruned_records(commit)
     audit.mkdir(mode=AUDIT_MODE, parents=True, exist_ok=True)
     # The original manifest, byte for byte. It is the evidence of what was there,

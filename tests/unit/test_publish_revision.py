@@ -17,9 +17,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from hfcache import sync as sync_module
 from hfcache.archive import initialize_archive
 from hfcache.config import RepositoryConfig
-from hfcache.errors import SynchronizationError
+from hfcache.errors import SafetyError, SynchronizationError
 from hfcache.hub import TreeEntry
 from hfcache.identity import (
     CommitSha,
@@ -264,6 +265,55 @@ def test_the_first_publication_records_that_there_was_no_previous_current(layout
     switch = next(c for c in transaction.journal.checkpoints if c.name == "current_ref_replaced")
     assert switch.evidence["previous"] is None
     assert switch.evidence["new"][0] == SHA_A
+
+
+@pytest.mark.parametrize("change", ["none", "replace", "edit", "occupied"])
+def test_manifest_commit_requires_the_original_hashed_file(layout, snapshot, monkeypatch, change):
+    original = sync_module.promote_manifest
+    seen: list[tuple[Path, int]] = []
+
+    def commit(archive, pin, destination):
+        source = pin.source
+        seen.append((destination, os.fstat(pin.descriptor).st_ino))
+        if change == "replace":
+            other = source.with_name("other")
+            other.write_bytes(source.read_bytes())
+            other.replace(source)
+        elif change == "edit":
+            source.write_bytes(source.read_bytes() + b"\n")
+        elif change == "occupied":
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(b"pre-existing manifest evidence")
+        original(archive, pin, destination)
+
+    monkeypatch.setattr(sync_module, "promote_manifest", commit)
+    if change == "none":
+        outcome, _ = publish(layout, snapshot)
+        ((destination, inode),) = seen
+        assert destination.stat().st_ino == inode
+        assert (
+            read_reference(layout, layout.repository(MODEL).current_ref).publication_id
+            == outcome.publication_id
+        )
+    else:
+        with pytest.raises(SynchronizationError):
+            publish(layout, snapshot)
+        assert not layout.repository(MODEL).current_ref.exists()
+        if change == "occupied":
+            ((destination, _),) = seen
+            assert destination.read_bytes() == b"pre-existing manifest evidence"
+
+
+def test_pointer_comparison_refuses_an_oversized_current_before_promoting(layout, snapshot):
+    publish(layout, snapshot)
+    repo = layout.repository(MODEL)
+    padded = repo.current_ref.read_bytes().ljust(65537, b" ")
+    repo.current_ref.write_bytes(padded)
+    with pytest.raises(SafetyError) as refused:
+        publish(layout, snapshot, commit_sha=SHA_B)
+    assert refused.value.problems[0].code == "HFTXN003"
+    assert repo.current_ref.read_bytes() == padded
+    assert not repo.revision_ref(CommitSha(SHA_B)).exists()
 
 
 def test_a_later_publication_records_the_pair_it_replaced(layout, snapshot):

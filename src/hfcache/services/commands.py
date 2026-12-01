@@ -475,7 +475,13 @@ class CommandServices:
                             self.layout, wanted, maximum=self.config.storage.maximum_revisions
                         )
                         applied = [
-                            apply_prune(self.layout, plan, envelope=envelope) for plan in plans
+                            apply_prune(
+                                self.layout,
+                                plan,
+                                maximum=self.config.storage.maximum_revisions,
+                                envelope=envelope,
+                            )
+                            for plan in plans
                         ]
                 else:
                     plans = _plans(

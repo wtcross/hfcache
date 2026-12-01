@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
 from hfcache.archive_scope_pins import ScopedProducerPins
@@ -16,7 +17,7 @@ from hfcache.job_effect_target import NativeTargetExecutor, ScopedTargetAttempt
 from hfcache.job_execution import ExecutionCheckpoint, execution_hooks
 from hfcache.job_protocol import JobProtocolError
 from hfcache.paths import ArchiveLayout
-from hfcache.scoped_preparation import ScopedSyncPlan, encode_plan, revalidate_verify
+from hfcache.scoped_preparation import ScopedSyncPlan, encode_plan, pin_verification
 from hfcache.scoped_target_work import findings_digest, run_scoped_work
 from hfcache.scoped_workspace import persist_preparation_receipt
 from hfcache.services.commands import _acknowledge_verification
@@ -64,7 +65,8 @@ def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role
     executor = NativeTargetExecutor(peer, target_socket)
     attempt = ScopedTargetAttempt(executor, pins, claim, config.storage)
     try:
-        with guard.effect_root(executor, attempt) as root:
+        with guard.effect_root(executor, attempt) as root, ExitStack() as active_use:
+            verification = None
             if isinstance(plan, ScopedSyncPlan):
                 worker.hooks.resolved(plan.scope.identity, CommitSha(plan.scope.commit_sha))
                 if worker.hooks.transaction is None:
@@ -79,9 +81,10 @@ def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role
                     )
                 )
             else:
+                verification = active_use.enter_context(pin_verification(plan, root))
                 with execution_hooks(worker.hooks):
                     _acknowledge_verification(
-                        ArchiveLayout(root.path), [Resolved(target=revalidate_verify(plan, root))]
+                        ArchiveLayout(root.path), [Resolved(target=verification.target)]
                     )
             evidence = run_scoped_work(
                 attempt,
@@ -91,6 +94,7 @@ def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role
                 client=client,
                 launch=ScopedHelperLauncher(attempt, bootstrap_path, children),
                 progress=worker.hooks.record_progress,
+                verification=verification,
             )
             worker.close_callbacks()
             worker.flush_scoped_progress()

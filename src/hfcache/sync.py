@@ -16,7 +16,7 @@ disagreement stops the revision rather than being published as fact.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from contextvars import Context
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -73,11 +73,9 @@ from hfcache.manifests import (
     UpstreamIdentifiers,
     VerificationSummary,
 )
-from hfcache.models import Reference
 from hfcache.paths import RepositoryLayout, find_path_collisions, parse_repository_relative
 from hfcache.preflight import require_capacity
 from hfcache.publication import (
-    PUBLISHED_DIRECTORY_MODE,
     PUBLISHED_FILE_MODE,
     create_staging,
     discard_staging,
@@ -94,6 +92,9 @@ from hfcache.publication import (
     stage_file,
     staged_path,
 )
+from hfcache.publication_comparison import PublicationComparison
+from hfcache.publication_manifest import PinnedManifest, pin_manifest, promote_manifest
+from hfcache.publication_selection import retained_selection
 from hfcache.reporting import (
     PrunedRevision,
     RepositoryRunResult,
@@ -117,6 +118,7 @@ if TYPE_CHECKING:
     from hfcache.identity import RunId
     from hfcache.manifests import DependencyObservation, RepairProvenance
     from hfcache.paths import ArchiveLayout, StagingPaths
+    from hfcache.publication_selection import RetainedSelection
 
 __all__ = [
     "HashedFile",
@@ -678,6 +680,16 @@ class PublicationOutcome:
     tree: Path
 
 
+@dataclass(frozen=True, slots=True)
+class _PreparedPublication:
+    transaction: Transaction
+    repository: RepositoryLayout
+    staging: StagingPaths
+    manifest: RevisionManifest
+    comparison: PublicationComparison
+    pinned_manifest: PinnedManifest
+
+
 def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argument each
     layout: ArchiveLayout,
     transaction: Transaction,
@@ -716,6 +728,44 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
     decide anything; it is rebuilt from the manifests and references this
     function just made durable.
     """
+    with ExitStack() as pins:
+        prepared = _prepare_publication(
+            layout,
+            transaction,
+            identity=identity,
+            snapshot=snapshot,
+            manifest=manifest,
+            hashed=hashed,
+            staging=staging,
+            publication_mode=publication_mode,
+            cache_root=cache_root,
+            pins=pins,
+        )
+        outcome = _commit_publication_references(prepared)
+    catalog = rebuild_catalog(layout, configured=configured, generated_at=manifest.published_at)
+    catalog_path = publish_catalog(layout, catalog)
+    transaction.checkpoint(
+        "catalog_rebuilt",
+        catalog_path=str(layout.archive_relative(catalog_path)),
+        catalog_sha256=sha256_file(catalog_path).digest,
+    )
+    return outcome
+
+
+def _prepare_publication(  # noqa: PLR0913 - original repository, hash evidence and staging
+    layout: ArchiveLayout,
+    transaction: Transaction,
+    *,
+    identity: RepositoryIdentity,
+    snapshot: Path,
+    manifest: RevisionManifest,
+    hashed: HashedSnapshot,
+    staging: StagingPaths,
+    publication_mode: Literal["hardlink", "copy"],
+    cache_root: Path,
+    pins: ExitStack,
+) -> _PreparedPublication:
+    """Build the entire private tree and checkpoint its manifest before any pointer commit."""
     require_effect_owner()
     # Driven by the manifest, not by the hash result or the Hub tree they both
     # came from: the tree that reaches `published/` then cannot contain a path
@@ -754,6 +804,9 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
     write_model(
         pending, manifest, mode=PUBLISHED_FILE_MODE, code="HFSYN008", error=SynchronizationError
     )
+    repository = layout.repository(identity)
+    pinned = pins.enter_context(pin_manifest(layout, pending, manifest))
+    comparison = PublicationComparison.capture(repository, manifest, pinned.sha256)
     fsync_directory(staging.tree)
     transaction.checkpoint(
         "staging_built",
@@ -766,10 +819,10 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
         staging_tree=str(layout.archive_relative(staging.tree)),
         file_count=manifest.file_count,
         # `pending_manifest` carries no `_path` suffix either, for decision 53's
-        # reason applied to decision 56's change: checkpoint 10 discards the whole
-        # staging area now that the manifest is published, so asserting this file
-        # still exists would make every committed journal contradict the archive.
+        # reason: step 10 discards the staging area and its recovery copy.
         pending_manifest=str(layout.archive_relative(pending)),
+        reference_comparison_version=1,
+        reference_comparison=comparison.model_dump(mode="json"),
     )
 
     if current_execution() is not None:
@@ -778,12 +831,21 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
             manifest,
             phase="prepared",
             transaction_id=TransactionId(transaction.journal.transaction_id),
-            manifest_digest=sha256_file(pending).digest,
+            manifest_digest=comparison.manifest_sha256,
         )
         acknowledge(prepared)
         acknowledge(prepared.model_copy(update={"phase": "publishing"}))
 
-    repository = RepositoryLayout(archive=layout, identity=identity)
+    return _PreparedPublication(transaction, repository, staging, manifest, comparison, pinned)
+
+
+def _commit_publication_references(prepared: _PreparedPublication) -> PublicationOutcome:
+    """Apply §7.3 steps 5 through 8 in their original repository under writer ownership."""
+    require_effect_owner()
+    transaction, repository = prepared.transaction, prepared.repository
+    layout, staging = repository.archive, prepared.staging
+    comparison, manifest = prepared.comparison, prepared.manifest
+    comparison.require_references(repository)
     commit_sha = CommitSha(manifest.commit_sha)
     publication_id = PublicationId(manifest.publication_id)
     instance = repository.instance(commit_sha, publication_id)
@@ -795,31 +857,14 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
     )
 
     published_manifest = repository.manifest(commit_sha, publication_id)
-    published_manifest.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
-    write_model(
-        published_manifest,
-        manifest,
-        mode=PUBLISHED_FILE_MODE,
-        code="HFSYN008",
-        error=SynchronizationError,
-    )
-    fsync_directory(published_manifest.parent)
+    promote_manifest(layout, prepared.pinned_manifest, published_manifest)
     transaction.checkpoint(
         "manifest_published",
         manifest_path=str(layout.archive_relative(published_manifest)),
-        manifest_sha256=sha256_file(published_manifest).digest,
+        manifest_sha256=comparison.manifest_sha256,
     )
 
-    reference = Reference(
-        commit_sha=commit_sha,
-        manifest=str(repository.manifest_reference(commit_sha, publication_id)),
-        publication_generation=manifest.publication_generation,
-        publication_id=publication_id,
-        repository_id=identity.id,
-        repository_type=identity.type,
-        tree=str(repository.tree_reference(commit_sha, publication_id)),
-        updated_at=manifest.published_at,
-    )
+    reference = comparison.proposed
     publish_revision_reference(layout, reference)
     transaction.checkpoint(
         "revision_ref_published",
@@ -827,21 +872,13 @@ def publish_revision(  # noqa: PLR0913 - the §7.3 sequence's inputs, one argume
         publication_id=publication_id,
     )
 
-    previous = _current_pair(layout, repository)
+    previous = comparison.previous
     publish_current_reference(layout, reference)
     transaction.checkpoint(
         "current_ref_replaced",
         current_ref_path=str(layout.archive_relative(repository.current_ref)),
         new=[commit_sha, publication_id],
-        previous=list(previous) if previous else None,
-    )
-
-    catalog = rebuild_catalog(layout, configured=configured, generated_at=manifest.published_at)
-    catalog_path = publish_catalog(layout, catalog)
-    transaction.checkpoint(
-        "catalog_rebuilt",
-        catalog_path=str(layout.archive_relative(catalog_path)),
-        catalog_sha256=sha256_file(catalog_path).digest,
+        previous=[previous.commit_sha, previous.publication_id] if previous else None,
     )
 
     return PublicationOutcome(
@@ -895,29 +932,25 @@ def _publication_checkpoint(
     )
 
 
-def _reference_checkpoint(
-    layout: ArchiveLayout,
-    identity: RepositoryIdentity,
-    reference: Reference,
-    *,
-    phase: Literal["retained_reference"],
-) -> ExecutionCheckpoint:
-    repository = RepositoryLayout(layout, identity)
+def _reference_checkpoint(selection: RetainedSelection) -> ExecutionCheckpoint:
+    repository = selection.repository
+    layout, identity = repository.archive, repository.identity
+    reference, previous = selection.comparison.proposed, selection.comparison.previous
     sha = CommitSha(reference.commit_sha)
     manifest = layout.published / reference.manifest
     return ExecutionCheckpoint(
-        phase=phase,
+        phase="retained_reference",
         repository_type=identity.type,
         repository_id=identity.id,
         commit_sha=sha,
         publication_id=reference.publication_id,
         publication_generation=reference.publication_generation,
-        manifest_sha256=sha256_file(manifest).digest,
+        manifest_sha256=selection.comparison.manifest_sha256,
         manifest_path=str(layout.archive_relative(manifest)),
         tree_path=str(layout.archive_relative(layout.published / reference.tree)),
         revision_ref_path=str(layout.archive_relative(repository.revision_ref(sha))),
         current_ref_path=str(layout.archive_relative(repository.current_ref)),
-        previous=_current_pair(layout, repository),
+        previous=(previous.commit_sha, previous.publication_id) if previous else None,
     )
 
 
@@ -1041,15 +1074,16 @@ def _plan_repository(
         commit_sha=facts.commit_sha,
     )
 
-    if (held := _already_retained(layout, identity, facts.commit_sha)) is not None:
-        result = _retained_result(layout, repository, identity, held, started)
-        emit(
-            "repository.skipped",
-            repository=identity.selector,
-            commit_sha=facts.commit_sha,
-            status=result.status,
-        )
-        return RepositoryOutcome(result=result)
+    with retained_selection(layout.repository(identity), facts.commit_sha) as selection:
+        if selection is not None:
+            result = _retained_result(repository, selection, started)
+            emit(
+                "repository.skipped",
+                repository=identity.selector,
+                commit_sha=facts.commit_sha,
+                status=result.status,
+            )
+            return RepositoryOutcome(result=result)
 
     estimate = client.estimate(
         identity,
@@ -1543,6 +1577,7 @@ def _apply_retention(
     record = apply_prune(
         layout,
         plan,
+        maximum=config.storage.maximum_revisions,
         envelope={
             "archive_id": config.storage.archive_id,
             "config_fingerprint": execution_fingerprint(config),
@@ -1566,27 +1601,9 @@ def _apply_retention(
     )
 
 
-def _already_retained(
-    layout: ArchiveLayout, identity: RepositoryIdentity, commit_sha: CommitSha
-) -> Reference | None:
-    """The active instance reference for a SHA the archive already holds.
-
-    docs/cli.md sync contract. `refs/revisions/<sha>.json` is what makes a SHA retained,
-    so this is the whole question — not whether a directory exists, which can be
-    a superseded repair instance inside its grace period.
-    """
-    repository = RepositoryLayout(archive=layout, identity=identity)
-    path = repository.revision_ref(commit_sha)
-    if not path.exists():
-        return None
-    return read_reference(layout, path)
-
-
 def _retained_result(
-    layout: ArchiveLayout,
     repository: RepositoryConfig,
-    identity: RepositoryIdentity,
-    held: Reference,
+    selection: RetainedSelection,
     started: datetime,
 ) -> RepositoryRunResult:
     """Report a SHA the archive already holds, moving the current ref if needed.
@@ -1601,18 +1618,16 @@ def _retained_result(
     Retention order is untouched either way. Re-observing a SHA does not make a
     duplicate or reorder the sequence (AD-05), so the generation stays as it was.
     """
-    layout_for = RepositoryLayout(archive=layout, identity=identity)
-    current = layout_for.current_ref
-    moved = (
-        not current.exists()
-        or read_reference(layout, current).publication_id != held.publication_id
-    )
+    layout, identity = selection.repository.archive, selection.repository.identity
+    held = selection.comparison.proposed
     checkpoint = None
     if current_execution() is not None:
-        checkpoint = _reference_checkpoint(layout, identity, held, phase="retained_reference")
+        checkpoint = _reference_checkpoint(selection)
         acknowledge(checkpoint)
-    if moved:
+        selection.require_current()
+    if selection.moved:
         publish_current_reference(layout, held)
+    selection.require_current(applied=True)
     if checkpoint is not None:
         acknowledge(checkpoint.model_copy(update={"phase": "committed"}))
     return RepositoryRunResult(
@@ -1623,7 +1638,7 @@ def _retained_result(
         repository_type=identity.type,
         requested_revision=repository.revision,
         resolved_commit_sha=held.commit_sha,
-        status="ref_moved_to_retained_revision" if moved else "skipped",
+        status="ref_moved_to_retained_revision" if selection.moved else "skipped",
     )
 
 

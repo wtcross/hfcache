@@ -150,10 +150,22 @@ and an empty durable and physical work set. Unresolved grants keep the hold.
   preparing the manifest. [Retention and repair](invariants.md#retention-and-repair).
 - Keep an ordered current-ref intent per repository and the expected prior
   ref. A newer request may deliberately select an older retained generation.
+  A retained selection pins the original per-SHA reference, tree and manifest.
+  The writer checks the manifest's repository, SHA, instance and generation,
+  then rechecks the pinned objects and current reference after the selected
+  controller acknowledges the intent. A changed selection holds the attempt.
   Before a switch or replay, compare the active attempt, intent order and
   exact old/new refs under target commit ownership. A superseded attempt
   cannot install current or overwrite newer labels. Compare complete
   Library metadata versions when rebuilding the whole repositories catalog.
+
+  For target-bound Sync jobs, the selected writer uses the sealed SQL job
+  admission number for this ordering. A later job that has entered publication
+  or selected a retained revision establishes the minimum order for that
+  repository and archive. Its original attempt checkpoints survive job history
+  expiry. An older attempt that reaches a pointer checkpoint after that point
+  gets no acknowledgment to act. Other repositories and other archive UUIDs
+  have independent orders.
 - Pin `(target, archive UUID, repository type/ID, SHA, publication ID,
   manifest digest)` from selection through the last byte read and report
   merge. Destructive work rechecks pins and the current ref just before its
@@ -274,8 +286,13 @@ ticket before listing, after each 64 entries, and on completion.
 The controller records each direct helper's immutable identity and phase
 before sending its three original descriptions. The transfer helper
 receives a repository transport and a bounded output channel. The hash
-helper receives the completed read-only spool. The verifier receives the
-exact read-only tree and manifest. Fixed subprocess entry points inspect
+helper receives the completed read-only spool. The foreground verifier
+keeps the original per-SHA reference, manifest and tree descriptors from
+the ownership checkpoint through the joined read and sealing of its
+preparation receipt. The helper receives that tree descriptor and exact
+manifest. A replacement at any of those paths, including a byte-identical
+manifest, leaves the original reservation held for reconciliation.
+Fixed subprocess entry points inspect
 inheritance before runtime imports and install the phase's syscall and
 filesystem restrictions before touching payload data. A positive join
 requires the original pidfd, empty session/process group and exact durable

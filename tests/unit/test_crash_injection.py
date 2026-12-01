@@ -42,7 +42,7 @@ from hfcache.locking import exclusive_lock, lock_path
 from hfcache.manifests import RevisionManifest
 from hfcache.models import RepairCleanup, RepairRetirementRecord
 from hfcache.paths import ArchiveLayout, RepositoryLayout
-from hfcache.publication import read_reference, retained_references
+from hfcache.publication import publish_current_reference, read_reference, retained_references
 from hfcache.recovery import apply_recovery, plan_recovery
 from hfcache.repair import (
     cleanup_warnings,
@@ -814,7 +814,7 @@ def test_a_publication_interrupted_after_the_rename_rolls_forward(
 ):
     """§7.3, "After 5, before 6": the staged manifest survives, so the tree can
     be validated and the publication continued."""
-    restore = crash_at(monkeypatch, sync_module, "write_model", on_call=2)
+    restore = crash_at(monkeypatch, sync_module, "promote_manifest")
     with pytest.raises(CrashError):
         sync(client, layout, config, only_model(config))
     restore()
@@ -912,6 +912,223 @@ def test_a_publication_interrupted_before_the_catalog_rolls_forward(
     assert open_journals(layout) == ()
 
 
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "revision_tree_renamed",
+        "manifest_published",
+        "revision_ref_published",
+        "current_ref_replaced",
+    ],
+)
+def test_recovery_recognizes_an_effect_written_before_its_checkpoint(
+    client, layout, config, monkeypatch, boundary
+):
+    original = Transaction.checkpoint
+
+    def interrupt(transaction, name, **evidence):
+        if transaction.journal.operation == "publication" and name == boundary:
+            raise CrashError
+        return original(transaction, name, **evidence)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Transaction, "checkpoint", interrupt)
+        with pytest.raises(CrashError):
+            sync(client, layout, config, only_model(config))
+    journal = open_journal_for(layout, "publication").journal
+    repo = layout.repository(MODEL)
+    already_written = {
+        path: (path.stat().st_ino, path.read_bytes())
+        for path in (repo.revision_ref(CommitSha(SHA_A)), repo.current_ref)
+        if path.exists()
+    }
+    assert remedy_for(plan(layout), "publication") == "complete_publication"
+    apply(layout, config)
+    assert all(
+        (path.stat().st_ino, path.read_bytes()) == before
+        for path, before in already_written.items()
+    )
+    assert read_reference(layout, repo.current_ref).commit_sha == SHA_A
+    completed = read_journal(layout, layout.journal(TransactionId(journal.transaction_id))).journal
+    assert completed.state == "committed"
+    assert completed.checkpoints[-1].name == "publication_committed"
+
+
+def test_recovery_holds_an_intervening_selection_and_preserves_both_publications(
+    client, hub, layout, config, monkeypatch
+):
+    sync(client, layout, config, only_model(config))
+    repo = layout.repository(MODEL)
+    first = read_reference(layout, repo.current_ref)
+    hub.heads[MODEL.selector] = SHA_B
+    sync(client, layout, config, only_model(config))
+    third = "c" * 40
+    hub.revisions[third] = {**CONTENT, "third": b"third"}
+    hub.heads[MODEL.selector] = third
+    restore = crash_at(monkeypatch, sync_module, "publish_current_reference")
+    with pytest.raises(CrashError):
+        sync(client, layout, config, only_model(config))
+    restore()
+    earlier_plan = plan(layout)
+    assert not earlier_plan.blocked
+    publish_current_reference(layout, first)
+    retained = repo.revision_ref(CommitSha(third))
+    expected = retained.read_bytes(), repo.current_ref.read_bytes()
+    assert remedy_for(plan(layout), "publication") == "operator"
+    with pytest.raises(SafetyError, match="reference differs"):
+        apply_recovery(layout, earlier_plan, envelope=envelope(config), started_at=NOW)
+    assert (retained.read_bytes(), repo.current_ref.read_bytes()) == expected
+    assert open_journal_for(layout, "publication").journal.state == "open"
+
+
+def test_crash_recovery_finishes_the_intended_return_to_a_pruned_sha(
+    client, hub, layout, config, monkeypatch
+):
+    six_revisions(client, hub, layout, config)
+    hub.heads[MODEL.selector] = "1" * 40
+    restore = crash_at(monkeypatch, sync_module, "publish_current_reference")
+    with pytest.raises(CrashError):
+        sync(client, layout, config, only_model(config))
+    restore()
+    repo = layout.repository(MODEL)
+    assert read_reference(layout, repo.current_ref).publication_generation == 6
+    apply(layout, config)
+    reference = read_reference(layout, repo.current_ref)
+    assert reference.commit_sha == "1" * 40
+    assert reference.publication_generation == 1
+
+
+@pytest.mark.parametrize("conflict", ["per_sha", "published_manifest", "two_trees", "comparison"])
+def test_conflicting_publication_artifacts_hold_the_original_journal(
+    client, layout, config, monkeypatch, conflict
+):
+    restore = crash_at(monkeypatch, sync_module, "publish_current_reference")
+    with pytest.raises(CrashError):
+        sync(client, layout, config, only_model(config))
+    restore()
+    journal = open_journal_for(layout, "publication").journal
+    txn = TransactionId(journal.transaction_id)
+    repository = layout.repository(MODEL)
+    revision_path = repository.revision_ref(CommitSha(SHA_A))
+    ref = read_reference(layout, revision_path)
+    if conflict == "per_sha":
+        artifact = revision_path
+        artifact.write_bytes(artifact.read_bytes() + b"\n")
+    elif conflict == "published_manifest":
+        artifact = layout.published / ref.manifest
+        artifact.write_bytes(artifact.read_bytes() + b"\n")
+    elif conflict == "two_trees":
+        tree = layout.staging_for(txn).tree
+        tree.mkdir()
+        artifact = tree / "preserve"
+        artifact.write_bytes(b"other tree")
+    else:
+        artifact = layout.journal(txn)
+        raw = json.loads(artifact.read_bytes())
+        del raw["checkpoints"][3]["evidence"]["reference_comparison"]["revision"]
+        artifact.write_text(json.dumps(raw))
+    before = artifact.read_bytes()
+    assert remedy_for(plan(layout), "publication") == "operator"
+    with pytest.raises(SafetyError):
+        apply(layout, config)
+    assert artifact.read_bytes() == before
+    assert not repository.current_ref.exists()
+
+
+@pytest.mark.parametrize(
+    "conflict", ["current", "retained", "duplicate_tree", "manifest", "unknown"]
+)
+def test_prune_rollback_preserves_conflicting_evidence(client, hub, layout, config, conflict):
+    with pytest.MonkeyPatch.context() as patch:
+        crash_at(patch, retention_module, "publish_catalog")
+        with pytest.raises(CrashError):
+            six_revisions(client, hub, layout, config)
+    initial = plan(layout)
+    assert remedy_for(initial, "prune") == "rollback_prune"
+    journal = open_journal_for(layout, "prune").journal
+    selected = journal.checkpoints[0].evidence["plan"]["selected"]
+    repo = layout.repository(MODEL)
+    tid = TransactionId(journal.transaction_id)
+    trash = layout.trash_for(tid)
+    if conflict == "current":
+        artifact = repo.current_ref
+        artifact.write_bytes(artifact.read_bytes() + b"\n")
+    elif conflict == "retained":
+        artifact = repo.revision_ref(CommitSha(selected["commit_sha"]))
+        artifact.write_bytes(repo.current_ref.read_bytes())
+    elif conflict == "duplicate_tree":
+        tree = layout.root / selected["tree"]
+        tree.mkdir()
+        artifact = tree / "existing"
+        artifact.write_bytes(b"unexplained copy")
+    elif conflict == "manifest":
+        artifact = trash.manifest
+        artifact.write_bytes(artifact.read_bytes() + b"\n")
+    else:
+        artifact = trash.directory / "existing"
+        artifact.write_bytes(b"operator evidence")
+    before = artifact.read_bytes(), layout.journal(tid).read_bytes()
+    assert remedy_for(plan(layout), "prune") == "operator"
+    with pytest.raises(SafetyError):
+        recovery_module._rollback_prune(layout, tid)
+    assert (artifact.read_bytes(), layout.journal(tid).read_bytes()) == before
+    assert trash.tree.is_dir()
+    assert trash.manifest.is_file()
+
+
+@pytest.mark.parametrize("conflict", ["archived_manifest", "audit_record", "trash"])
+def test_committed_prune_keeps_conflicting_audit_and_trash(client, hub, layout, config, conflict):
+    with pytest.MonkeyPatch.context() as patch:
+        crash_at_checkpoint(patch, "prune", after=8)
+        with pytest.raises(CrashError):
+            six_revisions(client, hub, layout, config)
+    journal = open_journal_for(layout, "prune").journal
+    tid = TransactionId(journal.transaction_id)
+    trash = layout.trash_for(tid)
+    assert remedy_for(plan(layout), "prune") == "complete_prune"
+    if conflict == "archived_manifest":
+        (artifact,) = layout.pruned_audit.rglob("*.manifest.json")
+        artifact.write_bytes(artifact.read_bytes() + b"\n")
+    elif conflict == "audit_record":
+        (artifact,) = layout.pruned_audit.rglob("*.prune.json")
+        raw = json.loads(artifact.read_bytes())
+        raw["transaction_id"] = "d" * 32
+        artifact.write_text(json.dumps(raw))
+    else:
+        artifact = trash.directory / "operator-evidence"
+        artifact.write_bytes(b"preserve")
+    before = artifact.read_bytes(), layout.journal(tid).read_bytes()
+    assert remedy_for(plan(layout), "prune") == "operator"
+    with pytest.raises(SafetyError):
+        recovery_module._complete_prune(layout, tid)
+    assert (artifact.read_bytes(), layout.journal(tid).read_bytes()) == before
+    assert trash.manifest.is_file()
+    assert trash.tree.is_dir()
+
+
+def test_recovery_preview_cannot_cross_the_prune_commit_point(client, hub, layout, config):
+    with pytest.MonkeyPatch.context() as patch:
+        crash_at_checkpoint(patch, "prune", after=6)
+        with pytest.raises(CrashError):
+            six_revisions(client, hub, layout, config)
+    preview = plan(layout)
+    file = open_journal_for(layout, "prune")
+    tid = TransactionId(file.journal.transaction_id)
+    assert remedy_for(preview, "prune") == "rollback_prune"
+    with pytest.raises(SafetyError, match="commit point"):
+        recovery_module._complete_prune(layout, tid)
+    Transaction(layout=layout, file=file).checkpoint("prune_logically_committed", retained=5)
+    before = {path: path.read_bytes() for path in layout.transactions.glob("*.json")}
+    with pytest.raises(SafetyError, match="changed after the recovery preview"):
+        apply_recovery(layout, preview, envelope=envelope(config), started_at=NOW)
+    with pytest.raises(SafetyError, match="commit point"):
+        recovery_module._rollback_prune(layout, tid)
+    assert before == {path: path.read_bytes() for path in layout.transactions.glob("*.json")}
+    assert len(retained_references(layout, MODEL)) == 5
+    assert layout.trash_for(tid).tree.is_dir()
+    assert remedy_for(plan(layout), "prune") == "complete_prune"
+
+
 def test_a_prune_interrupted_at_its_commit_point_rolls_back(
     client, hub, layout, config, monkeypatch
 ):
@@ -967,7 +1184,7 @@ def test_a_tree_that_cannot_be_validated_is_quarantined_not_published(
     client, layout, config, monkeypatch
 ):
     """§7.3's caveat: never publish an unvalidated tree."""
-    restore = crash_at(monkeypatch, sync_module, "write_model", on_call=2)
+    restore = crash_at(monkeypatch, sync_module, "promote_manifest")
     with pytest.raises(CrashError):
         sync(client, layout, config, only_model(config))
     restore()
@@ -998,7 +1215,7 @@ def test_a_staged_manifest_that_vanished_is_quarantined_not_published(
     `_path` suffix (decision 56), because checkpoint 10 discards the staging area
     — so its absence never means the journal is lying about what happened.
     """
-    restore = crash_at(monkeypatch, sync_module, "write_model", on_call=2)
+    restore = crash_at(monkeypatch, sync_module, "promote_manifest")
     with pytest.raises(CrashError):
         sync(client, layout, config, only_model(config))
     restore()
@@ -1033,7 +1250,7 @@ def test_a_journal_that_contradicts_the_filesystem_stops_the_machine(
 def test_a_published_tree_that_does_not_match_its_manifest_is_never_referenced(
     client, layout, config, monkeypatch
 ):
-    restore = crash_at(monkeypatch, sync_module, "write_model", on_call=2)
+    restore = crash_at(monkeypatch, sync_module, "promote_manifest")
     with pytest.raises(CrashError):
         sync(client, layout, config, only_model(config))
     restore()
@@ -1389,7 +1606,7 @@ def test_a_prune_interrupted_before_its_audit_copy_still_archives_the_manifest(
 
 
 def test_a_tree_that_cannot_be_quarantined_is_hfret010(client, layout, config, monkeypatch):
-    restore = crash_at(monkeypatch, sync_module, "write_model", on_call=2)
+    restore = crash_at(monkeypatch, sync_module, "promote_manifest")
     with pytest.raises(CrashError):
         sync(client, layout, config, only_model(config))
     restore()

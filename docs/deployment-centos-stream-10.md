@@ -658,7 +658,9 @@ readers before switching. Preserve all independent compatibility domains:
 
 | Boundary | Rollback condition |
 | --- | --- |
+| Publication `staging_built.reference_comparison` | Finish or reconcile open publications with the writing release before rollback. The 0.3.12 maintenance binary and the preceding 0.3.13 writer parsed this evidence but kept generation 6 current when recovering a deliberate return to generation 1. The writer that recorded the comparison completed the intended switch in the same crash window. |
 | Prune checkpoint `containers_removed` (0.1.2) | No prune transaction in flight before rollback across 0.1.2; completed journals remain compatible |
+| Single-revision prune `removal_comparison` | Reconcile in-flight prunes with the writing release before rollback. The 0.3.12 maintenance binary and the preceding 0.3.13 writer restored a tombstoned revision even after the current reference bytes changed. The writer that recorded the comparison held that case for inspection. All three restored the unchanged case. |
 | Nullable corrupt-current findings (0.1.3) | Before 0.1.3, no outstanding null-SHA finding; older derived-catalog readers can lose the degraded signal |
 | Failed sync plus warnings (0.1.4) | Before 0.1.4, newest sync report must have an older-valid combination or be superseded by a compatible later report; preserve the mixed report |
 | Purge plan/reason (0.1.5) | No purge in flight before 0.1.5; older direct record parsers reject the purge reason even when ordinary post-completion reads work |

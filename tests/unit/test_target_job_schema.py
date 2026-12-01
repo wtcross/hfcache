@@ -34,7 +34,15 @@ from hfcache.target_job_schema import TARGET_JOB_SCHEMA, target_job_schema_curre
 from tests.fixtures import examples
 from tests.fixtures.storage_examples import OTHER_ARCHIVE, policy
 from tests.unit.test_job_attempt_schema import _all
-from tests.unit.test_job_controller import KEY, _claim, _domain_result, _report, _started, _worker
+from tests.unit.test_job_controller import (
+    KEY,
+    _checkpoint,
+    _claim,
+    _domain_result,
+    _report,
+    _started,
+    _worker,
+)
 from tests.unit.test_job_recovery import _joined_failure
 from tests.unit.test_job_state import WRITER, _open
 from tests.unit.test_library_state import ADMIN, DATASET, MODEL
@@ -319,6 +327,87 @@ def _controller_claim(controller, jobs, job, peer):
         ),
     )
     return controller._claim(jobs.get(job.job_id), request, jobs.library.metadata_snapshot())
+
+
+@pytest.mark.parametrize("same_target", [True, False])
+def test_target_pointer_ack_uses_sealed_request_order_and_archive_identity(
+    two_proven_targets, tmp_path, monkeypatch, same_target
+):
+    # Drive the selected SQL owner with real worker receipts, independently of native mounting.
+    monkeypatch.setattr(JobController, "_target_owner_current", lambda _self: True)
+    owner, jobs, targets, other, _provider = two_proven_targets
+    _place(jobs.library, other)
+    older = _admit_target(jobs, "old-selection")
+    destination = other if same_target else targets.get("default")
+    first = jobs.library.get_placement(*MODEL)
+    jobs.library.save_placement(
+        SavePlacementLibraryEntry(
+            expected_version=first.version,
+            repository=first.repository.model_copy(update={"revision": "next-alias"}),
+            desired_target_id=destination.target_id,
+            expected_target_version=destination.version,
+        ),
+        ADMIN,
+    )
+    newer = _admit_target(jobs, "new-selection")
+    assert older.job_id != newer.job_id
+    companion = tmp_path / "companion"
+    companion.touch(mode=0o600)
+    controller = JobController(
+        jobs, worker_secret=KEY, intent_lock_path=companion, authorize=lambda *_: True
+    )
+    try:
+        with _worker(companion) as (child, peer):
+            context = (owner.index, jobs.library, jobs, controller, companion, child, peer)
+            controller._register(peer.identity, "writer")
+            controller.resume()
+            for job in (newer, older):
+                lease = _controller_claim(controller, jobs, job, peer).lease
+                _started(context, lease)
+                _report(
+                    controller,
+                    peer,
+                    lease,
+                    2,
+                    ResolvedPayload(
+                        kind="resolved",
+                        repository_type=MODEL[0],
+                        repository_id=MODEL[1],
+                        commit_sha=examples.SHA,
+                    ),
+                    ordinal=0,
+                )
+                if job == older and same_target:
+                    with pytest.raises(database.ReadIndexConstraintError):
+                        _report(
+                            controller, peer, lease, 3, _checkpoint("retained_reference"), ordinal=0
+                        )
+                    assert owner.query(
+                        "SELECT last_sequence FROM job_attempts WHERE attempt_id=?",
+                        (lease.scope.attempt_id,),
+                    ) == ((2,),)
+                    break
+                _report(controller, peer, lease, 3, _checkpoint("retained_reference"), ordinal=0)
+                row = RepositoryRunResult(
+                    repository_type=MODEL[0],
+                    repository_id=MODEL[1],
+                    requested_revision=lease.intent.entries[0].repository.revision,
+                    resolved_commit_sha=examples.SHA,
+                    publication_id=examples.PUBLICATION,
+                    status="skipped",
+                )
+                _report(
+                    controller,
+                    peer,
+                    lease,
+                    4,
+                    OutcomePayload(
+                        kind="outcome", envelope=_domain_result(lease, repositories=(row,))
+                    ),
+                )
+                assert jobs.get(job.job_id).job.state == "succeeded"
+    finally:
+        controller.close()
 
 
 @pytest.mark.parametrize("observer", [False, True], ids=["local-owner", "separate-observer"])

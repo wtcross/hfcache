@@ -418,6 +418,10 @@ def apply_purge(
     require_effect_owner()
     stamp = now or datetime.now(UTC)
     identity = RepositoryIdentity.of(plan.repository_type, plan.repository_id)
+    fresh = plan_purge(layout, identity, generated_at=plan.generated_at)
+    if fresh is None or fresh.model_copy(update={"plan_id": plan.plan_id}) != plan:
+        message = "retained publications changed before repository purge"
+        raise RetentionError.single(message, code="HFRET001", repository=identity.selector)
     repository = RepositoryLayout(archive=layout, identity=identity)
     transaction_id = new_transaction_id()
     transaction = open_transaction(
@@ -516,6 +520,7 @@ def _restore_directory(source: Path, destination: Path) -> None:
         return
     destination.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
     source.rename(destination)
+    fsync_directory(source.parent)
     fsync_directory(destination.parent)
 
 

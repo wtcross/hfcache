@@ -36,6 +36,7 @@ from hfcache.scoped_preparation import (
     ScopedSyncPlan,
     ScopedVerifyPlan,
     encode_plan,
+    pin_verification,
     plan_digest,
     plan_scoped_work,
 )
@@ -242,26 +243,58 @@ def test_inspect_sync_distinguishes_unissued_partial_closed_and_changed_original
         assert inspect(receipt.digest).state == "uncertain"
 
 
-def test_verify_receipt_reopens_pinned_publication_and_rejects_stale_inputs(archive):  # noqa: F811
-    publication = publish(archive)
-    target = resolve_revision(archive, MODEL, CommitSha(SHA_A)).target
+def _verification_inputs(layout, root):
+    target = resolve_revision(layout, MODEL, CommitSha(SHA_A)).target
     assert target is not None
+    scope = replace(
+        _real_scope(root), repository_type=MODEL.type, repository_id=MODEL.id, commit_sha=SHA_A
+    )
+    manifest = layout.published / target.reference.manifest
+    info = target.tree.stat()
+    plan = ScopedVerifyPlan(
+        scope,
+        target.reference.publication_id,
+        target.reference.publication_generation,
+        hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        hashlib.sha256(dump(target.manifest)).hexdigest(),
+        hashlib.sha256(dump(target.reference)).hexdigest(),
+        info.st_dev,
+        info.st_ino,
+    )
+    return target, manifest, plan
+
+
+@pytest.mark.parametrize("replace_entry", ["none", "reference", "manifest", "tree", "edit"])
+def test_verifier_holds_original_objects_through_receipt(archive, replace_entry):  # noqa: F811
+    publish(archive)
     with _pinned(archive) as root:
-        scope = replace(
-            _real_scope(root), repository_type=MODEL.type, repository_id=MODEL.id, commit_sha=SHA_A
-        )
-        manifest = archive.published / target.reference.manifest
-        s = target.tree.stat()
-        plan = ScopedVerifyPlan(
-            scope,
-            publication.publication_id,
-            target.reference.publication_generation,
-            hashlib.sha256(manifest.read_bytes()).hexdigest(),
-            hashlib.sha256(dump(target.manifest)).hexdigest(),
-            hashlib.sha256(dump(target.reference)).hexdigest(),
-            s.st_dev,
-            s.st_ino,
-        )
+        target, manifest, plan = _verification_inputs(archive, root)
+        error = nullcontext() if replace_entry == "none" else pytest.raises(JobProtocolError)
+        with error, pin_verification(plan, root) as pinned:
+            descriptors = tuple(
+                p.descriptor for p in (pinned.reference, pinned.manifest, pinned.tree)
+            )
+            assert os.path.samestat(os.fstat(pinned.tree.descriptor), target.tree.lstat())
+            if replace_entry == "tree":
+                target.tree.rename(target.tree.with_suffix(".original"))
+                target.tree.mkdir()
+            elif replace_entry == "edit":
+                manifest.write_bytes(manifest.read_bytes() + b"\n")
+            elif replace_entry != "none":
+                entry = pinned.reference if replace_entry == "reference" else pinned.manifest
+                replacement = entry.path.with_suffix(".replacement")
+                replacement.write_bytes(entry.path.read_bytes())
+                replacement.replace(entry.path)
+        for fd in descriptors:
+            with pytest.raises(OSError, match="Bad file descriptor"):
+                os.fstat(fd)
+
+
+def test_verify_receipt_reopens_pinned_publication_and_rejects_stale_inputs(archive):  # noqa: F811
+    publish(archive)
+    with _pinned(archive) as root:
+        target, manifest, plan = _verification_inputs(archive, root)
+        scope = plan.scope
         proposal = _proposal(plan)
         total = sum(f.size for f in target.manifest.files)
         detail = verify_result_digest(

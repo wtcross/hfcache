@@ -268,6 +268,21 @@ and owned trash cleanup without republishing. A purge is one transaction per
 repository; previous committed repositories may remain removed after a later
 failure. Keep journals when choosing a rollback binary.
 
+For a single-revision prune, a conflicting current or per-SHA reference,
+both copies of a tombstoned tree, a changed manifest or an unexplained trash
+entry requires inspection. Preserve both locations and the original journal.
+Apply rechecks the commit point and physical evidence. A prune or purge that
+crossed its commit point after a preview requires a fresh recovery plan.
+After commit, an existing audit record must describe the selected revision,
+and the archived manifest must match any remaining tombstoned copy.
+
+For a publication that reached the tree rename, inspect the per-SHA reference
+and current reference together. The journal records their previous byte
+digests and the intended publication. Recovery completes a matching switch
+even when the SHA has an older generation. A conflicting value yields
+`HFTXN003`. Preserve both reference files, the journal and the manifest for
+the affected repository.
+
 An interrupted download retains reusable cache but may leave publication staging.
 Find the exact publication transaction by its run, repository and resolved SHA.
 Retain its journal and staging if cancellation, target identity changes or an

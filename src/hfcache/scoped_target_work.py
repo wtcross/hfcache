@@ -21,7 +21,6 @@ from hfcache.scoped_preparation import (
     ScopedVerifyPlan,
     plan_digest,
     require_clean_coverage,
-    revalidate_verify,
 )
 from hfcache.scoped_stream import receive_frame, require_end
 from hfcache.scoped_workspace import (
@@ -39,6 +38,7 @@ if TYPE_CHECKING:
     from hfcache.job_effect_launcher import ScopedHelperLauncher
     from hfcache.job_effect_target import ScopedTargetAttempt
     from hfcache.job_target_execution import PinnedJobRoot
+    from hfcache.scoped_preparation import PinnedVerification
 
 
 _MAX_FINDINGS = 10000
@@ -185,6 +185,7 @@ def run_scoped_work(  # noqa: PLR0913, PLR0915 - entire original lease and joine
     client: HubClient | None,
     launch: ScopedHelperLauncher,
     progress: Callable[[ExecutionProgress], None],
+    verification: PinnedVerification | None,
 ) -> ScopedPrepared:
     """Produce evidence under the exact native original; never commit publication or a job."""
     from hfcache.job_effect_launcher import ScopedHelperLauncher  # noqa: PLC0415
@@ -223,25 +224,29 @@ def run_scoped_work(  # noqa: PLR0913, PLR0915 - entire original lease and joine
 
     require_original()
     if isinstance(plan, ScopedVerifyPlan):
-        if client is not None:
+        if (
+            client is not None
+            or verification is None
+            or verification.plan != plan
+            or verification.root is not root
+        ):
             raise JobProtocolError
-        original = revalidate_verify(plan, root)
-        fd = os.open(original.tree, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            with launch.open("verify", plan, target=original, tree_fd=fd) as child:
-                read, objects, findings = _receive_verify(
-                    plan,
-                    child.output,
-                    lambda n: measured("verification_read_bytes", n),
-                    max_bytes=sum(f.size for f in original.manifest.files),
-                    max_objects=len(original.manifest.files),
-                )
-                joins = (_hex(child.join()),)
-        finally:
-            os.close(fd)
-        final = revalidate_verify(plan, root)
+        verification.revalidate()
+        original = verification.target
+        with launch.open(
+            "verify", plan, target=original, tree_fd=verification.tree.descriptor
+        ) as child:
+            read, objects, findings = _receive_verify(
+                plan,
+                child.output,
+                lambda n: measured("verification_read_bytes", n),
+                max_bytes=sum(f.size for f in original.manifest.files),
+                max_objects=len(original.manifest.files),
+            )
+            joins = (_hex(child.join()),)
+        verification.revalidate()
         if not findings:
-            require_clean_coverage(root, final, read=read, objects=objects)
+            require_clean_coverage(root, original, read=read, objects=objects)
         require_original()
         return ScopedPrepared(
             scope.intent_digest,
@@ -264,7 +269,7 @@ def run_scoped_work(  # noqa: PLR0913, PLR0915 - entire original lease and joine
                 findings_digest=findings_digest(findings),
             ),
         )
-    if client is None or client.endpoint != plan.endpoint:
+    if client is None or client.endpoint != plan.endpoint or verification is not None:
         raise JobProtocolError
     from hfcache.scoped_hub import serve_repository  # noqa: PLC0415
 
