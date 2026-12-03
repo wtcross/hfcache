@@ -52,6 +52,7 @@ from hfcache.verification import (
     verify_target,
     verify_targets,
 )
+from tests.fixtures.builders import nfs_line
 
 if TYPE_CHECKING:
     from hfcache.sync import PublicationOutcome
@@ -92,10 +93,6 @@ ENVELOPE = {
     "invocation_mode": "interactive",
     "python_version": "3.14.6",
 }
-
-
-def nfs_line(root: str) -> str:
-    return f"457 47 0:68 / {root} rw,relatime shared:488 - nfs4 nas:/mnt/tank/hf rw,vers=4.2\n"
 
 
 @pytest.fixture

@@ -97,6 +97,11 @@ Older targets may parse a generic receipt yet lack the route or protected reader
 needed to settle its outcome. Validate these boundaries with the actual target
 binary against owned copies before selecting it:
 
+For a selected SQLite artifact, use the [selected database artifact compatibility
+table](../deployment-centos-stream-10.md#selected-database-artifact-compatibility)
+as the operator decision point. Package version or schema number alone does not
+establish upgrade or rollback compatibility.
+
 | Boundary                  | Required compatibility check                                                                                                                                                                                                                                                                                                                                                              |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Database-owned authority  | Retain the complete newer authority and protected closed barrier. Reconcile owned state through the [downgrade runbook](../database-authority.md#downgrade-through-reconciliation); never select stale TOML or an older binary as a substitute.                                                                                                                                           |

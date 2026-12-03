@@ -43,8 +43,8 @@ from hfcache.server import build_server
 from hfcache.server_config import ReadIndexConfig, validate_server_config_mapping
 from hfcache.storage import SENTINEL_MODE, write_model
 from tests.fixtures import examples
+from tests.fixtures.builders import nfs_line
 from tests.intent_fixtures import create_app
-from tests.unit.test_verification import nfs_line
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send

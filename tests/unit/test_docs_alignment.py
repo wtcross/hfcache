@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
 from typer.main import get_command
 from typer.testing import CliRunner
 
@@ -190,25 +191,94 @@ def test_discovery_includes_new_guides_and_adrs_but_excludes_only_owned_record_r
     }
 
 
-@pytest.mark.parametrize("fault", ["missing", "duplicate", "stale", "unclassified"])
+@pytest.mark.parametrize(
+    "fault", ["missing", "duplicate", "stale", "unclassified", "missing-fields", "missing-link"]
+)
 def test_helper_catalog_requires_every_file_once_and_explicit_inspection_mode(tmp_path, fault):
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/non-executable.py").write_text("# fixture")
     assert not (tmp_path / "scripts/non-executable.py").stat().st_mode & 0o111
     (tmp_path / "docs").mkdir()
-    row = "| [tool](../scripts/non-executable.py) | purpose | inputs | effects | tests |\n"
-    catalog = row
+    header = (
+        "| Script | Invocation | Inputs and dependencies | Effects and outputs | Test owner |\n"
+        "| --- | --- | --- | --- | --- |\n"
+    )
+    row = (
+        "| [tool](../scripts/non-executable.py) | `--help` | fixture input | no effects "
+        "| [tests](../tests/unit/test_docs_alignment.py) |\n"
+    )
+    catalog = header + row
     modes = {"non-executable.py": "python"}
     if fault == "missing":
-        catalog = ""
+        catalog = header
     elif fault == "duplicate":
-        catalog += row
+        catalog = header + row + row
     elif fault == "stale":
-        catalog += row.replace("non-executable.py", "removed.py")
+        catalog = header + row.replace("non-executable.py", "removed.py")
+    elif fault == "missing-fields":
+        catalog = header + row.replace("no effects", "")
+    elif fault == "missing-link":
+        catalog = header + row.replace("[tool](../scripts/non-executable.py)", "tool")
     else:
         modes = {}
     (tmp_path / "docs/scripts.md").write_text(catalog)
     assert CHECKER["inventory_errors"](tmp_path, modes)
+
+
+def test_markdown_source_is_parsed_once(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "scripts").mkdir()
+    (root / "docs").mkdir()
+    (root / "docs/scripts.md").write_text("# Scripts\n")
+    readme = "# Root\n\n[Guide](guide.md#heading)\n"
+    guide = "# Heading\n"
+    (root / "README.md").write_text(readme)
+    (root / "guide.md").write_text(guide)
+    calls = []
+    parse = MarkdownIt.parse
+
+    def counting_parse(markdown, source, *args, **kwargs):
+        calls.append(source)
+        return parse(markdown, source, *args, **kwargs)
+
+    monkeypatch.setattr(MarkdownIt, "parse", counting_parse)
+    CHECKER["check"](root)
+    assert all(calls.count(source) == 1 for source in (readme, guide))
+
+
+@pytest.mark.parametrize("field", ["Invocation", "Effects and outputs", "Test owner"])
+def test_catalog_row_requires_semantic_fields(tmp_path, field):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/tool.py").write_text("# fixture")
+    (tmp_path / "docs").mkdir()
+    values = {
+        "Invocation": "`--help`",
+        "Effects and outputs": "no effects",
+        "Test owner": "[tests](../tests/unit/test_docs_alignment.py)",
+    }
+    values[field] = ""
+    catalog = (
+        "| Script | Invocation | Inputs and dependencies | Effects and outputs | Test owner |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        f"| [tool](../scripts/tool.py) | {values['Invocation']} | input | "
+        f"{values['Effects and outputs']} | {values['Test owner']} |\n"
+    )
+    (tmp_path / "docs/scripts.md").write_text(catalog)
+    assert CHECKER["inventory_errors"](tmp_path, {"tool.py": "python"})
+
+
+def test_catalog_does_not_require_a_fixed_column_count(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/tool.py").write_text("# fixture")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/scripts.md").write_text(
+        "| Script | Invocation | Effects and outputs | Test owner |\n"
+        "| --- | --- | --- | --- |\n"
+        "| [tool](../scripts/tool.py) | `--help` | no effects "
+        "| [tests](../tests/unit/test_docs_alignment.py) |\n"
+    )
+    assert CHECKER["inventory_errors"](tmp_path, {"tool.py": "python"}) == []
 
 
 def test_checker_and_code_fences_never_execute_commands(tmp_path, monkeypatch):

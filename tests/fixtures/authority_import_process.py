@@ -4,7 +4,6 @@ import argparse
 import os
 from pathlib import Path
 
-from hfcache.api.auth import AdminCapability, AuthenticationMethod, CredentialClass, Principal
 from hfcache.authority_fencing import AuthorityMaintenanceGuard, ExternalFence, TransitionInterlock
 from hfcache.authority_import import AuthorityImport
 from hfcache.authority_models import value_digest
@@ -12,13 +11,8 @@ from hfcache.authority_sources import SourcePlan
 from hfcache.config import ApplicationConfig
 from hfcache.read_database import ReadIndex
 from hfcache.server_config import ReadIndexConfig
+from tests.fixtures.builders import AUTHORITY_ADMIN as ADMIN
 
-ADMIN = Principal(
-    CredentialClass.REST_WRITER,
-    authentication_method=AuthenticationMethod.BASIC,
-    subject="owned-authority-administrator",
-    admin_capabilities=frozenset({AdminCapability.CONFIG_READ, AdminCapability.CONFIG_WRITE}),
-)
 GENERATION = "a" * 32
 BACKUP = "b" * 64
 PROFILE = "c" * 64

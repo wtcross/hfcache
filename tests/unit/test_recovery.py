@@ -21,6 +21,7 @@ from hfcache.config import StorageConfig
 from hfcache.paths import ArchiveLayout
 from hfcache.recovery import measure_health, reconcile_storage
 from hfcache.storage import parse_mount_table
+from tests.fixtures.builders import nfs_line
 
 ARCHIVE_ID = "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90"
 
@@ -28,13 +29,6 @@ TRANSACTION = "0123456789abcdef0123456789abcdef"
 OTHER_TRANSACTION = "fedcba9876543210fedcba9876543210"
 
 NOW = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
-
-
-def nfs_line(mount_point: str) -> str:
-    return (
-        f"457 47 0:68 / {mount_point} rw,nosuid,nodev,relatime shared:488 "
-        f"- nfs4 nas.lab.example.com:/mnt/tank/hf rw,vers=4.2"
-    )
 
 
 @pytest.fixture

@@ -17,7 +17,8 @@ from hfcache.publication import read_verification_catalog
 from hfcache.services import commands
 from hfcache.services.context import ExecutionContext
 from hfcache.storage import parse_mount_table
-from tests.unit.test_verification import ARCHIVE_ID, DATASET, MODEL, SHA_A, SHA_B, nfs_line, publish
+from tests.fixtures.builders import nfs_line
+from tests.unit.test_verification import ARCHIVE_ID, DATASET, MODEL, SHA_A, SHA_B, publish
 from tests.unit.test_verify_command import write_run_report
 
 

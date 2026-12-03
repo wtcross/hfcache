@@ -7,7 +7,7 @@ measurements require separate authorization.
 
 ## Run the representative workload
 
-Prepare the [locked development environment](development.md#python-development-environment).
+Prepare the [locked development environment](development.md#set-up-once).
 Use local storage with enough room for the database, WAL and retained evidence.
 Choose a fresh workspace and a unique transient unit name for every run. On a
 Linux user manager with resource controls, this command applies the documented

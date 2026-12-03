@@ -58,6 +58,7 @@ from hfcache.storage import parse_mount_table
 from hfcache.storage_models import BoundStorageSpec, StorageProviderPolicy, storage_spec_digest
 from hfcache.storage_provider_contract import storage_provider_mountpoint
 from hfcache.transactions import open_journals
+from tests.fixtures.builders import nfs_line
 from tests.unit.test_synchronize import (
     ARCHIVE_ID,
     CONTENT,
@@ -68,7 +69,7 @@ from tests.unit.test_synchronize import (
     FakeHub,
     Info,
 )
-from tests.unit.test_verification import nfs_line, publish
+from tests.unit.test_verification import publish
 
 
 @dataclass

@@ -12,12 +12,6 @@ import pytest
 from pydantic import ValidationError
 
 import hfcache.read_database as database
-from hfcache.api.auth import (
-    AdminCapability,
-    AuthenticationMethod,
-    CredentialClass,
-    Principal,
-)
 from hfcache.config import ApplicationConfig, RepositoryConfig
 from hfcache.errors import HfcacheError, RequestError
 from hfcache.job_contract import ProductPolicy
@@ -31,14 +25,9 @@ from hfcache.library_state import LibraryState
 from hfcache.read_database import ReadIndex, ReadIndexError, Statement
 from hfcache.server_config import ReadIndexConfig
 from tests.fixtures import examples
+from tests.fixtures.builders import ADMIN
 from tests.unit.test_read_projection_schema import _generation, _manifest_statements, _member
 
-ADMIN = Principal(
-    CredentialClass.REST_WRITER,
-    authentication_method=AuthenticationMethod.BASIC,
-    subject="library-test-administrator",
-    admin_capabilities=frozenset({AdminCapability.CONFIG_READ, AdminCapability.CONFIG_WRITE}),
-)
 MODEL = ("model", examples.REPOSITORY_ID)
 DATASET = ("dataset", "organization/dataset-name")
 

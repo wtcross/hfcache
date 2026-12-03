@@ -36,8 +36,9 @@ from hfcache.verification_protocol import (
     receive_frame,
     send_frame,
 )
+from tests.fixtures.builders import nfs_line
 from tests.intent_fixtures import OperationStore
-from tests.unit.test_verification import ARCHIVE_ID, MODEL, SHA_A, nfs_line, publish
+from tests.unit.test_verification import ARCHIVE_ID, MODEL, SHA_A, publish
 from tests.unit.test_verify_command import config_for, write_run_report
 
 

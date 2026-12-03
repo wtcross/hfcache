@@ -37,6 +37,9 @@ def test_consumer_serve_script_help_is_safe_from_any_directory(tmp_path: Path) -
     assert result.stderr == ""
     assert "VLLM_IMAGE MODEL_DIRECTORY VLLM_CONFIG_YAML" in result.stdout
     assert "read-only" in result.stdout
+    assert "--publish-host HOST" in result.stdout
+    assert "127.0.0.1:8000" in result.stdout
+    assert "0.0.0.0 exposes it on every host interface" in result.stdout
 
 
 def test_consumer_serve_script_rejects_unknown_options(tmp_path: Path) -> None:
@@ -67,6 +70,21 @@ def test_consumer_serve_script_rejects_unsupported_runtime(tmp_path: Path) -> No
 
     assert result.returncode == 64
     assert "unsupported runtime: containerd" in result.stderr
+    assert result.stdout == ""
+
+
+def test_consumer_serve_script_rejects_publish_host_with_a_port(tmp_path: Path) -> None:
+    result = run_script(
+        "--publish-host",
+        "127.0.0.1:9000",
+        "example.invalid/vllm:test",
+        "/missing-model",
+        "/missing-config",
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 64
+    assert "IPv4 address or hostname without a port" in result.stderr
     assert result.stdout == ""
 
 
@@ -107,7 +125,7 @@ def test_consumer_serve_script_builds_podman_command_and_propagates_exit(
         "nvidia.com/gpu=all",
         "--ipc=host",
         "--publish",
-        "8000:8000",
+        "127.0.0.1:8000:8000",
         "--volume",
         f"{model}:/opt/hfcache/model:ro,Z",
         "--volume",
@@ -148,3 +166,34 @@ def test_consumer_serve_script_uses_docker_gpu_flag(tmp_path: Path) -> None:
     assert result.returncode == 0
     arguments = result.stdout.split("\0")[:-1]
     assert arguments[0:4] == ["run", "--rm", "--gpus", "all"]
+    assert arguments[arguments.index("--publish") + 1] == "127.0.0.1:8000:8000"
+
+
+def test_consumer_serve_script_requires_explicit_wider_exposure(tmp_path: Path) -> None:
+    model = tmp_path / "model"
+    model.mkdir()
+    config = tmp_path / "serve.yaml"
+    config.write_text("dtype: auto\n", encoding="utf-8")
+    fake_runtime = tmp_path / "podman"
+    fake_runtime.write_text(
+        "#!/usr/bin/env bash\nprintf '%s\\0' \"$@\"\n",
+        encoding="utf-8",
+    )
+    fake_runtime.chmod(0o755)
+    environment = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}"}
+
+    result = run_script(
+        "--runtime",
+        "podman",
+        "--publish-host",
+        "0.0.0.0",
+        "example.invalid/vllm:test",
+        str(model),
+        str(config),
+        cwd=tmp_path,
+        env=environment,
+    )
+
+    assert result.returncode == 0
+    arguments = result.stdout.split("\0")[:-1]
+    assert arguments[arguments.index("--publish") + 1] == "0.0.0.0:8000:8000"

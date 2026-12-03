@@ -18,9 +18,6 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
-CATALOG_CELLS = 7
-MINIMUM_CELLS = 3
-
 EXCLUDED = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"}
 GENERATED = {
     ".scratch",
@@ -153,9 +150,9 @@ class HtmlReferences(HTMLParser):
                 self.anchors.add(value)
 
 
-def markdown_references(text):
-    """CommonMark links/headings plus explicit HTML; code stays inert."""
-    tokens = MarkdownIt("commonmark").parse(text)
+def markdown_facts(markdown, text):
+    """Parse one Markdown source once and derive every fact the checks need."""
+    tokens = markdown.parse(text)
     links = []
     anchors = set()
     used = set()
@@ -188,7 +185,32 @@ def markdown_references(text):
             candidate = f"{slug}-{number}"
         used.add(candidate)
         anchors.add(candidate)
-    return [link for link in [*links, *parser.links] if link is not None], anchors | parser.anchors
+    rendered = " ".join(
+        token.content
+        for block in tokens
+        for token in (block.children or [])
+        if token.type in {"text", "code_inline"}
+    )
+    compact = "".join(
+        token.content
+        for block in tokens
+        for token in (block.children or [])
+        if token.type in {"text", "code_inline"}
+    )
+    return {
+        "source": text,
+        "tokens": tokens,
+        "links": [link for link in [*links, *parser.links] if link is not None],
+        "anchors": anchors | parser.anchors,
+        "rendered": rendered,
+        "compact": compact,
+    }
+
+
+def markdown_references(text):
+    """CommonMark links/headings plus explicit HTML; code stays inert."""
+    facts = markdown_facts(MarkdownIt("commonmark"), text)
+    return facts["links"], facts["anchors"]
 
 
 def repository_index(root):
@@ -261,19 +283,22 @@ def local_target(root, source, raw, entries):
     return None, "symlink cycle"
 
 
-def check_links(root, documents, entries=None):
+def check_links(root, documents, entries=None, parsed=None):
     entries = repository_index(root) if entries is None else entries
+    parsed = {} if parsed is None else parsed
     errors = []
-    cache = {}
     for document in documents:
         if document.relative_to(root).as_posix() not in entries or document.is_symlink():
             errors.append(f"{document.relative_to(root)}: unsafe source document")
             continue
-        links, _ = markdown_references(document.read_text())
-        for link in links:
+        facts = parsed.get(document)
+        if facts is None:
+            facts = markdown_facts(MarkdownIt("commonmark"), document.read_text())
+            parsed[document] = facts
+        for link in facts["links"]:
             try:
-                parsed = urlsplit(html.unescape(link))
-                if parsed.scheme or parsed.netloc:
+                parsed_link = urlsplit(html.unescape(link))
+                if parsed_link.scheme or parsed_link.netloc:
                     continue
                 target, fragment = local_target(root, document, link, entries)
             except ValueError:
@@ -291,9 +316,11 @@ def check_links(root, documents, entries=None):
             }:
                 errors.append(f"{document.relative_to(root)}: agent record target {link}")
             elif fragment and target.suffix.lower() == ".md":
-                if target not in cache:
-                    cache[target] = markdown_references(target.read_text())[1]
-                if fragment not in cache[target]:
+                target_facts = parsed.get(target)
+                if target_facts is None:
+                    target_facts = markdown_facts(MarkdownIt("commonmark"), target.read_text())
+                    parsed[target] = target_facts
+                if fragment not in target_facts["anchors"]:
                     errors.append(f"{document.relative_to(root)}: missing anchor {link}")
     return errors
 
@@ -313,6 +340,56 @@ def indexed_helpers(entries):
     return helpers, errors
 
 
+def table_cells(line):
+    """Return the nonempty edge cells of one Markdown table row."""
+    stripped = line.strip()
+    if not stripped.startswith("|"):
+        return None
+    cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", stripped)]
+    if cells and not cells[0]:
+        cells = cells[1:]
+    if cells and not cells[-1]:
+        cells = cells[:-1]
+    return cells or None
+
+
+def separator_cells(cells):
+    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
+
+
+def catalog_rows(text):
+    """Yield catalog rows with the semantic column positions from their header."""
+    lines = text.splitlines()
+    header = None
+    rows = []
+    index = 0
+    while index < len(lines):
+        cells = table_cells(lines[index])
+        if cells is None:
+            header = None
+            index += 1
+            continue
+        following = table_cells(lines[index + 1]) if index + 1 < len(lines) else None
+        if following is not None and separator_cells(following):
+            header = {cell.casefold(): position for position, cell in enumerate(cells)}
+            index += 2
+            continue
+        if separator_cells(cells):
+            index += 1
+            continue
+        if header is not None:
+            rows.append((cells, header))
+        index += 1
+    return rows
+
+
+def catalog_field(cells, header, *names):
+    for name, position in header.items():
+        if any(needle in name for needle in names) and position < len(cells):
+            return cells[position].strip()
+    return ""
+
+
 def inventory_errors(root, modes=None):
     modes = HELP_MODES if modes is None else modes
     entries = repository_index(root)
@@ -322,19 +399,21 @@ def inventory_errors(root, modes=None):
     if catalog is None or not stat.S_ISREG(catalog.lstat().st_mode):
         errors.append("missing or unsafe helper catalog")
     else:
-        for line in catalog.read_text().splitlines():
-            cells = re.split(r"(?<!\\)\|", line)
-            if len(cells) < MINIMUM_CELLS:
+        for cells, header in catalog_rows(catalog.read_text()):
+            script_cell = catalog_field(cells, header, "script") or cells[0]
+            targets = re.findall(r"\]\(\.\./scripts/([^)]+)\)", script_cell)
+            if not targets:
+                errors.append("helper row has no script link: " + " | ".join(cells))
                 continue
-            targets = re.findall(r"\]\(\.\./scripts/([^)]+)\)", cells[1])
-            if targets:
-                rows.extend(targets)
-                if (
-                    len(targets) != 1
-                    or len(cells) != CATALOG_CELLS
-                    or any(not cell.strip() for cell in cells[1:-1])
-                ):
-                    errors.append("incomplete helper row: " + cells[1].strip())
+            rows.extend(targets)
+            if len(targets) != 1:
+                errors.append("helper row has multiple script links: " + " | ".join(cells))
+                continue
+            invocation = catalog_field(cells, header, "invocation")
+            effects = catalog_field(cells, header, "effects")
+            tests = catalog_field(cells, header, "test")
+            if not invocation or not effects or not tests:
+                errors.append("incomplete helper row: " + targets[0])
     if Counter(rows) != Counter(dict.fromkeys(helpers, 1)):
         errors.append(
             f"helper catalog differs: missing={sorted(helpers - set(rows))}, "
@@ -351,39 +430,36 @@ def inventory_errors(root, modes=None):
 def check(root):
     entries = repository_index(root)
     documents = human_documents(entries)
-    errors = execution_record_errors(entries)
+    markdown = MarkdownIt("commonmark")
+    parsed = {}
+    errors = execution_record_errors(entries, parsed=parsed, markdown=markdown)
     for path in documents:
         if path.is_symlink():
             errors.append(f"{path.relative_to(root)}: unsupported human symlink")
             continue
-        source = path.read_text()
-        rendered = " ".join(
-            token.content
-            for block in MarkdownIt("commonmark").parse(source)
-            for token in (block.children or [])
-            if token.type in {"text", "code_inline"}
-        )
-        # Inline formatting must not split an implementation identifier.
-        rendered_compact = "".join(
-            token.content
-            for block in MarkdownIt("commonmark").parse(source)
-            for token in (block.children or [])
-            if token.type in {"text", "code_inline"}
-        )
+        facts = parsed.get(path)
+        if facts is None:
+            facts = markdown_facts(markdown, path.read_text())
+            parsed[path] = facts
+        source = facts["source"]
         errors.extend(
             f"{path.relative_to(root)}: {error}"
             for error in sorted(
                 set(
                     audience_errors(source)
-                    + audience_errors(rendered)
-                    + audience_errors(rendered_compact)
+                    + audience_errors(facts["rendered"])
+                    + audience_errors(facts["compact"])
                 )
             )
         )
-    return documents, [*errors, *check_links(root, documents, entries), *inventory_errors(root)]
+    return documents, [
+        *errors,
+        *check_links(root, documents, entries, parsed),
+        *inventory_errors(root),
+    ]
 
 
-def execution_record_errors(entries):
+def execution_record_errors(entries, parsed=None, markdown=None):
     """Keep human entrypoints free of ledgers while allowing agent records."""
     errors = []
     retired = {
@@ -395,7 +471,13 @@ def execution_record_errors(entries):
     )
     readme = entries.get("README.md")
     if readme is not None and not readme.is_symlink():
-        tokens = MarkdownIt("commonmark").parse(readme.read_text())
+        facts = parsed.get(readme) if parsed is not None else None
+        if facts is None:
+            parser = MarkdownIt("commonmark") if markdown is None else markdown
+            facts = markdown_facts(parser, readme.read_text())
+            if parsed is not None:
+                parsed[readme] = facts
+        tokens = facts["tokens"]
         for index, token in enumerate(tokens):
             if token.type != "heading_open":
                 continue

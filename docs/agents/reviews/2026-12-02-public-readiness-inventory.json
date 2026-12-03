@@ -1,0 +1,243 @@
+{
+  "schema_version": 1,
+  "review": "2026-12-02 public-readiness remediation",
+  "base": "30e938d8c2bd0a8a9beb78fec27724ae0ede44bc",
+  "method": "Read-only inventory of tracked human-facing surfaces, followed by four task journeys without using docs/agents/ as a guide.",
+  "constraints": {
+    "retained": [
+      "stable requirement, decision and task identifiers",
+      "existing anchors and executable examples",
+      "license and third-party notices",
+      "thin root AGENTS.md and CLAUDE.md routers",
+      "historical agent plans, task records, progress logs and evidence"
+    ],
+    "not_authorized": [
+      "live NFS, Hub or installed-host checks",
+      "deployment, release tags or merging",
+      "branch protection, old-branch deletion or security-channel changes",
+      "deleting retained evidence to simplify a guide"
+    ]
+  },
+  "surfaces": [
+    {
+      "id": "root-public-entry",
+      "paths": ["README.md"],
+      "reader": "first-time public user",
+      "primary_question": "What is hfcache, and which guide starts my task?",
+      "disposition": "revise",
+      "action": "Kept the task table first and added verified contribution and security-reporting links."
+    },
+    {
+      "id": "changelog",
+      "paths": ["CHANGELOG.md"],
+      "reader": "operator choosing an upgrade or rollback",
+      "primary_question": "What changed, and is this exact artifact compatible?",
+      "disposition": "revise",
+      "action": "Linked the canonical artifact-specific compatibility table and preserved historical release notes."
+    },
+    {
+      "id": "contribution-and-security",
+      "paths": ["CONTRIBUTING.md", "SECURITY.md"],
+      "reader": "contributor or security reporter",
+      "primary_question": "How do I validate a change, and where can I report a vulnerability without exposing sensitive data?",
+      "disposition": "revise",
+      "action": "Added verifiable contribution and reporting guidance without naming a private contact or claiming a reporting channel is enabled."
+    },
+    {
+      "id": "docs-router",
+      "paths": ["docs/README.md"],
+      "reader": "reader, operator, consumer, browser user or developer",
+      "primary_question": "Which guide owns this task and where is the detailed contract?",
+      "disposition": "revise",
+      "action": "Kept one route per audience and linked the new contribution and security guidance."
+    },
+    {
+      "id": "reader-quickstart",
+      "paths": ["docs/quickstart.md"],
+      "reader": "API reader on a provisioned endpoint",
+      "primary_question": "How do I connect, authenticate and read metadata without touching the archive?",
+      "disposition": "retain",
+      "action": "Verified prerequisites, safe endpoint/credential boundaries, expected read results and links to detailed client behavior."
+    },
+    {
+      "id": "consumer-workflow",
+      "paths": ["docs/consumers.md"],
+      "reader": "independent model or dataset consumer",
+      "primary_question": "How do I copy and verify one intended publication, and what optional serving effects must I review?",
+      "disposition": "revise",
+      "action": "Kept copy and verification independent of vLLM; labelled model-store setup as a worked example; documented loopback serving, explicit wider exposure, image pulls, GPU, IPC and SELinux effects."
+    },
+    {
+      "id": "developer-guide",
+      "paths": ["docs/development.md"],
+      "reader": "small-change contributor",
+      "primary_question": "Which focused checks should I run, and which full gate proves the change?",
+      "disposition": "revise",
+      "action": "Led with focused commands and presented full-gate variants as alternatives rather than consecutive reruns."
+    },
+    {
+      "id": "helper-catalog",
+      "paths": ["docs/scripts.md"],
+      "reader": "operator or developer selecting a helper",
+      "primary_question": "What does this helper require, change and prove, and is help safe?",
+      "disposition": "revise",
+      "action": "Kept one catalog entry per helper and aligned the consumer-serving row with the loopback default and explicit exposure option."
+    },
+    {
+      "id": "operator-deployment",
+      "paths": ["docs/deployment-centos-stream-10.md"],
+      "reader": "operator selecting an installed profile or artifact",
+      "primary_question": "May I proceed with this exact artifact, profile and state?",
+      "disposition": "revise",
+      "action": "Kept the canonical selected-database artifact compatibility table, exact backup boundary and open/conflicting journal stop condition."
+    },
+    {
+      "id": "operator-recovery",
+      "paths": ["docs/recovery.md"],
+      "reader": "operator resolving an uncertain transaction or selecting rollback",
+      "primary_question": "What evidence must remain, and when must I stop?",
+      "disposition": "revise",
+      "action": "Linked the canonical compatibility table and preserved the rule that an older reader may restore stale state while a prune or purge journal is unresolved."
+    },
+    {
+      "id": "database-operations",
+      "paths": ["docs/database-operations.md"],
+      "reader": "database-authority operator",
+      "primary_question": "Which backup, upgrade and rollback sequence is valid for the selected artifact?",
+      "disposition": "revise",
+      "action": "Linked the canonical compatibility table and retained artifact/profile-specific upgrade and backup requirements."
+    },
+    {
+      "id": "web-ui",
+      "paths": ["docs/web-ui/README.md", "docs/web-ui/library.md", "docs/web-ui/configuration-and-tags.md", "docs/web-ui/operations.md", "docs/web-ui/migration-and-rollback.md"],
+      "reader": "browser operator",
+      "primary_question": "How do I Save, Sync, follow a job and reconnect without replaying an uncertain request?",
+      "disposition": "revise",
+      "action": "Made the lost-response path lead with checking the original job, linked the artifact table from migration/rollback, and retained the separate original-handle procedures."
+    },
+    {
+      "id": "technical-contracts",
+      "paths": ["docs/architecture.md", "docs/invariants.md", "docs/schemas.md", "docs/security.md", "docs/server.md", "docs/api.md", "docs/cli.md", "docs/mcp.md", "docs/configuration.md"],
+      "reader": "implementer, operator or reviewer",
+      "primary_question": "What is the authoritative requirement or durable-format contract?",
+      "disposition": "retain",
+      "action": "Preserved canonical ownership, stable IDs, anchors and contract detail; human guides link here rather than duplicate it."
+    },
+    {
+      "id": "decision-records",
+      "paths": ["docs/adr/README.md", "docs/adr/decision-*.md", "docs/adr/ad-*.md", "docs/adr/fw-01.md", "docs/adr/offline-verification.md", "docs/adr/systemd-scheduling.md"],
+      "reader": "maintainer or reviewer",
+      "primary_question": "Why was this decision made, and which decision supersedes it?",
+      "disposition": "retain",
+      "action": "Kept the ADR index as the canonical rationale owner; added Decision 185 and amended Decision 100 for the consumer-serving default without rewriting history."
+    },
+    {
+      "id": "packaging",
+      "paths": ["packaging/**", "packaging/*.toml", "packaging/systemd/**", "packaging/containers/**", "packaging/selinux/**", "packaging/tmpfiles.d/**"],
+      "reader": "operator installing a native or rootless profile",
+      "primary_question": "Which exact unit, configuration and confinement artifact applies to this profile?",
+      "disposition": "retain",
+      "action": "Kept packaging artifacts as implementation evidence and linked detailed behavior from deployment and container contracts rather than copying it into examples."
+    },
+    {
+      "id": "examples",
+      "paths": ["examples/copy-revision.py", "examples/mcp-client.py", "examples/config.toml"],
+      "reader": "independent consumer or developer",
+      "primary_question": "What executable pattern can I adapt without inheriting credentials or deployment authority?",
+      "disposition": "retain",
+      "action": "Preserved executable examples and legal notices; consumer copy and verification remain independent of optional serving helpers."
+    },
+    {
+      "id": "script-help",
+      "paths": ["scripts/**", "docs/scripts.md"],
+      "reader": "operator, contributor or reviewer",
+      "primary_question": "What does this helper do, what are its effects, and is its help path safe?",
+      "disposition": "revise",
+      "action": "Kept explicit safe-help classifications and catalog coverage; the checker now validates semantic fields and links rather than exact table geometry."
+    },
+    {
+      "id": "web-test-docs",
+      "paths": ["web/test/database-api/README.md"],
+      "reader": "browser-test contributor",
+      "primary_question": "Which fixture and prerequisites exercise this browser boundary?",
+      "disposition": "retain",
+      "action": "Preserved fixture-specific instructions and kept them linked from development rather than repeated in human task guides."
+    },
+    {
+      "id": "agent-records",
+      "paths": ["AGENTS.md", "CLAUDE.md", "docs/agents/plans/current.md", "docs/agents/progress.md", "docs/agents/tasks/**", "docs/agents/history/**"],
+      "reader": "coding agent resuming authorized work",
+      "primary_question": "What is the active selection, blocker, evidence pointer and live safety hold?",
+      "disposition": "revise",
+      "action": "Reduced the current selector to the active task, next action, blocker, evidence and safety holds; preserved the pre-reduction selector and provenance under history."
+    },
+    {
+      "id": "legal-notices",
+      "paths": ["LICENSE", "web/THIRD_PARTY_NOTICES.txt"],
+      "reader": "distributor or consumer",
+      "primary_question": "Which license and attribution obligations apply?",
+      "disposition": "retain",
+      "action": "Preserved notices unchanged and kept the README license section pointing to them."
+    }
+  ],
+  "journeys": [
+    {
+      "id": "connect-reader",
+      "path": ["README.md", "docs/README.md", "docs/quickstart.md", "docs/api-client.md", "docs/server.md"],
+      "prerequisites": "A provisioned HTTPS or Unix-socket endpoint, archive UUID and protected REST-reader credential; no archive mount or Hub token.",
+      "expected_result": "A locked base reader environment, successful local help/version, and a status/list/search read through the selected endpoint.",
+      "finding": "The route existed, but the root table did not expose contribution or security guidance and one performance guide referenced a removed development heading.",
+      "fix": "Added the new public links, updated the stale anchor, and verified the quickstart's no-local-fallback and no-replay language."
+    },
+    {
+      "id": "copy-and-verify",
+      "path": ["README.md", "docs/consumers.md", "docs/storage-targets.md", "docs/web-ui/repository-details.md", "examples/copy-revision.py"],
+      "prerequisites": "One selected read-only published export, exact target/publication locator and Python standard library; optional serving needs a GPU, runtime and reviewed image.",
+      "expected_result": "A fresh destination with `verified: true`, exact SHA/publication identity, file count and byte count; optional serving remains a separate privileged action.",
+      "finding": "Serving instructions could be copied as a broadly exposed default, and the model-specific store setup read like a general requirement.",
+      "fix": "Defaulted serving to loopback, required explicit `--publish-host` for wider exposure, documented digest pinning and image/GPU/IPC/SELinux effects, labelled the store setup as a worked example, and kept copy/verify independent of vLLM."
+    },
+    {
+      "id": "upgrade-or-rollback",
+      "path": ["CHANGELOG.md", "docs/deployment-centos-stream-10.md", "docs/recovery.md", "docs/database-operations.md", "docs/web-ui/migration-and-rollback.md"],
+      "prerequisites": "Exact wheel/source/release manifest/profile identity, a complete stopped SQLite preimage including committed WAL, original owner-lock custody and a reconciled prune/purge journal state.",
+      "expected_result": "A yes/no proceed decision for the held artifact, with the required backup and rollback boundary; an unreleased candidate is not presented as supported.",
+      "finding": "Compatibility facts were spread across changelog, deployment and recovery prose, and schema numbers could be mistaken for artifact identity.",
+      "fix": "Kept one artifact-specific table in the operator deployment guide, linked it from changelog, upgrade, recovery, database operations and web migration, and distinguished released schema18 from unreleased schema19 and later schema20/21 source."
+    },
+    {
+      "id": "small-contribution-tests",
+      "path": ["README.md", "CONTRIBUTING.md", "docs/development.md", "docs/scripts.md", "docs/agents/conventions.md"],
+      "prerequisites": "Pinned Python, `uv`, both transport extras and the relevant test/runtime toolchain.",
+      "expected_result": "A focused test or checker pass, followed by exactly one full-gate alternative appropriate to the change.",
+      "finding": "The development guide opened with consecutive full-gate commands, and the docs checker required exact table cell geometry while parsing sources repeatedly.",
+      "fix": "Added focused commands and a full-gate alternatives table; aligned pytest 9 and direct markdown-it-py declarations; refactored the checker to parse each source once and validate catalog semantics instead of geometry."
+    },
+    {
+      "id": "web-job-uncertainty",
+      "path": ["docs/web-ui/README.md", "docs/web-ui/library.md", "docs/web-ui/configuration-and-tags.md", "docs/web-ui/operations.md"],
+      "prerequisites": "An authenticated browser session, a retained public job ID or original request key, and server history visibility.",
+      "expected_result": "The reader checks the original server state and does not submit a fresh Sync merely because the response was lost.",
+      "finding": "The detailed reconnect procedure appeared below broader job guidance rather than at the first lost-response decision point.",
+      "fix": "Added an early operations callout and a configuration-page follow-up that lead with the original job or pending key, never a replacement Sync."
+    }
+  ],
+  "retire": [],
+  "validation_evidence": {
+    "receipt_reader_counterexamples": {
+      "reviewed": "The test-only reviewed reader accepted a name replacement as {\"replacement\": true} and accepted a file grown past 1 MiB as {\"valid\": true}.",
+      "remediated": "The descriptor-relative reader refuses both cases; the same counterexamples are executable in tests/unit/test_web_fixture_evidence.py."
+    },
+    "docs_checker_profile": {
+      "input": "245 Markdown documents, identical tree and diagnostics",
+      "reviewed_seconds": [11.549, 12.094, 14.587],
+      "remediated_seconds": [7.562, 6.52, 6.712],
+      "diagnostics": "zero from both implementations"
+    }
+  },
+  "notes": [
+    "No tracked human guide was retired; no evidence or executable example was deleted.",
+    "The inventory remains under docs/agents/ and is not a dependency of any human guide.",
+    "Current task status and protected resources remain in the reduced selector and the retained task record."
+  ]
+}

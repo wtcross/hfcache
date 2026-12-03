@@ -38,8 +38,8 @@ from hfcache.server import build_server
 from hfcache.server_config import load_server_config
 from hfcache.storage import SENTINEL_MODE, write_model
 from tests.fixtures import examples
+from tests.fixtures.builders import nfs_line
 from tests.fixtures.database_admin_process import OwnedFactory, seed, stopped_api, workflow
-from tests.unit.test_verification import nfs_line
 
 REPOSITORY = "organization/one"
 SHA = "1" * 40

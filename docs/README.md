@@ -11,7 +11,7 @@ copying are separate paths.
 | MCP client or administrator | [Connect and use fourteen metadata tools](mcp.md) | [Security](security.md), [consumer identity](consumers.md) |
 | Model/dataset consumer | [Copy, verify and promote](consumers.md) | [Repository evidence and locator bases](web-ui/repository-details.md), [storage/export requirements](storage-requirements.md), [schemas](schemas.md) |
 | Browser operator | [Web interface and sign-in](web-ui/README.md) | [Library search](web-ui/library.md), [administrator provisioning](web-ui/deployment.md), [host permissions](web-ui/administration.md), [configuration and tags](web-ui/configuration-and-tags.md), [maintenance](web-ui/maintenance.md), [Jobs and reconnect](web-ui/operations.md), [advanced legacy history](web-ui/operations.md#keep-the-original-handle), [access/read troubleshooting](web-ui/troubleshooting.md) |
-| Developer | [Setup and validation](development.md) | [Script catalog](scripts.md), [indexed-read measurements](read-index-performance.md), [architecture](architecture.md), [invariants](invariants.md), [ADRs](adr/README.md) |
+| Developer | [Contributing](../CONTRIBUTING.md), [setup and validation](development.md) | [Script catalog](scripts.md), [indexed-read measurements](read-index-performance.md), [architecture](architecture.md), [invariants](invariants.md), [ADRs](adr/README.md), [security policy](../SECURITY.md) |
 
 The [container contract](containers.md) covers pinned images, fixed roles,
 listener readiness, credentials and executor drain. [Release notes](../CHANGELOG.md)

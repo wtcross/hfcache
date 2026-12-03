@@ -100,6 +100,10 @@ happened. Admission is not completion. Read the actual job state, item outcomes,
 frozen configuration versions and resolved SHAs. See the
 [job guide](operations.md) and [durable job contract](../jobs.md#save-and-sync).
 
+If the Sync response itself is lost, check the original job first. Do not submit
+another Sync to test whether the first request was admitted; the pending key or
+server job history is the authoritative reconciliation path.
+
 The SQL entry API accepts a complete resource with an expected version. This
 synthetic create example uses expected version zero; copying it does not execute
 a request:

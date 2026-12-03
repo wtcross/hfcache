@@ -24,10 +24,11 @@ from hfcache.services import commands
 from hfcache.services.context import ExecutionContext
 from hfcache.storage import parse_mount_table, read_model
 from tests.api_cli import api_cli
+from tests.fixtures.builders import nfs_line
 from tests.unit.test_archive_scope import _EXECUTION, _checked, _contender, _reserve
 from tests.unit.test_command_locking import _assert_lock_owned
 from tests.unit.test_database_authority_fencing import IDENTITY, interlocks, qualification
-from tests.unit.test_verification import ARCHIVE_ID, MODEL, SHA_A, nfs_line, publish
+from tests.unit.test_verification import ARCHIVE_ID, MODEL, SHA_A, publish
 
 
 @pytest.fixture

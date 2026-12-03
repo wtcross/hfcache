@@ -276,6 +276,12 @@ crossed its commit point after a preview requires a fresh recovery plan.
 After commit, an existing audit record must describe the selected revision,
 and the archived manifest must match any remaining tombstoned copy.
 
+Before selecting a rollback binary, use the [selected database artifact
+compatibility table](deployment-centos-stream-10.md#selected-database-artifact-compatibility).
+Stop while an open, unfinished or conflicting prune/purge journal exists; an
+older reader may restore stale current state. Reconcile with the writing release,
+retain the original journal and recheck the physical evidence first.
+
 For a publication that reached the tree rename, inspect the per-SHA reference
 and current reference together. The journal records their previous byte
 digests and the intended publication. Recovery completes a matching switch

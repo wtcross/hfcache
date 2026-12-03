@@ -47,6 +47,7 @@ from hfcache.services.requests import VerificationRequest
 from hfcache.storage import parse_mount_table, read_model
 from hfcache.sync import synchronize_repository
 from hfcache.transactions import read_journal
+from tests.fixtures.builders import nfs_line
 from tests.unit.test_synchronize import (
     ARCHIVE_ID,
     CONTENT,
@@ -57,7 +58,7 @@ from tests.unit.test_synchronize import (
     FakeHub,
     Info,
 )
-from tests.unit.test_verification import nfs_line, publish
+from tests.unit.test_verification import publish
 
 
 @dataclass

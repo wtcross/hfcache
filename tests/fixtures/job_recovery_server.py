@@ -52,6 +52,7 @@ from hfcache.library_state import LibraryState
 from hfcache.read_database import MIGRATIONS, ReadIndex
 from hfcache.server import build_server
 from hfcache.server_config import validate_server_config_mapping
+from tests.fixtures.builders import ADMIN, nfs_line
 from tests.fixtures.job_observation_server import (
     FixtureGate,
     ObservationFixture,
@@ -59,8 +60,6 @@ from tests.fixtures.job_observation_server import (
     _ControlServer,
 )
 from tests.intent_fixtures import create_app
-from tests.unit.test_library_state import ADMIN
-from tests.unit.test_storage import nfs_line
 
 _ACTIONS = frozenset(
     {

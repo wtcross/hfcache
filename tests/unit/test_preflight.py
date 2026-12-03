@@ -51,6 +51,7 @@ from hfcache.preflight import (
     storage_checks,
 )
 from hfcache.storage import MountEntry, parse_mount_table
+from tests.fixtures.builders import nfs_line
 
 if TYPE_CHECKING:
     from hfcache.errors import Problem
@@ -85,13 +86,6 @@ def storage_config(archive_id: str = ARCHIVE_ID, **overrides) -> StorageConfig:
             "minimum_free_space_percent": 0,
             **overrides,
         }
-    )
-
-
-def nfs_line(mount_point: str, *, filesystem: str = "nfs4", options: str = "rw") -> str:
-    return (
-        f"457 47 0:68 / {mount_point} {options},nosuid,nodev,relatime shared:488 "
-        f"- {filesystem} nas.lab.example.com:/mnt/tank/hf rw,vers=4.2"
     )
 
 

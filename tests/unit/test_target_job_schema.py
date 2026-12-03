@@ -423,6 +423,7 @@ def test_stopped_target_requires_its_proven_root_before_reconciliation(  # noqa:
     from hfcache.library_models import SaveProductPolicy  # noqa: PLC0415
     from hfcache.paths import ArchiveLayout  # noqa: PLC0415
     from hfcache.storage import parse_mount_table  # noqa: PLC0415
+    from tests.fixtures.builders import nfs_line  # noqa: PLC0415
     from tests.unit import test_storage_provider_state as provider_fixture  # noqa: PLC0415
     from tests.unit.test_job_recovery import _fence, _stop  # noqa: PLC0415
     from tests.unit.test_job_worker import _fixture_native  # noqa: PLC0415
@@ -430,7 +431,6 @@ def test_stopped_target_requires_its_proven_root_before_reconciliation(  # noqa:
         assert_replacement_qualification,
         recover_with_observer,
     )
-    from tests.unit.test_verification import nfs_line  # noqa: PLC0415
 
     managed = tmp_path / "managed"
     policy_value = policy().model_copy(update={"managed_mount_base": str(managed)})

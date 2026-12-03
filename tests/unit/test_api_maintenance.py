@@ -10,6 +10,7 @@ import pytest
 from hfcache.identity import TransactionId
 from hfcache.paths import ArchiveLayout, RepositoryLayout
 from hfcache.publication import create_staging, read_reference, retained_references
+from tests.fixtures.builders import nfs_line
 from tests.unit.test_api_commands import (
     configured as command_archive,  # noqa: F401 - reused pytest fixture
 )
@@ -17,7 +18,6 @@ from tests.unit.test_api_commands import exercise, result, submit
 from tests.unit.test_api_operations import READER_HEADERS, WRITER_HEADERS
 from tests.unit.test_quarantine import abandoned, begin
 from tests.unit.test_synchronize import ARCHIVE_ID, CONTENT, DATASET, MODEL, SHA_A
-from tests.unit.test_verification import nfs_line
 
 
 @pytest.fixture

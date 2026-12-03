@@ -19,7 +19,9 @@ file — edit this one.
 2. Establish authorized scope from the user's request. Keep mutable planning,
    assignments, execution evidence and handoffs outside versioned documentation.
    Preserve existing plans and execution history under `docs/agents/`.
-3. Read `docs/agents/workflow.md`, then only the contracts relevant to the task.
+3. Read `docs/agents/plans/current.md` for the sole active selection and its
+   blocker, then `docs/agents/workflow.md` and only the contracts relevant to
+   the task.
 
 **This working copy may be on the production writer VM**
 (`hfcachewriter.lab.example.com`), where `/srv/hfcache` is a live NFS
@@ -45,7 +47,7 @@ run `hfcache archive init` — the archive exists.
 | REST server, authentication, operation receipts, or API-backed CLI | `docs/api.md`, `docs/server.md`, `docs/api-client.md`; then the affected contract rows below |
 | Read-only MCP transport, tools, or example client | `docs/mcp.md`, `docs/security.md`, `docs/consumers.md`; retain the fourteen-tool allowlist and whole-archive trust boundary |
 | Threat model and controls | `docs/security.md` |
-| Scope or coordinate implementation | `docs/agents/planning.md` and `docs/agents/invariants.md`; keep execution records outside versioned docs |
+| Scope or coordinate implementation | `docs/agents/plans/current.md` (sole active selection), `docs/agents/planning.md` and `docs/agents/invariants.md`; keep execution records outside versioned docs |
 | A new feature | Planning guidance, affected `docs/invariants.md` sections, and relevant records from `docs/adr/README.md` |
 | Introduce or change an invariant or architectural decision | `docs/agents/technical-record-policy.md`, `docs/invariants.md`, `docs/adr/README.md`, and `docs/agents/workflow.md`; update the register, affected ADRs and contracts in the same change |
 | Cut or deploy a release | `docs/agents/release.md`, then `docs/deployment-centos-stream-10.md`: Upgrade and drain, Rollback compatibility, Acceptance checklist |

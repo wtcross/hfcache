@@ -157,13 +157,17 @@ helper still performs its own one-reference copy attempt and complete checks.
 
 ## 3. Copying a revision
 
-### Preparing a revisioned model store
+### Worked example: preparing a model-specific store
 
-`scripts/setup-hfcache-consumer-model-store.sh` prepares the local store used by
-a vLLM consumer. It defaults to `unsloth/Qwen3.8-27B-NVFP4`, installs this
-document's helper root-owned at
-`/usr/local/libexec/hfcache/copy-revision.py`, creates the locked `vllm:vllm`
-service identity, and creates this boundary:
+This is a worked example for one model, not a generic multi-model manager.
+`scripts/setup-hfcache-consumer-model-store.sh` hard-codes the example repository
+`unsloth/Qwen3.8-27B-NVFP4`, a 100 GiB capacity budget and the `vllm:vllm`
+identity. Review and adapt it for the model you intend to serve. Copying and
+verifying a publication do not require vLLM, this helper or this directory
+layout; any independently verified destination is valid.
+
+The helper installs this document's copy helper root-owned at
+`/usr/local/libexec/hfcache/copy-revision.py` and creates this boundary:
 
 ```text
 /var/lib/hfcache-models/unsloth/Qwen3.8-27B-NVFP4/
@@ -231,11 +235,33 @@ path, `current`, the model root or a previous copy.
 For a dataset, use `--type dataset`, its repository ID and another new destination;
 the same verification contract applies. No API credential is needed for copying.
 
-### Serve a verified local model
+### Serve a verified local model (optional)
 
 Serving is optional and runs on the consumer host. It requires a compatible
 NVIDIA GPU, configured container GPU support and an operator-selected vLLM image
-that supports the model. Choose a trusted pinned image for your deployment.
+that supports the model. Copying and verifying the publication above does not
+depend on vLLM, a GPU, a container runtime or the model-store helper.
+
+Before running the launcher, understand its effects:
+
+- **Image pull:** the engine may pull a missing image from its configured
+  registry and then run it. Pin the image by digest, verify where it came from,
+  and pre-pull it if the host must not contact a registry at serving time.
+- **GPU access:** the container receives every configured NVIDIA GPU. Use a
+  dedicated serving host or a runtime policy that grants only the devices this
+  workload needs.
+- **Host IPC:** `--ipc=host` shares the host IPC namespace, as vLLM recommends
+  for PyTorch shared memory. That is broader than a private IPC namespace; do
+  not add unrelated containers or workloads to the same host without review.
+- **SELinux relabel:** the model and YAML binds use `:ro,Z`, so the engine
+  applies a private container label to those host paths. Use reviewed dedicated
+  paths, keep the mounts read-only and never disable SELinux to avoid the
+  relabel.
+- **Network exposure:** the helper publishes on `127.0.0.1:8000` by default.
+  It does not configure authentication. Use `--publish-host ADDRESS` only after
+  reviewing authentication, firewall and network exposure; `0.0.0.0` exposes
+  the service on every host interface.
+
 Create `qwen3.8-vllm.yaml` with your reviewed vLLM settings, for example:
 
 ```yaml
@@ -243,16 +269,19 @@ host: 0.0.0.0
 port: 8000
 ```
 
-These settings make the container listen on its published port; use the consumer
-host's firewall and serving authentication policy before exposing it. The helper
-publishes host port 8000. It does not configure authentication.
+`host: 0.0.0.0` makes vLLM listen inside the container network namespace; the
+host publish address still controls whether anything outside the host can reach
+it. Keep the default loopback publish unless you have deliberately provisioned
+authentication and network controls.
 
 After the successful copy above, pass the **same** verified directory to the
 launcher. The example uses root on the consumer to read the private `vllm` store
-and apply the launcher's private SELinux labels. Set `VLLM_IMAGE` to the selected
-pinned image first:
+and apply the launcher's private SELinux labels. Set `VLLM_IMAGE` to a
+digest-pinned image; replace the bracketed placeholder with the verified digest
+from the image you selected:
 
 ```bash
+VLLM_IMAGE='registry.example.invalid/vllm@sha256:<64-hex-digest>'
 sudo scripts/consumer-serve-hfcache-model.sh \
   "$VLLM_IMAGE" \
   "$VERIFIED_MODEL" \
@@ -265,11 +294,11 @@ separate privileged promotion, permitted only after independent verification.
 
 The launcher prefers Podman when both Podman and Docker are installed; use
 `--runtime docker` or `--runtime podman` to select one explicitly. It gives an
-NVIDIA GPU to the container, publishes container port 8000 on host port 8000,
-and uses host IPC as vLLM recommends for PyTorch shared memory. The model is
-mounted at `/opt/hfcache/model` and the configuration at
-`/etc/vllm/config.yaml`, both read-only and with a private container SELinux
-label. It then explicitly runs:
+NVIDIA GPU to the container, publishes container port 8000 on
+`127.0.0.1:8000` by default, and uses host IPC as vLLM recommends for PyTorch
+shared memory. The model is mounted at `/opt/hfcache/model` and the
+configuration at `/etc/vllm/config.yaml`, both read-only and with a private
+container SELinux label. It then explicitly runs:
 
 ```text
 vllm serve /opt/hfcache/model --config /etc/vllm/config.yaml
@@ -280,6 +309,19 @@ model path is the verified tree to serve. The container is removed when vLLM
 stops, and the script returns vLLM's exit status. It deliberately does not
 verify the model again; use only a destination for which `copy-revision.py`
 reported `verified: true`.
+
+For a deliberate wider exposure, make the opt-in explicit:
+
+```bash
+sudo scripts/consumer-serve-hfcache-model.sh \
+  --publish-host 0.0.0.0 \
+  "$VLLM_IMAGE" \
+  "$VERIFIED_MODEL" \
+  ./qwen3.8-vllm.yaml
+```
+
+Use that form only with authentication, firewall and monitoring already in
+place. The helper does not add any of them.
 
 ---
 

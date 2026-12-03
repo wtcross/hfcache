@@ -1,0 +1,9 @@
+[
+  {
+    "source": "docs/agents/plans/current.md",
+    "git": "30e938d8c2bd0a8a9beb78fec27724ae0ede44bc",
+    "sha256": "472ad3cbba7361f94b3f7a24d682caeef1d7205080d03a9802b04664d5d5f604",
+    "snapshot": "docs/agents/history/current-selector-before-2026-12-02/current.md",
+    "snapshot_sha256": "472ad3cbba7361f94b3f7a24d682caeef1d7205080d03a9802b04664d5d5f604"
+  }
+]

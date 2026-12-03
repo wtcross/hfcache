@@ -4,17 +4,19 @@
 #
 # Usage:
 #   scripts/consumer-serve-hfcache-model.sh [--runtime podman|docker] \
+#     [--publish-host HOST] \
 #     VLLM_IMAGE MODEL_DIRECTORY VLLM_CONFIG_YAML
 #
 # Example:
 #   scripts/consumer-serve-hfcache-model.sh \
-#     docker.io/vllm/vllm-openai:latest \
+#     'registry.example.invalid/vllm@sha256:<64-hex-digest>' \
 #     ~/.cache/hfcache/unsloth/Qwen3.8-27B-NVFP4/ \
 #     ./qwen3.8-vllm.yaml
 #
 set -euo pipefail
 
 RUNTIME=
+PUBLISH_HOST=127.0.0.1
 CONTAINER_MODEL_DIR=/opt/hfcache/model
 CONTAINER_CONFIG_FILE=/etc/vllm/config.yaml
 
@@ -24,10 +26,18 @@ usage() {
     '' \
     'Usage:' \
     '  consumer-serve-hfcache-model.sh [--runtime podman|docker] \' \
+    '    [--publish-host HOST] \' \
     '    VLLM_IMAGE MODEL_DIRECTORY VLLM_CONFIG_YAML' \
     '' \
     'The model and YAML config are mounted read-only. Podman is preferred' \
-    'when --runtime is omitted and both supported runtimes are installed.'
+    'when --runtime is omitted and both supported runtimes are installed.' \
+    '' \
+    'The service is published on 127.0.0.1:8000 by default. Use' \
+    '--publish-host ADDRESS only after reviewing authentication, firewall and' \
+    'network exposure. 0.0.0.0 exposes it on every host interface.' \
+    '' \
+    'Prefer a digest-pinned image such as' \
+    'registry.example.invalid/vllm@sha256:<64-hex-digest>.'
 }
 
 die() {
@@ -50,6 +60,11 @@ while (( $# > 0 )); do
     --runtime)
       (( $# >= 2 )) || usage_error '--runtime requires podman or docker'
       RUNTIME=$2
+      shift 2
+      ;;
+    --publish-host)
+      (( $# >= 2 )) || usage_error '--publish-host requires an address or hostname'
+      PUBLISH_HOST=$2
       shift 2
       ;;
     --)
@@ -75,6 +90,8 @@ esac
 
 [[ -n ${VLLM_IMAGE} ]] || usage_error 'VLLM_IMAGE must not be empty'
 [[ ${VLLM_IMAGE} != -* ]] || usage_error 'VLLM_IMAGE must not begin with a dash'
+[[ ${PUBLISH_HOST} =~ ^[A-Za-z0-9._-]+$ ]] ||
+  usage_error '--publish-host must be an IPv4 address or hostname without a port'
 [[ -d ${MODEL_DIRECTORY} ]] || die "model directory not found: ${MODEL_DIRECTORY}"
 [[ -r ${MODEL_DIRECTORY} && -x ${MODEL_DIRECTORY} ]] ||
   die "model directory is not readable: ${MODEL_DIRECTORY}"
@@ -118,7 +135,7 @@ exec "${RUNTIME}" run \
   --rm \
   "${GPU_ARGUMENTS[@]}" \
   --ipc=host \
-  --publish 8000:8000 \
+  --publish "${PUBLISH_HOST}:8000:8000" \
   --volume "${MODEL_DIRECTORY}:${CONTAINER_MODEL_DIR}:ro,Z" \
   --volume "${VLLM_CONFIG_FILE}:${CONTAINER_CONFIG_FILE}:ro,Z" \
   --entrypoint vllm \
