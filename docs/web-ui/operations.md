@@ -15,6 +15,14 @@ Check [access guidance](README.md) and the installed release before acting.
 [API and CLI submissions](../api-client.md#submission-and-observation) retain
 their own credential and authorization requirements.
 
+If a **Sync**, **Cancel** or **Retry** acknowledgement is lost, first check the
+original job through its retained public ID or the submitting session's
+**Check server state** action. Do not submit another Sync merely to discover
+what happened: a missing response does not prove that the request was never
+admitted, and a fresh request can create unrelated work. If the original
+identity is unavailable, preserve the unknown outcome and ask the operator to
+reconcile server history.
+
 ## Choose a job and its effects
 
 In **Library**, edit a saved repository and choose **Save** to store its

@@ -47,8 +47,9 @@ hfcache = "hfcache.cli:app"
 [dependency-groups]
 dev = [
     "hypothesis>=6.140",
+    "markdown-it-py>=4.2",
     "pyrefly>=0.40",
-    "pytest>=8.4",
+    "pytest>=9.0",
     "pytest-cov>=7.0",
     "ruff>=0.14",
 ]

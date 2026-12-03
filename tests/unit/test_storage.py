@@ -66,20 +66,13 @@ from hfcache.storage import (
     write_model,
 )
 from hfcache.taxonomy import classify
+from tests.fixtures.builders import nfs_line
 
 ARCHIVE_ID = "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90"
 
 STORE_MODE = 0o700
 PUBLISHED_MODE = 0o2750
 SENTINEL_MODE = 0o640
-
-
-def nfs_line(mount_point: str, *, filesystem: str = "nfs4", options: str = "rw") -> str:
-    """One mountinfo line for `mount_point`, in the kernel's field order."""
-    return (
-        f"457 47 0:68 / {mount_point} {options},nosuid,nodev,relatime shared:488 "
-        f"- {filesystem} nas.lab.example.com:/mnt/tank/hf rw,vers=4.2"
-    )
 
 
 @pytest.fixture

@@ -23,7 +23,7 @@ from hfcache.storage_provider_inventory_codec import ProviderInventoryScope
 from hfcache.storage_provider_state import StorageProviderState
 from tests.fixtures import examples, storage_examples
 from tests.fixtures.authority_runtime_server import REPOSITORY
-from tests.unit.test_library_state import ADMIN
+from tests.fixtures.builders import ADMIN
 from tests.unit.test_managed_read_ingest import FSID, _kernel_view, _ready
 from tests.unit.test_storage_provider_inventory_codec import AT
 from tests.unit.test_storage_state import create

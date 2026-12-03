@@ -43,18 +43,12 @@ from hfcache.publication import (
 )
 from hfcache.storage import parse_mount_table
 from tests.fixtures import examples
+from tests.fixtures.builders import nfs_line
 
 if TYPE_CHECKING:
     from hfcache.models import Reference
 
 ARCHIVE_ID = "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90"
-
-
-def nfs_line(mount_point: str) -> str:
-    return (
-        f"457 47 0:68 / {mount_point} rw,nosuid,nodev,relatime shared:488 "
-        f"- nfs4 nas.lab.example.com:/mnt/tank/hf rw,vers=4.2"
-    )
 
 
 @pytest.fixture

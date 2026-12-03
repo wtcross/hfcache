@@ -2,6 +2,9 @@
 
 This file summarizes user-visible changes, compatibility and rollback constraints.
 Installation targets 0.1.0 and 0.1.1 were not releases.
+Use the [selected database artifact compatibility table](docs/deployment-centos-stream-10.md#selected-database-artifact-compatibility)
+before selecting an upgrade or rollback artifact; package version and schema
+number alone are not compatibility proof.
 
 ## 0.3.13 — Unreleased
 
@@ -29,6 +32,11 @@ Installation targets 0.1.0 and 0.1.1 were not releases.
 - Native installations can render optional systemd units for the publishing
   worker, offline verifier and stopped-worker recovery observer.
   [Worker installation](docs/jobs.md#render-the-optional-centos-service-fragments)
+- The optional vLLM serving helper now publishes on `127.0.0.1` by default;
+  wider exposure requires an explicit `--publish-host`. The consumer guide
+  documents image pulls, GPU access, host IPC, SELinux relabeling and a
+  digest-pinned image pattern before the command, and labels the model-specific
+  store setup as a worked example. [Consumer serving](docs/consumers.md#serve-a-verified-local-model-optional)
 
 ## 0.3.12 — 2026-11-23
 

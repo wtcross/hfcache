@@ -28,6 +28,8 @@ from typing import Any
 
 ROOT = Path(__file__).absolute().parents[1]
 READY_BYTES = 65536
+_EVIDENCE = runpy.run_path(str(ROOT / "tests/fixtures/web_fixture_evidence.py"))
+owned_json = _EVIDENCE["owned_json"]
 
 
 TERM_WAIT_SECONDS = 10
@@ -65,22 +67,6 @@ def stop(
         "kill_sent": killed,
         "graceful": code == 0 and not killed and (not terminated or expected_termination),
     }
-
-
-def owned_json(path: Path) -> dict[str, Any]:
-    facts = path.lstat()
-    if (
-        not stat.S_ISREG(facts.st_mode)
-        or facts.st_uid != os.getuid()
-        or facts.st_size > 1024 * 1024
-    ):
-        message = "Owned completion proof must be a bounded ordinary file"
-        raise ValueError(message)
-    value = json.loads(path.read_bytes())
-    if not isinstance(value, dict):
-        message = "Owned completion proof must be an object"
-        raise TypeError(message)
-    return value
 
 
 def completion_proof(server: Path, profile: Path) -> dict[str, Any]:

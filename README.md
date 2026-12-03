@@ -25,7 +25,8 @@ NFS export; neither API serves model downloads.
 | Connect an MCP client | [MCP connection and tools](docs/mcp.md) |
 | Copy and verify a model or dataset | [Independent consumers](docs/consumers.md) |
 | Use the browser interface | [Web interface and sign-in](docs/web-ui/README.md) |
-| Contribute or run tests | [Development](docs/development.md) |
+| Contribute or run tests | [Contributing](CONTRIBUTING.md), [Development](docs/development.md) |
+| Report a security issue safely | [Security policy](SECURITY.md) |
 | Find a contract or helper | [Documentation index](docs/README.md), [script reference](docs/scripts.md) |
 
 ## Guarantees and boundaries

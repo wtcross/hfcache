@@ -398,6 +398,11 @@ been reconciled.
 
 ## Upgrade a selected schema18 owner
 
+Before selecting a successor, use the [selected database artifact
+compatibility table](deployment-centos-stream-10.md#selected-database-artifact-compatibility).
+The exact artifact, schema, profile and retained backup decide whether the
+transition may proceed.
+
 Freeze the selected owner and verify a complete schema18 preimage using its
 matching maintenance release. Prepare and publish schema19 through the
 protected selected upgrade. Keep the preimage, matching binaries, original

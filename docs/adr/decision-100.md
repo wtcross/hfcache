@@ -22,6 +22,9 @@ its recorded alternatives and consequences.
 
 Current governing documents: [docs/consumers.md](../consumers.md).
 
+Amended by [decision 185](decision-185.md): the serving helper publishes on
+loopback by default and requires explicit wider exposure.
+
 Implementation or shipped-artifact evidence:
 [scripts/consumer-serve-hfcache-model.sh](../../scripts/consumer-serve-hfcache-model.sh).
 

@@ -35,6 +35,7 @@ from hfcache.reporting import RepositoryRunResult
 from hfcache.server_config import ReadIndexConfig
 from hfcache.storage import parse_mount_table
 from tests.fixtures import examples
+from tests.fixtures.builders import nfs_line
 from tests.unit import test_database_job_process as process_fixtures
 from tests.unit import test_job_controller as controller_fixtures
 from tests.unit import test_job_state as state_fixtures
@@ -50,7 +51,6 @@ from tests.unit.test_job_controller import (
 )
 from tests.unit.test_job_state import WRITER, _admit
 from tests.unit.test_library_state import MODEL, _rows
-from tests.unit.test_verification import nfs_line
 
 _OWNED = {}
 

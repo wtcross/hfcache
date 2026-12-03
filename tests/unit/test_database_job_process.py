@@ -33,9 +33,9 @@ from hfcache.read_database import DATABASE_NAME, ReadIndex
 from hfcache.server import build_server
 from hfcache.server_config import ReadIndexConfig, validate_server_config_mapping
 from hfcache.storage import parse_mount_table
+from tests.fixtures.builders import nfs_line
 from tests.fixtures.examples import ARCHIVE_ID
 from tests.intent_fixtures import create_app
-from tests.unit.test_verification import nfs_line
 
 FIRST = "model:organization/first-model"
 SECOND = "model:organization/second-model"

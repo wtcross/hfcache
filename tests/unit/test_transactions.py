@@ -39,6 +39,7 @@ from hfcache.transactions import (
     open_transaction,
     read_journal,
 )
+from tests.fixtures.builders import nfs_line
 
 if TYPE_CHECKING:
     from hfcache.transactions import Transaction
@@ -49,13 +50,6 @@ FINGERPRINT = "0123456789abcdef"
 ARCHITECTURE = Path(__file__).resolve().parents[2] / "docs" / "architecture.md"
 
 _ROW = re.compile(r"^\|\s*\d+\s*\|\s*`(\w+)`\s*\|")
-
-
-def nfs_line(mount_point: str) -> str:
-    return (
-        f"457 47 0:68 / {mount_point} rw,nosuid,nodev,relatime shared:488 "
-        f"- nfs4 nas.lab.example.com:/mnt/tank/hf rw,vers=4.2"
-    )
 
 
 @pytest.fixture

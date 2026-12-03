@@ -64,6 +64,7 @@ from hfcache.storage import (
 from hfcache.sync import Timeline, build_manifest, hash_snapshot
 from hfcache.transactions import CHECKPOINTS, open_transaction
 from tests.fixtures import examples
+from tests.fixtures.builders import nfs_line
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -74,14 +75,6 @@ OTHER_ARCHIVE_ID = "11111111-2222-3333-4444-555555555555"
 STORE_MODE = 0o700
 PUBLISHED_MODE = 0o2750
 SENTINEL_MODE = 0o640
-
-
-def nfs_line(mount_point: str, *, filesystem: str = "nfs4", options: str = "rw") -> str:
-    """One mountinfo line for `mount_point`, in the kernel's field order."""
-    return (
-        f"457 47 0:68 / {mount_point} {options},nosuid,nodev,relatime shared:488 "
-        f"- {filesystem} nas.lab.example.com:/mnt/tank/hf rw,vers=4.2"
-    )
 
 
 @pytest.fixture

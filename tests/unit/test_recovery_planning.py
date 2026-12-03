@@ -29,6 +29,7 @@ from hfcache.recovery import apply_recovery, plan_recovery
 from hfcache.reporting import RecoveryReport
 from hfcache.storage import parse_mount_table, read_model
 from hfcache.transactions import CHECKPOINTS, open_transaction, read_journal
+from tests.fixtures.builders import nfs_line
 
 ARCHIVE_ID = "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90"
 FINGERPRINT = "a" * 64
@@ -44,13 +45,6 @@ ENVELOPE = {
     "invocation_mode": "interactive",
     "python_version": "3.14.6",
 }
-
-
-def nfs_line(mount_point: str) -> str:
-    return (
-        f"457 47 0:68 / {mount_point} rw,nosuid,nodev,relatime shared:488 "
-        f"- nfs4 nas.lab.example.com:/mnt/tank/hf rw,vers=4.2"
-    )
 
 
 @pytest.fixture

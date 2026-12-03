@@ -1,23 +1,49 @@
 # Development and validation
 
-## Python development environment
+## Set up once
 
-Use the pinned Python and `uv.lock`. Install both optional transport extras
-for the complete offline suite:
+Use the pinned Python and `uv.lock`. Install both optional transport extras for
+the complete offline suite; expected result is a locked environment with the
+reader, server and MCP test dependencies available:
 
 ```bash
 uv sync --locked --extra server --extra mcp
-scripts/check.sh
-scripts/check.sh --with-build
 ```
 
 The base reader uses `uv sync --locked --no-dev`; a REST-only writer selects
-`--extra server`, and an MCP-enabled writer selects both extras. These installation
-profiles do not change the complete test-collection requirement above. Host
-bootstrap helpers support Python 3.12; the application uses the pinned 3.14 line.
-See the [script reference](scripts.md) for each helper’s dependencies and effects.
+`--extra server`, and an MCP-enabled writer selects both extras. These
+installation profiles do not change the complete test-collection requirement
+above. Host bootstrap helpers support Python 3.12; the application uses the
+pinned 3.14 line. See the [script reference](scripts.md) for each helper’s
+dependencies and effects.
 
-## Quality gate
+## Focused contributor checks
+
+Start with the smallest check that exercises the changed behavior. Use the
+same locked environment for every command; a focused pass is useful feedback,
+not a substitute for the repository gate.
+
+| Change | Focused command | Expected result |
+| --- | --- | --- |
+| Documentation, links or catalog | `uv run --locked --extra server --extra mcp python scripts/check-docs.py` | No diagnostics; the final line reports the audited document and helper counts. |
+| Python unit or API behavior | `uv run --locked --extra server --extra mcp pytest tests/unit/test_<area>.py -q` | The named tests pass without live Hub, NFS or build markers. |
+| Python style or types | `uv run --locked --extra server --extra mcp ruff check <paths>` and `ruff format --check <paths>`; `pyrefly check` | No lint, formatting or type diagnostics. |
+| Browser source behavior | `pnpm --dir web run test:unit` (or the nearest package script in [web/package.json](../web/package.json)) | The selected web tests pass; this does not establish installed Caddy/API acceptance. |
+
+Run `scripts/check.sh` once after the focused checks are clean. Do not run it
+again immediately followed by a stronger variant: each later full-gate option
+below includes the earlier backend checks.
+
+## Full gate alternatives
+
+Choose the one alternative that matches the change and the evidence needed:
+
+| Change | Command | What it proves |
+| --- | --- | --- |
+| Backend, documentation, CLI or unit behavior | `scripts/check.sh` | Lock, format, lint, types, documentation, offline tests, build and locked wheel installations. |
+| Browser source or web contract change | `scripts/check.sh --require-web` | The backend gate plus frozen web install, generated contracts, lint/types, unit/component tests, production build and source browser workflows through owned Caddy/TLS/Basic and SQLite. |
+| Final source tree or release candidate | `scripts/check.sh --require-web --with-build` | The web gate plus isolated wheel-install smoke tests; use this as the final tree check when web fixtures are affected. |
+| Optional installed shared-Caddy acceptance | `scripts/check.sh --with-web-functional` | The required web gate plus the explicit protected functional manifest and installed application/native/rootless profiles. |
 
 The provider-neutral gate checks the lock, synchronizes the locked environment,
 checks Ruff formatting and lint, checks Pyrefly types, validates documentation,
@@ -26,27 +52,26 @@ server and server-plus-MCP wheels. `--with-build` adds isolated wheel-install
 tests. The current browser workspace is validated through the required web
 checks below.
 
-Use `scripts/check.sh --require-web --with-build` for web interface
-validation. `--require-web` first requires the web package manifest, frozen
-pnpm lock, TypeScript configuration, Node, pnpm, Caddy, NSS `certutil` and
-OpenSSL. It checks the authoritative
-Python contract export after locked Python synchronization, then retains every
-backend check above. Its web stage runs frozen
-installation, then `check:wire`, lint, types, deliberately
-invalid strictness fixtures, `test:auth-sandbox`, `test:functional-metadata`, unit tests, component tests,
-a production build, the built source-fixture browser workflows and an actual
-200% Chromium zoom workflow in that order. The zoom workflow uses a temporary
-owned profile and extension with the provisioned full Chromium binary; it
-confirms browser zoom through the browser API and closes its exact owned process.
-It changes no product read bound, persistent preference or user browser profile.
-The real API React read fixture follows those checks, then the indexed Library
-and repository workflow runs through owned Caddy/TLS and actual API Basic
-authentication at both URL prefixes. Provision Caddy and NSS `certutil` on PATH,
-or select their absolute executable paths with `HFCACHE_WEB_INDEXED_CADDY` and
-`HFCACHE_WEB_INDEXED_CERTUTIL`. Keep the provisioned Chromium cache available
-through `PLAYWRIGHT_BROWSERS_PATH`. These tools are validation prerequisites.
-Any failed stage or missing required browser fails the gate. Backend-only mode
-prints an explicit web omission; that result does not validate the web interface.
+`--require-web` first requires the web package manifest, frozen pnpm lock,
+TypeScript configuration, Node, pnpm, Caddy, NSS `certutil` and OpenSSL. It
+checks the authoritative Python contract export after locked Python
+synchronization, then retains every backend check above. Its web stage runs
+frozen installation, then `check:wire`, lint, types, deliberately invalid
+strictness fixtures, `test:auth-sandbox`, `test:functional-metadata`, unit
+tests, component tests, a production build, the built source-fixture browser
+workflows and an actual 200% Chromium zoom workflow in that order. The zoom
+workflow uses a temporary owned profile and extension with the provisioned full
+Chromium binary; it confirms browser zoom through the browser API and closes
+its exact owned process. It changes no product read bound, persistent preference
+or user browser profile. The real API React read fixture follows those checks,
+then the indexed Library and repository workflow runs through owned Caddy/TLS
+and actual API Basic authentication at both URL prefixes. Provision Caddy and
+NSS `certutil` on PATH, or select their absolute executable paths with
+`HFCACHE_WEB_INDEXED_CADDY` and `HFCACHE_WEB_INDEXED_CERTUTIL`. Keep the
+provisioned Chromium cache available through `PLAYWRIGHT_BROWSERS_PATH`. These
+tools are validation prerequisites. Any failed stage or missing required
+browser fails the gate. Backend-only mode prints an explicit web omission; that
+result does not validate the web interface.
 
 The full source gate and installed workflow acceptance are separate requirements.
 The preliminary browser smoke does not establish real Caddy authentication, API,

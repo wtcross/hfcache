@@ -615,8 +615,10 @@ and [application interruption procedure](web-ui/configuration-and-tags.md#observ
 
 ## Upgrade and drain
 
-Stage beside the retained predecessor and verify compatible policy/artifacts before
-selection. Record timer state, keys/operation IDs, both stores, pending handles,
+Before staging, use [selected database artifact compatibility](#selected-database-artifact-compatibility).
+A package version or schema number alone does not authorize selection. Stage beside
+the retained predecessor and verify the exact artifact, policy, profile and retained
+state together. Record timer state, keys/operation IDs, both stores, pending handles,
 archive/sentinel identity, config backup and actual executors.
 
 1. Pause only the applicable schedules under their correct manager, preserving the
@@ -655,6 +657,27 @@ Rollback selects retained application artifacts through the same guarded mechani
 it does not roll back archive data, erase control history or restore deleted
 revisions. Keep at least the predecessor tree. Resolve transactions with compatible
 readers before switching. Preserve all independent compatibility domains:
+
+### Selected database artifact compatibility
+
+This table is the operator decision point for a selected SQLite artifact. An
+artifact is identified by its exact wheel, source tree, release manifest and
+profile, not by the package version alone. Schema numbers describe durable
+migrations; they do not make a predecessor reader or writer safe for later state.
+
+| Artifact | Schema and profile evidence | Proceed? | Required backup and rollback boundary |
+| --- | --- | --- | --- |
+| Released `0.3.12` stock artifact | Schema18. Last recorded selected stock production artifact; its original enrollment and stock reader remain supported. Native/rootless support is not inferred from this row. | Yes, only for schema18 state through the protected selected-upgrade procedure. | Retain the complete stopped SQLite image including committed WAL, the verified schema18 preimage, original owner locks, selector and matching artifact. A schema19 upgrade requires the matching schema19 maintenance artifact and both sealed bundles. Returning to `0.3.12` requires a fenced restore of the compatible schema18 preimage and reconciliation of later work; copying a lock is not custody. |
+| Unreleased schema19 candidate wheel `747187446598a515aa11c2213b60c22d7d58645b47ce023d3dfab96a25af5318` | Schema19. Local schema18→19 cutover and schema20-refusal drill only; no installed profile acceptance is recorded. | No as a supported production artifact. Use only for offline preimage inspection or a separately authorized drill. | The drill retained the schema18 preimage and sealed schema19 final backup with its proposals. The schema19 candidate refused a schema20 selection with `HFAPI023` before SQLite, a listener or the archive. Do not present this candidate as a released rollback or upgrade target. |
+| Current schema20/schema21 source; schema20 predecessor wheel from `2ee1833` and schema21 candidate wheel `6d13fa9767b99e42a4501c56ef9fff1a07872e03774fda76c729ec0af086395a` from source tree `6f110369bb860148e9ba4df8df1fba0f13d60193` | Schemas20 and21. Unreleased source and local drill artifacts only; no released artifact or installed profile support is established. | No. The current source is not an operator-supported upgrade or rollback artifact. | The 20→21 drill preserved the predecessor image, both proposals and both sealed backups; the schema20 predecessor refused the selected schema21 database with `HFAPI023` before opening SQLite, binding a listener or accessing the archive. Those observations do not authorize deployment. |
+
+Before choosing any rollback artifact, stop if a publication, prune or purge
+journal is open, unfinished or conflicts with current/per-SHA references, a
+tombstoned tree or retained audit evidence. An older reader may accept the
+compatible-looking journal but restore stale current state. Finish or reconcile
+the journal with the writing release, preserve its original bytes and recheck
+physical evidence before selecting the predecessor. Never edit a journal to make
+an older reader parse it.
 
 | Boundary | Rollback condition |
 | --- | --- |

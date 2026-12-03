@@ -13,7 +13,7 @@ from hfcache.read_database import MIGRATIONS, ReadIndex, ReadIndexConstraintErro
 from hfcache.storage_models import StorageProviderPolicy
 from hfcache.storage_schema import STORAGE_SCHEMA, seed_storage_adoption
 from tests.fixtures import examples
-from tests.unit.test_library_state import ADMIN
+from tests.fixtures.builders import ADMIN
 
 NOW = "2026-11-14T00:00:00.000000Z"
 OTHER_ARCHIVE = "2ca0c2ab-4665-4afa-ad02-bc8591f92a0d"
