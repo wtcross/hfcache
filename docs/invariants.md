@@ -192,7 +192,10 @@ History: `Hub access` (`45f1ccf`) established physical-object hashing;
   verify the landed replacement before switching any reference. It preserves
   generation, uses a new publication ID, and keeps the retired instance at its
   original locator for at least 168 hours. Post-grace evidence enters
-  quarantine and is never automatically deleted.
+  quarantine and is never automatically deleted. Recovery compares both
+  original reference values and starts the configured grace after the final
+  switch decision. Cleanup requires the original retirement evidence, an
+  expired deadline and both reference and locator checks.
 
 Generation allocation checks the repository's retained manifests, references
 and paired prune or purge audit. A returning SHA keeps its generation even
@@ -605,10 +608,15 @@ route enforcement from installed host acceptance.
 - **`INV-007` — Verification reports evidence without rewriting it.** Verify
   the complete path set, sizes, and local SHA-256 bytes; an integrity finding
   exits `40`, preserves content/expectations, and never performs repair or
-  prune. All non-estimate modes acquire the common lock, prove storage safety,
-  then resolve targets, hash, persist the report and read/merge/write the catalog
-  before releasing it (decision 110). Atomic replacement does not serialize
-  merges. Shared verification constructs no Hub client/credential and changes no
+  prune. Except for the native scoped path in decision 184, all non-estimate
+  modes acquire the common lock, prove storage safety, then resolve targets,
+  hash, persist the report and read/merge/write the catalog before releasing it
+  (decision 110). A scoped native verifier samples the target catalog version,
+  hashes under its preparation ownership, rebuilds the report and catalog, then
+  acquires the target commit range to recheck that sample and write both. A
+  stale sample must resample without writing either artifact. Atomic replacement
+  does not serialize merges. Shared verification constructs no Hub
+  client/credential and changes no
   process-wide offline environment. Verification uses no Hub download.
   Estimates do no hashing and confer
   no verification confidence. Confidence belongs to the exact

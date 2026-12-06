@@ -664,15 +664,9 @@ def test_actual_cancel_joins_transfer_preserves_staging_and_does_not_claim_origi
         _register_owned(child, domain_worker=True)
         # This fixture writes the same durable latch owned by the public action
         # service; the real worker learns it only through authenticated control.
-        (h.runtime / "controls" / "cancel-request.json").write_text(
-            json.dumps({"schema_version": 1, "namespace": "jobs-v1", "job_id": job})
-        )
+        acceptance = h.request_cancellation(job)
         accepted = process_fixtures.wait_for(
-            lambda: (
-                json.loads((h.runtime / "controls" / "cancel-accepted.json").read_text())
-                if (h.runtime / "controls" / "cancel-accepted.json").exists()
-                else None
-            )
+            lambda: json.loads(acceptance.read_text()) if acceptance.exists() else None
         )
         assert accepted["job"]["state"] == "cancel_requested"
         accepted_sequence = h.sql(
@@ -758,10 +752,7 @@ def test_actual_committed_publication_wins_later_cancellation_with_original_succ
         job = h.submit("sync", [process_fixtures.FIRST])
         child = h.worker("publication-wins", barrier="committed", retry_seconds=0.05)
         marker = h.barrier("publication-wins", "committed")
-        (h.runtime / "controls" / "cancel-request.json").write_text(
-            json.dumps({"schema_version": 1, "namespace": "jobs-v1", "job_id": job})
-        )
-        acceptance = h.runtime / "controls" / "cancel-accepted.json"
+        acceptance = h.request_cancellation(job)
         accepted = process_fixtures.wait_for(
             lambda: json.loads(acceptance.read_text()) if acceptance.exists() else None
         )
@@ -805,10 +796,7 @@ def test_actual_joined_partial_job_can_cancel_between_attempts_with_daemon_alive
         assert [i["state"] for i in before["items"]] == ["needs_attention", "succeeded"]
         assert child.poll() is None
         original = h.sql("SELECT result,digest FROM job_attempt_results")[0]
-        (h.runtime / "controls" / "cancel-request.json").write_text(
-            json.dumps({"schema_version": 1, "namespace": "jobs-v1", "job_id": job})
-        )
-        accepted = h.runtime / "controls" / "cancel-accepted.json"
+        accepted = h.request_cancellation(job)
         process_fixtures.wait_for(accepted.exists)
         (h.runtime / "controls" / "reconcile-cancellations").touch()
         detail = process_fixtures.wait_for(

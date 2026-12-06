@@ -137,17 +137,26 @@ _RECEIVED_METADATA_BYTES = 64 * 1024
 _STOPPED_RECEIPT_BYTES = MAX_REPLY_BYTES + MAX_EVIDENCE_BYTES + MAX_STOPPED_ACK_BYTES
 
 
-def _report_unmount_hold(operation_id: str, error: BaseException) -> None:
+def _report_managed_hold(operation_id: str, phase: str, error: BaseException) -> None:
     """Write one bounded local diagnostic without serializing exception values or frames."""
     # Operation IDs are admitted protocol data. Check the closed spelling again
     # before writing to the system journal. The source line is local release code.
     if len(operation_id) != 32 or any(c not in "0123456789abcdef" for c in operation_id):  # noqa: PLR2004
         return
     modules = {
+        "hfcache.storage_provider_bootstrap",
         "hfcache.storage_provider_broker",
+        "hfcache.storage_provider_context_manifest",
+        "hfcache.storage_provider_executor",
+        "hfcache.storage_provider_helper_effect_launch",
+        "hfcache.storage_provider_manifest",
+        "hfcache.storage_provider_manager",
+        "hfcache.storage_provider_manager_mounted",
         "hfcache.storage_provider_manager_ordinary",
         "hfcache.storage_provider_manager_ordinary_drain",
         "hfcache.storage_provider_managed_unmount_actor",
+        "hfcache.storage_provider_owner_registration",
+        "hfcache.storage_provider_received_intake",
     }
     reason = (
         error.reason
@@ -168,7 +177,7 @@ def _report_unmount_hold(operation_id: str, error: BaseException) -> None:
     # A failed journal write leaves the original hold intact.
     with suppress(OSError, ValueError):
         sys.stderr.write(
-            f"Native managed unmount held operation={operation_id} "
+            f"Native managed {phase} held operation={operation_id} "
             f"reason={reason} source={source} line={line}\n"
         )
 
@@ -1616,10 +1625,9 @@ class ProtectedProviderCoordinator:
             return
         try:
             self._start_ordinary_validation(item)
-        except (OSError, ValueError):
-            self._state(
-                item, CoordinatorState.ORDINARY_EFFECT, "ordinary-validation-launch-unverified"
-            )
+        except (OSError, ValueError) as error:
+            self._state(item, CoordinatorState.UNCERTAIN, "ordinary-validation-launch-unverified")
+            _report_managed_hold(item.message.operation_id, "validation launch", error)
 
     def _start_ordinary_validation(
         self, item: _Work, *, reason: str = "managed-mount-validating"
@@ -2043,7 +2051,7 @@ class ProtectedProviderCoordinator:
             self._state(item, CoordinatorState.UNCERTAIN, "provider-owner-unresolved")
             request = item.message.request
             if first_hold and request is not None and request.action == "unmount":
-                _report_unmount_hold(item.message.operation_id, error)
+                _report_managed_hold(item.message.operation_id, "unmount", error)
 
     def _run(self) -> None:
         self._actor_identity = threading.get_ident()

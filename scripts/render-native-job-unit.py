@@ -171,6 +171,19 @@ def site_selection(args):
     ):
         msg = "the bounded worker requires a qualified versioned cohort launcher and slot count"
         raise ValueError(msg)
+    separate = getattr(args, "effect_unit", None)
+    if separate is not None:
+        match = re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,150}-slot-(0|[1-9][0-9]?)\.service", separate
+        )
+        if launcher is None or (
+            separate != "supervisor" and (match is None or int(match[1]) >= slots)
+        ):
+            msg = "select the supervisor or a numbered service within the qualified seat count"
+            raise ValueError(msg)
+        if separate == "supervisor" and args.hub_credential:
+            msg = "only the separate writer slot consumes its Hub credential"
+            raise ValueError(msg)
     if args.hub_credential and not writer:
         msg = "only the writer accepts an encrypted Hub credential source"
         raise ValueError(msg)
@@ -280,7 +293,12 @@ def render(args):  # noqa: PLR0912, PLR0915 - one ordered systemd unit
             ]
         )
     if getattr(args, "effect_launcher", None):
-        effect_projection(jobs, writer, lines, rules)
+        effect_projection(
+            jobs,
+            writer and getattr(args, "effect_unit", None) in {None, "supervisor"},
+            lines,
+            rules,
+        )
     if writer:
         ca = "/etc/pki/tls/certs/ca-bundle.crt"
         rules[READ].extend([ca, "/etc/hosts", "/etc/resolv.conf", "/etc/nsswitch.conf"])
@@ -288,7 +306,8 @@ def render(args):  # noqa: PLR0912, PLR0915 - one ordered systemd unit
             ["RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", f"Environment=SSL_CERT_FILE={ca}"]
         )
         if args.hub_credential:
-            delivery = "/run/credentials/hfcache-job-writer.service/hf-token"
+            credential_unit = getattr(args, "effect_unit", None) or "hfcache-job-writer.service"
+            delivery = f"/run/credentials/{credential_unit}/hf-token"
             lines.append(f"LoadCredentialEncrypted=hf-token:{checked_path(args.hub_credential)}")
             entry.extend(["--hub-token-file", delivery])
             rules[READ].append(delivery)
@@ -325,6 +344,8 @@ def render(args):  # noqa: PLR0912, PLR0915 - one ordered systemd unit
     )
     if getattr(args, "effect_launcher", None):
         entry.extend(["--effect-slots", str(args.effect_slots)])
+        if getattr(args, "effect_unit", None) is not None:
+            entry.extend(["--effect-unit", args.effect_unit])
         command = [
             "/usr/bin/setpriv",
             "--no-new-privs",
@@ -361,7 +382,11 @@ def main():
     parser.add_argument(
         "--observer-guard", help="Absolute versioned path to the observer ioctl launcher"
     )
-    parser.add_argument("--effect-launcher", help="Qualified versioned finite-cohort launcher")
+    parser.add_argument("--effect-launcher", help="Qualified versioned cohort launcher")
+    parser.add_argument(
+        "--effect-unit",
+        help="Stable supervisor or the full name of a numbered single-attempt slot service",
+    )
     parser.add_argument("--effect-slots", type=int, help="Number of original one-use role slots")
     parser.add_argument("--cohort-slice", help="Qualified nondelegated writer/verifier slice")
     parser.add_argument(

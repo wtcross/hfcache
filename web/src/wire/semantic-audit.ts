@@ -314,7 +314,7 @@ export const semanticSourceHashes: Readonly<Record<string, string>> =
         "publication.card":
             "a8c7b950424e76a13f46b8f53983040c1876dfb74eb171b81ffd430421abedb1",
         "publication.reference":
-            "c7411894c80a08c1dc4fbc49d3ed7f3ef8cce6896712c4d0ba73e42b04d11281",
+            "1436aa76d5260673a919524c0c718bfd5484450e86556f755c30feef499b133a",
         "run.report":
             "36dcb9de7e04dc10744442227bedfa7159d3b73110185b3fabda13e5065f2630",
         "hfcache.api.command_models.CatalogRefreshSubmission.canonical":

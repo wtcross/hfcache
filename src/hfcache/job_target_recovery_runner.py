@@ -201,16 +201,29 @@ def _run(opts: argparse.Namespace) -> int:  # noqa: PLR0915 - keep the supervise
                     observe_workspace,
                     reconcile_scoped_preparation,
                 )
+                from hfcache.scoped_verification import (  # noqa: PLC0415
+                    reconcile_scoped_verification,
+                )
 
                 with target.planning_root(target.revalidate) as pinned:
-                    workspace = observe_workspace(pinned, request.effect, request.domain_run_id)
-                decision = reconcile_scoped_preparation(
-                    request.effect,
-                    workspace,
-                    decision,
-                    transactions=request.transactions,
-                    checkpoints=checkpoints,
-                )
+                    workspace = observe_workspace(
+                        pinned, request.effect, request.domain_run_id, decision
+                    )
+                    decision = reconcile_scoped_preparation(
+                        request.effect,
+                        workspace,
+                        decision,
+                        transactions=request.transactions,
+                        checkpoints=checkpoints,
+                    )
+                    decision = reconcile_scoped_verification(
+                        pinned,
+                        request.effect,
+                        workspace,
+                        decision,
+                        domain_run_id=request.domain_run_id,
+                        config_fingerprint=request.config_fingerprint,
+                    )
             send_message(
                 conn,
                 Inspected.model_validate(

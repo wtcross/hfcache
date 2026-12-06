@@ -31,15 +31,16 @@ from hfcache.models import (
 from hfcache.storage_models import storage_spec_digest
 
 
-def _four(value: object) -> int:
-    if type(value) is not int or value != 4:  # noqa: PLR2004 - distinct wire version
+def _version_number(value: object) -> int:
+    if type(value) is not int:
         message = "unsupported scoped effect protocol"
         raise ValueError(message)
     return value
 
 
 _MAX_RECEIPT = 4096
-EffectVersion = Annotated[Literal[4], BeforeValidator(_four)]
+EffectVersion = Annotated[Literal[4], BeforeValidator(_version_number)]
+PublicationVersion = Annotated[Literal[5], BeforeValidator(_version_number)]
 Quantity = Annotated[int, Field(strict=True, ge=0, lt=2**63)]
 EffectPhase = Literal["transfer", "hash", "verify"]
 
@@ -51,6 +52,7 @@ class _EffectRequest(JobModel):
     binding: ControllerBinding
     target_profile: NativeTargetRegistration
     owner: ArchiveCustodyIdentity
+    publication_enrollment: Sha256 | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def original(self) -> Self:
@@ -59,6 +61,7 @@ class _EffectRequest(JobModel):
             or self.owner.selection_digest != self.target_profile.selection_digest
             or self.worker.boot_id != self.owner.process.boot_id
             or self.worker.pid == self.owner.process.pid
+            or (self.publication_enrollment is not None and self.role != "writer")
         ):
             message = "effect request differs from the original selected execution"
             raise ValueError(message)
@@ -119,6 +122,7 @@ class EffectPlanningTicket(JobModel):
 
 class EffectProposal(JobModel):
     phase: Literal["transfer", "verify"]
+    publication_enrollment: Sha256 | None = Field(default=None, exclude_if=lambda v: v is None)
     intent_digest: Sha256
     plan_digest: Sha256
     commit_sha: CommitShaField
@@ -151,6 +155,7 @@ class EffectProposal(JobModel):
                 and self.hash_slots > 0
                 and self.file_slots == 0
                 and self.download_bytes == 0
+                and self.publication_enrollment is None
             )
         if not valid or self.free_bytes > self.total_bytes:
             message = "effect proposal lacks the phase identity or resource allocation"
@@ -176,6 +181,7 @@ class WorkerEffectClaim(_EffectRequest):
             or self.ticket_id != ticket.ticket_id
             or self.proposal.intent_digest != ticket.intent_digest
             or self.proposal.capacity_revision != ticket.capacity_revision
+            or self.proposal.publication_enrollment != self.publication_enrollment
             or (self.proposal.phase == "verify") != (self.role == "verifier")
         ):
             raise JobProtocolError
@@ -429,11 +435,19 @@ class EffectLeafAck(JobModel):
     state: Literal["armed", "sealed", "confirmed", "joined"]
 
 
+class PublicationAuthorization(JobModel):
+    enrollment: Sha256
+    challenge: RunIdField
+
+
 class EffectPreparationReceipt(JobModel):
     scope: TargetAttemptScope
     intent_digest: Sha256
     plan_digest: Sha256
     phase: Literal["transfer", "verify"]
+    publication: PublicationAuthorization | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     transaction_id: TransactionIdField | None
     publication_id: PublicationIdField | None
     joins: Annotated[
@@ -459,6 +473,7 @@ class EffectPreparationReceipt(JobModel):
             or (self.publication_id is not None) != verify
             or (self.transaction_id is None) != verify
             or (verify and self.transferred_bytes != 0)
+            or (verify and self.publication is not None)
             or (
                 self.verify_plan is not None
                 and hashlib.sha256(self.verify_plan.encode()).hexdigest() != self.plan_digest
@@ -486,3 +501,41 @@ class EffectPreparedAck(JobModel):
     scope: TargetAttemptScope
     plan_digest: Sha256
     receipt_digest: Sha256
+
+
+class WorkerAdoptPrepared(JobModel):
+    schema_version: PublicationVersion
+    action: Literal["adopt_prepared"]
+    role: Literal["writer"]
+    capability: Sha256 = Field(repr=False)
+    receipt: EffectPreparationReceipt
+
+    @model_validator(mode="after")
+    def authorized(self) -> Self:
+        if self.receipt.publication is None or self.receipt.phase != "transfer":
+            message = "joined snapshot adoption requires the original publication enrollment"
+            raise ValueError(message)
+        return self
+
+
+class PublicationPermit(JobModel):
+    schema_version: PublicationVersion
+    outcome: Literal["adopt_prepared"]
+    scope: TargetAttemptScope
+    plan_digest: Sha256
+    receipt_digest: Sha256
+    publication: PublicationAuthorization
+
+    @classmethod
+    def for_request(cls, request: WorkerAdoptPrepared) -> Self:
+        receipt = request.receipt
+        if receipt.publication is None:
+            raise JobProtocolError
+        return cls(
+            schema_version=5,
+            outcome="adopt_prepared",
+            scope=receipt.scope,
+            plan_digest=receipt.plan_digest,
+            receipt_digest=receipt.digest,
+            publication=receipt.publication,
+        )

@@ -50,6 +50,8 @@ from hfcache.storage_provider_transport import _read_proc
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
+    from hfcache.job_effect_witness_identity import PidfsObject
+
 _ROOT = Path("/sys/fs/cgroup")
 _DEFAULT = Path("/etc/hfcache/storage-provider/bootstrap.json")
 _GRANT_MODE = 0o440
@@ -367,7 +369,10 @@ def _retired(cohort: Path, path: Path, device: int, inode: int) -> None:
         )
 
 
-def _origin(path: Path, controller: UnitBirth, attempt: str, gid: int) -> ObservedRecoveryOrigin:
+@contextmanager
+def original_api(
+    path: Path, controller: UnitBirth, gid: int, *, expected_pidfs: PidfsObject | None = None
+) -> Iterator[socket.socket]:
     """Query only the live enrolled API over its private writer socket."""
     require(path.is_absolute() and ".." not in path.parts)
     _local(path)
@@ -393,44 +398,57 @@ def _origin(path: Path, controller: UnitBirth, attempt: str, gid: int) -> Observ
             )
             fd = connection.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_PEERPIDFD", 77))
             try:
+                if expected_pidfs is not None:
+                    from hfcache.job_effect_witness_identity import pidfs_identity  # noqa: PLC0415
+
+                    require(pidfs_identity(fd) == expected_pidfs)
                 poll = select.poll()
                 poll.register(fd, select.POLLIN)
-                require(not poll.poll(0) and observed_process_identity(attempt, who.pid) == who)
-                send_message(
-                    connection, OriginLookup(action="observe_recovery_origin", attempt_id=attempt)
-                )
-                reply = decode_message(
-                    ObservedRecoveryOrigin,
-                    receive_message(connection, maximum=65536, deadline=time.monotonic() + 5),
-                )
                 require(
-                    (
-                        reply.attempt_id,
-                        reply.controller_pid,
-                        reply.controller_start_ticks,
-                        reply.boot_id,
-                        reply.worker_pid,
-                        reply.worker_start_ticks,
-                        reply.worker.uid,
-                        reply.worker.boot_id,
-                    )
-                    == (
-                        attempt,
-                        who.pid,
-                        who.start_ticks,
-                        who.boot_id,
-                        reply.worker.pid,
-                        reply.worker.start_ticks,
-                        who.uid,
-                        who.boot_id,
-                    )
-                    and not poll.poll(0)
+                    not poll.poll(0) and observed_process_identity(who.instance_id, who.pid) == who
                 )
-                return reply
+                yield connection
+                require(
+                    not poll.poll(0) and observed_process_identity(who.instance_id, who.pid) == who
+                )
             finally:
                 os.close(fd)
     finally:
         os.close(parent)
+
+
+def _origin(path: Path, controller: UnitBirth, attempt: str, gid: int) -> ObservedRecoveryOrigin:
+    who = controller.process
+    require(who.instance_id == attempt)
+    with original_api(path, controller, gid) as connection:
+        send_message(connection, OriginLookup(action="observe_recovery_origin", attempt_id=attempt))
+        reply = decode_message(
+            ObservedRecoveryOrigin,
+            receive_message(connection, maximum=65536, deadline=time.monotonic() + 5),
+        )
+        require(
+            (
+                reply.attempt_id,
+                reply.controller_pid,
+                reply.controller_start_ticks,
+                reply.boot_id,
+                reply.worker_pid,
+                reply.worker_start_ticks,
+                reply.worker.uid,
+                reply.worker.boot_id,
+            )
+            == (
+                attempt,
+                who.pid,
+                who.start_ticks,
+                who.boot_id,
+                reply.worker.pid,
+                reply.worker.start_ticks,
+                who.uid,
+                who.boot_id,
+            )
+        )
+        return reply
 
 
 def run(options: argparse.Namespace) -> None:

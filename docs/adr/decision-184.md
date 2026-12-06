@@ -77,6 +77,11 @@ or an unclassified side effect requires global exclusion.
 | Global reconciliation and unclassified effects | exclusive | none | none | none |
 | Provider transition, drain and initialization | exclusive | none | none | none |
 
+A scoped native Verify samples the target verification-catalog version after
+hashing, rebuilds the report and catalog outside the target commit range, and
+holds that range only to recheck the sample and write both artifacts. A changed
+version resamples; the stale attempt writes neither artifact.
+
 Only the isolated transfer and hash phases are candidates for long-running
 overlap. Target-wide writers drain all active readers and producers on that
 target. The exclusive target or global owner subsumes its narrower guards.
@@ -97,7 +102,12 @@ the generation of the replaced revision. New identities must survive
 prune, purge, interrupted preparation and restart without allocation reuse.
 
 Pin each exact publication through verification, report persistence and
-any operation reading it. Retain repair grace and existing consumer copy
+any operation reading it. The first verification-catalog sample binds the
+joined Verify receipt in SQLite before the worker can write its report or
+catalog entry. The issuer accepts the worker's final prepared delivery only
+after the original commit guard confirms those writes. Stopped recovery
+requires the exact report and catalog evidence for the retained receipt.
+Retain repair grace and existing consumer copy
 rules. A queued, canceled or timed-out observer cannot release a pin. No
 worker heartbeat, free flock, reconnect or elapsed lease proves termination.
 Require the admitted process incarnation and all delegated producer threads,
@@ -218,6 +228,29 @@ transfer. Uncertain custody stops the transition. Operational selection of a
 scoped mode requires crash, overlap, maintenance and fallback qualification.
 
 ## Consequences and alternatives
+
+A commissioned single-attempt service may place its original producer and phase
+children in a dedicated nondelegated unit. The stable executor keeps the role
+lock. Reuse of the numbered service requires fresh enrollment and a reconciled
+predecessor. The original issuer can inspect a stopped attempt under its retained
+target and repository ranges while unrelated services continue. That authority
+requires the original service cgroup to have been deleted, positive role and
+activation locks and an independent registered observer limited to reading the
+original target. The issuer must retain the ranges until the observer has joined
+and both the SQL disposition and physical retirement are durable.
+
+The original preparation slot can seal a workspace. A scoped writer that
+uses joined bytes for publication also needs a distinct Root enrollment.
+The writer and issuer bind the digest of that same enrollment to the plan,
+claim and every live authorization. Its cold Sync plan requires the Hub's
+strong ETag, immutable commit and exact length for each direct member. The
+joined byte digest remains the archive's independent integrity measurement.
+An existing preparation receipt conveys no publication authority.
+
+The issuer increments the target catalog version at acknowledgement of each
+reference or catalog commit while it still holds the commit range. Catalog
+samples taken during the reference write cannot authorize a later catalog
+swap. An unfinished exchange retains the commit range for reconciliation.
 
 A per-SHA lock would allow two revisions to change the same current reference.
 Independent per-job limits would multiply file workers and double-spend free

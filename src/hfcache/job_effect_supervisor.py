@@ -98,7 +98,9 @@ def run_supervisor(
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    processes = supervisor_children(options.effect_slots)
+    processes = supervisor_children(
+        0 if options.effect_unit == "supervisor" else options.effect_slots
+    )
     with ExitStack() as stack:
         listener = None
         authority = None

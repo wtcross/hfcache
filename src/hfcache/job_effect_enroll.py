@@ -28,7 +28,14 @@ from hfcache.job_effect_activation import (
     require_projection,
     require_uid_owner,
 )
-from hfcache.job_effect_enrollment import EffectActor, EffectEnrollment, EffectRoleOwner
+from hfcache.job_effect_cohort import inherited_channels
+from hfcache.job_effect_enrollment import (
+    EffectActor,
+    EffectEnrollment,
+    EffectRoleOwner,
+    require_original_leaf,
+    slot_service,
+)
 from hfcache.job_effect_role_inputs import (
     PUBLIC_DIRECTORY_NAME,
     PUBLIC_ENROLLMENTS,
@@ -192,6 +199,27 @@ def _public_view(directory: Path, slot: EffectActor, gid: int) -> None:
     require(len(rows) == 1 and "ro" in rows[0].options)
 
 
+def _protected_entry(enroll: Enrollment, manager: dict[str, str]) -> list[str]:
+    fragment = _fragment(enroll, manager)
+    starts = [
+        line.partition("=")[2] for line in fragment.splitlines() if line.startswith("ExecStart=")
+    ]
+    require(len(starts) == 1)
+    command = shlex.split(starts[0])
+    pos = command.index(str(enroll.executable))
+    require(
+        command[:4] == ["/usr/bin/setpriv", "--no-new-privs", "/usr/bin/python3.12", "-ISB"]
+        and Path(command[4]).name == "launch-native-effect-cohort.py"
+        and command[5:8] == ["/usr/bin/setpriv", "--no-new-privs", "--landlock-access"]
+        and command.count("path-beneath:read-file:/proc/self") == 1
+    )
+    launcher = Path(command[4])
+    require(enroll.fragments.get(str(launcher)) == _digest(_capture_fragment(launcher)))
+    args = command[pos:]
+    require(args[:4] == [str(enroll.executable), "-IB", "-m", "hfcache.job_worker_bootstrap"])
+    return args
+
+
 def _role(
     enroll: Enrollment, name: str, role: str
 ) -> tuple[EffectRoleOwner, dict[str, str], list[str]]:
@@ -200,24 +228,8 @@ def _role(
     path = cgroup_path(pid)
     require(path.parent == enroll.provider.cohort_path and path.name == name)
     require(manager["KillMode"] == "control-group" and manager["ProtectControlGroups"] == "yes")
-    fragment = _fragment(enroll, manager)
-    starts = [
-        line.partition("=")[2] for line in fragment.splitlines() if line.startswith("ExecStart=")
-    ]
-    require(len(starts) == 1)
     args = _args(pid)
-    command = shlex.split(starts[0])
-    pos = command.index(str(enroll.executable))
-    require(
-        command[:4] == ["/usr/bin/setpriv", "--no-new-privs", "/usr/bin/python3.12", "-ISB"]
-        and Path(command[4]).name == "launch-native-effect-cohort.py"
-        and command[5:8] == ["/usr/bin/setpriv", "--no-new-privs", "--landlock-access"]
-        and [*command[pos:], "--effect-tree"] == args
-        and command.count("path-beneath:read-file:/proc/self") == 1
-    )
-    launcher = Path(command[4])
-    require(enroll.fragments.get(str(launcher)) == _digest(_capture_fragment(launcher)))
-    require(args[:4] == [str(enroll.executable), "-IB", "-m", "hfcache.job_worker_bootstrap"])
+    require([*_protected_entry(enroll, manager), "--effect-tree"] == args)
     require(
         _option(args, "--role") == role and 1 <= int(_option(args, "--effect-slots")) <= _MAX_SLOTS
     )
@@ -263,6 +275,125 @@ def _role(
         manager,
         args,
     )
+
+
+def _cohort_slot(
+    enrollment: Enrollment,
+    supervisor: EffectRoleOwner,
+    manager: dict[str, str],
+    args: list[str],
+    pid: int,
+) -> tuple[EffectActor, int]:
+    require("--effect-unit" not in args)
+    members = [
+        int(v)
+        for v in _read_proc(cgroup_path(supervisor.process.pid) / "cgroup.procs", 65536).split()
+    ]
+    direct = (
+        Path("/proc")
+        / str(supervisor.process.pid)
+        / "task"
+        / str(supervisor.process.pid)
+        / "children"
+    )
+    children = sorted(int(n) for n in _read_proc(direct, 65536).split())
+    require(set(children).issubset(members))
+    require(1 <= len(children) <= int(_option(args, "--effect-slots")) and pid in children)
+    slot_args = _args(pid)
+    require("--effect-unit" not in slot_args)
+    require(
+        slot_args[:4] == [str(enrollment.executable), "-IB", "-m", "hfcache.job_worker_bootstrap"]
+    )
+    require(
+        _option(slot_args, "--role") == _option(args, "--role")
+        and _option(slot_args, "--instance-lock") == _option(args, "--instance-lock")
+    )
+    slot = _actor(pid, manager["InvocationID"], _option(slot_args, "--effect-slot-id"))
+    require(
+        slot.process.uid == enrollment.bootstrap.settings.service_uid
+        and slot.mount_namespace == supervisor.mount_namespace
+    )
+    require(_parent_pid(pid) == supervisor.process.pid)
+    return slot, children.index(pid)
+
+
+def _parent_pid(pid: int) -> int:
+    stat_fields = _read_proc(Path("/proc") / str(pid) / "stat", 65536).rpartition(b") ")[2].split()
+    return int(stat_fields[1])
+
+
+def _unit_slot(  # noqa: PLR0913, PLR0917 - compare the protected supervisor and one manager birth
+    enrollment: Enrollment,
+    owner: EffectRoleOwner,
+    manager: dict[str, str],
+    args: list[str],
+    seat: int,
+    pid: int,
+    role: str,
+) -> tuple[EffectActor, dict[str, str], int]:
+    count = int(_option(args, "--effect-slots"))
+    require(_option(args, "--effect-unit") == "supervisor" and 0 <= seat < count <= _MAX_SLOTS)
+    name = slot_service(manager["Id"], seat)
+    slot_manager = _show(name)
+    group = cgroup_path(pid)
+    require(
+        slot_manager["KillMode"] == "control-group"
+        and slot_manager["ProtectControlGroups"] == "yes"
+        and slot_manager["MainPID"] == str(pid)
+        and _parent_pid(pid) == 1
+        and group == enrollment.provider.cohort_path / name
+        and Path("/sys/fs/cgroup") / Path(slot_manager["ControlGroup"]).relative_to("/") == group
+        and slot_manager["InvocationID"] != manager["InvocationID"]
+    )
+    entry = _protected_entry(enrollment, slot_manager)
+    require(
+        _option(entry, "--effect-unit") == name and _option(entry, "--effect-slots") == str(count)
+    )
+    require(
+        _option(entry, "--role") == role
+        and _option(entry, "--instance-lock") == _option(args, "--instance-lock")
+    )
+    born = _args(pid)
+    instance = _option(born, "--effect-slot-id")
+    require(re.fullmatch(r"[a-f0-9]{32}", instance))
+    index = entry.index("--effect-slots")
+    entry[index : index + 2] = ["--effect-slot-id", instance]
+    phases = ("transfer", "hash") if role == "writer" else ("verify",)
+    options = born[len(entry) :]
+    require(born[: len(entry)] == entry and options[::2] == ["--effect-channel"] * len(phases))
+    channels = inherited_channels(options[1::2])
+    require(tuple(channels) == phases)
+    slot = _actor(pid, slot_manager["InvocationID"], instance)
+    proc = Path("/proc") / str(pid)
+    require(
+        slot.process.uid == enrollment.bootstrap.settings.service_uid
+        and os.path.samestat((proc / "exe").stat(), enrollment.executable.stat())
+        and slot.mount_namespace != owner.mount_namespace
+        and (slot.cgroup_device, slot.cgroup_inode) != (owner.cgroup_device, owner.cgroup_inode)
+        and (proc / "ns/pid").stat().st_ino == enrollment.bootstrap.settings.host_pid_namespace
+    )
+    enrollment.check_file("bin/python3.14", proc)
+    for module in (
+        "job_worker_bootstrap",
+        "job_effect_leaf_bootstrap",
+        "job_effect_work",
+        "scoped_helper_sandbox",
+    ):
+        enrollment.check_file(f"lib/python3.14/site-packages/hfcache/{module}.py", proc)
+    members = {int(n) for n in _read_proc(group / "cgroup.procs", 65536).split()}
+    children = {row[0] for row in channels.values()}
+    require(len(children) == len(phases) and members == {pid, *children})
+    for phase, (child, device, inode, _fd) in channels.items():
+        require(_parent_pid(child) == pid and cgroup_path(child) == group)
+        birth = observe_pidfs(child)
+        child_proc = Path("/proc") / str(child)
+        require(
+            (birth.device, birth.inode) == (device, inode)
+            and (child_proc / "ns/mnt").stat().st_ino == slot.mount_namespace
+            and observe_pidfs(pid) == slot.pidfs
+        )
+        require_original_leaf(pid, child, phase)
+    return slot, slot_manager, seat
 
 
 def _legacy_denied(root: Path, name: str) -> tuple[int, Literal["EACCES", "EROFS"]]:
@@ -604,7 +735,9 @@ def _witness(
     )
 
 
-def authorize(options: argparse.Namespace) -> None:  # noqa: PLR0915 - one ordered Root publication
+def authorize(  # noqa: PLR0915 - one ordered Root publication
+    options: argparse.Namespace, *, prior: EffectEnrollment | None = None
+) -> EffectEnrollment:
     require(os.getresuid() == (0, 0, 0) and re.fullmatch("[a-f0-9]{32}", options.execution))
     require(Path("/proc/self/ns/mnt").stat().st_ino == Path("/proc/1/ns/mnt").stat().st_ino)
     boot = ProtectedProviderBootstrap(options.bootstrap)
@@ -621,6 +754,10 @@ def authorize(options: argparse.Namespace) -> None:  # noqa: PLR0915 - one order
     )
     require(device.filesystem_type in {"xfs", "ext4", "btrfs"})
     role = options.role
+    require(
+        options.profile in {"native-scoped-effect-slot-v1", "native-scoped-unit-preparation-v1"}
+        or role == "writer"
+    )
     writer, wmanager, _wargs = _role(enrollment, options.writer_unit, "writer")
     supervisor, manager, args = (
         (writer, wmanager, _wargs)
@@ -628,43 +765,24 @@ def authorize(options: argparse.Namespace) -> None:  # noqa: PLR0915 - one order
         else _role(enrollment, options.role_unit, role)
     )
     require(role != "writer" or options.writer_unit == options.role_unit)
-    members = [
-        int(v)
-        for v in _read_proc(cgroup_path(supervisor.process.pid) / "cgroup.procs", 65536).split()
-    ]
-    direct = (
-        Path("/proc")
-        / str(supervisor.process.pid)
-        / "task"
-        / str(supervisor.process.pid)
-        / "children"
-    )
-    children = sorted(int(n) for n in _read_proc(direct, 65536).split())
-    require(set(children).issubset(members))
-    require(
-        1 <= len(children) <= int(_option(args, "--effect-slots")) and options.slot_pid in children
-    )
-    slot_args = _args(options.slot_pid)
-    require(
-        slot_args[:4] == [str(enrollment.executable), "-IB", "-m", "hfcache.job_worker_bootstrap"]
-    )
-    require(
-        _option(slot_args, "--role") == role
-        and _option(slot_args, "--instance-lock") == _option(args, "--instance-lock")
-    )
-    slot = _actor(options.slot_pid, manager["InvocationID"], _option(slot_args, "--effect-slot-id"))
-    require(
-        slot.process.uid == st.service_uid and slot.mount_namespace == supervisor.mount_namespace
-    )
-    require(
-        int(
-            _read_proc(Path("/proc") / str(options.slot_pid) / "stat", 65536)
-            .rpartition(b") ")[2]
-            .split()[1]
-        )
-        == supervisor.process.pid
-    )
-    ca = _enroll_ca(enrollment, manager, slot) if role == "writer" else None
+    separate = options.profile in {
+        "native-scoped-unit-preparation-v1",
+        "native-scoped-unit-publication-v1",
+    }
+    if separate:
+        require(options.seat is not None)
+
+        def assigned() -> tuple[EffectActor, dict[str, str], int]:
+            return _unit_slot(
+                enrollment, supervisor, manager, args, options.seat, options.slot_pid, role
+            )
+
+        slot, slot_manager, seat = assigned()
+    else:
+        require(options.seat is None)
+        slot, seat = _cohort_slot(enrollment, supervisor, manager, args, options.slot_pid)
+        slot_manager = manager
+    ca = _enroll_ca(enrollment, slot_manager, slot) if role == "writer" else None
     gmanager = _show(options.guard_unit)
     gpid = int(gmanager["MainPID"])
     guard = observed_process_identity(gmanager["InvocationID"], gpid)
@@ -707,7 +825,9 @@ def authorize(options: argparse.Namespace) -> None:  # noqa: PLR0915 - one order
             require(observe_pidfs(issuer.process.pid) == issuer_pidfs)
             for original in (slot, supervisor, writer):
                 _public_view(directory, original, st.service_gid)
-            require(ca is None or _enroll_ca(enrollment, manager, slot) == ca)
+            if separate:
+                require(assigned() == (slot, slot_manager, seat))
+            require(ca is None or _enroll_ca(enrollment, slot_manager, slot) == ca)
             require(_witness(options, enrollment, guard) == witness)
             for unit in units:
                 _launch_condition(
@@ -767,7 +887,7 @@ def authorize(options: argparse.Namespace) -> None:  # noqa: PLR0915 - one order
         )
         receipt = EffectEnrollment(
             schema_version=1,
-            profile="native-scoped-effect-slot-v1",
+            profile=options.profile,
             selection_digest=st.selection_digest,
             qualification_digest=enrollment.provider.qualification_digest,
             activation_digest=_digest(raw),
@@ -776,36 +896,61 @@ def authorize(options: argparse.Namespace) -> None:  # noqa: PLR0915 - one order
             issuer=issuer.process,
             issuer_pidfs=issuer_pidfs,
             writer_ca=ca,
-            slot_number=children.index(options.slot_pid),
+            slot_number=seat,
             slot=slot,
             supervisor=supervisor,
             executor=writer,
         )
+        if prior is not None:
+            receipt.require_successor(prior)
         name = f"effect-slot-{slot.process.pid}-{slot.process.start_ticks}.json"
         raw = canonical_bytes(receipt)
         _publish(directory / name, raw, st.service_gid, valid)
         _publish(directory / PUBLIC_DIRECTORY_NAME / name, raw, st.service_gid, valid)
+        return receipt
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Enroll one original scoped slot under the protected activation fence"
     )
-    sub = parser.add_subparsers(dest="action", required=True).add_parser("authorize")
+    parser.add_argument("action", choices=("authorize", "run-seat"))
+    sub = parser
     for name in ("bootstrap", "qualification", "storage-policy", "guard-lock", "uid-reservation"):
         sub.add_argument("--" + name, type=Path, required=True)
     for name in ("execution", "writer-unit", "role-unit", "guard-unit", "uid-allocator-unit"):
         sub.add_argument("--" + name, required=True)
     sub.add_argument("--role", choices=("writer", "verifier"), required=True)
+    sub.add_argument(
+        "--profile",
+        choices=(
+            "native-scoped-effect-slot-v1",
+            "native-scoped-publication-v1",
+            "native-scoped-unit-preparation-v1",
+            "native-scoped-unit-publication-v1",
+        ),
+        default="native-scoped-effect-slot-v1",
+    )
     sub.add_argument("--slot-pid", type=int, required=True)
+    sub.add_argument("--seat", type=int, help="Fixed zero-based seat of a separate slot service")
     sub.add_argument("--witness-unit")
     sub.add_argument("--witness-socket", type=Path)
     sub.add_argument("--spec-file", type=Path, action="append", required=True)
     sub.add_argument("--legacy-user", action="append", required=True)
     sub.add_argument("--activation-unit", action="append", required=True)
+    sub.add_argument("--controller-socket", type=Path, help="Private writer endpoint for run-seat")
+    sub.add_argument(
+        "--observer-template", help="Qualified read-only observer service template for run-seat"
+    )
     options = parser.parse_args(argv)
     try:
-        authorize(options)
+        if options.action == "run-seat":
+            from hfcache.job_effect_replenish import run_seat  # noqa: PLC0415
+
+            run_seat(options)
+        else:
+            require(options.controller_socket is None and options.observer_template is None)
+            authorize(options)
     except Exception:  # noqa: BLE001 - no protected host details in operator errors
         sys.stderr.write(
             "Scoped effect enrollment refused. The original activation hold remains in place.\n"

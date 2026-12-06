@@ -69,6 +69,7 @@ def _fixed(args):
         "--expected-socket-owner-uid",
         "--hub-token-file",
         "--effect-slots",
+        "--effect-unit",
     }
     role = _one(entry, "--role")
     count = int(_one(entry, "--effect-slots"))
@@ -80,11 +81,21 @@ def _fixed(args):
         or (role != "writer" and "--hub-token-file" in entry)
     ):
         raise ValueError
+    if "--effect-unit" in options:
+        unit = _one(entry, "--effect-unit")
+        if unit != "supervisor":
+            selected = re.fullmatch(
+                r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,150}-slot-(0|[1-9][0-9]?)\.service", unit
+            )
+            if selected is None or int(selected[1]) >= count:
+                message = "invalid fixed effect unit"
+                raise ValueError(message)
     return args[:i], entry, role, count
 
 
 def _subordinate():
-    os.setsid()
+    if os.getsid(0) != os.getpid():
+        os.setsid()
     null = os.open(os.devnull, os.O_RDWR | os.O_CLOEXEC)
     try:
         for number in (0, 1, 2):
@@ -135,6 +146,30 @@ def _slot(profile, entry, role):
     _exec(profile, slot, role)
 
 
+def _launch(profile, entry, role, count):
+    if "--effect-unit" in entry:
+        if _one(entry, "--effect-unit") == "supervisor":
+            _exec(profile, [*entry, "--effect-tree"], role)
+        else:
+            _slot(profile, entry, role)
+        return
+    children = []
+    try:
+        for _ in range(count):
+            pid = os.fork()
+            if pid == 0:
+                children.clear()
+                _slot(profile, entry, role)
+            children.append(pid)
+        _exec(profile, [*entry, "--effect-tree"], role)
+    finally:
+        for pid in children:
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+        for pid in children:
+            os.waitpid(pid, 0)
+
+
 def main(args=None):
     if args is None:
         args = sys.argv[1:]
@@ -170,21 +205,7 @@ def main(args=None):
             except OSError:
                 continue
             raise ValueError
-    children = []
-    try:
-        for _ in range(count):
-            pid = os.fork()
-            if pid == 0:
-                children.clear()
-                _slot(profile, entry, role)
-            children.append(pid)
-        _exec(profile, [*entry, "--effect-tree"], role)
-    finally:
-        for pid in children:
-            with suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGTERM)
-        for pid in children:
-            os.waitpid(pid, 0)
+    _launch(profile, entry, role, count)
 
 
 if __name__ == "__main__":

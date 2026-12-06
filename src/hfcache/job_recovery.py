@@ -17,7 +17,7 @@ from hfcache.job_protocol import WorkerIdentity, canonical_bytes
 from hfcache.locking import require_readonly_archive_lock
 from hfcache.models import RunIdField, Sha256, Timestamp  # noqa: TC001 - runtime fields
 from hfcache.paths import ArchiveLayout, RepositoryLayout
-from hfcache.reporting import RunReport
+from hfcache.reporting import RunReport, VerificationReport
 from hfcache.transactions import checkpoint_order_problems, evidence_problems, read_journal
 from hfcache.verification import ReadSet, resolve_revision, verify_target
 
@@ -54,7 +54,7 @@ class ArtifactDecision:
     disposition: Literal["hold", "retry_ready", "complete"]
     evidence: dict[str, object]
     publications: tuple[RecoveryCheckpoint, ...] = ()
-    report: RunReport | None = None
+    report: RunReport | VerificationReport | None = None
     report_path: str | None = None
 
 

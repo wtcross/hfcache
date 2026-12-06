@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import select
 from contextlib import ExitStack
+from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Self
 
 from pydantic import Field
 
@@ -17,7 +19,13 @@ from hfcache.job_contract import JobModel
 from hfcache.job_effect_role_inputs import PUBLIC_DIRECTORY_NAME, PUBLIC_ENROLLMENTS, WriterCA
 from hfcache.job_effect_witness_identity import PidfsObject, observe_pidfs
 from hfcache.job_process import PeerProcess, observed_process_identity
-from hfcache.job_protocol import JobProtocolError, ProcessIdentity, WorkerIdentity, WorkerRole
+from hfcache.job_protocol import (
+    JobProtocolError,
+    ProcessIdentity,
+    WorkerIdentity,
+    WorkerRole,
+    canonical_bytes,
+)
 from hfcache.job_target_recovery import cgroup_path
 from hfcache.job_target_recovery_cgroup import nondelegated_group
 from hfcache.locking import observe_recovery_flock
@@ -25,6 +33,8 @@ from hfcache.models import RunIdField, Sha256  # noqa: TC001
 from hfcache.storage_provider_bootstrap import _capture, _json
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hfcache.job_effect_protocol import (
         WorkerEffectCapacity,
         WorkerEffectClaim,
@@ -65,7 +75,12 @@ class EffectRoleOwner(EffectActor):
 
 class EffectEnrollment(JobModel):
     schema_version: Literal[1]
-    profile: Literal["native-scoped-effect-slot-v1"]
+    profile: Literal[
+        "native-scoped-effect-slot-v1",
+        "native-scoped-publication-v1",
+        "native-scoped-unit-preparation-v1",
+        "native-scoped-unit-publication-v1",
+    ]
     selection_digest: Sha256
     qualification_digest: Sha256
     execution_id: RunIdField
@@ -78,6 +93,41 @@ class EffectEnrollment(JobModel):
     slot: EffectActor
     supervisor: EffectRoleOwner
     executor: EffectRoleOwner
+
+    @property
+    def separate_unit(self) -> bool:
+        return self.profile in {
+            "native-scoped-unit-preparation-v1",
+            "native-scoped-unit-publication-v1",
+        }
+
+    @property
+    def publication_digest(self) -> str | None:
+        if self.profile in {"native-scoped-effect-slot-v1", "native-scoped-unit-preparation-v1"}:
+            return None
+        if self.role != "writer" or self.supervisor != self.executor:
+            raise JobProtocolError
+        return hashlib.sha256(canonical_bytes(self)).hexdigest()
+
+    def require_successor(self, prior: EffectEnrollment) -> None:
+        if (
+            not prior.separate_unit
+            or self.model_dump(exclude={"slot"}) != prior.model_dump(exclude={"slot"})
+            or self.slot.pidfs == prior.slot.pidfs
+            or self.slot.invocation_id == prior.slot.invocation_id
+            or self.slot.process.instance_id == prior.slot.process.instance_id
+            or (self.slot.cgroup_device, self.slot.cgroup_inode)
+            == (prior.slot.cgroup_device, prior.slot.cgroup_inode)
+        ):
+            raise JobProtocolError
+
+    @classmethod
+    def from_record(cls, raw: bytes) -> Self:
+        enrollment = cls.model_validate(_json(raw))
+        publication = enrollment.publication_digest
+        if publication is not None and hashlib.sha256(raw).hexdigest() != publication:
+            raise JobProtocolError
+        return enrollment
 
 
 def _bounded(path: Path) -> bytes:
@@ -115,12 +165,69 @@ def _check_actor(
         raise JobProtocolError
 
 
+def slot_service(supervisor: str, seat: int) -> str:
+    if (
+        re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,150}\.service", supervisor) is None
+        or not 0 <= seat < _MAX_ROLE_SLOTS
+    ):
+        raise JobProtocolError
+    return f"{supervisor.removesuffix('.service')}-slot-{seat}.service"
+
+
+def _require_lineage(
+    enrollment: EffectEnrollment,
+    parent_pid: int,
+    supervisor_args: list[bytes],
+    slot_args: list[bytes],
+) -> None:
+    slot, owner = enrollment.slot, enrollment.supervisor
+    if supervisor_args.count(b"--effect-slots") != 1 or not (
+        enrollment.slot_number
+        < int(supervisor_args[supervisor_args.index(b"--effect-slots") + 1])
+        <= _MAX_ROLE_SLOTS
+    ):
+        raise JobProtocolError
+    if enrollment.separate_unit:
+        owner_group = cgroup_path(owner.process.pid)
+        unit = slot_service(owner_group.name, enrollment.slot_number)
+        if (
+            parent_pid != 1
+            or cgroup_path(slot.process.pid) != owner_group.parent / unit
+            or supervisor_args.count(b"--effect-unit") != 1
+            or supervisor_args[supervisor_args.index(b"--effect-unit") + 1] != b"supervisor"
+            or slot_args.count(b"--effect-unit") != 1
+            or slot_args[slot_args.index(b"--effect-unit") + 1] != unit.encode("ascii")
+            or any(
+                slot.invocation_id == other.invocation_id
+                or slot.mount_namespace == other.mount_namespace
+                or (slot.cgroup_device, slot.cgroup_inode)
+                == (other.cgroup_device, other.cgroup_inode)
+                for other in (owner, enrollment.executor)
+            )
+        ):
+            raise JobProtocolError
+    elif (
+        parent_pid != owner.process.pid
+        or b"--effect-unit" in supervisor_args
+        or b"--effect-unit" in slot_args
+        or (slot.cgroup_device, slot.cgroup_inode, slot.invocation_id, slot.mount_namespace)
+        != (owner.cgroup_device, owner.cgroup_inode, owner.invocation_id, owner.mount_namespace)
+    ):
+        raise JobProtocolError
+
+
 def _slot_records(directory: Path, filename: str) -> tuple[_CapturedFile, _CapturedFile]:
     original = _capture(directory / filename)
     public = _capture(directory / PUBLIC_DIRECTORY_NAME / filename)
     if public.body != original.body:
         raise JobProtocolError
     return original, public
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedEffectSlot:
+    publication: str | None
+    unit: str | None
 
 
 def check_effect_peer(
@@ -133,7 +240,7 @@ def check_effect_peer(
     | WorkerEffectSample
     | WorkerEffectCapacity,
     peer: PeerProcess,
-) -> None:
+) -> CheckedEffectSlot:
     """Only independently commissioned births may even request a read-only effect ticket."""
     from hfcache.job_effect_protocol import (  # noqa: PLC0415
         WorkerEffectClaim,
@@ -146,7 +253,7 @@ def check_effect_peer(
     captured, public = _slot_records(
         native.settings.state_directory, f"effect-slot-{who.pid}-{who.start_ticks}.json"
     )
-    enrollment = EffectEnrollment.model_validate(_json(captured.body))
+    enrollment = EffectEnrollment.from_record(captured.body)
     provider = CgroupFenceProvider(qualification, identity_digest=native.settings.selection_digest)
     provider.validate_profile()
     from hfcache.job_effect_activation import require_activation  # noqa: PLC0415
@@ -184,8 +291,6 @@ def check_effect_peer(
         or (enrollment.writer_ca is None) != (enrollment.role == "verifier")
         or supervisor.process.pid == who.pid
         or (supervisor == executor) != (request.role == "writer")
-        or (slot.cgroup_device, slot.cgroup_inode, slot.invocation_id)
-        != (supervisor.cgroup_device, supervisor.cgroup_inode, supervisor.invocation_id)
     ):
         raise JobProtocolError
     actors = (slot, supervisor) if supervisor == executor else (slot, supervisor, executor)
@@ -203,36 +308,46 @@ def check_effect_peer(
             for actor in actors:
                 _check_actor(native, provider, actor)
             procstat = _bounded(Path("/proc") / str(who.pid) / "stat").rpartition(b") ")[2].split()
-            if int(procstat[1]) != supervisor.process.pid or poll.poll(0):
+            _require_lineage(
+                enrollment,
+                int(procstat[1]),
+                _bounded(Path("/proc") / str(supervisor.process.pid) / "cmdline").split(b"\0"),
+                _bounded(Path("/proc") / str(who.pid) / "cmdline").split(b"\0"),
+            )
+            if poll.poll(0):
                 raise JobProtocolError
             captured.validate()
             public.validate()
 
-        args = _bounded(Path("/proc") / str(supervisor.process.pid) / "cmdline").split(b"\0")
-        if args.count(b"--effect-slots") != 1 or not (
-            enrollment.slot_number < int(args[args.index(b"--effect-slots") + 1]) <= _MAX_ROLE_SLOTS
-        ):
-            raise JobProtocolError
+        current()
+        require_role_locks(enrollment, provider, current)
+        current()
 
-        current()
-        owners = [(executor, "writer")]
-        if enrollment.role == "verifier":
-            owners.append((supervisor, "verifier"))
-        for owner, role in owners:
-            matches = [
-                item.path
-                for item in provider.interlocks
-                if item.role == "worker" and item.path.name == f"{role}.lock"
-            ]
-            if len(matches) != 1:
-                raise JobProtocolError
-            path = matches[0]
-            linked = path.stat(follow_symlinks=False)
-            if (linked.st_dev, linked.st_ino) != (owner.lock_device, owner.lock_inode):
-                raise JobProtocolError
-            with observe_recovery_flock(path, owner.process.pid, current):
-                pass
-        current()
+        unit = str(cgroup_path(who.pid)) if enrollment.separate_unit else None
+        peer.check()
+    return CheckedEffectSlot(enrollment.publication_digest, unit)
+
+
+def require_role_locks(
+    enrollment: EffectEnrollment, provider: CgroupFenceProvider, current: Callable[[], None]
+) -> None:
+    owners = [(enrollment.executor, "writer")]
+    if enrollment.role == "verifier":
+        owners.append((enrollment.supervisor, "verifier"))
+    for owner, role in owners:
+        matches = [
+            item.path
+            for item in provider.interlocks
+            if item.role == "worker" and item.path.name == f"{role}.lock"
+        ]
+        if len(matches) != 1:
+            raise JobProtocolError
+        path = matches[0]
+        linked = path.stat(follow_symlinks=False)
+        if (linked.st_dev, linked.st_ino) != (owner.lock_device, owner.lock_inode):
+            raise JobProtocolError
+        with observe_recovery_flock(path, owner.process.pid, current):
+            pass
 
 
 def read_effect_enrollment(
@@ -243,7 +358,7 @@ def read_effect_enrollment(
         captured = _capture(directory / f"effect-slot-{who.pid}-{who.start_ticks}.json")
     except FileNotFoundError:
         raise JobProtocolError from None
-    result = EffectEnrollment.model_validate(_json(captured.body))
+    result = EffectEnrollment.from_record(captured.body)
     if result.slot.process != who or result.selection_digest != native.settings.selection_digest:
         raise JobProtocolError
     return result
@@ -271,12 +386,16 @@ def check_effect_owner(
 
 def require_leaf_bootstrap(leaf: WorkerEffectLeaf) -> None:
     """Prove the direct child is still the one fixed executable and phase before donating FDs."""
-    child = Path("/proc") / str(leaf.child.pid)
-    parent = Path("/proc") / str(leaf.parent.pid)
+    require_original_leaf(leaf.parent.pid, leaf.child.pid, leaf.phase)
+
+
+def require_original_leaf(parent_pid: int, child_pid: int, phase: str) -> None:
+    child = Path("/proc") / str(child_pid)
+    parent = Path("/proc") / str(parent_pid)
     args = _bounded(child / "cmdline").split(b"\0")
     parent_args = _bounded(parent / "cmdline").split(b"\0")
-    original = observe_pidfs(leaf.child.pid)
-    prefix = f"{leaf.phase}:{leaf.child.pid}:{original.device}:{original.inode}:".encode("ascii")
+    original = observe_pidfs(child_pid)
+    prefix = f"{phase}:{child_pid}:{original.device}:{original.inode}:".encode("ascii")
     if (
         sum(
             value.startswith(prefix) and value[len(prefix) :].isdigit()
@@ -289,8 +408,7 @@ def require_leaf_bootstrap(leaf: WorkerEffectLeaf) -> None:
     if (
         len(args) != _LEAF_ARGUMENTS_WITH_TERMINATOR
         or args[-1] != b""
-        or args[1:5]
-        != [b"-IB", b"-m", b"hfcache.job_effect_leaf_bootstrap", leaf.phase.encode("ascii")]
+        or args[1:5] != [b"-IB", b"-m", b"hfcache.job_effect_leaf_bootstrap", phase.encode("ascii")]
         or args[0] != parent_args[0]
         or not os.path.samestat((parent / "exe").stat(), (child / "exe").stat())
         or any(not item.isdigit() or int(item) < _FIRST_NONSTANDARD_FD for item in args[5:-1])

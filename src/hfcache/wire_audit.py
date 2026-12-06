@@ -1047,7 +1047,7 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.models",
-            "7985f74d35f27334544d385dd8d5c06757b214824b6e4481ebdf0ad74087425d",
+            "f562bd6cd33e5b2bf65fddbeba1c26c503d512828e9059363c09e69fc1118908",
         ),
         (
             "hfcache.paths",
@@ -1063,11 +1063,11 @@ AUDITED_SOURCES: dict[str, str] = dict(  # noqa: C406 - multiline source pins re
         ),
         (
             "hfcache.recovery",
-            "2b6f845ed53c25b80e860274598f7ea04809a24a4593912becae8173381a6a6a",
+            "f4bf998aceb46f992451d78f11b0bc17d26ef6b7be86280b4e9589f013493fd5",
         ),
         (
             "hfcache.repair",
-            "effbd6d2c0f47bd0d56abb787caa98f5dd329919af021a41c7ebebdf7e24916d",
+            "59db52216893154f74cc46fbced33cd5425927a8b94b6b510d77991a47c95b0c",
         ),
         (
             "hfcache.reporting",

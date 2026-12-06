@@ -268,6 +268,7 @@ class ArchiveScopeReservation:
         self._owner, self.scope, self.repository = owner, scope, repository
         self._ranges, self._target, self._claim = ranges, check_target, check_claim
         self._issued = self._retiring = False
+        self._inspection = threading.Lock()
         self._commit = "none"
         self._parent_pin: WorkerEffectPins | None = None
         self._leaves: dict[EffectPhase, tuple[WorkerEffectLeaf, PeerProcess]] = {}
@@ -370,6 +371,49 @@ class ArchiveScopeReservation:
                 unit.require_live(peer)
             if not after:
                 self.revalidate()
+
+    @contextmanager
+    def inspect_stopped_producer(
+        self, worker: PeerProcess, unit: WorkerUnitPin
+    ) -> Iterator[Callable[[], None]]:
+        """Only one observer may join and settle a given original reservation at a time."""
+        self._owner._process()
+        if not self._inspection.acquire(blocking=False):
+            raise unavailable()
+        active = True
+        try:
+
+            def checked() -> None:
+                if not active:
+                    raise unavailable()
+                self._require_stopped_producer(worker, unit)
+
+            checked()
+            yield checked
+        finally:
+            active = False
+            self._inspection.release()
+
+    def _require_stopped_producer(self, worker: PeerProcess, unit: WorkerUnitPin) -> None:
+        """Check the retained repository ranges and both original kernel pins after exit."""
+        self._owner._process()
+        with self.commit_guard():
+            self._check_locks()
+            if (
+                not self._issued
+                or self.repository is None
+                or self._producer is None
+                or self._commit != "none"
+            ):
+                raise unavailable()
+            retained, original = self._producer
+            if retained.identity != worker.identity or original.origin != unit.origin:
+                raise unavailable()
+            for peer in (retained, worker):
+                if not peer.original_group_exited():
+                    raise unavailable()
+            original.require_retired()
+            unit.require_retired()
 
     def parent_pin(self, leaf: WorkerEffectLeaf) -> WorkerEffectPins:
         """Look up the original confirmed parent request without disclosing it to a leaf."""

@@ -1178,6 +1178,13 @@ program digest and reserves room for the validation, cleanup and ACK.
 The broker holds a fresh source loan across the original mount release
 after rereading its sealed launch and covered local target.
 
+If the mount helper is fenced but the broker cannot start validation, the
+original operation remains held with its mount, root pin and archive lease.
+The broker reports uncertainty on its private observation channel and logs
+the operation and refusal's source location in the service journal. The API
+can still report `running` while the broker holds custody. Preserve the
+original operation and its inputs for reconciliation.
+
 Only the successfully joined validation worker's exact pre-probe wrong-UUID
 observation can enter the continuation. Both original fences, complete
 inventory, intact mount root and matching host and executor views must still

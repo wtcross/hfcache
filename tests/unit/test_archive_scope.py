@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 import threading
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -14,9 +16,11 @@ from hfcache.archive_scope_locks import ScopeBusyError, repository_range
 from hfcache.authority_fencing import AuthorityMaintenanceGuard
 from hfcache.errors import OperationError
 from hfcache.identity import RepositoryIdentity
-from hfcache.job_protocol import TargetAttemptScope
+from hfcache.job_protocol import JobProtocolError, TargetAttemptScope
 from hfcache.job_target import AttemptTarget
+from hfcache.job_target_recovery import WorkerUnitPin
 from tests.unit.test_database_authority_fencing import IDENTITY, interlocks, qualification
+from tests.unit.test_job_controller import _worker
 
 _EXECUTION = "1" * 32
 _ARCHIVE = "00112233-4455-4677-8899-aabbccddeeff"
@@ -115,6 +119,72 @@ def test_kernel_conflicts_and_concurrent_repositories(custody):
     assert _contender(interlock.path, -1) == 73
     other.retire(_checked)
     separate.retire(_checked)
+
+
+def test_stopped_inspection_keeps_the_repository_range_and_requires_original_retirement(
+    custody, tmp_path_factory, monkeypatch
+):
+    owner, _factory = custody
+    scratch = tmp_path_factory.mktemp("retired-slot")
+    path = scratch / "unit"
+    path.mkdir()
+    companion = scratch / "companion"
+    companion.touch(mode=0o600)
+    original = object.__new__(WorkerUnitPin)
+    original.fd = os.open(path, os.O_PATH | os.O_DIRECTORY)
+
+    # The source fixture supplies the manager's live cgroup projection.
+    # Exit, deletion of the pinned directory, pidfds and archive ranges are real.
+    def observed(pin, peer):
+        peer.check()
+        assert os.path.samestat(os.fstat(pin.fd), path.stat())
+
+    monkeypatch.setattr(WorkerUnitPin, "require_live", observed)
+    try:
+        with _worker(companion) as (child, peer):
+            scope = _scope().model_copy(update={"worker_incarnation_id": peer.identity.instance_id})
+            stamp = os.fstat(original.fd)
+            original.origin = cast(
+                "Any",
+                SimpleNamespace(
+                    worker=peer.identity,
+                    attempt_id=scope.attempt_id,
+                    execution_id=scope.execution_id,
+                    selection_digest=owner.identity.selection_digest,
+                    controller_pid=os.getpid(),
+                    controller_start_ticks=owner.identity.process.start_ticks,
+                    worker_cgroup=str(path),
+                    worker_cgroup_device=stamp.st_dev,
+                    worker_cgroup_inode=stamp.st_ino,
+                ),
+            )
+            grant = _reserve(owner, scope=scope)
+            grant.attach_producer(peer, original)
+            grant.issue()
+            with pytest.raises(OperationError), grant.inspect_stopped_producer(peer, original):
+                pytest.fail("live original was observed as retired")
+            child.terminate()
+            child.wait(timeout=10)
+            with pytest.raises(JobProtocolError), grant.inspect_stopped_producer(peer, original):
+                pytest.fail("the original directory still exists")
+            path.rmdir()
+            path.mkdir()
+            second = _reserve(owner, RepositoryIdentity.of("dataset", "org/other"))
+            second.issue()
+            offset = repository_range(scope.target, _REPO)
+            with grant.inspect_stopped_producer(peer, original) as check:
+                check()
+                with pytest.raises(OperationError), grant.inspect_stopped_producer(peer, original):
+                    pytest.fail("two observers entered one reservation")
+                assert _contender(owner.transition_interlock().path, offset) == 73
+                second.retire(_checked)
+                assert _contender(owner.transition_interlock().path, offset) == 73
+            with pytest.raises(OperationError):
+                check()
+            grant.retire(_checked)
+            assert _contender(owner.transition_interlock().path, offset) == 0
+    finally:
+        original.close()
 
 
 def test_legacy_before_transition_and_same_description_fallback(tmp_path):

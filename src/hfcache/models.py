@@ -726,6 +726,10 @@ class TransactionJournal(VersionedModel):
         return self
 
     @property
+    def last_checkpoint_name(self) -> str | None:
+        return self.checkpoints[-1].name if self.checkpoints else None
+
+    @property
     def is_resolved(self) -> bool:
         """Whether recovery can leave this journal alone."""
         return self.state in {"committed", "failed"}

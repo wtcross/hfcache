@@ -265,6 +265,27 @@ def test_broker_manifest_renderer_is_reproducible_and_only_proposes(launcher, tm
     }
 
 
+def test_capsule_keeps_a_headless_runtime_and_refuses_unqualified_elf(tmp_path):
+    builder = runpy.run_path(str(CAPSULE_BUILDER))
+    tkinter = tmp_path / "lib/python3.14/lib-dynload/_tkinter.cpython-314-x86_64-linux-gnu.so"
+    tcl = tmp_path / "lib/libtcl9.0.so"
+    runtime = tmp_path / "lib/python3.14/site-packages/a_server_module.py"
+    for member in (tkinter, tcl, runtime):
+        member.parent.mkdir(parents=True, exist_ok=True)
+        member.write_bytes(b"\x7fELF" if member != runtime else b"pass\n")
+
+    builder["reproducible_runtime"](tmp_path)
+
+    assert not tkinter.exists()
+    assert not tcl.exists()
+    assert runtime.read_bytes() == b"pass\n"
+    builder["check_runtime_elf"](tmp_path)
+    unsupported = tmp_path / "lib/unsupported.so"
+    unsupported.write_bytes(b"\x7fELF")
+    with pytest.raises(ValueError, match="unsupported native capsule ELF member: lib/unsupported"):
+        builder["check_runtime_elf"](tmp_path)
+
+
 def test_capsule_seal_has_exact_public_entry_and_canonical_manifest(tmp_path):
     builder = runpy.run_path(str(CAPSULE_BUILDER))
     fixture = (

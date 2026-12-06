@@ -369,6 +369,15 @@ policy cannot swallow it as an ordinary repository failure. Verify acknowledges 
 exact publication identity before hashing. Neither callback holds a SQL transaction
 across archive or Hub I/O.
 
+Native revision Verify follows decision 184. It hashes outside the target
+commit range. The original issuer records the authenticated joined hashing
+receipt in SQLite when it first supplies a verification-catalog sample. The
+worker rebuilds the report and catalog, then holds the target commit range
+only to recheck that sample and write both artifacts. A changed version
+returns `resample` before either write. The issuer acknowledges completion
+only after the commit guard receives the worker's applied confirmation.
+Stopped recovery uses the retained receipt to reconcile interrupted writes.
+
 Catalog labels are a separate complete, bounded current-Library metadata snapshot.
 It contains actual identity/version, enabled state, desired revision and tags; it
 cannot replace execution configuration or its fingerprint. Complete frozen bare
@@ -582,6 +591,10 @@ For a scoped fixture, add `--effect-launcher "$RELEASE/scripts/launch-native-eff
 to the writer and verifier render commands. Qualify a single slot first.
 Increase the slot count only within the qualified workflow and phase budgets
 after drain, conflict exclusion and stale-owner recovery have been demonstrated.
+For a replenished publication writer, render its stable supervisor and each
+numbered worker separately. Qualify those fragments and the independent observer
+before commissioning the initial workers. See [commissioning a disposable native
+effect cohort](archive-ownership.md#commissioning-a-disposable-native-effect-cohort).
 
 Use the canonical `hfcache:hfcache` account with the enrolled service UID/GID,
 and both `authority.jobs` UIDs equal to the API UID. The writer and verifier use

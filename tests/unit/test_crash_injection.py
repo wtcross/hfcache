@@ -40,7 +40,7 @@ from hfcache.identity import (
 )
 from hfcache.locking import exclusive_lock, lock_path
 from hfcache.manifests import RevisionManifest
-from hfcache.models import RepairCleanup, RepairRetirementRecord
+from hfcache.models import RepairRetirementRecord
 from hfcache.paths import ArchiveLayout, RepositoryLayout
 from hfcache.publication import publish_current_reference, read_reference, retained_references
 from hfcache.recovery import apply_recovery, plan_recovery
@@ -1400,8 +1400,50 @@ def test_a_repair_interrupted_between_the_two_ref_switches_is_completed(
     apply(layout, config)
 
     assert read_reference(layout, repository.current_ref).publication_id == switched.publication_id
-    assert read_journal(layout, layout.journal(_txn(prepared.remediations[0].transaction_id)))
-    assert open_journals(layout) == ()
+    (original,) = open_journals(layout)
+    assert original.journal.transaction_id == prepared.remediations[0].transaction_id
+    assert original.journal.checkpoints[-1].name == "repair_committed"
+    (retirement,) = pending_cleanups(layout)
+    assert retirement.record.retired_publication_id == current.publication_id
+    assert retirement.record.replacement_publication_id == switched.publication_id
+    assert retirement.record.grace_expires_at - retirement.record.retired_at == timedelta(
+        hours=config.repair.retired_instance_grace_hours
+    )
+    assert plan(layout, now=retirement.record.retired_at).remediations[0].remedy == "wait"
+    assert (layout.published / current.tree).is_dir()
+
+
+@pytest.mark.parametrize("changed", ["current", "revision", "manifest", "retirement policy"])
+def test_repair_rechecks_originals_across_reference_switches(
+    client, layout, config, monkeypatch, changed
+):
+    sync(client, layout, config, only_model(config))
+    damage(layout, SHA_A)
+    restore = crash_at(monkeypatch, repair_module, "publish_current_reference")
+    with pytest.raises(CrashError):
+        repair(client, layout, config)
+    restore()
+    (original,) = open_journals(layout)
+    transaction = layout.journal(_txn(original.journal.transaction_id))
+    repository = layout.repository(MODEL)
+    revision = repository.revision_ref(CommitSha(SHA_A))
+    current = repository.current_ref
+    ref = read_reference(layout, current)
+    source = layout.published / ref.manifest
+    if changed == "retirement policy":
+        legacy = json.loads(transaction.read_bytes())
+        for key in ("repair_selection", "repair_selection_version"):
+            del legacy["checkpoints"][0]["evidence"][key]
+        transaction.write_text(json.dumps(legacy), encoding="utf-8")
+    else:
+        path = {"current": current, "revision": revision, "manifest": source}[changed]
+        path.write_bytes(path.read_bytes() + b"\n")
+    observed = [p.read_bytes() for p in (transaction, current, revision, source)]
+    assert plan(layout).blocked
+    with pytest.raises(SafetyError):
+        apply(layout, config)
+    assert [p.read_bytes() for p in (transaction, current, revision, source)] == observed
+    assert pending_cleanups(layout) == ()
 
 
 def test_an_interrupted_repair_whose_replacement_is_damaged_switches_nothing(
@@ -1454,9 +1496,7 @@ def test_a_repair_interrupted_before_the_rename_changes_nothing_and_rolls_back(
     assert list(layout.quarantine.iterdir()), "the staged replacement is preserved"
 
 
-def test_a_repair_whose_cleanup_already_ran_only_needs_its_journal_closed(client, layout, config):
-    """A previous cleanup got as far as marking the record complete and then
-    stopped; there is nothing left to move."""
+def test_a_completion_claim_preserves_an_unmoved_retired_instance(client, layout, config):
     sync(client, layout, config, only_model(config))
     damage(layout, SHA_A)
     outcome = repair(client, layout, config, now=NOW)
@@ -1470,12 +1510,12 @@ def test_a_repair_whose_cleanup_already_ran_only_needs_its_journal_closed(client
     pending.path.write_text(json.dumps(completed), encoding="utf-8")
 
     prepared = plan(layout, now=NOW + timedelta(hours=GRACE_HOURS + 1))
-    assert prepared.remediations[0].remedy == "close_journal"
-
-    apply(layout, config, now=NOW + timedelta(hours=GRACE_HOURS + 1))
-
-    assert read_journal(layout, layout.journal(_txn(outcome.transaction_id))).journal.state == (
-        "committed"
+    assert prepared.blocked
+    with pytest.raises(SafetyError):
+        apply(layout, config, now=NOW + timedelta(hours=GRACE_HOURS + 1))
+    assert (layout.root / pending.record.retired_tree).is_dir()
+    assert (
+        read_journal(layout, layout.journal(_txn(outcome.transaction_id))).journal.state == "open"
     )
 
 
@@ -1512,23 +1552,22 @@ def test_a_repair_whose_cleanup_really_did_complete_still_closes(client, layout,
     """The other half of `REP-001`: a *readable* record marked complete is the
     case `close_journal` is actually for, and it still works."""
     sync(client, layout, config, only_model(config))
-    repair(client, layout, config, commit_sha=SHA_A)
+    outcome = repair(client, layout, config, commit_sha=SHA_A, now=NOW)
     (pending,) = pending_cleanups(layout)
-    completed = pending.record.model_copy(
-        update={
-            "cleanup": RepairCleanup(
-                completed_at=datetime.now(UTC),
-                quarantine_path=".store/quarantine/x",
-                state="completed",
-            )
-        }
+    identifier = _txn(outcome.transaction_id)
+    finish_cleanup(
+        layout,
+        Transaction(layout, read_journal(layout, layout.journal(identifier))),
+        pending,
+        now=pending.record.grace_expires_at,
     )
-    pending.path.write_text(completed.model_dump_json(), encoding="utf-8")
 
     prepared = plan(layout)
 
     entry = next(item for item in prepared.remediations if item.operation == "repair")
     assert entry.remedy == "close_journal"
+    apply(layout, config)
+    assert read_journal(layout, layout.journal(identifier)).journal.state == "committed"
 
 
 def test_a_retirement_record_that_will_not_load_never_hides_the_others(client, layout, config):
@@ -1792,6 +1831,95 @@ def test_a_move_that_already_happened_is_a_no_op_rather_than_an_error(tmp_path):
 
     assert (destination / "file").read_text(encoding="utf-8") == "evidence"
     assert not source.exists()
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_a_retirement_move_requires_exactly_one_locator(tmp_path, both):
+    source, destination = tmp_path / "original", tmp_path / "retired"
+    if both:
+        source.write_bytes(b"original")
+        destination.write_bytes(b"preserve")
+    with pytest.raises(SafetyError):
+        repair_module._rename_once(source, destination, mode=0o700)
+    if both:
+        assert source.read_bytes() == b"original"
+        assert destination.read_bytes() == b"preserve"
+
+
+@pytest.mark.parametrize(
+    "checkpoint",
+    [
+        "retired_tree_quarantined",
+        "retired_manifest_archived",
+        "repair_cleanup_completed",
+    ],
+)
+def test_post_grace_cleanup_resumes_the_observed_move(
+    client, layout, config, monkeypatch, checkpoint
+):
+    sync(client, layout, config, only_model(config))
+    damage(layout, SHA_A)
+    outcome = repair(client, layout, config, now=NOW)
+    identifier = TransactionId(outcome.transaction_id)
+    journal = layout.journal(identifier)
+    (pending,) = pending_cleanups(layout)
+    old = layout.repository(MODEL).manifest(
+        CommitSha(SHA_A), PublicationId(outcome.retired_publication_id)
+    )
+    original = old.read_bytes()
+    record = Transaction.checkpoint
+
+    def stop_before_record(tx, name, **evidence):
+        if name == checkpoint:
+            raise CrashError
+        return record(tx, name, **evidence)
+
+    with monkeypatch.context() as injection:
+        injection.setattr(Transaction, "checkpoint", stop_before_record)
+        with pytest.raises(CrashError):
+            repair_module.finish_cleanup(
+                layout,
+                Transaction(layout, read_journal(layout, journal)),
+                pending,
+                now=pending.record.grace_expires_at,
+            )
+    assert remedy_for(plan(layout), "repair") == "finish_repair_cleanup"
+    apply(layout, config)
+    assert read_journal(layout, journal).journal.state == "committed"
+    assert layout.quarantine_for(identifier).is_dir()
+    assert (
+        layout.repository(MODEL)
+        .retired_manifest(CommitSha(SHA_A), PublicationId(outcome.retired_publication_id))
+        .read_bytes()
+        == original
+    )
+
+
+@pytest.mark.parametrize("change", ["reference", "record", "early preview", "missing manifest"])
+def test_recheck_retirement_before_applying_preview(client, layout, config, change):
+    sync(client, layout, config, only_model(config))
+    repository = layout.repository(MODEL)
+    original = repository.current_ref.read_bytes()
+    damage(layout, SHA_A)
+    now = datetime.now(UTC) if change == "early preview" else NOW
+    outcome = repair(client, layout, config, now=now)
+    (pending,) = pending_cleanups(layout)
+    prepared = plan(layout, now=pending.record.grace_expires_at)
+    if change == "reference":
+        repository.current_ref.write_bytes(original)
+    elif change == "record":
+        record = json.loads(pending.path.read_bytes())
+        record["reason"] = "changed_after_preview"
+        pending.path.write_text(json.dumps(record), encoding="utf-8")
+    elif change == "missing manifest":
+        path = repository.manifest(CommitSha(SHA_A), PublicationId(outcome.retired_publication_id))
+        path.rename(path.with_suffix(".preserved"))
+    before = set(layout.transactions.iterdir())
+    with pytest.raises(SafetyError):
+        apply_recovery(layout, prepared, envelope=envelope(config), started_at=datetime.now(UTC))
+    assert set(layout.transactions.iterdir()) == before
+    assert (layout.root / pending.record.retired_tree).is_dir()
+    assert not layout.quarantine_for(TransactionId(outcome.transaction_id)).exists()
 
 
 def test_a_second_cleanup_of_the_same_transaction_is_refused_by_its_journal(client, layout, config):

@@ -38,13 +38,15 @@ An open journal is also the only durable record `recover` can find on its own,
 which is what stops a deferred cleanup from being forgotten.
 """
 
+import hashlib
+import os
 import shutil
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, final
 
-from hfcache.errors import IntegrityError, Problem, RetentionError
+from hfcache.errors import IntegrityError, Problem, RetentionError, SafetyError
 from hfcache.hashing import FileDigest, sha256_file, sha256_identified_file
 from hfcache.hub import TreeEntry, delete_cache_revision
 from hfcache.identity import (
@@ -57,7 +59,8 @@ from hfcache.identity import (
 )
 from hfcache.locking import require_effect_owner
 from hfcache.manifests import RepairProvenance, RevisionManifest
-from hfcache.models import Reference, RepairCleanup, RepairRetirementRecord
+from hfcache.metadata import MetadataReader
+from hfcache.models import Reference, RepairCleanup, RepairRetirementRecord, dump, load
 from hfcache.paths import RepositoryLayout
 from hfcache.publication import (
     PUBLISHED_DIRECTORY_MODE,
@@ -74,6 +77,8 @@ from hfcache.publication import (
     stage_file,
     staged_path,
 )
+from hfcache.publication_comparison import observe_reference, reference_for
+from hfcache.repair_comparison import RepairSelection, conflict, recorded_selection
 from hfcache.storage import fsync_directory, read_model, write_model
 from hfcache.sync import HashedFile, HashedSnapshot, Timeline, build_manifest
 from hfcache.transactions import Transaction, open_transaction
@@ -86,7 +91,7 @@ if TYPE_CHECKING:
     from hfcache.config import ApplicationConfig
     from hfcache.hub import HubClient
     from hfcache.identity import RunId
-    from hfcache.metadata import MetadataReader
+    from hfcache.models import TransactionJournal
     from hfcache.paths import ArchiveLayout
 
 __all__ = [
@@ -222,6 +227,7 @@ def repair_revision(  # noqa: PLR0913, PLR0915 - §7.5's fifteen checkpoints, in
         code="HFVER007",
     )
 
+    selection = RepairSelection.capture(repository, reference, original, config.repair)
     transaction_id = new_transaction_id()
     transaction = open_transaction(
         layout,
@@ -242,6 +248,8 @@ def repair_revision(  # noqa: PLR0913, PLR0915 - §7.5's fifteen checkpoints, in
     # move both and this journal outlives them (decision 53).
     transaction.checkpoint(
         "evidence_preserved",
+        repair_selection_version=1,
+        repair_selection=selection.model_dump(mode="json"),
         corrupt_instance=str(layout.archive_relative(repository.instance(commit_sha, retired))),
         original_manifest=str(layout.archive_relative(repository.manifest(commit_sha, retired))),
         findings=list(_evidence(layout, identity, commit_sha)),
@@ -338,6 +346,7 @@ def repair_revision(  # noqa: PLR0913, PLR0915 - §7.5's fifteen checkpoints, in
         # — so a suffix here would make every `recover` in that window report
         # `HFTXN003` against a repair that succeeded.
         pending_manifest=str(layout.archive_relative(pending)),
+        replacement_manifest_sha256=sha256_file(pending).digest,
     )
 
     instance = repository.instance(commit_sha, replacement_id)
@@ -364,19 +373,11 @@ def repair_revision(  # noqa: PLR0913, PLR0915 - §7.5's fifteen checkpoints, in
         manifest_sha256=sha256_file(published_manifest).digest,
     )
 
-    replacement_reference = Reference(
-        commit_sha=commit_sha,
-        manifest=str(repository.manifest_reference(commit_sha, replacement_id)),
-        publication_generation=manifest.publication_generation,
-        publication_id=replacement_id,
-        repository_id=identity.id,
-        repository_type=identity.type,
-        tree=str(repository.tree_reference(commit_sha, replacement_id)),
-        updated_at=verified,
-    )
+    replacement_reference = reference_for(repository, manifest)
     _reverify(layout, identity, replacement_reference, manifest, instance)
     transaction.checkpoint("replacement_reverified", file_count=manifest.file_count)
 
+    selection.check(repository, transaction.journal, manifest)
     publish_revision_reference(layout, replacement_reference)
     transaction.checkpoint(
         "revision_ref_switched",
@@ -384,82 +385,149 @@ def repair_revision(  # noqa: PLR0913, PLR0915 - §7.5's fifteen checkpoints, in
         publication_id=replacement_id,
     )
 
+    selection.check(repository, transaction.journal, manifest)
     switched = _switch_current(layout, repository, replacement_reference)
     transaction.checkpoint(
         "current_ref_switched",
         current_ref_path=str(layout.archive_relative(repository.current_ref)),
         switched=switched,
+        retired_at=(now or _now()).isoformat(),
     )
 
-    catalog_path = publish_catalog(layout, rebuild_catalog(layout, generated_at=stamp))
-    transaction.checkpoint(
-        "catalog_rebuilt", catalog_path=str(layout.archive_relative(catalog_path))
-    )
+    # Consumer grace starts after the last public reference switch.
+    return finish_switched_repair(transaction, manifest, selection)
 
-    record_path = _write_retirement(
+
+def finish_switched_repair(
+    transaction: Transaction, manifest: RevisionManifest, selection: RepairSelection
+) -> RepairOutcome:
+    """Record steps 11-15 on the original repair and keep it open throughout its grace."""
+    layout = transaction.layout
+    repository = layout.repository(manifest.identity)
+    journal = transaction.journal
+    transaction_id = TransactionId(journal.transaction_id)
+    commit_sha = CommitSha(manifest.commit_sha)
+    replacement_id = PublicationId(manifest.publication_id)
+    retired = PublicationId(selection.selected.publication_id)
+    grace_hours = selection.grace.retired_instance_grace_hours
+    provenance = manifest.repair
+    if provenance is None or "current_ref_switched" not in {c.name for c in journal.checkpoints}:
+        raise conflict(repository, "the repair has no completed reference switch")
+    selection.check(repository, journal, manifest)
+    retired_at = switch_time(repository, journal)
+    if journal.last_checkpoint_name == "current_ref_switched":
+        catalog_path = publish_catalog(layout, rebuild_catalog(layout, generated_at=retired_at))
+        transaction.checkpoint(
+            "catalog_rebuilt", catalog_path=str(layout.archive_relative(catalog_path))
+        )
+
+    record_path = repository.retirement_record(commit_sha, retired)
+    reader = MetadataReader(layout.root)
+    try:
+        original_record = reader.read(record_path)
+    except FileNotFoundError:
+        original_record = None
+    record = retirement_record(
+        layout,
         repository,
-        record=retirement_record(
-            layout,
-            repository,
-            identity=identity,
-            commit_sha=commit_sha,
-            evidence=_evidence(layout, identity, commit_sha),
-            generation=original.publication_generation,
-            reason=reason,
-            replacement_id=replacement_id,
-            retired_id=retired,
-            retired_at=stamp,
-            grace_hours=config.repair.retired_instance_grace_hours,
-            transaction_id=transaction_id,
-        ),
+        identity=manifest.identity,
         commit_sha=commit_sha,
-        retired=retired,
+        evidence=journal.checkpoints[0].evidence["findings"],
+        generation=manifest.publication_generation,
+        reason=provenance.reason,
+        replacement_id=replacement_id,
+        retired_id=retired,
+        retired_at=retired_at,
+        grace_hours=grace_hours,
+        transaction_id=transaction_id,
     )
-    transaction.checkpoint(
-        "retirement_record_written",
-        retirement_record_path=str(layout.archive_relative(record_path)),
-        grace_expires_at=grace_expiry(
-            stamp, grace_hours=config.repair.retired_instance_grace_hours
-        ).isoformat(),
-    )
-
-    # The implicated *canonical* cache revision, not the isolated one: the blob
-    # under suspicion is the one a future sync would otherwise reuse. Through the
-    # library's own API, never by path (`FS-14`).
-    delete_cache_revision(layout.hub_cache, commit_sha)
-    transaction.checkpoint("implicated_cache_revision_deleted", commit_sha=commit_sha)
-
-    # Only now, because in hardlink mode the published files *are* the isolated
-    # cache's blobs until the rename made them the archive's own directory
-    # entries. Removing the cache before the tree was durable would remove the
-    # bytes with it.
-    shutil.rmtree(cache.parent)
-    transaction.checkpoint(
-        "isolated_cache_removed",
-        isolated_cache_absent=str(layout.archive_relative(cache.parent)),
-    )
-    # Checkpoint 15's act, for the same reason a publication's checkpoint 10
-    # does it (decision 56): the tree was renamed away and the pending manifest
-    # published, so what remains under `.store/staging` is a redundant copy that
-    # `reconcile_storage` would report as unfinished work.
-    discard_staging(layout, transaction_id)
-    transaction.checkpoint(
-        "repair_committed",
-        state="committed",
-        staging_absent=str(layout.archive_relative(staging.directory)),
-    )
-    # Deliberately not committed: checkpoints 16-18 are this transaction's
-    # post-grace cleanup, and an open journal is what `recover` can find.
+    if original_record is not None and original_record != dump(record):
+        raise conflict(repository, "the retirement record differs from the original repair")
+    if transaction.journal.last_checkpoint_name == "catalog_rebuilt":
+        if original_record is None:
+            _write_retirement(repository, record=record, commit_sha=commit_sha, retired=retired)
+        transaction.checkpoint(
+            "retirement_record_written",
+            retirement_record_path=str(layout.archive_relative(record_path)),
+            grace_expires_at=record.grace_expires_at.isoformat(),
+            retirement_record_sha256=hashlib.sha256(reader.read(record_path)).hexdigest(),
+        )
+    elif (
+        original_record is None
+        or transaction.journal.checkpoints[11].evidence.get("retirement_record_sha256")
+        != hashlib.sha256(original_record).hexdigest()
+        or transaction.journal.checkpoints[11].evidence.get("grace_expires_at")
+        != record.grace_expires_at.isoformat()
+    ):
+        raise conflict(repository, "the repair lost its recorded retirement deadline")
+    _finish_repair_workspace(transaction, repository, commit_sha)
     return RepairOutcome(
         commit_sha=commit_sha,
-        grace_expires_at=grace_expiry(
-            stamp, grace_hours=config.repair.retired_instance_grace_hours
-        ),
+        grace_expires_at=record.grace_expires_at,
         replacement_publication_id=replacement_id,
         retired_publication_id=retired,
         retirement_record=str(layout.archive_relative(record_path)),
         transaction_id=transaction_id,
     )
+
+
+def _finish_repair_workspace(
+    transaction: Transaction, repository: RepositoryLayout, commit_sha: CommitSha
+) -> None:
+    journal = transaction.journal
+    transaction_id = TransactionId(journal.transaction_id)
+    layout = transaction.layout
+    reader = MetadataReader(layout.root)
+    if transaction.journal.last_checkpoint_name == "retirement_record_written":
+        delete_cache_revision(layout.hub_cache, commit_sha)
+        transaction.checkpoint("implicated_cache_revision_deleted", commit_sha=commit_sha)
+    if transaction.journal.last_checkpoint_name == "implicated_cache_revision_deleted":
+        cache = layout.repair_cache_for(transaction_id)
+        try:
+            contents = reader.entries(cache.parent, missing_ok=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if any(item.path != cache or not stat.S_ISDIR(item.info.st_mode) for item in contents):
+                raise conflict(repository, "unexplained isolated repair cache contents")
+            shutil.rmtree(cache.parent)
+            fsync_directory(cache.parent.parent)
+        transaction.checkpoint(
+            "isolated_cache_removed",
+            isolated_cache_absent=str(layout.archive_relative(cache.parent)),
+        )
+    if transaction.journal.last_checkpoint_name == "isolated_cache_removed":
+        staging = layout.staging_for(transaction_id)
+        try:
+            contents = reader.entries(staging.directory, missing_ok=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if (
+                [item.path for item in contents] != [staging.manifest]
+                or not stat.S_ISREG(contents[0].info.st_mode)
+                or sha256_file(staging.manifest).digest
+                != journal.checkpoints[4].evidence.get("replacement_manifest_sha256")
+            ):
+                raise conflict(repository, "unexplained repair staging contents")
+            discard_staging(layout, transaction_id)
+        transaction.checkpoint(
+            "repair_committed",
+            state="committed",
+            staging_absent=str(layout.archive_relative(staging.directory)),
+        )
+
+
+def switch_time(repository: RepositoryLayout, journal: TransactionJournal) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(journal.checkpoints[9].evidence["retired_at"])
+    except (IndexError, KeyError, TypeError, ValueError) as error:
+        raise conflict(
+            repository, "the original post-switch retirement time is unavailable"
+        ) from error
+    if stamp.utcoffset() != timedelta(0):
+        raise conflict(repository, "the original repair switch time must be UTC")
+    return stamp
 
 
 def _verify_against_original(
@@ -665,6 +733,117 @@ class PendingCleanup:
         return now >= self.record.grace_expires_at
 
 
+def checked_retirement(layout: ArchiveLayout, journal: TransactionJournal) -> PendingCleanup:
+    """Join the exact retirement deadline and source/destination to this original repair."""
+    if (
+        not journal.commit_sha
+        or not journal.publication_id
+        or not journal.repository_type
+        or not journal.repository_id
+    ):
+        message = "repair journal lacks its original publication identity"
+        raise SafetyError.single(message, code="HFTXN003", location=journal.transaction_id)
+    repo = layout.repository(RepositoryIdentity.of(journal.repository_type, journal.repository_id))
+    commit, retired = CommitSha(journal.commit_sha), PublicationId(journal.publication_id)
+    path = repo.retirement_record(commit, retired)
+    reader = MetadataReader(layout.root)
+    raw = reader.read(path)
+    record = load(RepairRetirementRecord, raw, error=SafetyError, code="HFTXN003")
+    steps = {c.name: c.evidence for c in journal.checkpoints}
+    replacement = PublicationId(record.replacement_publication_id)
+    target = layout.quarantine_for(TransactionId(journal.transaction_id))
+    old_tree = repo.instance(commit, retired)
+    old_manifest = repo.manifest(commit, retired)
+    archived = repo.retired_manifest(commit, retired)
+    if (
+        "repair_committed" not in steps
+        or (record.repository_type, record.repository_id) != (repo.identity.type, repo.identity.id)
+        or (record.commit_sha, record.retired_publication_id, record.transaction_id)
+        != (commit, retired, journal.transaction_id)
+        or record.retired_tree != str(layout.archive_relative(old_tree))
+        or record.replacement_tree
+        != str(layout.archive_relative(repo.instance(commit, replacement)))
+        or journal.checkpoints[8].evidence.get("publication_id") != replacement
+        or journal.checkpoints[11].evidence.get("retirement_record_path")
+        != str(layout.archive_relative(path))
+        or journal.checkpoints[11].evidence.get("grace_expires_at")
+        != record.grace_expires_at.isoformat()
+    ):
+        raise conflict(repo, "retirement record conflicts with the original repair journal")
+    for ref_path in (repo.revision_ref(commit), repo.current_ref):
+        ref, _ = observe_reference(reader, repo, ref_path)
+        if ref is not None and (ref.commit_sha, ref.publication_id) == (commit, retired):
+            raise conflict(repo, "the retired instance is referenced again")
+    moved = _cleanup_location(reader, old_tree, target, directory=True)
+    filed = _cleanup_location(reader, old_manifest, archived, directory=False)
+    complete = record.cleanup.state == "completed"
+    if (
+        ("retired_tree_quarantined" in steps and not moved)
+        or ("retired_manifest_archived" in steps and not filed)
+        or (filed and "retired_tree_quarantined" not in steps)
+        or (
+            complete
+            and (
+                "retired_manifest_archived" not in steps
+                or record.cleanup.quarantine_path != str(layout.archive_relative(target))
+                or record.cleanup.completed_at is None
+                or record.cleanup.completed_at < record.grace_expires_at
+            )
+        )
+        or ("repair_cleanup_completed" in steps and not complete)
+    ):
+        raise conflict(repo, "retirement cleanup differs from the original filesystem checkpoint")
+    retired_raw = reader.read(archived if filed else old_manifest)
+    retired_manifest = load(RevisionManifest, retired_raw, error=SafetyError, code="HFTXN003")
+    if (
+        retired_manifest.identity != repo.identity
+        or retired_manifest.commit_sha != commit
+        or retired_manifest.publication_id != retired
+        or retired_manifest.publication_generation != record.publication_generation
+        or list(record.evidence) != steps["evidence_preserved"].get("findings")
+    ):
+        raise conflict(repo, "the retired manifest or findings differ from the original repair")
+    if (
+        {"repair_selection_version", "repair_selection"}.intersection(steps["evidence_preserved"])
+        or "replacement_manifest_sha256" in steps["staging_built"]
+        or "retired_at" in steps["current_ref_switched"]
+        or "retirement_record_sha256" in steps["retirement_record_written"]
+    ):
+        selection = recorded_selection(repo, journal)
+        original = record.model_copy(update={"cleanup": RepairCleanup()})
+        if (
+            record.retired_at != switch_time(repo, journal)
+            or record.grace_expires_at
+            != grace_expiry(
+                record.retired_at, grace_hours=selection.grace.retired_instance_grace_hours
+            )
+            or record.publication_generation != selection.selected.publication_generation
+            or hashlib.sha256(retired_raw).hexdigest() != selection.manifest_digest
+            or raw != dump(record)
+            or hashlib.sha256(dump(original)).hexdigest()
+            != steps["retirement_record_written"].get("retirement_record_sha256")
+        ):
+            raise conflict(repo, "the original retired manifest or grace period changed")
+    return PendingCleanup(record=record, path=path)
+
+
+def _cleanup_location(
+    reader: MetadataReader, original: Path, destination: Path, *, directory: bool
+) -> bool:
+    paths = []
+    for path in (original, destination):
+        try:
+            fd = reader.open(path, directory=directory, metadata_only=True)
+        except FileNotFoundError:
+            continue
+        os.close(fd)
+        paths.append(path)
+    if len(paths) != 1:
+        message = "the retired artifact must occupy exactly one original or archived locator"
+        raise SafetyError.single(message, code="HFTXN003", location=str(original))
+    return paths[0] == destination
+
+
 def pending_cleanups(
     layout: ArchiveLayout, *, reader: MetadataReader | None = None
 ) -> tuple[PendingCleanup, ...]:
@@ -764,6 +943,21 @@ def finish_cleanup(
     """
     require_effect_owner()
     stamp = now or _now()
+    if (
+        transaction.journal.state != "open"
+        or transaction.journal.last_checkpoint_name == "repair_cleanup_completed"
+    ):
+        message = "the repair journal has already completed its cleanup"
+        raise SafetyError.single(
+            message, code="HFTXN002", location=transaction.journal.transaction_id
+        )
+    if checked_retirement(layout, transaction.journal) != pending or not pending.is_due(stamp):
+        message = (
+            "the current original retirement and its expired deadline are required for cleanup"
+        )
+        raise SafetyError.single(
+            message, code="HFTXN003", location=transaction.journal.transaction_id
+        )
     record = pending.record
     identity = RepositoryIdentity.of(record.repository_type, record.repository_id)
     repository = RepositoryLayout(archive=layout, identity=identity)
@@ -772,38 +966,46 @@ def finish_cleanup(
 
     quarantine = layout.quarantine_for(TransactionId(record.transaction_id))
     tree = repository.instance(commit, retired)
-    _rename_once(tree, quarantine, mode=QUARANTINE_MODE)
-    transaction.checkpoint(
-        "retired_tree_quarantined",
-        quarantine_path=str(layout.archive_relative(quarantine)),
-        retired_tree_absent=str(layout.archive_relative(tree)),
-    )
+    if transaction.journal.last_checkpoint_name == "repair_committed":
+        _rename_once(tree, quarantine, mode=QUARANTINE_MODE)
+        transaction.checkpoint(
+            "retired_tree_quarantined",
+            quarantine_path=str(layout.archive_relative(quarantine)),
+            retired_tree_absent=str(layout.archive_relative(tree)),
+        )
 
     manifest = repository.manifest(commit, retired)
     archived = repository.retired_manifest(commit, retired)
-    _rename_once(manifest, archived, mode=RETIREMENT_MODE)
-    transaction.checkpoint(
-        "retired_manifest_archived",
-        archived_manifest_path=str(layout.archive_relative(archived)),
-        retired_manifest_absent=str(layout.archive_relative(manifest)),
-    )
+    if transaction.journal.last_checkpoint_name == "retired_tree_quarantined":
+        if checked_retirement(layout, transaction.journal) != pending:
+            raise conflict(repository, "retirement changed after the tree moved")
+        _rename_once(manifest, archived, mode=RETIREMENT_MODE)
+        transaction.checkpoint(
+            "retired_manifest_archived",
+            archived_manifest_path=str(layout.archive_relative(archived)),
+            retired_manifest_absent=str(layout.archive_relative(manifest)),
+        )
 
-    completed = record.model_copy(
-        update={
-            "cleanup": RepairCleanup(
-                completed_at=stamp,
-                quarantine_path=str(layout.archive_relative(quarantine)),
-                state="completed",
-            )
-        }
-    )
-    write_model(
-        pending.path,
-        RepairRetirementRecord.model_validate(completed.model_dump(mode="json")),
-        mode=RETIREMENT_FILE_MODE,
-        code="HFRET009",
-        error=RetentionError,
-    )
+    if checked_retirement(layout, transaction.journal) != pending:
+        raise conflict(repository, "retirement changed after the manifest moved")
+    if record.cleanup.state == "pending":
+        completed = record.model_copy(
+            update={
+                "cleanup": RepairCleanup(
+                    completed_at=stamp,
+                    quarantine_path=str(layout.archive_relative(quarantine)),
+                    state="completed",
+                )
+            }
+        )
+        write_model(
+            pending.path,
+            RepairRetirementRecord.model_validate(completed.model_dump(mode="json")),
+            mode=RETIREMENT_FILE_MODE,
+            code="HFRET009",
+            error=RetentionError,
+        )
+        fsync_directory(pending.path.parent)
     transaction.checkpoint(
         "repair_cleanup_completed",
         retirement_record_path=str(layout.archive_relative(pending.path)),
@@ -824,8 +1026,25 @@ def _rename_once(source: Path, destination: Path, *, mode: int) -> None:
     """
     try:
         destination.parent.mkdir(mode=mode, parents=True, exist_ok=True)
-        if source.exists() and not destination.exists():
+        try:
+            source_stat = source.lstat()
+        except FileNotFoundError:
+            source_stat = None
+        try:
+            destination_stat = destination.lstat()
+        except FileNotFoundError:
+            destination_stat = None
+        occupant = source_stat or destination_stat
+        if (
+            (source_stat is None) == (destination_stat is None)
+            or occupant is None
+            or not (stat.S_ISREG(occupant.st_mode) or stat.S_ISDIR(occupant.st_mode))
+        ):
+            message = "the retirement move requires one original or archived artifact"
+            raise SafetyError.single(message, code="HFTXN003", location=str(destination))
+        if source_stat is not None:
             source.rename(destination)
+        fsync_directory(source.parent)
         fsync_directory(destination.parent)
     except OSError as exc:
         message = f"{source} could not be moved to {destination}: {exc.strerror}"

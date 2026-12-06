@@ -67,7 +67,7 @@ if TYPE_CHECKING:
     from hfcache.job_protocol import WorkerIdentity, WorkerRole
     from hfcache.job_recovery import DescendantFence
     from hfcache.job_target_execution import NativeJobTargets
-    from hfcache.job_target_recovery import RecoveryHello
+    from hfcache.job_target_recovery import GrantWitness, RecoveryHello
     from hfcache.native_issuer_fixture import HeldNativeIssuerFixtureStartup
     from hfcache.server_config import InstalledPolicy, ServerConfig
     from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
@@ -1034,7 +1034,7 @@ class AuthorityRuntime:
         except OSError, HfcacheError:
             return False
 
-    def _execution_guard(self) -> AuthorityMaintenanceGuard:
+    def _execution_guard(self, *, native: bool = False) -> AuthorityMaintenanceGuard:
         from hfcache.authority_fencing import load_cgroup_guard  # noqa: PLC0415
 
         identity, settings, controller = (
@@ -1044,7 +1044,9 @@ class AuthorityRuntime:
         )
         if identity is None or settings is None or controller is None:
             raise unavailable()
-        guard = None if self._maintenance is None else self._maintenance(self.startup_lock)
+        guard = (
+            None if native or self._maintenance is None else self._maintenance(self.startup_lock)
+        )
         if guard is None:
             if settings.qualification_file is None:
                 raise unavailable()
@@ -1202,11 +1204,34 @@ class AuthorityRuntime:
             if parent >= 0:
                 os.close(parent)
 
+    @staticmethod
+    def _require_original_grant(
+        controller: JobController, witness: GrantWitness, worker: WorkerIdentity
+    ) -> None:
+        grant = witness.grant
+        origin = controller.recovery_origin(grant.attempt_id)
+        if (
+            origin.worker != worker
+            or origin.qualification_digest != witness.provider.qualification_digest
+            or any(
+                getattr(grant, name) != value
+                for name, value in origin.model_dump(
+                    exclude={"worker", "qualification_digest"}
+                ).items()
+            )
+        ):
+            raise unavailable()
+        if (grant.controller_pid, grant.controller_start_ticks, grant.execution_id) != (
+            os.getpid(),
+            controller._physical.start_ticks,  # noqa: SLF001
+            controller.binding.execution_id,
+        ):
+            raise unavailable()
+
     def _recover_target(
         self, connection: socket.socket, peer: PeerProcess, hello: RecoveryHello
     ) -> None:
         """Preserve this original registered SQL/API owner during offline inspection."""
-        from hfcache.authority_fencing import load_cgroup_guard  # noqa: PLC0415
         from hfcache.job_target import TARGET_JOB_VERSION  # noqa: PLC0415
         from hfcache.job_target_recovery import GrantWitness, RemoteInspection  # noqa: PLC0415
 
@@ -1241,65 +1266,53 @@ class AuthorityRuntime:
             observer_pid=peer.identity.pid,
             observer_start=peer.identity.start_ticks,
         )
-        grant = witness.grant
-        origin = controller.recovery_origin(hello.attempt_id)
-        if (
-            origin.worker != worker
-            or origin.qualification_digest != witness.provider.qualification_digest
-            or any(
-                getattr(grant, name) != value
-                for name, value in origin.model_dump(
-                    exclude={"worker", "qualification_digest"}
-                ).items()
-            )
-        ):
-            raise unavailable()
-        if (grant.controller_pid, grant.controller_start_ticks, grant.execution_id) != (
-            os.getpid(),
-            controller._physical.start_ticks,  # noqa: SLF001
-            controller.binding.execution_id,
-        ):
-            raise unavailable()
+        self._require_original_grant(controller, witness, worker)
         witness.observer(peer.identity)
         peer.check()
-        guard = load_cgroup_guard(
-            settings.qualification_file,
-            identity_digest=identity_digest(selection),
-            expected_interlocks=runtime_interlocks(
-                self.server, api_instance_lock_path=self.startup_lock.path
-            ),
-            borrowed_startup=self.startup_lock,
-        )
-        original = controller.scope_interlock()
-        if original is not None:
-            guard = guard.with_archive(original)
-        with guard.hold("target_recovery", identity_digest(selection)) as live:
-            self.require_writable()
-            owner = live.borrow_archive_lock()
-            with owner.hold(locking.lock_path()):
+        physical = False
+        if attempt["scoped"] and controller._has_capacity_schema:  # noqa: SLF001
+            from hfcache.job_capacity import read_allocation  # noqa: PLC0415
 
-                def original_owner() -> None:
+            physical = read_allocation(controller.index, hello.attempt_id) is not None
+        dispatcher = controller._effects  # noqa: SLF001
+        effect = dispatcher.active.get(hello.attempt_id) if dispatcher is not None else None
+        with ExitStack() as custody:
+            if physical and effect is not None and effect.unit is not None:
+                from hfcache.job_slot_recovery import observe_stopped_slot  # noqa: PLC0415
+
+                def selected() -> None:
+                    self.startup_lock.validate()
                     self.require_writable()
+
+                live = custody.enter_context(observe_stopped_slot(controller, witness, selected))
+                owner = None
+            else:
+                guard = self._execution_guard(native=True)
+                live = custody.enter_context(
+                    guard.hold("target_recovery", identity_digest(selection))
+                )
+                self.require_writable()
+                owner = live.borrow_archive_lock()
+                custody.enter_context(owner.hold(locking.lock_path()))
+
+            def original_owner() -> None:
+                self.require_writable()
+                if owner is not None:
                     owner.revalidate()
-                    controller.recovery_origin(hello.attempt_id)
+                controller.recovery_origin(hello.attempt_id)
 
-                remote = RemoteInspection(connection, peer, witness, live, original_owner)
-                physical = False
-                if attempt["scoped"] and controller._has_capacity_schema:  # noqa: SLF001
-                    from hfcache.job_capacity import read_allocation  # noqa: PLC0415
-
-                    physical = read_allocation(controller.index, hello.attempt_id) is not None
-                disposition = None
-                try:
-                    with remote.effect_observer(required=physical):
-                        disposition = controller.recover_stopped(
-                            attempt_id=hello.attempt_id, archive_lock=owner, remote=remote
-                        )
-                        remote.finish(disposition)
-                finally:
-                    remote.join()
-                    if not physical and disposition in {"adopted", "cancelled", "retry_ready"}:
-                        controller.release_origin(hello.attempt_id, joined_observer=remote)
+            remote = RemoteInspection(connection, peer, witness, live, original_owner)
+            disposition = None
+            try:
+                with remote.effect_observer(required=physical):
+                    disposition = controller.recover_stopped(
+                        attempt_id=hello.attempt_id, archive_lock=owner, remote=remote
+                    )
+                    remote.finish(disposition)
+            finally:
+                remote.join()
+                if not physical and disposition in {"adopted", "cancelled", "retry_ready"}:
+                    controller.release_origin(hello.attempt_id, joined_observer=remote)
 
     def require_writable(self) -> None:
         try:

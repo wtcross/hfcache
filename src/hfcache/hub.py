@@ -65,6 +65,7 @@ if TYPE_CHECKING:
 
     from hfcache.credentials import ResolvedToken
     from hfcache.identity import RepositoryIdentity
+    from hfcache.scoped_cache import JoinedCacheTransport
     from hfcache.scoped_hub import RepositoryTransport
     from hfcache.scoped_preparation import ScopedSyncPlan
 
@@ -134,6 +135,7 @@ class TreeEntry:
     git_oid: str | None = None
     lfs_sha256: str | None = None
     xet_hash: str | None = None
+    lfs_pointer_size: int | None = None
 
 
 @final
@@ -277,6 +279,58 @@ def scoped_member_url(plan: ScopedSyncPlan, member: str) -> str:
         revision=plan.scope.commit_sha,
         endpoint=plan.endpoint,
     )
+
+
+def joined_snapshot(plan: ScopedSyncPlan, cache: Path, transport: JoinedCacheTransport) -> Path:
+    """Use the public cache API with the original slot's joined, local-only transport."""
+    import threading  # noqa: PLC0415
+
+    import httpx  # noqa: PLC0415
+    from huggingface_hub import (  # noqa: PLC0415
+        close_session,
+        set_client_factory,
+        snapshot_download,
+    )
+
+    from hfcache.job_protocol import JobProtocolError  # noqa: PLC0415
+
+    class JoinedProgress(hub_progress):
+        monitor_interval = 0
+
+    def revoked() -> httpx.Client:
+        raise JobProtocolError
+
+    before = set(threading.enumerate())
+    # This is a single-use foreground slot. Revoke its SDK factory on every exit,
+    # including failures, before the caller may advance publication.
+    set_client_factory(
+        lambda: httpx.Client(transport=transport, trust_env=False, follow_redirects=False)
+    )
+    try:
+
+        def download(*, offline: bool) -> Path:
+            local = snapshot_download(
+                plan.scope.repository_id,
+                repo_type=plan.scope.repository_type,
+                revision=plan.scope.commit_sha,
+                cache_dir=cache,
+                endpoint=plan.endpoint,
+                token=False,
+                max_workers=1,
+                local_files_only=offline,
+                tqdm_class=JoinedProgress,
+            )
+            return _snapshot_path(local, identity=plan.scope.identity, cache_dir=cache)
+
+        snapshot = download(offline=False)
+        if snapshot != download(offline=True) or transport.refused:
+            raise JobProtocolError
+        return snapshot
+    finally:
+        set_client_factory(revoked)
+        close_session()
+        if set(threading.enumerate()) - before:
+            raise JobProtocolError
 
 
 def scoped_member_reader(
@@ -574,6 +628,7 @@ class HubClient:
         *,
         maximum_rows: int,
         check_current: Callable[[], None],
+        publication: bool = False,
     ) -> Iterator[Iterator[TreeEntry]]:
         """Stream normalized files while bounding all upstream rows, including directories."""
 
@@ -587,7 +642,7 @@ class HubClient:
                         code="HFHUB008",
                         location=identity.selector,
                     )
-                if entry := _tree_file(row, identity):
+                if entry := _tree_file(row, identity, publication=publication):
                     yield entry
                 if count % 64 == 0:
                     check_current()
@@ -930,8 +985,11 @@ def tree_entries(
     return tuple(sorted(entries, key=lambda entry: entry.path))
 
 
-def _tree_file(item: object, identity: RepositoryIdentity | None) -> TreeEntry | None:
-    if getattr(item, "size", None) is None:
+def _tree_file(
+    item: object, identity: RepositoryIdentity | None, *, publication: bool = False
+) -> TreeEntry | None:
+    size = getattr(item, "size", None)
+    if size is None:
         return None
     path = str(getattr(item, "path", "") or "")
     if not path:
@@ -941,11 +999,24 @@ def _tree_file(item: object, identity: RepositoryIdentity | None) -> TreeEntry |
             f"the tree listing is the exact path set every later step is built from"
         )
         raise SynchronizationError.single(message, code="HFHUB008", location=where)
+    lfs = getattr(item, "lfs", None)
+    if (
+        publication
+        and lfs is not None
+        and (
+            not isinstance(getattr(lfs, "sha256", None), str)
+            or type(getattr(lfs, "size", None)) is not int
+            or lfs.size != size
+        )
+    ):
+        message = "the immutable tree contains incomplete or inconsistent LFS metadata"
+        raise SynchronizationError.single(message, code="HFHUB008", location=path)
     return TreeEntry(
         path=path,
-        size=int(getattr(item, "size", 0) or 0),
+        size=int(size),
         git_oid=_text(getattr(item, "blob_id", None)),
-        lfs_sha256=_text(getattr(getattr(item, "lfs", None), "sha256", None)),
+        lfs_sha256=_text(getattr(lfs, "sha256", None)),
+        lfs_pointer_size=getattr(lfs, "pointer_size", None) if publication else None,
         xet_hash=_text(getattr(item, "xet_hash", None)),
     )
 

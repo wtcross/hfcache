@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     import socket
     from collections.abc import Callable, Iterator
 
-    from hfcache.hub import HubClient
+    from hfcache.hub import HubClient, TreeEntry
     from hfcache.scoped_preparation import FrozenScope, ScopedSyncPlan
 
 
@@ -161,6 +161,8 @@ def require_direct_members(plan: ScopedSyncPlan, client: HubClient) -> None:
         with httpx.Client(headers=_original_headers(plan, client), follow_redirects=False) as http:
             for member in plan.members:
                 response = http.head(scoped_member_url(plan, member.path))
+                if plan.publication_enrollment is not None:
+                    _require_publication_headers(response, plan, member)
                 if (
                     response.status_code != HTTPStatus.OK
                     or response.headers.get("content-encoding", "identity") != "identity"
@@ -171,6 +173,21 @@ def require_direct_members(plan: ScopedSyncPlan, client: HubClient) -> None:
                     raise JobProtocolError
     except httpx.HTTPError:
         raise JobProtocolError from None
+
+
+def _require_publication_headers(
+    response: httpx.Response, plan: ScopedSyncPlan, member: TreeEntry
+) -> None:
+    from hfcache.scoped_preparation import publication_etag  # noqa: PLC0415
+
+    if (
+        response.status_code != HTTPStatus.OK
+        or response.headers.get("content-encoding", "identity") != "identity"
+        or response.headers.get_list("x-repo-commit") != [plan.scope.commit_sha]
+        or response.headers.get_list("content-length") != [str(member.size)]
+        or response.headers.get_list("etag") != [f'"{publication_etag(member)}"']
+    ):
+        raise JobProtocolError
 
 
 def serve_repository(
@@ -205,6 +222,8 @@ def serve_repository(
             else:
                 raise JobProtocolError
             with http.stream(method, url) as response:
+                if kind == b"r" and plan.publication_enrollment is not None:
+                    _require_publication_headers(response, plan, plan.members[index])
                 received = _relay_response(
                     channel, index, response, limit, metadata_scope=scope if kind == b"i" else None
                 )

@@ -7,6 +7,9 @@ from contextlib import closing
 from dataclasses import replace
 from shutil import copyfile
 from threading import Barrier
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -36,10 +39,12 @@ from hfcache.job_capacity import (
     retirement_units,
 )
 from hfcache.job_capacity_schema import capacity_schema_current
+from hfcache.job_controller import JobController
 from hfcache.job_effect_protocol import EffectPreparationReceipt
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import TargetVerificationSubmission
-from hfcache.job_protocol import TargetAttemptScope, canonical_bytes
+from hfcache.job_protocol import JobProtocolError, TargetAttemptScope, canonical_bytes
+from hfcache.job_slot_status import SlotLookup, _allocation_status
 from hfcache.job_state import JobLimits, JobState
 from hfcache.job_target import AttemptTarget
 from hfcache.library_state import LibraryState
@@ -252,10 +257,65 @@ def test_real_concurrent_alias_admissions_charge_one_pool(owner):
     assert capacity_schema_current(adapter.connection, 21)
 
 
+def _slot_lookup(db, row):
+    identifier = row["attempt_id"]
+    controller = Mock(spec=JobController)
+    controller.controller_incarnation_id = row["controller_incarnation_id"]
+    controller._query.side_effect = lambda sql, parameters=(): tuple(db.execute(sql, parameters))
+    controller._attempt.side_effect = lambda attempt: row if attempt == identifier else None
+    controller._worker_identity.side_effect = lambda attempt: JobController._worker_identity(
+        controller, attempt
+    )
+    worker = controller._worker_identity(row)
+    request = SlotLookup(
+        action="observe_slot_retirement",
+        execution_id=row["execution_id"],
+        worker=worker,
+        enrollment_sha256="c" * 64,
+        challenge="b" * 32,
+    )
+    held = {identifier: SimpleNamespace(unit="original.service")}
+    controller._reservations = held.copy()
+    controller._origin_pins = held.copy()
+    controller._peers = held.copy()
+    dispatcher = cast("Any", SimpleNamespace(active=held.copy()))
+    controller.recovery_origin.return_value = SimpleNamespace(
+        worker=worker, worker_cgroup="original.service"
+    )
+    controller._control.side_effect = lambda: JobController._control(controller)
+    controller._handover_held.side_effect = lambda: db.execute(
+        "SELECT held FROM archive_handover_hold"
+    ).fetchone()[0]
+
+    def lookup(query=request):
+        reply, target = _allocation_status(controller, dispatcher, query)
+        assert target.target_id == row["target_id"]
+        assert reply.request_digest == query.digest
+        return reply
+
+    for other in (
+        {"worker": worker.model_copy(update={"instance_id": _id(2)})},
+        {"execution_id": _id(333)},
+    ):
+        with pytest.raises(JobProtocolError):
+            lookup(request.model_copy(update=other))
+    return lookup, [
+        controller._reservations,
+        controller._origin_pins,
+        dispatcher.active,
+        controller._peers,
+    ]
+
+
 def test_resize_pin_restart_and_uncertain_owner(owner):  # noqa: PLR0915 - original lifetime through recovery
     adapter, path, old, other = owner
     db = adapter.connection
-    winner = _allocate(db, old[0], 2, _request())
+    _incarnation(db, 8, "writer", session_id=1008, process_group=1008)
+    db.commit()
+    winner = _allocate(db, old[0], 8, _request())
+    lookup, owners = _slot_lookup(db, winner)
+    assert lookup().state == "observe"
+    assert not lookup().dispatch
     scope = _scope(db, winner)
     assert _allocation(adapter.index, scope.attempt_id).plan_digest == _DIGEST
     confirm = confirm_pin_units(scope, _DIGEST, "transfer", "1" * 32)
@@ -340,6 +400,8 @@ def test_resize_pin_restart_and_uncertain_owner(owner):  # noqa: PLR0915 - origi
             "UPDATE job_attempts SET state='stopped',state_version=state_version+1"
         )
         assert _allocation(reopened.index, scope.attempt_id).released is False
+        assert lookup().state == "settling"
+        assert lookup().retirement is None
         with pytest.raises(sqlite3.IntegrityError, match="drained selected owner"):
             reopened.connection.execute(
                 "UPDATE archive_execution_mode SET mode='global',execution_id=NULL,"
@@ -369,6 +431,18 @@ def test_resize_pin_restart_and_uncertain_owner(owner):  # noqa: PLR0915 - origi
         assert reopened.index.submit(receipt).result() == ((3,),)
         assert reopened.index.submit(release_units(scope, expected_revision=2)).result() == ((3,),)
         assert _allocation(reopened.index, scope.attempt_id).released
+        assert lookup().state == "settling"
+        assert not lookup().dispatch
+        owners[0].clear()
+        with pytest.raises(JobProtocolError):
+            lookup()
+        for retained in owners[1:]:
+            retained.clear()
+        ack = lookup()
+        assert (ack.state, ack.retirement, ack.dispatch) == ("released", "6" * 64, True)
+        with db:
+            db.execute("UPDATE execution_control SET mode='paused'")
+        assert not lookup().dispatch
         assert capacity_schema_current(reopened.connection, 21)
     finally:
         reopened.connection.close()

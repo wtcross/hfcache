@@ -71,6 +71,7 @@ if TYPE_CHECKING:
 
     from hfcache.config import RepositoryConfig
     from hfcache.identity import TransactionId
+    from hfcache.job_execution import LibraryMetadataSnapshot
     from hfcache.paths import ArchiveLayout, StagingPaths
 
 __all__ = [
@@ -613,6 +614,7 @@ def rebuild_catalog(
     *,
     configured: Mapping[str, RepositoryConfig] = MappingProxyType({}),
     generated_at: datetime,
+    observed: LibraryMetadataSnapshot | None = None,
 ) -> RepositoriesCatalog:
     """Derive the whole catalog from immutable manifests and references (`FS-16`).
 
@@ -634,7 +636,11 @@ def rebuild_catalog(
         if hooks.metadata is None:
             message = "catalog rewriting requires the complete current Library metadata"
             raise ExecutionControlLost(message)
-        overlay = {entry.identity.selector: entry for entry in hooks.metadata.entries}
+        metadata = hooks.metadata if observed is None else observed
+        overlay = {entry.identity.selector: entry for entry in metadata.entries}
+    elif observed is not None:
+        message = "a scoped catalog sample requires its original execution"
+        raise ExecutionControlLost(message)
     states = VerificationStates.of(layout)
     entries = [
         _catalog_entry(layout, identity, overlay.get(identity.selector), states)

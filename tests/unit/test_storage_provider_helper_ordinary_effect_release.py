@@ -22,7 +22,7 @@ from hfcache import storage_provider_helper_ordinary_mount_stage as stage
 from hfcache import storage_provider_manager_mounted as mounted_module
 from hfcache import storage_provider_manager_ordinary as ordinary_manager
 from hfcache.storage_mounts import MountRecord
-from hfcache.storage_provider_broker import CoordinatorState, ProviderCoordinatorError
+from hfcache.storage_provider_broker import CoordinatorState
 from hfcache.storage_provider_cgroup import PayloadCohortFence, ProviderCgroupError
 from hfcache.storage_provider_context_manifest import decode_context_manifest
 from hfcache.storage_provider_executor import ProviderExecutorError, ProviderPayloadExecution
@@ -440,8 +440,8 @@ def _fixture_mount_tables(target, monkeypatch, present):
 @pytest.mark.parametrize(
     "mounted", ["mounted-root", "mounted-root-terminal", "missing-root", "missing-manager"]
 )
-def test_coordinator_normal_route_retains_raw_and_native_projection(
-    owned_parent, effect_program, local_commands, monkeypatch, mounted
+def test_coordinator_normal_route_retains_raw_and_native_projection(  # noqa: PLR0913, PLR0917
+    owned_parent, effect_program, local_commands, monkeypatch, capsys, mounted
 ):
     wire, _previous, target, group, lock, owner, _store = owned_parent
     program, libc = effect_program
@@ -493,6 +493,12 @@ def test_coordinator_normal_route_retains_raw_and_native_projection(
         state = _await_reason(receiver, message.operation_id, reason)
         _assert_actor_result(state, item, sample, owner, children, mounted=mounted)
         assert len(staged) == int(root_present)
+    if root_present:
+        diagnostic = capsys.readouterr().err
+        assert (
+            f"Native managed validation launch held operation={message.operation_id}" in diagnostic
+        )
+        assert "reason=unverified source=broker line=" in diagnostic
     assert group._gate_released
     assert not contender(lock)
 
@@ -523,7 +529,7 @@ def _require_detached_terminal_tail(receiver, item, lease, wire):
         wrong = decode_reply(encode_reply(body | {"error_code": "HFMNT016"}))
         payload._receipt = wrong
         with (
-            pytest.raises((ManagerAdapterError, ProviderCoordinatorError)),
+            pytest.raises(OrdinaryMountPreparationError),
             item.qualification._ordinary_guard(),
         ):
             pytest.fail("a different terminal receipt acquired mounted custody")
@@ -578,7 +584,6 @@ def _await_reason(receiver, operation, reason):
 
 
 def _assert_actor_result(state, item, sample, owner, children, *, mounted):  # noqa: PLR0913
-    assert state.state is CoordinatorState.ORDINARY_EFFECT, state
     assert state.native_receipt is None
     assert type(item.ordinary_result) is OrdinaryMountReturned
     assert item.ordinary_mount is not None
@@ -586,6 +591,7 @@ def _assert_actor_result(state, item, sample, owner, children, *, mounted):  # n
     assert reservation is not None
     assert reservation._native_attempted
     if mounted.startswith("mounted-root"):
+        assert state.state is CoordinatorState.UNCERTAIN, state
         native = reservation._native
         assert native.view.mount == sample
         assert native.execution._process.poll() is not None
@@ -597,6 +603,7 @@ def _assert_actor_result(state, item, sample, owner, children, *, mounted):  # n
         native.root._require_root(mountpoint=str(sample.mount_point), mount_id=sample.mount_id)
         native.root.close(native.root._root)  # Owned fixture teardown only.
     else:
+        assert state.state is CoordinatorState.ORDINARY_EFFECT, state
         assert reservation._native is None
         assert owner._current._process.poll() is None
         assert item.ordinary_helper_fence is None

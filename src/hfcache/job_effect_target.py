@@ -155,6 +155,7 @@ class NativeTargetExecutor:
             type(attempt) is not ScopedTargetAttempt
             or attempt.executor is not self
             or self.peer.native is not guard.native
+            or attempt.claim.proposal.publication_enrollment != self.enrollment.publication_digest
             or attempt.claim.lease.storage != guard.facts
         ):
             raise JobProtocolError

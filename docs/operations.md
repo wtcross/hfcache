@@ -308,6 +308,10 @@ drain. Under the maintenance owner, apply checks the current selection and
 retained revisions again before opening a journal or deleting cache data.
 If a publication or repair changed the proposed removal, inspect the new
 dry run. A purge also rechecks for unexplained repository entries.
+Repair and cache garbage collection also require the conflicting owners to
+drain. A canceled job can still hold ownership until the controller verifies
+that its worker and helpers stopped and reconciles the recorded effects.
+An unresolved hold keeps the affected data in place for recovery.
 
 Prune handles configured retention only. Three revisions is the default, five is
 an explicit compatible policy. After reducing `storage.maximum_revisions`, review

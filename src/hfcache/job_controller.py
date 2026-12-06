@@ -24,12 +24,12 @@ from hfcache.archive_scope import ArchiveScopeOwner
 from hfcache.archive_scope_locks import ScopeBusyError
 from hfcache.authority_fencing import TransitionGuard
 from hfcache.errors import HfcacheError, OperationError
-from hfcache.identity import new_run_id
+from hfcache.identity import RunId, new_run_id
 from hfcache.job_attempt_schema import MAX_MESSAGE_BYTES, MAX_METADATA_BYTES
 from hfcache.job_contract import ItemState, ResolvedItem
 from hfcache.job_execution import LibraryMetadataSnapshot
 from hfcache.job_identity import JobCommand
-from hfcache.job_models import JobEvent, JobTerminalSummary
+from hfcache.job_models import JobEvent, JobTerminalSummary, StoredJobDetail
 from hfcache.job_process import observed_process_identity, stopped_identity
 from hfcache.job_protocol import (
     AttemptScope,
@@ -62,7 +62,12 @@ from hfcache.job_protocol import (
     payload_digest,
     valid_capability,
 )
-from hfcache.job_recovery import DescendantFence, RecoveryCheckpoint, reconcile_attempt
+from hfcache.job_recovery import (
+    ArtifactDecision,
+    DescendantFence,
+    RecoveryCheckpoint,
+    reconcile_attempt,
+)
 from hfcache.job_recovery_models import (
     MAX_ATTEMPTS,
     FrozenAttemptWork,
@@ -84,6 +89,7 @@ from hfcache.library_state import nonsecret_guard
 from hfcache.models import format_timestamp
 from hfcache.read_database import ReadIndexConstraintError, Statement
 from hfcache.redaction import register_secret
+from hfcache.reporting import RunReport, VerificationReport
 from hfcache.scoped_job_schema import SCOPED_GRANT_BYTES, SCOPED_GRANT_INSERT_SQL
 from hfcache.storage_provider_schema import LEGACY_PROVIDER_HOLD_SQL, PROVIDER_ACTIVE_SQL
 
@@ -97,7 +103,7 @@ if TYPE_CHECKING:
     from hfcache.authority_fencing import StartupInterlock
     from hfcache.job_effect_admission import AdmittedEffect, JobEffectDispatcher
     from hfcache.job_effect_protocol import WorkerEffectClaim, WorkerEffectDecline, WorkerEffectPlan
-    from hfcache.job_models import JobPrincipal, StoredJobDetail
+    from hfcache.job_models import JobPrincipal
     from hfcache.job_process import PeerProcess, StoppedOwnerProof
     from hfcache.job_protocol import ProcessIdentity, WorkerIdentity, WorkerRole
     from hfcache.job_state import JobState
@@ -108,6 +114,7 @@ if TYPE_CHECKING:
         WorkerUnitPin,
     )
     from hfcache.locking import BorrowedExclusiveLock
+    from hfcache.paths import ArchiveLayout
     from hfcache.read_database import SQLRow
     from hfcache.server_config import JobConcurrencyConfig
     from hfcache.storage_provider_api_lane import SelectedNativeProviderLane
@@ -118,6 +125,133 @@ _GLOBAL_SCOPE: tuple[str, None, None] = ("global", None, None)
 _MAX_SCOPED_WORKFLOWS = 2
 _MAX_REGISTERED_ROLE_PEERS = _MAX_SCOPED_WORKFLOWS + 1  # includes one idle replacement
 _MAX_CANDIDATES = 100
+
+
+def recovery_terminal_state(
+    report: RunReport | VerificationReport | None,
+    future_items: list[JobAggregateItem],
+    *,
+    cancellation: bool,
+    command: str,
+) -> Literal["succeeded", "failed", "cancelled"]:
+    """Classify a reconciled terminal attempt without inventing a domain result."""
+    if isinstance(report, VerificationReport):
+        return "succeeded" if report.exit_code == 0 else "failed"
+    if command != "sync":
+        return "cancelled" if cancellation else "failed"
+    if any(item.state is ItemState.FAILED for item in future_items):
+        return "failed"
+    if any(item.state is ItemState.CANCELLED for item in future_items) or cancellation:
+        return "cancelled"
+    return "succeeded"
+
+
+def verification_recovery_matches(  # noqa: PLR0913, PLR0917 - closed recovery evidence tuple
+    report: VerificationReport,
+    decision: ArtifactDecision,
+    detail: StoredJobDetail,
+    attempt: dict[str, Any],
+    scope: TargetAttemptScope,
+    prepared: tuple[str, str] | None,
+    *,
+    layout: ArchiveLayout,
+) -> bool:
+    """Prove a completed Verify recovery against its original plan and receipt."""
+    from hfcache.identity import parse_selector  # noqa: PLC0415
+    from hfcache.job_effect_protocol import EffectPreparationReceipt  # noqa: PLC0415
+    from hfcache.job_models import TargetVerificationIntent  # noqa: PLC0415
+    from hfcache.scoped_preparation import (  # noqa: PLC0415
+        ScopedVerifyPlan,
+        decode_plan,
+        plan_digest,
+    )
+    from hfcache.scoped_target_work import findings_digest  # noqa: PLC0415
+    from hfcache.verification import FINDING_CODES  # noqa: PLC0415
+
+    if (
+        detail.intent.command != "verify"
+        or not isinstance(detail.intent, TargetVerificationIntent)
+        or decision.disposition != "complete"
+        or decision.publications
+        or decision.report_path
+        != str(layout.archive_relative(layout.run_report(report.started_at, RunId(report.run_id))))
+        or prepared is None
+        or not isinstance(scope, TargetAttemptScope)
+    ):
+        return False
+    intent = detail.intent
+    request = intent.request
+    revision = getattr(request, "revision", None)
+    publication_id = getattr(request, "publication_id", None)
+    if not isinstance(revision, str) or not isinstance(publication_id, str):
+        return False
+    selector = parse_selector(revision)
+    if selector.commit_sha is None:
+        return False
+    try:
+        receipt = EffectPreparationReceipt.model_validate_json(prepared[1])
+        plan = decode_plan(
+            receipt.verify_plan.encode() if receipt.verify_plan is not None else b"",
+            expected_digest=receipt.plan_digest,
+        )
+    except OSError, ValueError, TypeError, JobProtocolError:
+        return False
+    expected_codes = tuple(sorted({FINDING_CODES[finding.kind] for finding in report.findings}))
+    return not (
+        not isinstance(plan, ScopedVerifyPlan)
+        or prepared[0] != receipt.digest
+        or canonical_bytes(receipt).decode() != prepared[1]
+        or receipt.scope != scope
+        or receipt.intent_digest != detail.job.intent_digest
+        or receipt.plan_digest != plan_digest(plan)
+        or receipt.phase != "verify"
+        or receipt.publication is not None
+        or receipt.publication_id != publication_id
+        or receipt.transaction_id is not None
+        or receipt.verify_plan is None
+        or plan.scope.job_id != detail.job.job_id
+        or plan.scope.run_id != attempt["domain_run_id"]
+        or plan.scope.intent_digest != detail.job.intent_digest
+        or plan.scope.target_id != intent.target_id
+        or plan.scope.archive_id != intent.archive_id
+        or plan.scope.storage_digest != intent.storage_snapshot_digest
+        or plan.scope.storage_version != intent.storage_spec_version
+        or plan.scope.repository_type != selector.identity.type
+        or plan.scope.repository_id != selector.identity.id
+        or plan.scope.commit_sha != str(selector.commit_sha)
+        or plan.publication_id != publication_id
+        or report.run_id != attempt["domain_run_id"]
+        or report.archive_id != detail.intent.archive_id
+        or report.config_fingerprint != attempt["config_fingerprint"]
+        or report.command != "verify --revision"
+        or report.mode != "revision"
+        or report.scope.repositories != 1
+        or report.scope.revisions != 1
+        or report.scope.unique_bytes_read != receipt.hashed_bytes
+        or report.scope.unique_objects_read != receipt.hashed_objects
+        or len(report.findings) != receipt.findings_count
+        or findings_digest(report.findings) != receipt.findings_digest
+        or report.errors != expected_codes
+        or report.exit_code != (40 if report.findings else 0)
+        or report.verification_outcome != ("failed" if report.findings else "clean")
+        or any(
+            (
+                finding.repository_type,
+                finding.repository_id,
+                finding.commit_sha,
+                finding.publication_id,
+            )
+            != (
+                selector.identity.type,
+                selector.identity.id,
+                str(selector.commit_sha),
+                publication_id,
+            )
+            for finding in report.findings
+        )
+    )
+
+
 _MAX_LIFECYCLE_SECONDS = 3600
 _FENCE_SECONDS = 5
 _MIN_SECRET_BYTES = 32
@@ -3129,12 +3263,14 @@ class JobController:
                 )
 
                 scope = self._scope(attempt, detail)
-                if (
-                    target is None
-                    or not isinstance(scope, TargetAttemptScope)
-                    or archive_lock is None
-                ):
+                if target is None or not isinstance(scope, TargetAttemptScope):
                     return "hold"
+                if archive_lock is None:
+                    from hfcache.job_slot_recovery import StoppedSlotGuard  # noqa: PLC0415
+
+                    if inspection is None or type(remote.transition) is not StoppedSlotGuard:
+                        return "hold"
+                    remote.transition.require_attempt(self, scope)
                 proof, decision = remote.inspect(
                     Inspection(
                         challenge=new_run_id(),
@@ -3187,28 +3323,48 @@ class JobController:
                     cancellation_requested=requested,
                 )
             if decision.report is not None:
-                selected = self._work(attempt, detail).selected_ordinals or ()
-                expected = {
-                    detail.items[i].configuration.repository.key: detail.items[i] for i in selected
-                }
-                if any(
-                    (r.repository_type, r.repository_id) not in expected
-                    or r.requested_revision
-                    != expected[
-                        (r.repository_type, r.repository_id)
-                    ].configuration.repository.revision
-                    or r.resolved_commit_sha
-                    not in (None, expected[(r.repository_type, r.repository_id)].commit_sha)
-                    for r in decision.report.repositories
-                ):
-                    return "hold"
-                reported = {
-                    (r.repository_type, r.repository_id) for r in decision.report.repositories
-                }
-                if any(
-                    (c.checkpoint.repository_type, c.checkpoint.repository_id) not in reported
-                    for c in decision.publications
-                ):
+                report = decision.report
+                if isinstance(report, RunReport):
+                    selected = self._work(attempt, detail).selected_ordinals or ()
+                    expected = {
+                        detail.items[i].configuration.repository.key: detail.items[i]
+                        for i in selected
+                    }
+                    if any(
+                        (r.repository_type, r.repository_id) not in expected
+                        or r.requested_revision
+                        != expected[
+                            (r.repository_type, r.repository_id)
+                        ].configuration.repository.revision
+                        or r.resolved_commit_sha
+                        not in (None, expected[(r.repository_type, r.repository_id)].commit_sha)
+                        for r in report.repositories
+                    ):
+                        return "hold"
+                    reported = {(r.repository_type, r.repository_id) for r in report.repositories}
+                    if any(
+                        (c.checkpoint.repository_type, c.checkpoint.repository_id) not in reported
+                        for c in decision.publications
+                    ):
+                        return "hold"
+                elif isinstance(report, VerificationReport):
+                    from hfcache.job_capacity import read_prepared  # noqa: PLC0415
+
+                    scope = self._scope(attempt, detail)
+                    if not isinstance(scope, TargetAttemptScope):
+                        return "hold"
+                    prepared = read_prepared(self.index, attempt["attempt_id"])
+                    if not verification_recovery_matches(
+                        report,
+                        decision,
+                        detail,
+                        attempt,
+                        scope,
+                        prepared,
+                        layout=ArchiveLayout(config.storage.archive_root),
+                    ):
+                        return "hold"
+                else:
                     return "hold"
             if decision.disposition == "hold":
                 return "hold"
@@ -3317,7 +3473,7 @@ class JobController:
                     continue
                 row = (
                     None
-                    if decision.report is None
+                    if not isinstance(decision.report, RunReport)
                     else next(
                         (
                             r
@@ -3328,14 +3484,20 @@ class JobController:
                         None,
                     )
                 )
-                if decision.report is not None and row is not None and row.status != "failed":
+                if (
+                    isinstance(decision.report, RunReport)
+                    and row is not None
+                    and row.status != "failed"
+                ):
                     if (
                         row.resolved_commit_sha != item.commit_sha
                         or row.requested_revision != item.configuration.repository.revision
                     ):
                         return "hold"
                     state, source, pub = "succeeded", "exact_publication", row.publication_id
-                elif decision.report is not None and (row is None or row.status == "failed"):
+                elif isinstance(decision.report, RunReport) and (
+                    row is None or row.status == "failed"
+                ):
                     if decision.report.exit_code == 0 or (
                         row is not None and row.resolved_commit_sha not in (None, item.commit_sha)
                     ):
@@ -3401,15 +3563,12 @@ class JobController:
                 )
             )
             if not retry:
-                state = (
-                    "failed"
-                    if any(i.state is ItemState.FAILED for i in future_items)
-                    else "cancelled"
-                    if any(i.state is ItemState.CANCELLED for i in future_items) or cancellation
-                    else "succeeded"
+                state = recovery_terminal_state(
+                    decision.report,
+                    future_items,
+                    cancellation=cancellation,
+                    command=detail.intent.command,
                 )
-                if detail.intent.command != "sync":
-                    state = "cancelled" if cancellation else "failed"
                 final = JobAggregateOutcome.model_validate_json(
                     _json(
                         {

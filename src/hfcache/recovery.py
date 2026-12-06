@@ -76,7 +76,6 @@ from hfcache.publication import (
     publish_catalog,
     publish_current_reference,
     publish_revision_reference,
-    read_reference,
     rebuild_catalog,
     retained_references,
 )
@@ -88,11 +87,11 @@ from hfcache.publication_comparison import (
 )
 from hfcache.purge import complete_purge, rollback_purge
 from hfcache.repair import (
-    PendingCleanup,
+    checked_retirement,
     finish_cleanup,
-    pending_cleanups,
-    unreadable_retirements,
+    finish_switched_repair,
 )
+from hfcache.repair_comparison import RepairSelection, recorded_selection
 from hfcache.reporting import RecoveryReport, Remediation
 from hfcache.retention import pruned_record, remove_empty_containers, sha256_bytes
 from hfcache.storage import (
@@ -420,7 +419,6 @@ APPLICABLE: Final = frozenset(
         "complete_publication",
         "rollback_prune",
         "complete_prune",
-        "complete_repair",
         "finish_repair_cleanup",
         "close_journal",
     }
@@ -521,7 +519,7 @@ def plan_recovery(
     )
 
 
-def _remediation(  # noqa: PLR0911 - one return per state §7 gives a resolution for
+def _remediation(  # noqa: PLR0911, PLR0912 - one disposition per state in §7
     layout: ArchiveLayout,
     file: JournalFile,
     *,
@@ -566,8 +564,16 @@ def _remediation(  # noqa: PLR0911 - one return per state §7 gives a resolution
             ),
         )
 
+    if journal.operation in {"sync", "publication"} and any(
+        "publication_enrollment" in checkpoint.evidence for checkpoint in journal.checkpoints
+    ):
+        message = "the original scoped writer and its allocation require independent reconciliation"
+        return blocked(
+            reason=message,
+            problems=(Problem(code="HFTXN004", message=message, location=journal.transaction_id),),
+        )
     complete = journal.operation in CHECKPOINTS and names == list(CHECKPOINTS[journal.operation])
-    if complete and journal.operation != "publication":
+    if complete and journal.operation not in {"publication", "repair"}:
         return PlannedRemediation(
             transaction_id=journal.transaction_id,
             operation=journal.operation,
@@ -809,7 +815,7 @@ def _prune_remediation(
     )
 
 
-def _repair_remediation(
+def _repair_remediation(  # noqa: PLR0911 - distinct original, grace and cleanup outcomes
     layout: ArchiveLayout, journal: TransactionJournal, last: str | None, *, now: datetime
 ) -> PlannedRemediation:
     """A repair, resolved by whether its references switched and its grace expired.
@@ -832,50 +838,64 @@ def _repair_remediation(
         "state": journal.state,
         "last_checkpoint": last,
     }
-    if "replacement_tree_renamed" not in names:
-        # Nothing published changed: the revision is still the instance it was,
-        # and the isolated download and staging are the only artifacts. That is
-        # §7.3's "before 5" shape, and it takes §7.3's answer.
-        return _staging_remediation(layout, journal, last, stale_staging_age_hours=0, now=now)
     if "repair_committed" not in names:
-        return PlannedRemediation(
-            **common,
-            remedy="complete_repair",
-            reason=f"the repair verified its replacement and stopped at {last!r}; it continues",
-        )
-    pending = _pending_for(layout, journal.transaction_id)
-    if pending is None:
-        # `REP-001`: absent and unreadable are not the same answer. A retirement
-        # record is the only durable statement that an instance is awaiting its
-        # post-grace quarantine, so one that will not parse is damaged work, not
-        # finished work — and closing the journal on it would discard the last
-        # thing that makes the cleanup reachable from `recover`, while `status`
-        # went on citing `recover --apply` as the remedy (`HFWRN008`).
-        if damaged := unreadable_retirements(layout):
-            return PlannedRemediation(
-                **common,
-                remedy=BLOCKED,
-                reason=(
-                    "the repair is committed but a retirement record will not parse, so whether "
-                    "its retired instance still awaits quarantine cannot be determined"
-                ),
-                problems=tuple(
+        try:
+            if "replacement_tree_renamed" not in names:
+                if (
+                    "staging_built" not in names
+                    or layout.staging_for(TransactionId(journal.transaction_id)).tree.is_dir()
+                ):
+                    return _staging_remediation(
+                        layout, journal, last, stale_staging_age_hours=0, now=now
+                    )
+                message = "repair tree moved before its rename checkpoint"
+                raise SafetyError.single(message, code="HFTXN004", location=journal.transaction_id)
+            _repair_evidence(layout, journal)
+        except (SafetyError, OSError, ValueError) as error:
+            problems = (
+                error.problems
+                if isinstance(error, SafetyError)
+                else (
                     Problem(
                         code="HFTXN003",
-                        message=(
-                            f"the retirement record {layout.archive_relative(path)} cannot be "
-                            f"read, so the repair's post-grace cleanup can be neither confirmed "
-                            f"nor performed"
-                        ),
-                        location=str(layout.archive_relative(path)),
-                    )
-                    for path in damaged
-                ),
+                        message="repair evidence could not be confirmed",
+                        location=journal.transaction_id,
+                    ),
+                )
+            )
+            return PlannedRemediation(
+                **common, remedy=BLOCKED, reason=problems[0].message, problems=tuple(problems)
             )
         return PlannedRemediation(
             **common,
+            remedy="complete_repair",
+            reason=f"the replacement and original retirement policy match at {last!r}",
+        )
+    try:
+        pending = checked_retirement(layout, journal)
+    except (SafetyError, OSError, ValueError) as error:
+        problems = (
+            error.problems
+            if isinstance(error, SafetyError)
+            else (
+                Problem(
+                    code="HFTXN003",
+                    message="retirement evidence could not be confirmed",
+                    location=journal.transaction_id,
+                ),
+            )
+        )
+        return PlannedRemediation(
+            **common, remedy=BLOCKED, reason=problems[0].message, problems=tuple(problems)
+        )
+    if (
+        pending.record.cleanup.state == "completed"
+        and journal.last_checkpoint_name == "repair_cleanup_completed"
+    ):
+        return PlannedRemediation(
+            **common,
             remedy="close_journal",
-            reason="the repair is complete and its retired instance has already been cleaned up",
+            reason="retired artifacts and their completed cleanup agree",
         )
     if not pending.is_due(now):
         return PlannedRemediation(
@@ -892,14 +912,6 @@ def _repair_remediation(
         remedy="finish_repair_cleanup",
         reason="the grace period expired, so the retired instance is quarantined and archived",
     )
-
-
-def _pending_for(layout: ArchiveLayout, transaction_id: str) -> PendingCleanup | None:
-    """The retirement record this repair transaction wrote, if its cleanup is open."""
-    for item in pending_cleanups(layout):
-        if item.record.transaction_id == transaction_id:
-            return item
-    return None
 
 
 def _staging_remediation(
@@ -969,13 +981,22 @@ def apply_recovery(
         raise SafetyError(list(plan.problems))
     for entry in plan.remediations:
         path = layout.journal(TransactionId(entry.transaction_id))
-        if sha256_bytes(read_journal(layout, path).to_bytes()) != entry.journal_sha256:
+        file = read_journal(layout, path)
+        if sha256_bytes(file.to_bytes()) != entry.journal_sha256:
             message = "transaction changed after the recovery preview"
             raise SafetyError.single(
                 message,
                 code="HFTXN003",
                 location=str(layout.archive_relative(path)),
             )
+        if entry.operation == "repair" and entry.remedy in APPLICABLE:
+            journal = file.journal
+            current = _repair_remediation(
+                layout, journal, journal.last_checkpoint_name, now=datetime.now(UTC)
+            )
+            if current.remedy != entry.remedy:
+                message = "repair evidence or its retirement deadline changed after preview"
+                raise SafetyError.single(message, code="HFTXN003", location=entry.transaction_id)
 
     run_id = new_run_id() if run_id is None else run_id
     transaction = open_transaction(
@@ -1083,7 +1104,8 @@ def _perform(
             outcome="pending", reason=entry.reason, remedy=entry.remedy, transaction_id=identifier
         )
     evidence = _REMEDIES.get(entry.remedy, _nothing)(layout, identifier)
-    _close_resolved(layout, identifier, entry)
+    if entry.remedy != "complete_repair":
+        _close_resolved(layout, identifier, entry)
     transaction.checkpoint(entry.remedy, resolved_transaction_id=entry.transaction_id, **evidence)
     return Remediation(
         evidence=evidence,
@@ -1513,75 +1535,110 @@ def _restore(source: Path, destination: Path, *, mode: int) -> None:
         raise RetentionError.single(message, code="HFRET005", location=str(destination)) from exc
 
 
-def _complete_repair(layout: ArchiveLayout, transaction_id: TransactionId) -> dict[str, Any]:
-    """Finish a repair's reference switches and the steps after them (§7.5).
-
-    §7.5's interesting case is a crash between 9 and 10: the per-SHA reference
-    names the new instance while `current.json` still names the old one. Both
-    trees exist — the old one is inside its grace period — so `FS-10` holds, no
-    consumer sees a dangling reference, and the resolution is simply to complete
-    the second switch.
-
-    The replacement is re-verified before either reference moves, for the same
-    reason checkpoint 8 does it: a reference only ever switches to an instance
-    that has been verified where it now lives.
-    """
-    journal = read_journal(layout, layout.journal(transaction_id)).journal
+def _repair_evidence(
+    layout: ArchiveLayout, journal: TransactionJournal
+) -> tuple[RevisionManifest, RepairSelection]:
     manifest = _publication_manifest(layout, journal)
     if manifest is None:
-        message = (
-            f"repair {transaction_id} published no replacement manifest, so there is nothing "
-            f"to switch a reference to; the original revision is unchanged"
-        )
-        raise SafetyError.single(message, code="HFTXN004", location=str(transaction_id))
-    identity = manifest.identity
-    repository = RepositoryLayout(archive=layout, identity=identity)
-    commit = CommitSha(manifest.commit_sha)
-    publication = PublicationId(manifest.publication_id)
-    reference = reference_for(repository, manifest)
-    findings = verify_target(
-        VerificationTarget(
-            identity=identity,
-            reference=reference,
-            manifest=manifest,
-            tree=repository.instance(commit, publication),
-        ),
-        ReadSet(),
+        message = "repair published no replacement manifest that can be checked"
+        raise SafetyError.single(message, code="HFTXN004", location=journal.transaction_id)
+    repository = layout.repository(manifest.identity)
+    selection = recorded_selection(repository, journal)
+    selection.check(repository, journal, manifest)
+    replacement = repository.manifest(
+        CommitSha(manifest.commit_sha), PublicationId(manifest.publication_id)
     )
+    expected = journal.checkpoints[4].evidence.get("replacement_manifest_sha256")
+    reader = MetadataReader(layout.root)
+    try:
+        raw = reader.read(replacement)
+    except FileNotFoundError:
+        # At step 6 the staged manifest is retained and its installation can be replayed.
+        if journal.last_checkpoint_name != "replacement_tree_renamed":
+            message = "repair lost its immutable replacement manifest"
+            raise SafetyError.single(message, code="HFTXN003", location=str(replacement)) from None
+        raw = reader.read(layout.staging_for(TransactionId(journal.transaction_id)).manifest)
+    if sha256_bytes(raw) != expected or (
+        "replacement_manifest_published" in {c.name for c in journal.checkpoints}
+        and journal.checkpoints[6].evidence.get("manifest_sha256") != expected
+    ):
+        message = "repair replacement manifest differs from the staged physical digest"
+        raise SafetyError.single(message, code="HFTXN003", location=str(replacement))
+    return manifest, selection
+
+
+def _complete_repair(layout: ArchiveLayout, transaction_id: TransactionId) -> dict[str, Any]:
+    """Finish the interrupted original switch and preserve its full post-switch grace."""
+    transaction = Transaction(layout, read_journal(layout, layout.journal(transaction_id)))
+    journal = transaction.journal
+    manifest, selection = _repair_evidence(layout, journal)
+    repository = layout.repository(manifest.identity)
+    commit, replacement = CommitSha(manifest.commit_sha), PublicationId(manifest.publication_id)
+    reference = reference_for(repository, manifest)
+    source = repository.manifest(commit, replacement)
+    target = VerificationTarget(
+        identity=manifest.identity,
+        reference=reference,
+        manifest=manifest,
+        tree=repository.instance(commit, replacement),
+    )
+    findings = verify_target(target, ReadSet())
     if findings:
         raise SafetyError(
             [
                 Problem(
                     code="HFTXN003",
-                    message=(
-                        f"the repair replacement fails verification at {finding.path}: "
-                        f"{finding.kind}; no reference is switched to it"
-                    ),
-                    location=str(transaction_id),
+                    message=f"replacement fails verification at {finding.path}: {finding.kind}",
+                    location=transaction_id,
                 )
                 for finding in findings
             ]
         )
-    publish_revision_reference(layout, reference)
-    if _current_names(layout, repository, commit):
-        publish_current_reference(layout, reference)
-    publish_catalog(layout, rebuild_catalog(layout, generated_at=datetime.now(UTC)))
+    if transaction.journal.last_checkpoint_name == "replacement_tree_renamed":
+        if not source.exists():
+            source.parent.mkdir(mode=PUBLISHED_DIRECTORY_MODE, parents=True, exist_ok=True)
+            write_model(
+                source, manifest, mode=PUBLISHED_FILE_MODE, error=SafetyError, code="HFTXN003"
+            )
+            fsync_directory(source.parent)
+        actual = sha256_file(source).digest
+        if actual != journal.checkpoints[4].evidence["replacement_manifest_sha256"]:
+            message = "the installed repair manifest differs from the staged original"
+            raise SafetyError.single(message, code="HFTXN003", location=str(source))
+        transaction.checkpoint(
+            "replacement_manifest_published",
+            replacement_manifest_path=str(layout.archive_relative(source)),
+            manifest_sha256=actual,
+        )
+    if transaction.journal.last_checkpoint_name == "replacement_manifest_published":
+        transaction.checkpoint("replacement_reverified", file_count=manifest.file_count)
+    if transaction.journal.last_checkpoint_name == "replacement_reverified":
+        rev_done, _ = selection.check(repository, transaction.journal, manifest)
+        if not rev_done:
+            publish_revision_reference(layout, reference)
+        transaction.checkpoint(
+            "revision_ref_switched",
+            revision_ref_path=str(layout.archive_relative(repository.revision_ref(commit))),
+            publication_id=replacement,
+        )
+    if transaction.journal.last_checkpoint_name == "revision_ref_switched":
+        _, cur_done = selection.check(repository, transaction.journal, manifest)
+        switched = selection.current is not None and selection.current.commit_sha == commit
+        if switched and not cur_done:
+            publish_current_reference(layout, reference)
+        transaction.checkpoint(
+            "current_ref_switched",
+            current_ref_path=str(layout.archive_relative(repository.current_ref)),
+            switched=switched,
+            retired_at=datetime.now(UTC).isoformat(),
+        )
+    outcome = finish_switched_repair(transaction, manifest, selection)
     return {
         "revision_ref_path": str(layout.archive_relative(repository.revision_ref(commit))),
-        "publication_id": manifest.publication_id,
+        "publication_id": replacement,
+        "retirement_record_path": outcome.retirement_record,
+        "grace_expires_at": outcome.grace_expires_at.isoformat(),
     }
-
-
-def _current_names(layout: ArchiveLayout, repository: RepositoryLayout, commit: CommitSha) -> bool:
-    """Whether `current.json` names this SHA, and so has to move with it.
-
-    A repository with no current reference has never completed a publication, so
-    there is nothing for a repair to switch — the answer is no rather than an
-    error.
-    """
-    if not repository.current_ref.is_file():  # pragma: no cover - a repair implies a publication
-        return False
-    return read_reference(layout, repository.current_ref).commit_sha == commit
 
 
 def _finish_repair_cleanup(layout: ArchiveLayout, transaction_id: TransactionId) -> dict[str, Any]:
@@ -1592,10 +1649,8 @@ def _finish_repair_cleanup(layout: ArchiveLayout, transaction_id: TransactionId)
     exactly this. Recovery's own journal records that it did so, which is how a
     reader of either can reconstruct the sequence.
     """
-    pending = _pending_for(layout, transaction_id)
-    if pending is None:  # pragma: no cover - the plan proved there is one
-        return {}
     resumed = Transaction(layout=layout, file=read_journal(layout, layout.journal(transaction_id)))
+    pending = checked_retirement(layout, resumed.journal)
     return finish_cleanup(layout, resumed, pending)
 
 
@@ -1616,7 +1671,6 @@ COMPLETING: Final = frozenset(
         "close_journal",
         "complete_publication",
         "complete_prune",
-        "complete_repair",
         "finish_repair_cleanup",
     }
 )

@@ -65,7 +65,7 @@ def assay(case, role, entry):
         os.close(wfd)
 
 
-def run(case, role, launcher):
+def run(case, role, launcher, layout):
     native = runpy.run_path(str(launcher))
     globals_ = native["_slot"].__globals__
     mask = native["_HANDLED"]
@@ -85,11 +85,9 @@ def run(case, role, launcher):
 
     globals_["_exec"] = probe
     entry = [PYTHON, "-IB", "-m", "hfcache.job_worker_bootstrap", "--effect-slots", "1"]
-    pid = os.fork()
-    if pid == 0:
-        native["_slot"](profile, entry, role)
-        os._exit(20)
-    probe(profile, [*entry, "--effect-tree"], role)
+    if layout != "cohort":
+        entry.extend(["--effect-unit", layout])
+    native["_launch"](profile, entry, role, 1)
 
 
 if __name__ == "__main__":
@@ -97,4 +95,4 @@ if __name__ == "__main__":
     if mode == "actor":
         assay(Path(name), selected, command)
     else:
-        run(Path(name), selected, Path(command[0]))
+        run(Path(name), selected, Path(command[0]), command[1] if len(command) > 1 else "cohort")

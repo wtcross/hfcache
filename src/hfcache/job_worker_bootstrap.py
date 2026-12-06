@@ -76,6 +76,7 @@ def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     group.add_argument("--effect-slots", type=int)
     group.add_argument("--effect-slot-id")
     parser.add_argument("--effect-tree", action="store_true")
+    parser.add_argument("--effect-unit")
     parser.add_argument("--effect-channel", action="append", default=[])
     parser.add_argument("--once", action="store_true")
     return parser.parse_args(argv)
@@ -90,6 +91,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         require_clean_inheritance(frozenset((0, 1, 2, *channels)))
         if options.effect_tree != (options.effect_slots is not None) or bool(channels) != (
             options.effect_slot_id is not None
+        ):
+            return 20
+        if options.effect_unit is not None and (
+            (options.effect_unit == "supervisor") != options.effect_tree
+            or not (options.effect_tree or channels)
         ):
             return 20
         if options.role == "verifier":

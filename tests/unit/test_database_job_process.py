@@ -335,6 +335,15 @@ class Harness:
         wait_for(path.exists)
         return path
 
+    def request_cancellation(self, job_id):
+        path = self.runtime / "controls" / "cancel-request.json"
+        pending = path.with_suffix(".pending")
+        pending.write_text(
+            json.dumps({"schema_version": 1, "namespace": "jobs-v1", "job_id": job_id})
+        )
+        pending.replace(path)
+        return path.with_name("cancel-accepted.json")
+
     def close(self):
         if self.replacement is not None:
             self.replacement.kill()
@@ -1235,7 +1244,9 @@ def controller_main(path, replacement_start=None):  # noqa: PLR0915 - one actual
                         result = jobs.cancel(
                             request, Principal(CredentialClass.REST_WRITER), "owned-running-cancel"
                         )
-                        accepted.write_text(result.model_dump_json())
+                        pending = accepted.with_suffix(".pending")
+                        pending.write_text(result.model_dump_json())
+                        pending.replace(accepted)
                     controller.mark_suspect()
                     if (runtime / "controls" / "reconcile-cancellations").exists():
                         controller.reconcile_cancellations()

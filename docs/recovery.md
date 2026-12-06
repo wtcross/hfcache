@@ -182,6 +182,13 @@ worker: locked preflight, payload hashing, report/catalog and receipt persistenc
 It does not repair, prune or change expected digests. Full verification finding
 exit 40 is different from a successful status query reporting degradation.
 
+A stopped native revision Verify is recoverable only when the original receipt,
+the exact run report and the matching catalog entry agree. Recovery adopts that
+completed evidence and derives terminal success or failure from the report exit
+code. Missing or contradictory report/catalog evidence is an explicit hold; it
+does not retry a verification whose effect was already completed or synthesize a
+report from the stopped process.
+
 ```bash
 "${HF[@]}" verify --full
 ```
@@ -210,7 +217,13 @@ path/size/SHA-256 against the original manifest, and re-reads the new immutable
 publication before switching references. It uses a new publication ID but retains
 publication generation and original expectations. Per-SHA reference switches first;
 current switches only when it names the replaced instance. The retirement record
-captures reason and old identity; the implicated canonical cache revision is removed.
+captures the reason and old identity. The implicated canonical cache revision is removed.
+
+An interrupted repair resumes the original journal. Recovery checks the
+original manifest digest and the exact previous and replacement references
+before moving either pointer. A conflicting reference, missing original
+retirement policy or unverified replacement leaves the affected artifacts
+available for inspection.
 
 Upstream mismatch refuses `HFRET006`/50 without replacing the published instance;
 it can still leave isolated cache/transaction/control evidence. Do not describe
@@ -222,6 +235,8 @@ survives later failure. After repair, full verification must establish clean byt
 The retired locator remains readable for `repair.retired_instance_grace_hours` (at least seven days; seven days
 by default), allowing pinned consumers to finish. Grace is finite; consumers fail
 closed/retry a fresh current resolution if an exact locator disappears.
+Grace starts after the final reference switch decision. Cleanup rechecks the
+recorded deadline, both references and both artifact locations when it acts.
 After grace, `recover --apply` moves the retired tree into quarantine, preserves
 the original manifest byte-for-byte in repair audit and completes retirement
 cleanup. It does not delete the retired tree or empty quarantine automatically.

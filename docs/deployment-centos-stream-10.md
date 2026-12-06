@@ -380,12 +380,15 @@ uv run --offline --locked --extra server --no-dev python scripts/build-native-pr
 ```
 
 The build exports the hashed server closure from the lockfile and installs
-only matching binary wheels from the local wheelhouse. It prints the
-candidate path under the new directory. That path ends in the SHA-256 of the
-canonical `artifact.json`. Review the candidate and the independently verified
-loader reference before enrolling its digest and installing the capsule with
-its protected owner, modes and labels. The generated manifest alone supplies
-no execution approval.
+only matching binary wheels from the local wheelhouse. The native server
+capsule omits the pinned Python distribution's Tcl/Tk GUI components, whose
+shared objects can contain absolute build-time loader paths. The builder
+checks the remaining ELF headers and search paths before sealing. It prints
+the candidate path under the new directory. That path ends in the SHA-256 of
+the canonical `artifact.json`. Review the candidate and the independently
+verified loader reference before enrolling its digest and installing the
+capsule with its protected owner, modes and labels. The generated manifest
+alone supplies no execution approval.
 
 In the reviewed native database maintenance window, install the optional
 [provider unit](../packaging/systemd/hfcache-storage-provider.service) from the
@@ -681,6 +684,8 @@ an older reader parse it.
 
 | Boundary | Rollback condition |
 | --- | --- |
+| Joined writer workspace and run | Drain enrolled writers and reconcile their open publication and Sync journals with the issuing controller before rollback. At publication checkpoint 9 and Sync checkpoint 5, the 0.3.12 maintenance binary and the preceding 0.3.13 writer closed both journals, removed the entire private workspace including an unexplained file, and replaced the catalog. The compatible recovery reader held both journals and preserved the workspace and published files. |
+| Repair reference switch and retirement | Reconcile interrupted repairs with the writing release before rollback. The 0.3.12 maintenance binary and the preceding 0.3.13 writer both switched current and closed the original journal after checkpoint 9. Both retained the old files and omitted the retirement record and deadline. The compatible writer kept the journal open at checkpoint 15 throughout grace. |
 | Publication `staging_built.reference_comparison` | Finish or reconcile open publications with the writing release before rollback. The 0.3.12 maintenance binary and the preceding 0.3.13 writer parsed this evidence but kept generation 6 current when recovering a deliberate return to generation 1. The writer that recorded the comparison completed the intended switch in the same crash window. |
 | Prune checkpoint `containers_removed` (0.1.2) | No prune transaction in flight before rollback across 0.1.2; completed journals remain compatible |
 | Single-revision prune `removal_comparison` | Reconcile in-flight prunes with the writing release before rollback. The 0.3.12 maintenance binary and the preceding 0.3.13 writer restored a tombstoned revision even after the current reference bytes changed. The writer that recorded the comparison held that case for inspection. All three restored the unchanged case. |

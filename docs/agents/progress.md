@@ -14945,3 +14945,50 @@ An independent consumer verified four copies on the two NFS targets. Ordinary wi
 reader, the managed catalog and all four locators. All seven locks were released.
 The [task record](plans/tasks/stg-006-storage-ui.md) retains the earlier
 indeterminate request and the separate successful case. STG-007 is active.
+
+CNC-005 remains active on `cnc-005-publication-maintenance-2026-12-03`.
+The December 4 source candidate closes the native Verify report/catalog recovery
+gap: the original-issuer guard samples and commits the target catalog version,
+the controller rechecks the original receipt and Verify plan before adopting a
+completed effect, and a real private-socket fixture covers sample, resample,
+commit and replay refusal. The focused scoped publication/admission suites pass
+45 tests; Ruff, Pyrefly and the 247-document alignment check pass. Installed NFS
+acceptance remains blocked: post-policy-change protected plan `e46d099b3322`
+still received `EACCES` on test-3 and test-4, with no child created and both
+control mounts withdrawn. Test-2 custody and the original lock/mount remain
+untouched. The strict source gate and any installed functional run remain
+pending; CNC-006 is next eligible only after CNC-005 acceptance.
+
+December 4 update for CNC-005. The operator authorized one more protected
+attempt after a reported NAS permissions change. Plan `83ded8863d06` passed
+child creation as `1000:1000`, initialization and validation on test-3 and
+test-4. Both child sentinel digests matched on independent readback. The
+inspection mounts were ordinarily withdrawn. The CNC-005 task records the
+closure digest and retains the earlier refusals. Installed concurrent jobs,
+maintenance, recovery and consumer-copy validation remain pending.
+
+December 6 blocked handoff for CNC-005. The protected creator qualification
+passed on both designated exports as effective UID/GID `1000:1000`: test-3
+archive `8d5d655b-718e-4190-86ac-8c1a6c3f91d5` and test-4 archive
+`b3b88f77-ab40-4262-be00-88ad7de59576`. The installed test-4 realization
+`d79d3a0e3ba14842b85edb563114a31b` remains `running`; its provider PID
+`376303` still holds mount `1969` and the exclusive archive lock at device
+`64768`, inode `148302788`. The parked test-3 owner still holds mount `1793`
+and cannot reserve that shared lock for ordinary withdrawal. The installed
+API/broker expose no supported stop, cancel, replay or ordinary continuation
+for this held managed realization. A restart, SQL edit, forced unmount or
+fresh target registration would discard uncertain owner evidence and is not
+authorized.
+
+The exact-tree source gate has no clean full run. Four attempts retained
+19,725 Python passes and one load-sensitive effect-role cohort failure; the
+component suite passes all 5,367 tests with `VITEST_MAX_WORKERS=2`, and the
+failed cohort node passes in isolation. These are separate checks, not a
+complete `scripts/check.sh --require-web --with-build` pass. The staged
+candidate is tree `52c40ca762396b3ef29b19466b9209dd3f6e6ca3`; this commit
+preserves it on `cnc-005-publication-maintenance-2026-12-03` for review.
+Installed acceptance, the final source gate and CNC-005 completion remain
+blocked. The first safe resume is the original test-4 owner's supported
+terminal disposition, then test-3 withdrawal, independent mount absence,
+a fresh successor reservation, and a full gate on an idle host. CNC-006
+remains next eligible but has not started.

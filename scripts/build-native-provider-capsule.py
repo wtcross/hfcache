@@ -9,6 +9,7 @@ import os
 import runpy
 import shutil
 import stat
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -19,6 +20,17 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 ENTRY = "libexec/hfcache-provider-api.py"
 ENTRY_TEMPLATE = REPOSITORY / "packaging/native/hfcache-provider-api.py"
 SITE = Path("lib/python3.14/site-packages")
+GUI_RUNTIME = (
+    "lib/itcl4.3.5",
+    "lib/libtcl9.0.so",
+    "lib/libtcl9tk9.0.so",
+    "lib/python3.14/idlelib",
+    "lib/python3.14/lib-dynload/_tkinter.cpython-314-x86_64-linux-gnu.so",
+    "lib/python3.14/tkinter",
+    "lib/tcl9",
+    "lib/tcl9.0",
+    "lib/tk9.0",
+)
 MAX_REFERENCE = 4 * 1024 * 1024
 MAX_PRODUCT_BYTES = 64 * 1024 * 1024
 MAX_PRODUCT_NAMES = 8_192
@@ -155,7 +167,13 @@ def install_wheel(body, version, site):
 
 
 def reproducible_runtime(runtime):
-    """Replace pinned internal file aliases and discard launcher scripts from uv."""
+    """Keep the headless server runtime and replace pinned internal file aliases."""
+    for name in GUI_RUNTIME:
+        path = runtime / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
     site = runtime / SITE
     bin_dir = site / "bin"
     if bin_dir.exists():
@@ -179,6 +197,28 @@ def reproducible_runtime(runtime):
             path.unlink()
             shutil.copyfile(resolved, path)
             path.chmod(stat.S_IMODE(resolved.stat().st_mode))
+
+
+def check_runtime_elf(runtime):
+    from hfcache.storage_provider_issuer_artifact import ProviderIssuerArtifactError, _elf
+
+    for path in sorted(runtime.rglob("*")):
+        if not path.is_file():
+            continue
+        with path.open("rb") as source:
+            if source.read(4) != b"\x7fELF":
+                continue
+
+            def read(offset, length):
+                source.seek(offset)
+                return source.read(length)
+
+            name = path.relative_to(runtime).as_posix()
+            try:
+                _elf(read, path.stat().st_size, name)
+            except (ProviderIssuerArtifactError, struct.error) as error:
+                message = f"unsupported native capsule ELF member: {name}"
+                raise ValueError(message) from error
 
 
 def seal(runtime, output, references, decode):
@@ -247,6 +287,7 @@ def build(args):
     runtime = fresh_runtime(args.python_archive, wheelhouse, output, helpers)
     install_wheel(wheel, version, runtime / SITE)
     reproducible_runtime(runtime)
+    check_runtime_elf(runtime)
     entry_file = runtime / ENTRY
     entry_file.parent.mkdir(exist_ok=True)
     with entry_file.open("xb") as target:

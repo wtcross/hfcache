@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from hfcache.identity import RunId
+    from hfcache.metadata import MetadataReader
     from hfcache.paths import ArchiveLayout
 
 __all__ = [
@@ -348,7 +349,9 @@ def open_transaction(  # noqa: PLR0913 - the journal's required identity fields,
     return Transaction(layout=layout, file=file)
 
 
-def read_journal(layout: ArchiveLayout, path: Path) -> JournalFile:
+def read_journal(
+    layout: ArchiveLayout, path: Path, *, reader: MetadataReader | None = None
+) -> JournalFile:
     """Read one journal, preserving anything this release does not understand.
 
     `HFTXN001` for a file that will not load or whose `schema_version` is newer
@@ -357,7 +360,7 @@ def read_journal(layout: ArchiveLayout, path: Path) -> JournalFile:
     """
     where = str(layout.archive_relative(path))
     try:
-        raw = path.read_bytes()
+        raw = path.read_bytes() if reader is None else reader.read(path)
     except OSError as exc:
         message = f"the transaction journal {path} could not be read: {exc.strerror}"
         raise SafetyError.single(message, code="HFTXN001", location=where) from exc
@@ -382,7 +385,9 @@ def read_journal(layout: ArchiveLayout, path: Path) -> JournalFile:
     return JournalFile(journal=journal, unknown=unknown)
 
 
-def open_journals(layout: ArchiveLayout) -> tuple[JournalFile, ...]:
+def open_journals(
+    layout: ArchiveLayout, *, reader: MetadataReader | None = None
+) -> tuple[JournalFile, ...]:
     """Every journal a mutating command must reconcile before it acts (`TX-07`).
 
     Resolved journals — `committed` or `failed` — are left alone: they describe
@@ -390,11 +395,21 @@ def open_journals(layout: ArchiveLayout) -> tuple[JournalFile, ...]:
     them. A `needs_operator` journal is *not* resolved and is returned, because
     it is precisely what must stop the next run.
     """
-    try:
-        entries = sorted(layout.transactions.iterdir())
-    except OSError:
-        return ()
-    files = [read_journal(layout, entry) for entry in entries if entry.suffix == ".json"]
+    if reader is None:
+        try:
+            entries = sorted(layout.transactions.iterdir())
+        except OSError:
+            return ()
+    else:
+        entries = [e.path for e in reader.entries(layout.transactions, missing_ok=False)]
+    files = []
+    for entry in entries:
+        if entry.suffix == ".json":
+            file = read_journal(layout, entry, reader=reader)
+            if reader is not None and entry.stem != file.journal.transaction_id:
+                message = "transaction journal does not identify its own locator"
+                raise SafetyError.single(message, code="HFTXN001", location=str(entry))
+            files.append(file)
     return tuple(file for file in files if not file.journal.is_resolved)
 
 

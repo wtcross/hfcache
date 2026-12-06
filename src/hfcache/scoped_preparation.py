@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -137,10 +138,38 @@ class ScopedSyncPlan:
     download_bytes: int
     staging_bytes: int
     margin_bytes: int
+    publication_enrollment: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.publication_enrollment is not None:
+            if re.fullmatch(r"[0-9a-f]{64}", self.publication_enrollment) is None:
+                raise JobProtocolError
+            for member in self.members:
+                publication_etag(member)
+
+    @property
+    def obligation(self) -> int:
+        return self.workspace_bytes + self.download_bytes + self.staging_bytes + self.margin_bytes
 
     @property
     def logical_bytes(self) -> int:
         return sum(f.size for f in self.members)
+
+
+def publication_etag(member: TreeEntry) -> str:
+    """The strong cache identity from the immutable tree entry used by the Hub SDK."""
+    if member.git_oid is None or re.fullmatch(r"[0-9a-f]{40}", member.git_oid) is None:
+        raise JobProtocolError
+    if member.lfs_sha256 is not None:
+        if (
+            re.fullmatch(r"[0-9a-f]{64}", member.lfs_sha256) is not None
+            and type(member.lfs_pointer_size) is int
+            and 0 < member.lfs_pointer_size <= _MAX_SQL_INTEGER
+        ):
+            return member.lfs_sha256
+    elif member.lfs_pointer_size is None:
+        return member.git_oid
+    raise JobProtocolError
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,8 +188,13 @@ type ScopedPlan = ScopedSyncPlan | ScopedVerifyPlan
 
 
 def encode_plan(plan: ScopedPlan) -> bytes:
+    values = asdict(plan)
+    if isinstance(plan, ScopedSyncPlan) and plan.publication_enrollment is None:
+        del values["publication_enrollment"]
+        for row in values["members"]:
+            del row["lfs_pointer_size"]
     encoded = json.dumps(
-        asdict(plan), sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        values, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode()
     if len(encoded) > _MAX_PLAN_BYTES:
         raise JobProtocolError
@@ -280,8 +314,17 @@ def _sync_plan(
     ref = RepositoryLayout(archive=layout, identity=identity).revision_ref(facts.commit_sha)
     if ref.exists(follow_symlinks=False):
         raise JobProtocolError
+    if ticket.request.publication_enrollment is not None:
+        from hfcache.publication import retained_references  # noqa: PLC0415
+
+        if len(retained_references(layout, identity)) >= config.storage.maximum_revisions:
+            raise JobProtocolError
     with client.scoped_tree(
-        identity, facts.commit_sha, maximum_rows=_MAX_TREE_ROWS, check_current=root.revalidate
+        identity,
+        facts.commit_sha,
+        maximum_rows=_MAX_TREE_ROWS,
+        check_current=root.revalidate,
+        publication=ticket.request.publication_enrollment is not None,
     ) as listing:
         tree = _freeze_members(listing)
     if not client.cold_members(identity, facts.commit_sha, tree, cache_dir=layout.hub_cache):
@@ -307,6 +350,7 @@ def _sync_plan(
         download,
         copy,
         margin,
+        ticket.request.publication_enrollment,
     )
     require_direct_members(plan, client)
     return plan
@@ -509,6 +553,7 @@ def plan_scoped_work(
     sync = isinstance(plan, ScopedSyncPlan)
     proposal = EffectProposal(
         phase="transfer" if sync else "verify",
+        publication_enrollment=ticket.request.publication_enrollment,
         intent_digest=ticket.intent_digest,
         plan_digest=plan_digest(plan),
         commit_sha=plan.scope.commit_sha,

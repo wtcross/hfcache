@@ -30,6 +30,8 @@ from hfcache.job_effect_protocol import (
     EffectResizeReply,
     EffectSampleReply,
     EffectWait,
+    PublicationPermit,
+    WorkerAdoptPrepared,
     WorkerEffectCapacity,
     WorkerEffectClaim,
     WorkerEffectDecline,
@@ -105,6 +107,13 @@ class ScopedJobHandler(Protocol):
         self, request: WorkerScopedHello, peer: PeerProcess
     ) -> ArchiveCustodyIdentity: ...
     def claim_scoped(self, request: WorkerScopedClaim, peer: PeerProcess) -> ScopedClaimReply: ...
+
+
+@runtime_checkable
+class PublicationJobHandler(Protocol):
+    def adopt_prepared(
+        self, request: WorkerAdoptPrepared, peer: PeerProcess
+    ) -> PublicationPermit: ...
 
 
 @runtime_checkable
@@ -323,6 +332,18 @@ class JobServer:
                 connection.close()
                 self._draining = True
 
+    def _root_observation(self, value: object) -> object:
+        from hfcache.job_controller import JobController  # noqa: PLC0415
+        from hfcache.job_slot_status import SlotLookup, slot_status  # noqa: PLC0415
+        from hfcache.job_target_recovery import OriginLookup  # noqa: PLC0415
+
+        if not isinstance(self.handler, JobController):
+            raise JobProtocolError
+        if isinstance(value, dict) and value.get("action") == "observe_slot_retirement":
+            return slot_status(self.handler, decode_message(SlotLookup, value))
+        lookup = decode_message(OriginLookup, value)
+        return self.handler.recovery_origin(lookup.attempt_id)
+
     def _connection(self, connection: socket.socket) -> None:  # noqa: PLR0911 - disjoint wire versions
         try:
             with connection:
@@ -342,13 +363,7 @@ class JobServer:
                     deadline=time.monotonic() + self.timeout_seconds,
                 )
                 if root_lookup:
-                    from hfcache.job_controller import JobController  # noqa: PLC0415
-                    from hfcache.job_target_recovery import OriginLookup  # noqa: PLC0415
-
-                    lookup = decode_message(OriginLookup, value)
-                    if not isinstance(self.handler, JobController):
-                        raise JobProtocolError  # noqa: TRY301 - fixed root-only observer lookup
-                    send_message(connection, self.handler.recovery_origin(lookup.attempt_id))
+                    send_message(connection, self._root_observation(value))
                     return
                 if (
                     self._recovery is not None
@@ -386,7 +401,13 @@ class JobServer:
                         self.timeout_seconds,
                     )
                     return
-                if isinstance(value, dict) and value.get("action") == "effect_prepared":
+                if isinstance(value, dict) and value.get("action") in {
+                    "effect_prepared",
+                    "adopt_prepared",
+                    "publication_guard",
+                    "publication_inventory",
+                    "verification_guard",
+                }:
                     self._prepared_connection(connection, value)
                     return
                 if isinstance(value, dict) and value.get("action") == "authorize_effect_slot":
@@ -435,8 +456,27 @@ class JobServer:
             self._capacity.release()
 
     def _prepared_connection(self, connection: socket.socket, value: dict) -> None:
+        if value.get("action") == "publication_inventory":
+            from hfcache.scoped_publication_inventory import serve_inventory  # noqa: PLC0415
+
+            serve_inventory(self, connection, value)
+            return
+        if value.get("action") == "publication_guard":
+            from hfcache.job_publication_guard import serve_guard  # noqa: PLC0415
+
+            serve_guard(self, connection, value)
+            return
+        if value.get("action") == "verification_guard":
+            from hfcache.job_verification_guard import serve_verification_guard  # noqa: PLC0415
+
+            serve_verification_guard(self, connection, value)
+            return
         handler = getattr(self.handler, "effect_dispatch", None)
-        request = decode_message(WorkerEffectPrepared, value)
+        request = (
+            decode_message(WorkerAdoptPrepared, value)
+            if value["action"] == "adopt_prepared"
+            else decode_message(WorkerEffectPrepared, value)
+        )
         receipt = request.receipt
         if (
             request.role != self.role
@@ -449,13 +489,19 @@ class JobServer:
             instance_id=receipt.scope.worker_incarnation_id,
             expected_uid=self.expected_uid,
         ) as peer:
-            ack = handler.finish_effect_preparation(request, peer)
-            expected = EffectPreparedAck(
-                schema_version=4,
-                scope=receipt.scope,
-                plan_digest=receipt.plan_digest,
-                receipt_digest=receipt.digest,
-            )
+            if isinstance(request, WorkerAdoptPrepared):
+                if not isinstance(handler, PublicationJobHandler):
+                    raise JobProtocolError
+                ack = handler.adopt_prepared(request, peer)
+                expected = PublicationPermit.for_request(request)
+            else:
+                ack = handler.finish_effect_preparation(request, peer)
+                expected = EffectPreparedAck(
+                    schema_version=4,
+                    scope=receipt.scope,
+                    plan_digest=receipt.plan_digest,
+                    receipt_digest=receipt.digest,
+                )
             if ack != expected:
                 raise JobProtocolError
             peer.check()

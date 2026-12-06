@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import Field, JsonValue
+from pydantic import BeforeValidator, Field, JsonValue
 
 from hfcache.authority_fencing import CgroupFenceProvider
 from hfcache.job_contract import JobModel
@@ -33,19 +33,40 @@ from hfcache.job_recovery import ArtifactDecision, DescendantFence, RecoveryChec
 from hfcache.job_target import TargetExecutionFacts
 from hfcache.job_target_recovery_cgroup import nondelegated_group
 from hfcache.models import ArchiveIdField, RunIdField, Sha256, TransactionIdField
-from hfcache.reporting import RunReport
+from hfcache.reporting import RunReport, VerificationReport
 from hfcache.storage_provider_bootstrap import _capture
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from hfcache.authority_fencing import TransitionGuard
+    from hfcache.job_slot_recovery import StoppedSlotGuard
     from hfcache.job_target_execution import NativeJobTargets
 
 TIMEOUT = 300
 MAXIMUM = 8 * 1024 * 1024
 Positive = Annotated[int, Field(strict=True, ge=1)]
 Group = Annotated[str, Field(max_length=4096)]
+
+
+def _recovery_report(value: object) -> RunReport | VerificationReport:
+    """Select the durable report branch from its own discriminator fields.
+
+    The two report models share the run envelope. A smart union would otherwise
+    be free to try the smaller ``RunReport`` branch first when a Verification
+    report crosses the private socket, losing its verification-only evidence.
+    """
+    if isinstance(value, RunReport | VerificationReport):
+        return value
+    if not isinstance(value, dict):
+        message = "recovery report must be a JSON object"
+        raise TypeError(message)
+    if "verification_outcome" in value or "mode" in value or "findings" in value:
+        return VerificationReport.model_validate(value)
+    return RunReport.model_validate(value)
+
+
+RecoveryReport = Annotated[RunReport | VerificationReport, BeforeValidator(_recovery_report)]
 
 
 def require(value: object) -> None:
@@ -179,23 +200,28 @@ class WorkerUnitPin:
 
     def require_retired(self) -> None:
         """A rename alone leaves the original populated cgroup and its kernfs dentry live."""
-        info = os.fstat(self.fd)
-        require(
-            (info.st_dev, info.st_ino)
-            == (self.origin.worker_cgroup_device, self.origin.worker_cgroup_inode)
-            and Path(f"/proc/self/fd/{self.fd}").readlink()
-            == Path(self.origin.worker_cgroup + " (deleted)")
+        require_retired_group(
+            self.fd,
+            self.origin.worker_cgroup,
+            self.origin.worker_cgroup_device,
+            self.origin.worker_cgroup_inode,
         )
-        try:
-            events = os.open(
-                "cgroup.events", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.fd
-            )
-        except OSError as error:
-            if error.errno not in {errno.ENOENT, errno.ENODEV}:
-                raise
-        else:
-            os.close(events)
-            raise JobProtocolError
+
+
+def require_retired_group(fd: int, path: str, device: int, inode: int) -> None:
+    info = os.fstat(fd)
+    require(
+        (info.st_dev, info.st_ino) == (device, inode)
+        and Path(f"/proc/self/fd/{fd}").readlink() == Path(path + " (deleted)")
+    )
+    try:
+        events = os.open("cgroup.events", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    except OSError as error:
+        if error.errno not in {errno.ENOENT, errno.ENODEV}:
+            raise
+    else:
+        os.close(events)
+        raise JobProtocolError
 
 
 class RecoveryHello(JobModel):
@@ -232,7 +258,7 @@ class Inspected(JobModel):
     disposition: Literal["retry_ready", "hold", "complete"]
     evidence: dict[str, JsonValue]
     publications: Annotated[tuple[EvidenceCheckpoint, ...], Field(max_length=10000)]
-    report: RunReport | None
+    report: RecoveryReport | None
     report_path: str | None
 
     def require_original(self, request: Inspection) -> None:
@@ -416,7 +442,7 @@ class RemoteInspection:
         connection: socket.socket,
         peer: PeerProcess,
         witness: GrantWitness,
-        transition: TransitionGuard,
+        transition: TransitionGuard | StoppedSlotGuard,
         original_owner: Callable[[], None],
     ) -> None:
         self.connection, self.peer = connection, peer

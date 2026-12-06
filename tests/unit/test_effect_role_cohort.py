@@ -32,19 +32,40 @@ def collect(paths, process):
 @pytest.mark.parametrize(
     ("role", "leaves"), [("writer", ["transfer", "hash"]), ("verifier", ["verify"])]
 )
-def test_real_each_original_self_and_passive_fdinfo_but_no_other_original(tmp_path, role, leaves):
-    processes = ["supervisor", "slot", *leaves]
+@pytest.mark.parametrize("layout", ["cohort", "supervisor", "trusted-role-slot-0.service"])
+def test_real_each_original_self_and_passive_fdinfo_but_no_other_original(
+    tmp_path, role, leaves, layout
+):
+    processes = (
+        ["supervisor", "slot", *leaves]
+        if layout == "cohort"
+        else (["supervisor"] if layout == "supervisor" else ["slot", *leaves])
+    )
     with subprocess.Popen(
-        ["/usr/bin/python3.12", "-ISB", str(PROBE), "run", str(tmp_path), role, str(LAUNCH)],
+        [
+            "/usr/bin/python3.12",
+            "-ISB",
+            str(PROBE),
+            "run",
+            str(tmp_path),
+            role,
+            str(LAUNCH),
+            layout,
+        ],
         start_new_session=True,
     ) as proc:
         fds = []
         try:
             rows = collect([tmp_path / f"actor-{phase}.json" for phase in processes], proc)
             assert rows[0][0] == proc.pid
-            assert rows[0][2] == [rows[1][0]]
-            assert set(rows[1][2]) == {row[0] for row in rows[2:]}
-            assert all(row[1] == rows[1][0] and not row[2] for row in rows[2:])
+            if layout == "cohort":
+                assert rows[0][2] == [rows[1][0]]
+            if layout == "supervisor":
+                assert rows[0][2] == []
+            else:
+                slot, *children = rows[processes.index("slot") :]
+                assert set(slot[2]) == {row[0] for row in children}
+                assert all(row[1] == slot[0] and not row[2] for row in children)
             others = [os.getpid(), *(row[0] for row in rows)]
             poll = select.poll()
             for pid in others[1:]:
@@ -96,6 +117,9 @@ def test_launcher_rejects_free_executable_and_missing_exact_self_rule():
         "2",
     ]
     assert driver["_fixed"](selected)[-1] == 2
+    for value in ("test-slot-2.service", "test-slot-01.service", "../test-slot-0.service"):
+        with pytest.raises(ValueError, match="invalid fixed effect unit"):
+            driver["_fixed"]([*selected, "--effect-unit", value])
     for index, value in [
         (0, "/bin/sh"),
         (5, "path-beneath:read-file:/proc"),

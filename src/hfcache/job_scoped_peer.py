@@ -18,6 +18,8 @@ from hfcache.job_effect_protocol import (
     EffectResizeReply,
     EffectSampleReply,
     EffectWait,
+    PublicationPermit,
+    WorkerAdoptPrepared,
     WorkerEffectCapacity,
     WorkerEffectClaim,
     WorkerEffectDecline,
@@ -249,6 +251,9 @@ class ScopedCustodianPeer:
             binding=self.hello.binding,
             target_profile=self.profile,
             owner=self.owner,
+            publication_enrollment=(
+                self.enrollment.publication_digest if self.enrollment is not None else None
+            ),
         )
         reply = self.client.exchange_with_peer(
             request,
@@ -323,6 +328,33 @@ class ScopedCustodianPeer:
     def require_effect_claim(self, claim: EffectClaimed) -> None:
         if self._effect is not claim or self._lease is not claim.lease:
             raise JobProtocolError
+
+    def adopt_prepared(
+        self, claim: EffectClaimed, request: WorkerAdoptPrepared
+    ) -> PublicationPermit:
+        self.require_effect_claim(claim)
+        receipt = request.receipt
+        if (
+            self.enrollment is None
+            or receipt.publication is None
+            or receipt.publication.enrollment != self.enrollment.publication_digest
+            or receipt.publication.enrollment != claim.proposal.publication_enrollment
+            or receipt.scope != claim.grant.scope
+            or receipt.plan_digest != claim.proposal.plan_digest
+            or not hmac.compare_digest(request.capability, claim.lease.capability)
+        ):
+            raise JobProtocolError
+        reply = self.client.exchange_with_peer(
+            request,
+            PublicationPermit,
+            before_send=self.authenticate_owner,
+            after_reply=self._check_reply,
+        )
+        if not isinstance(reply, PublicationPermit) or reply != PublicationPermit.for_request(
+            request
+        ):
+            raise JobProtocolError
+        return reply
 
     def exchange_effect(self, message: object, authority: object) -> object:
         lease, claim = self._lease, self._effect

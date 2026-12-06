@@ -815,6 +815,23 @@ the selected manifest digest. `removal_comparison_version` is 1. Recovery
 compares these values before restoring a reference or clearing a tombstone.
 An earlier journal uses its original selection and physical checkpoint evidence.
 
+For repair, `evidence_preserved.evidence.repair_selection_version` is 1.
+`repair_selection` captures the selected and current references, their byte
+digests, the retired manifest digest and the configured retirement grace.
+`staging_built` records `replacement_manifest_sha256`. The final pointer
+decision records UTC `retired_at`. The retirement checkpoint records
+`grace_expires_at` and the SHA-256 of the original pending record in
+`retirement_record_sha256`. Completing cleanup updates only the record's
+`cleanup` field and preserves the original manifest in audit.
+
+For an enrolled scoped publication, the run and publication opening checkpoints
+carry `prepared_plan_sha256` and `publication_enrollment`. The run preflight
+names the previously observed exclusive provider validation. Its journal scan
+records `active_scoped_transaction_ids` separately from waiting repairs. The
+last publication checkpoint binds `joined_preparation_sha256` to the issuer's
+original receipt and `joined_domain_sha256` to the closed payload evidence.
+The normal run report records the publication instance and measured byte totals.
+
 Schema-1 preserves the exact successful committed prune sequence produced before
 2026-07-27: today's steps1–9 followed by `prune_completed`, with no
 `containers_removed`. The compatibility exception requires `state="committed"`,

@@ -14,6 +14,7 @@ from hfcache.job_effect_protocol import EffectProposal
 from hfcache.job_protocol import JobProtocolError, WorkerIdentity, canonical_bytes
 from hfcache.models import Sha256, as_tuple
 from hfcache.read_database import ReadIndexConstraintError, ReadIndexError, ReadIndexOwnerError
+from hfcache.reporting import VerificationReport
 
 if TYPE_CHECKING:
     from hfcache.archive_scope import ArchiveScopeReservation
@@ -41,7 +42,7 @@ class PhysicalInspection(JobModel):
 
 
 class WorkspaceObservation(JobModel):
-    state: Literal["absent", "closed", "partial", "uncertain", "verified_readonly"]
+    state: Literal["absent", "closed", "partial", "uncertain", "verified_readonly", "published"]
     plan_digest: Sha256
     receipt_digest: Sha256 | None
     evidence_digest: Sha256
@@ -81,10 +82,15 @@ def physical_inspection(index: ReadIndex, attempt_id: str) -> PhysicalInspection
 
 
 def observe_workspace(
-    root: PinnedJobRoot, effect: PhysicalInspection, domain_run_id: str
+    root: PinnedJobRoot,
+    effect: PhysicalInspection,
+    domain_run_id: str,
+    decision: ArtifactDecision | None = None,
 ) -> WorkspaceObservation:
+    from hfcache.errors import HfcacheError
     from hfcache.job_effect_protocol import EffectPreparationReceipt
     from hfcache.scoped_preparation import ScopedVerifyPlan, decode_plan
+    from hfcache.scoped_publication_recovery import inspect_joined_publication
     from hfcache.scoped_workspace import inspect_scoped_workspace
 
     verify_plan = None
@@ -97,6 +103,24 @@ def observe_workspace(
             or hashlib.sha256(receipt_bytes).hexdigest() != effect.prepared_digest
         ):
             raise JobProtocolError
+        if (
+            effect.proposal.publication_enrollment is not None
+            and effect.authorized
+            and decision is not None
+        ):
+            try:
+                evidence = inspect_joined_publication(
+                    root, effect.proposal, receipt, domain_run_id, decision
+                )
+            except OSError, ValueError, HfcacheError:
+                pass
+            else:
+                return WorkspaceObservation(
+                    state="published",
+                    plan_digest=receipt.plan_digest,
+                    receipt_digest=receipt.digest,
+                    evidence_digest=evidence,
+                )
         if receipt.verify_plan is not None:
             plan = decode_plan(receipt.verify_plan.encode(), expected_digest=receipt.plan_digest)
             if not isinstance(plan, ScopedVerifyPlan):
@@ -140,6 +164,7 @@ def reconcile_scoped_preparation(
         in {"legacy_recovery_required", "cancel_expected_refs_unknown"}
         and not decision.report
         and not decision.publications
+        and proposal.publication_enrollment is None
         and workspace.state == "closed"
         and effect.authorized
         and effect.prepared_digest is not None
@@ -168,7 +193,7 @@ def reconcile_scoped_preparation(
     return replace(decision, evidence=evidence)
 
 
-def qualify_stopped_effect(
+def qualify_stopped_effect(  # noqa: PLR0911 - each incomplete observation retains the allocation
     controller: JobController,
     scope: TargetAttemptScope,
     remote: RemoteInspection,
@@ -176,17 +201,49 @@ def qualify_stopped_effect(
     inspection: PhysicalInspection,
 ) -> ArtifactDecision:
     from hfcache.job_capacity import read_leaves, read_pins
+    from hfcache.job_effect_protocol import EffectPreparationReceipt
 
     observed = WorkspaceObservation.model_validate(decision.evidence.get("scoped_workspace"))
     pins = read_pins(controller.index, scope.attempt_id)
     leaves = read_leaves(controller.index, scope.attempt_id)
     expected = "closed" if inspection.proposal.phase == "transfer" else "verified_readonly"
     if (
+        inspection.proposal.phase == "verify"
+        and observed.state == "verified_readonly"
+        and (
+            decision.disposition != "complete"
+            or not isinstance(decision.report, VerificationReport)
+            or decision.report_path is None
+            or decision.publications
+        )
+    ):
+        return replace(decision, disposition="hold")
+    if inspection.proposal.publication_enrollment is not None:
+        expected = "published"
+        if inspection.prepared_json is not None:
+            receipt = EffectPreparationReceipt.model_validate_json(inspection.prepared_json)
+            joined = {leaf.phase: leaf.receipt_digest for leaf in leaves}
+            if (
+                decision.disposition != "complete"
+                or receipt.scope != scope
+                or receipt.digest != inspection.prepared_digest
+                or receipt.publication is None
+                or receipt.publication.enrollment != inspection.proposal.publication_enrollment
+                or pins.get("transfer") != receipt.publication.challenge
+                or set(joined) != {"transfer", "hash"}
+                or receipt.joins != (joined["transfer"], joined["hash"])
+            ):
+                return replace(decision, disposition="hold")
+    if (
         observed.plan_digest != inspection.proposal.plan_digest
         or bool(pins) != inspection.authorized
         or not (
             (
                 observed.state == "absent"
+                and (
+                    inspection.proposal.publication_enrollment is None
+                    or decision.disposition == "retry_ready"
+                )
                 and not pins
                 and not leaves
                 and not inspection.prepared_json

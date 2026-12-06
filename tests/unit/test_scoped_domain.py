@@ -135,7 +135,7 @@ def test_original_spool_bounds_before_preallocation_and_counts_actual_bytes(tmp_
 
 
 @contextmanager
-def _origin():
+def _origin(headers=()):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -153,6 +153,8 @@ def _origin():
                 self.send_header(
                     "Content-Length", str(len(_A) if path == "file-a.bin" else len(_B))
                 )
+                for name, value in headers:
+                    self.send_header(name, value)
             self.end_headers()
 
         def do_GET(self):
@@ -197,6 +199,55 @@ def test_passive_planner_refuses_redirect_or_wrong_size_before_reading():
                 require_direct_members(replace(plan, members=(member,)), client)
         assert len(calls) == 4
         assert "/unexpected" not in calls
+
+
+def test_public_sdk_adopts_joined_literal_names_and_rehashes_shared_blobs(tmp_path):
+    completed = subprocess.run(
+        [sys.executable, "-B", "-m", "tests.fixtures.scoped_cache_run", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {
+        "sha256": hashlib.sha256(b"original literal member").hexdigest(),
+        "copies": 2,
+        "same_object": True,
+        "corruption_held": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("commit", "etag", "accepted"),
+    [
+        (_SHA, '"' + "e" * 40 + '"', True),
+        (None, '"' + "e" * 40 + '"', False),
+        ("c" * 40, '"' + "e" * 40 + '"', False),
+        (_SHA, None, False),
+        (_SHA, 'W/"' + "e" * 40 + '"', False),
+        (_SHA, '"' + "f" * 40 + '"', False),
+    ],
+)
+def test_enrolled_publication_requires_exact_commit_and_strong_member_etag(commit, etag, accepted):
+    headers = [(k, v) for k, v in (("X-Repo-Commit", commit), ("ETag", etag)) if v is not None]
+    with _origin(headers) as (endpoint, calls):
+        preparation = _plan(endpoint)
+        assert b"publication_enrollment" not in encode_plan(preparation)
+        client = HubClient.of(ResolvedToken(TokenSource.NONE), endpoint=endpoint)
+        members = (replace(preparation.members[0], git_oid="e" * 40),)
+        plan = replace(preparation, members=members, publication_enrollment="f" * 64)
+        if accepted:
+            require_direct_members(plan, client)
+            assert decode_plan(encode_plan(plan), expected_digest=plan_digest(plan)) == plan
+        else:
+            with pytest.raises(JobProtocolError):
+                require_direct_members(plan, client)
+        assert len(calls) == 1
+        with pytest.raises(JobProtocolError):
+            replace(plan, members=(replace(members[0], git_oid=None),))
+        with pytest.raises(JobProtocolError):
+            replace(plan, members=(replace(members[0], lfs_sha256="e" * 40),))
 
 
 def test_confined_real_sdk_reads_only_sealed_members_after_actual_kernel_refusals(tmp_path):

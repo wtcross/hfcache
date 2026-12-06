@@ -9,6 +9,8 @@ import threading
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -16,11 +18,13 @@ import pytest
 
 from hfcache import job_effect_admission as admission
 from hfcache import job_effect_enroll as enroll
+from hfcache import job_effect_enrollment as enrolled
 from hfcache.authority_fencing import AuthorityMaintenanceGuard, TransitionInterlock
 from hfcache.identity import CommitSha
 from hfcache.job_action_models import JobCancellationSubmission
 from hfcache.job_capacity import ResourceBudget, allocation_reason, confirm_pin_units
 from hfcache.job_controller import JobController
+from hfcache.job_effect_enrollment import CheckedEffectSlot
 from hfcache.job_effect_protocol import (
     EffectPlanningTicket,
     EffectProposal,
@@ -121,6 +125,53 @@ def test_ordinary_drain_finishes_only_confirmed_phase_of_original_attempt(tmp_pa
         assert not effects.may_finish_during_drain(scope.attempt_id)
     finally:
         db.close()
+
+
+def test_separate_unit_must_belong_to_the_original_stable_supervisor(tmp_path, monkeypatch):
+    owner = SimpleNamespace(
+        process=SimpleNamespace(pid=11),
+        invocation_id="a" * 32,
+        cgroup_device=2,
+        cgroup_inode=3,
+        mount_namespace=4,
+    )
+    slot = SimpleNamespace(
+        process=SimpleNamespace(pid=12),
+        invocation_id="b" * 32,
+        cgroup_device=2,
+        cgroup_inode=7,
+        mount_namespace=8,
+    )
+    receipt = SimpleNamespace(
+        slot=slot, supervisor=owner, executor=owner, slot_number=1, separate_unit=True
+    )
+    paths = {11: tmp_path / "writer.service", 12: tmp_path / "writer-slot-1.service"}
+    monkeypatch.setattr(enrolled, "cgroup_path", paths.__getitem__)
+    opts = [b"--effect-slots", b"2", b"--effect-unit", b"supervisor"]
+    command = [b"--effect-unit", b"writer-slot-1.service"]
+    enrollment = cast("Any", receipt)
+    enrolled._require_lineage(enrollment, 1, opts, command)
+    for parent, supervisor, worker in [
+        (11, opts, command),
+        (1, opts[:2], command),
+        (1, opts, []),
+        (1, opts, [b"--effect-unit", b"writer-slot-0.service"]),
+        (1, [b"--effect-slots", b"1", *opts[2:]], command),
+    ]:
+        with pytest.raises(JobProtocolError):
+            enrolled._require_lineage(enrollment, parent, supervisor, worker)
+    paths[12] = tmp_path / "another" / paths[12].name
+    with pytest.raises(JobProtocolError):
+        enrolled._require_lineage(enrollment, 1, opts, command)
+    paths[12] = tmp_path / "writer-slot-1.service"
+    for field in ("invocation_id", "mount_namespace", "cgroup_inode"):
+        with monkeypatch.context() as changes:
+            changes.setattr(slot, field, getattr(owner, field))
+            with pytest.raises(JobProtocolError):
+                enrolled._require_lineage(enrollment, 1, opts, command)
+    receipt.separate_unit = False
+    with pytest.raises(JobProtocolError):
+        enrolled._require_lineage(enrollment, 1, opts, command)
 
 
 def test_source_holder_binds_exact_system_unit_and_stock_broker_child(tmp_path, monkeypatch):
@@ -242,7 +293,12 @@ def _native_fixture(controller, tmp_path, approved, monkeypatch):
     )
     monkeypatch.setattr(controller, "_target_owner_current", lambda: True)
     monkeypatch.setattr(controller, "recovery_qualification", tmp_path / "unit")
-    monkeypatch.setattr(admission, "check_effect_peer", lambda _n, _q, _r, peer: peer.check())
+
+    def checked_slot(_native, _qualification, _request, peer):
+        peer.check()
+        return CheckedEffectSlot(None, None)
+
+    monkeypatch.setattr(admission, "check_effect_peer", checked_slot)
     return native
 
 
@@ -291,6 +347,29 @@ def _plan_request(controller, peer, native, approved):
             mount_namespace=native.private_view(peer.identity.pid),
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("authorized", "requested"), [("a" * 64, None), (None, "b" * 64), ("a" * 64, "b" * 64)]
+)
+def test_publication_request_must_match_the_original_enrollment(
+    planning, monkeypatch, authorized, requested
+):
+    planner, controller, companion, native, approved = planning
+    with _worker(companion) as (_, peer):
+        original = _plan_request(controller, peer, native, approved)
+        assert "publication_enrollment" not in original.model_dump(mode="json")
+        # The peer check models the already-qualified Root record in this SQL fixture.
+        request = WorkerEffectPlan.model_validate(
+            {**original.model_dump(), "role": "writer", "publication_enrollment": requested}
+        )
+        monkeypatch.setattr(
+            admission, "check_effect_peer", lambda *_args: CheckedEffectSlot(authorized, None)
+        )
+        with pytest.raises(JobProtocolError):
+            planner.plan_effect(request, peer)
+        assert not planner.tickets
+        assert not controller._attempts()
 
 
 def test_ticket_fairness_pressure_and_stale_delivery_do_not_create_an_attempt(
@@ -410,6 +489,31 @@ def test_exited_planner_frees_only_its_original_read_only_place(planning, monkey
             assert not controller._attempts()
 
 
+def test_original_slot_obligations_hold_a_replacement_seat(planning, monkeypatch):
+    planner, controller, companion, native, approved = planning
+    monkeypatch.setattr(admission, "read_target_execution_facts", _fixture_storage)
+    unit = "/sys/fs/cgroup/fixture.slice/verifier-slot-0.service"
+    monkeypatch.setattr(admission, "check_effect_peer", lambda *_: CheckedEffectSlot(None, unit))
+    with _worker(companion) as (_, peer):
+        request = _plan_request(controller, peer, native, approved)
+        original = "1" * 32
+        pin = SimpleNamespace(origin=SimpleNamespace(worker_cgroup=unit, worker=None))
+        with monkeypatch.context() as unresolved:
+            unresolved.setitem(controller._reservations, original, object())
+            assert planner.plan_effect(request, peer).reason == "reconciliation"
+            unresolved.setitem(controller._origin_pins, original, pin)
+            assert planner.plan_effect(request, peer).reason == "reconciliation"
+            pin.origin.worker_cgroup += ".different"
+            ticket = planner.plan_effect(request, peer)
+            assert isinstance(ticket, EffectPlanningTicket)
+            pin.origin.worker_cgroup = unit
+            assert (
+                planner.claim_effect(_no_free_space_claim(ticket, request), peer).reason
+                == "reconciliation"
+            )
+        assert planner.plan_effect(request, peer) == ticket
+
+
 def test_retry_of_closed_private_transfer_requires_exact_original_evidence():
     proposal = EffectProposal(
         phase="transfer",
@@ -458,12 +562,13 @@ def test_retry_of_closed_private_transfer_requires_exact_original_evidence():
     def recover(
         observed=workspace,
         reason="legacy_recovery_required",
+        inspected=effect,
         *,
         transactions=("d" * 32,),
         checkpoints=(checkpoint,),
     ):
         return reconcile_scoped_preparation(
-            effect,
+            inspected,
             observed,
             ArtifactDecision("hold", {"reason": reason}),
             transactions=transactions,
@@ -471,6 +576,8 @@ def test_retry_of_closed_private_transfer_requires_exact_original_evidence():
         )
 
     assert recover().disposition == "retry_ready"
+    enrolled = proposal.model_copy(update={"publication_enrollment": "a" * 64})
+    assert recover(inspected=effect.model_copy(update={"proposal": enrolled})).disposition == "hold"
     assert recover(reason="cancel_expected_refs_unknown").disposition == "retry_ready"
     assert recover(reason="journal_identity_or_evidence").disposition == "hold"
     assert recover(reason="publication_bookkeeping_unproven").disposition == "hold"

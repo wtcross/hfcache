@@ -91,7 +91,7 @@ class DirectChild:
 def supervisor_children(count: int) -> list[DirectChild]:
     pid = os.getpid()
     numbers = (Path("/proc/self/task") / str(pid) / "children").read_text().split()
-    if not 1 <= count <= _MAX_SLOTS or len(numbers) != count:
+    if not 0 <= count <= _MAX_SLOTS or len(numbers) != count:
         raise JobProtocolError
     return [DirectChild(int(number)) for number in numbers]
 

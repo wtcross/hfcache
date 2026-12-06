@@ -39,9 +39,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from hfcache.config import ApplicationConfig
-    from hfcache.job_effect_protocol import EffectPreparationReceipt, EffectProposal
+    from hfcache.job_effect_protocol import (
+        EffectPreparationReceipt,
+        EffectProposal,
+        PublicationPermit,
+    )
     from hfcache.job_effect_target import ScopedTargetAttempt
     from hfcache.job_target_execution import PinnedJobRoot
+    from hfcache.manifests import RevisionManifest
     from hfcache.scoped_preparation import PinnedRoot
 
 
@@ -49,6 +54,7 @@ _PLAN = "scoped-plan.json"
 _PAYLOAD = "scoped-payload"
 _CLOSED = "scoped-closed.json"
 _RECEIPT = "scoped-receipt.json"
+_ADOPTION = "scoped-adoption.json"
 _WINDOW = 4 * 1024 * 1024
 _MAX_PLAN = 4 * 1024 * 1024
 _MAX_CLOSED = 4 * 1024 * 1024
@@ -158,10 +164,6 @@ class PreparedPayload:
             raise JobProtocolError
 
 
-def _obligation(plan: ScopedSyncPlan) -> int:
-    return plan.workspace_bytes + plan.download_bytes + plan.staging_bytes + plan.margin_bytes
-
-
 @contextmanager
 def _open_workspace(root: PinnedRoot, transaction_id: str) -> Iterator[int]:
     with ExitStack() as stack:
@@ -221,7 +223,7 @@ def receive_transfer(  # noqa: PLR0913 - original protected inputs and durable o
     if receive_frame(channel) != (b"s", 0, digest.encode()):
         raise JobProtocolError
     _require_original(attempt, root, plan)
-    remaining = _obligation(plan)
+    remaining = plan.obligation
     attempt.check_capacity(root, remaining_bytes=remaining)
     layout = ArchiveLayout(root.path)
     transaction = TransactionId(plan.transaction_id)
@@ -257,6 +259,7 @@ def receive_transfer(  # noqa: PLR0913 - original protected inputs and durable o
             "staging_created",
             staging_path=str(layout.archive_relative(staging.directory)),
             prepared_plan_sha256=digest,
+            **_publication_enrollment(plan),
         )
     try:
         with _open_workspace(root, transaction) as directory:
@@ -383,6 +386,8 @@ def _match_receipt(plan: ScopedPlan, receipt: EffectPreparationReceipt) -> None:
     if isinstance(plan, ScopedSyncPlan):
         if (
             receipt.phase != "transfer"
+            or plan.publication_enrollment
+            != (receipt.publication.enrollment if receipt.publication else None)
             or receipt.transaction_id != plan.transaction_id
             or receipt.transferred_bytes != plan.logical_bytes
             or receipt.hashed_bytes != plan.logical_bytes
@@ -490,6 +495,7 @@ def _match_plan(plan: ScopedPlan, proposal: EffectProposal, run_id: str) -> None
     if isinstance(plan, ScopedSyncPlan):
         if (
             proposal.phase != "transfer"
+            or plan.publication_enrollment != proposal.publication_enrollment
             or proposal.transaction_id != plan.transaction_id
             or (plan.workspace_bytes, plan.download_bytes, plan.staging_bytes, plan.margin_bytes)
             != (
@@ -537,6 +543,7 @@ def _confirm_journal(
                 )
             ),
             "prepared_plan_sha256": plan_digest(plan),
+            **_publication_enrollment(plan),
         }
     ):
         raise JobProtocolError
@@ -546,6 +553,12 @@ def _confirm_journal(
     ):
         raise JobProtocolError
     return names, hashlib.sha256(file.to_bytes()).hexdigest()
+
+
+def _publication_enrollment(plan: ScopedSyncPlan) -> dict[str, str]:
+    if plan.publication_enrollment is None:
+        return {}
+    return {"publication_enrollment": plan.publication_enrollment}
 
 
 def _check_bytes(
@@ -630,9 +643,9 @@ def _require_unpublished(root: PinnedRoot, plan: ScopedSyncPlan) -> None:
             raise JobProtocolError
 
 
-def _closed(
-    root: PinnedRoot, plan: ScopedSyncPlan, directory: int, receipt: EffectPreparationReceipt
-) -> str:
+def _joined_inputs(
+    plan: ScopedSyncPlan, directory: int, receipt: EffectPreparationReceipt
+) -> tuple[PreparedPayload, list[str]]:
     _match_receipt(plan, receipt)
     raw = _read_record(directory, _CLOSED, _MAX_CLOSED)
     detail = json.loads(raw)
@@ -646,8 +659,114 @@ def _closed(
         or detail["directory"] != [st.st_dev, st.st_ino]
     ):
         raise JobProtocolError
-    _check_bytes(root, plan, PreparedPayload(**detail["payload"]), detail["hashes"])
+    return PreparedPayload(**detail["payload"]), detail["hashes"]
+
+
+def _closed(
+    root: PinnedRoot, plan: ScopedSyncPlan, directory: int, receipt: EffectPreparationReceipt
+) -> str:
+    payload, hashes = _joined_inputs(plan, directory, receipt)
+    _check_bytes(root, plan, payload, hashes)
     return receipt.domain_result_digest
+
+
+@contextmanager
+def adopting_payload(
+    attempt: ScopedTargetAttempt,
+    root: PinnedRoot,
+    plan: ScopedSyncPlan,
+    receipt: EffectPreparationReceipt,
+    permit: PublicationPermit,
+) -> Iterator[tuple[int, PreparedPayload, tuple[str, ...]]]:
+    """Keep the original slot, workspace and joined inode through cache adoption."""
+    _require_original(attempt, root, plan)
+    if (
+        permit.scope != attempt.claim.grant.scope
+        or permit.plan_digest != plan_digest(plan)
+        or permit.receipt_digest != receipt.digest
+        or permit.publication != receipt.publication
+        or permit.publication.challenge != attempt.slot_request().challenge
+        or permit.publication.enrollment != plan.publication_enrollment
+        or receipt.allocator_identity != attempt.allocator_identity
+    ):
+        raise JobProtocolError
+    with _open_workspace(root, plan.transaction_id) as directory, ExitStack() as stack:
+        _confirm_journal(root, plan, directory, stack)
+        if _read_record(directory, _RECEIPT, 4096) != canonical_bytes(receipt):
+            raise JobProtocolError
+        if _read_record(directory, _PLAN, _MAX_PLAN) != encode_plan(plan):
+            raise JobProtocolError
+        payload, hashes = _joined_inputs(plan, directory, receipt)
+        with open_prepared_payload(root, plan, payload) as fd:
+            _require_original(attempt, root, plan)
+            _create_record(directory, _ADOPTION, canonical_bytes(permit))
+            yield fd, payload, tuple(hashes)
+            _require_original(attempt, root, plan)
+
+
+def finish_adopted_workspace(  # noqa: PLR0913 - original plan, SQL permit and physical manifest
+    root: PinnedRoot,
+    plan: ScopedSyncPlan,
+    receipt: EffectPreparationReceipt,
+    permit: PublicationPermit,
+    manifest: RevisionManifest,
+    *,
+    require_original: Callable[[], None],
+) -> None:
+    """Unlink only the original joined files after both publication guards acknowledged."""
+    from hfcache.models import dump  # noqa: PLC0415
+    from hfcache.publication_pins import file_version  # noqa: PLC0415
+
+    require_original()
+    layout = ArchiveLayout(root.path)
+    staging = layout.staging_for(TransactionId(plan.transaction_id))
+    records = {
+        _PLAN: encode_plan(plan),
+        _RECEIPT: canonical_bytes(receipt),
+        _ADOPTION: canonical_bytes(permit),
+        staging.manifest.name: dump(manifest),
+    }
+    expected = {*records, _CLOSED, _PAYLOAD}
+    with ExitStack() as pins:
+        parent = _staging_parent(root, pins)
+        directory = _directory(parent, plan.transaction_id, pins)
+        if set(os.listdir(directory)) != expected:  # noqa: PTH208 - list the held directory fd
+            raise JobProtocolError
+        versions = {}
+        for name in sorted(expected):
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+            pins.callback(os.close, fd)
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise JobProtocolError
+            versions[name] = file_version(st)
+            if (
+                name in records
+                and _read_record(directory, name, len(records[name])) != records[name]
+            ):
+                raise JobProtocolError
+        payload, _ = _joined_inputs(plan, directory, receipt)
+        if versions[_PAYLOAD] != (
+            payload.device,
+            payload.inode,
+            payload.size,
+            payload.mtime_ns,
+            payload.ctime_ns,
+        ):
+            raise JobProtocolError
+        require_original()
+        if not os.path.samestat(
+            os.fstat(directory), os.stat(plan.transaction_id, dir_fd=parent, follow_symlinks=False)
+        ) or any(
+            file_version(os.stat(name, dir_fd=directory, follow_symlinks=False)) != version
+            for name, version in versions.items()
+        ):
+            raise JobProtocolError
+        for name in sorted(expected):
+            os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+        os.rmdir(plan.transaction_id, dir_fd=parent)
+        os.fsync(parent)
 
 
 def inspect_scoped_workspace(  # noqa: PLR0913, PLR0912, PLR0915 - inspect both known phase forms with one return
@@ -738,6 +857,13 @@ def inspect_scoped_workspace(  # noqa: PLR0913, PLR0912, PLR0915 - inspect both 
                         receipt = _parse_receipt(
                             _read_record(directory, _RECEIPT, 4096), receipt_digest
                         )
+                        if (
+                            decoded.publication_enrollment is not None
+                            or receipt.publication is not None
+                        ):
+                            # A joined writer may have entered the canonical SDK cache. A
+                            # preparation-only stop cannot establish its final physical effect.
+                            raise JobProtocolError
                         observations["domain_result"] = _closed(root, decoded, directory, receipt)
                         sealed = receipt.digest
                         state = "closed"

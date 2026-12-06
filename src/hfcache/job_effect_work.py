@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from hfcache.archive_scope_pins import ScopedProducerPins
@@ -10,6 +11,8 @@ from hfcache.identity import CommitSha, TransactionId, new_run_id
 from hfcache.job_effect_launcher import ScopedHelperLauncher
 from hfcache.job_effect_protocol import (
     EffectPreparationReceipt,
+    PublicationAuthorization,
+    WorkerAdoptPrepared,
     WorkerEffectPins,
     WorkerEffectPrepared,
 )
@@ -17,7 +20,12 @@ from hfcache.job_effect_target import NativeTargetExecutor, ScopedTargetAttempt
 from hfcache.job_execution import ExecutionCheckpoint, execution_hooks
 from hfcache.job_protocol import JobProtocolError
 from hfcache.paths import ArchiveLayout
-from hfcache.scoped_preparation import ScopedSyncPlan, encode_plan, pin_verification
+from hfcache.scoped_preparation import (
+    ScopedSyncPlan,
+    ScopedVerifyPlan,
+    encode_plan,
+    pin_verification,
+)
 from hfcache.scoped_target_work import findings_digest, run_scoped_work
 from hfcache.scoped_workspace import persist_preparation_receipt
 from hfcache.services.commands import _acknowledge_verification
@@ -36,7 +44,7 @@ if TYPE_CHECKING:
     from hfcache.scoped_preparation import ScopedPlan
 
 
-def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role and fixed participants
+def execute_preparation(  # noqa: PLR0913, PLR0915, PLR0917 - sealed claim and fixed participants
     peer: ScopedCustodianPeer,
     claim: EffectClaimed,
     worker: _WorkerAttempt,
@@ -67,7 +75,15 @@ def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role
     try:
         with guard.effect_root(executor, attempt) as root, ExitStack() as active_use:
             verification = None
+            run = None
             if isinstance(plan, ScopedSyncPlan):
+                if plan.publication_enrollment is not None:
+                    from hfcache.scoped_sync_run import begin_scoped_run  # noqa: PLC0415
+
+                    with execution_hooks(worker.hooks):
+                        run = begin_scoped_run(
+                            peer, attempt, root, plan, config, hooks=worker.hooks
+                        )
                 worker.hooks.resolved(plan.scope.identity, CommitSha(plan.scope.commit_sha))
                 if worker.hooks.transaction is None:
                     raise JobProtocolError
@@ -86,6 +102,7 @@ def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role
                     _acknowledge_verification(
                         ArchiveLayout(root.path), [Resolved(target=verification.target)]
                     )
+            started = datetime.now(UTC)
             evidence = run_scoped_work(
                 attempt,
                 root,
@@ -96,13 +113,20 @@ def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role
                 progress=worker.hooks.record_progress,
                 verification=verification,
             )
-            worker.close_callbacks()
-            worker.flush_scoped_progress()
+            enrollment = plan.publication_enrollment if isinstance(plan, ScopedSyncPlan) else None
+            if enrollment is None:
+                worker.close_callbacks()
+                worker.flush_scoped_progress()
             receipt = EffectPreparationReceipt(
                 scope=claim.grant.scope,
                 intent_digest=evidence.intent_digest,
                 plan_digest=evidence.plan_digest,
                 phase=evidence.phase,
+                publication=PublicationAuthorization(
+                    enrollment=enrollment, challenge=request.challenge
+                )
+                if enrollment is not None
+                else None,
                 transaction_id=evidence.transaction_id,
                 publication_id=evidence.publication_id,
                 joins=evidence.joins,
@@ -119,6 +143,59 @@ def execute_preparation(  # noqa: PLR0913, PLR0917 - sealed claim, original role
             )
             if persist_preparation_receipt(attempt, root, plan, receipt) != receipt.digest:
                 raise JobProtocolError
+            if isinstance(plan, ScopedVerifyPlan):
+                if verification is None or claim.grant.role != "verifier":
+                    raise JobProtocolError
+                from hfcache.scoped_verification import persist_scoped_verification  # noqa: PLC0415
+
+                persist_scoped_verification(
+                    peer,
+                    attempt,
+                    root,
+                    verification,
+                    plan,
+                    evidence,
+                    receipt,
+                    config,
+                    started,
+                )
+            if enrollment is not None:
+                from hfcache.scoped_publication import publish_joined  # noqa: PLC0415
+
+                if (
+                    run is None
+                    or not isinstance(plan, ScopedSyncPlan)
+                    or claim.grant.role != "writer"
+                ):
+                    raise JobProtocolError
+                permit = peer.adopt_prepared(
+                    claim,
+                    WorkerAdoptPrepared(
+                        schema_version=5,
+                        action="adopt_prepared",
+                        role="writer",
+                        capability=claim.lease.capability,
+                        receipt=receipt,
+                    ),
+                )
+                with execution_hooks(worker.hooks):
+                    publish_joined(
+                        peer,
+                        attempt,
+                        root,
+                        plan,
+                        config,
+                        hooks=worker.hooks,
+                        run=run,
+                        receipt=receipt,
+                        permit=permit,
+                        started=started,
+                    )
+                worker.close_callbacks()
+                worker.flush_scoped_progress()
+                # Stopped observation retains the allocation until the archive and the
+                # original nondelegated producer are independently reconciled.
+                return
         # No target callbacks, active phase or NFS descriptor survives this acknowledgement.
     finally:
         attempt.close()

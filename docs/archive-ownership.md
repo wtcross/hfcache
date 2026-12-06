@@ -38,7 +38,7 @@ policy and boot before granting physical work.
 | --- | --- |
 | Sync, new SHA | The run owns a journal under `.store/transactions/` and its report under `runs/`. Each publication owns a separate transaction journal, Hub snapshot download and local completeness check, staging tree and pending manifest, immutable tree and manifest, per-SHA and current refs. Hash reuse reads other retained instances of the same repository. The repository owner covers planning through consumption of its snapshot. The target commit owner serializes promotion, refs and catalog publication. Sync may also perform recovery, retention and supplemental writes described below. [Sync](../src/hfcache/sync.py), [publication](../src/hfcache/publication.py). |
 | Sync, retained or disabled | Reobserving a retained SHA can replace current without transferring any bytes. A disabled entry causes no publication or deletion. Even an unchanged run can capture tags and rebuild the **whole** repositories catalog with the complete Library/configuration overlay before persisting its report and closing its journal. The run cannot infer an empty write set from the transfer count. [Sync](../src/hfcache/sync.py), [catalog capture](../src/hfcache/catalog_capture.py). |
-| Verify a revision, a run's new publications, or the full archive | Resolve scope, pin the exact retained publication and manifest digest, hash its tree, write the run report, then merge `published/catalog/verification.json`. The merge rereads prior findings and retained refs across the target. Full mode also supplies the last-full headline. Freeze scope before hashing and revalidate coverage at merge. A fresh narrow result must preserve unrelated findings and the full-run rate. For a run-scoped verification the run describes the SHAs, while resolution observes the currently retained publication for each. Missing or damaged evidence can produce a finding with no pinnable tree. Preserve the wider hold for unresolved scope. The initial candidate takes exclusive repository ownership even for an exact verifier. Full and unresolved multi-repository scope require target-wide exclusion. [Verification](../src/hfcache/verification.py). |
+| Verify a revision, a run's new publications, or the full archive | Resolve scope, pin the exact retained publication and manifest digest, hash its tree, write the run report, then merge `published/catalog/verification.json`. The merge rereads prior findings and retained refs across the target. Full mode also supplies the last-full headline. Freeze scope before hashing, sample the catalog version before merge, and hold the target commit range only for the version recheck and report/catalog write. A stale sample resamples and writes neither artifact. A fresh narrow result must preserve unrelated findings and the full-run rate. For a run-scoped verification the run describes the SHAs, while resolution observes the currently retained publication for each. Missing or damaged evidence can produce a finding with no pinnable tree. Preserve the wider hold for unresolved scope. The initial candidate takes exclusive repository ownership even for an exact verifier. Full and unresolved multi-repository scope require target-wide exclusion. [Verification](../src/hfcache/verification.py). |
 | Catalog refresh and joined Sync/repair capture | Replace repository tag snapshots and publication-bound observation/card JSON under `published/metadata/{tags,observations,cards}`. Create approved namespace parents and unique temporary siblings. Extraction reads exact refs, manifests and bounded publication content. The writer validates the whole journal namespace, with narrow exceptions for the caller's active Sync or a proved committed repair in grace. Preserve target-wide exclusion for this validation until its proof accounts for other live owners. The repository owns tag replacement and exact-publication pins cover extraction and install. [Capture](../src/hfcache/catalog_capture.py), [refresh](../src/hfcache/catalog_refresh.py) and [writer](../src/hfcache/catalog_storage.py). |
 | Prune, including automatic retention | Select and revalidate the oldest eligible noncurrent revision. Persist the plan, scan/delete from the canonical Hub cache, remove the per-SHA ref, move the exact tree/manifest into transaction trash, rebuild the catalog, commit logically, preserve original manifest and reason under `audit/pruned/`, remove owned trash and empty containers. The repo owner protects selection and current. Target maintenance excludes cache users and active pins before the first destructive effect. [Retention](../src/hfcache/retention.py). |
 | Purge | Recheck unmanaged status, every retained revision and unknown/grace entries under ownership. The per-repository transaction scans/deletes cache revisions together, tombstones the entire refs, revisions and manifest directories, removes empty repository/namespace containers, rebuilds the target catalog and preserves audit for every removed revision. Reconcile and repeat the enumeration for an all-unmanaged request. Parent directories can be shared with other repositories. Use target maintenance. [Purge](../src/hfcache/purge.py). |
@@ -468,3 +468,70 @@ planning or arming physical work. It loads the authenticated PEM from a
 close-on-exec, kernel-sealed anonymous file, retains that file through the
 joined workflow, then restores the unit environment. Offline helpers
 receive no CA setting or certificate descriptor.
+
+A writer commissioned with `native-scoped-publication-v1` binds its Root
+enrollment and original kernel-pin challenge to its joined preparation. Before
+opening its run journal, the writer checks unfinished journals against the
+original issuer's live attempt inventory. If that inventory changes during
+the read, the writer repeats the scan up to a total of three scans, using the
+same request and target validation. The refreshed inventory must account for
+any newly observed unfinished journal. An unexplained or inconsistent journal,
+a changed target validation, or continued inventory changes stops the attempt
+before it opens its run journal.
+
+Before using the canonical Hub cache the writer obtains a version 5 adoption
+permit from the same issuer. The issuer checks both positive leaf joins,
+records the receipt under the original active allocation and returns its digest. The
+worker uses the SDK with an in-process transport restricted to the frozen
+repository, SHA and joined byte ranges. It reopens the snapshot through the
+public offline API and hashes the landed objects, including cache hits.
+The issuer confirms the original publishing checkpoint before granting the
+target commit range. The worker renames the tree and installs the manifest
+and both references while the issuer holds that range. It builds and hashes
+the derived catalog outside the range using a complete current Library
+snapshot from the original issuer. Both the sample digest and target
+publication version must match under the range before the swap. A newer
+version requires a fresh sample of the files and Library labels. The issuer
+advances that version when it acknowledges each completed reference or catalog
+commit, so a sample taken during a reference commit is stale by the time it
+can acquire the range. A lost acknowledgment keeps the original kernel lock
+held.
+
+The writer completes the original run journal and report. The independent
+stopped-attempt reader verifies the published tree, manifest, both references,
+run report and original joined receipt. Release also requires the issuing
+controller's original worker, leaf and observer retirement evidence. Missing
+or conflicting evidence keeps the allocation and target ownership held.
+
+A separate slot service runs one foreground attempt and its fixed phase children
+in one nondelegated systemd cgroup. The stable role supervisor retains its original
+instance lock and control socket in a different unit. Commission the slot from
+its actual manager MainPID, private mount projection, original pidfds and protected
+fragment. A numbered slot belongs to that supervisor and its selected execution.
+Retirement requires deletion of the original slot cgroup and an independent
+observation of the original attempt. For a separate slot the selected controller
+keeps the original repository and target kernel ranges, activation fence, stable
+role locks and provider registration throughout that read-only inspection. Both
+copies of the original slot enrollment and the observer's independent grant must
+still match. A newer process in the same numbered unit waits for the original
+allocation and physical reservation to retire. Replacement workers require fresh
+enrollment.
+
+For automatic replenishment, render the stable role with `--effect-unit supervisor`
+and each separate slot with `--effect-unit <role-unit-basename>-slot-<number>.service`.
+Include both fragments, the effect launcher, the independent read-only observer
+template and its ioctl launcher in the protected qualification. Apply the persistent
+activation inhibitor to the stable role owners and the dedicated UID issuer. The
+numbered slots and observer instances need to start under that same execution.
+
+For a publication writer, invoke the same commissioning entry with `run-seat`,
+`--profile native-scoped-unit-publication-v1`, the zero-based `--seat`, the
+private writer `--controller-socket`, and the qualified `--observer-template`
+(such as `hfcache-job-recovery@.service`). Supply the original running slot PID
+and the other commissioning inputs above. One Root process per numbered service
+keeps its original API, role and execution. After the original producer exits and
+its cgroup is deleted, that process commissions an independent observer for the
+exact attempt. Only a fresh reply from the original API confirming the same SQL
+retirement and release of all original physical reservations permits the next
+activation. A paused or draining execution stops replenishment. A missing receipt,
+changed input or unresolved recovery leaves that seat held for its original owner.

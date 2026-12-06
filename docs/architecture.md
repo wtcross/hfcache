@@ -581,7 +581,10 @@ exact-host restriction. Mutual exclusion between `sync`, `verify`, `prune`,
 `purge`, `repair`, `recover`, quarantine apply, probing `doctor`, and confirmed
 initialization is a local exclusive lock under `/run/hfcache`. All non-estimate
 verification modes hold it from target resolution through report/catalog
-persistence; the storage preflight runs after acquisition (decision 110).
+persistence; the storage preflight runs after acquisition (decision 110). The
+scoped native path in decision 184 is the exception: it keeps verification
+hashing outside the target commit range and holds that range only for the
+version-checked report/catalog write.
 
 **Rationale.** With a single writer, local locking is sufficient and correct.
 Distributed locking over NFS is a well-known source of subtle failure and buys
@@ -1287,18 +1290,18 @@ able to launder corrupt bytes into the expected value (`AD-13`).
 
 | # | Checkpoint | Atomic act | Evidence |
 | --- | --- | --- | --- |
-| 1 | `evidence_preserved` | — | Verification findings and the corrupt instance retained |
+| 1 | `evidence_preserved` | — | Findings, original reference bytes' digests, manifest digest and configured retirement grace |
 | 2 | `isolated_cache_created` | — | `.store/repair/<txn>/hub` exists and is empty |
 | 3 | `isolated_download_completed` | — | Complete snapshot present in the isolated cache only |
 | 4 | `verified_against_original_manifest` | — | Every path, size, and digest matches the original manifest |
-| 5 | `staging_built` | — | Staging tree path and file count |
+| 5 | `staging_built` | — | Staging tree path, file count and replacement manifest digest |
 | 6 | `replacement_tree_renamed` | rename dir | New instance path under a new publication ID |
 | 7 | `replacement_manifest_published` | rename file | New manifest path and digest |
 | 8 | `replacement_reverified` | — | The published replacement re-read and confirmed |
 | 9 | `revision_ref_switched` | rename file | `refs/revisions/<sha>.json` names the new instance |
-| 10 | `current_ref_switched` | rename file | Only when the repaired SHA is current |
+| 10 | `current_ref_switched` | rename file when the repaired SHA is current | Switch result and UTC retirement time |
 | 11 | `catalog_rebuilt` | rename file | Catalog path and digest |
-| 12 | `retirement_record_written` | rename file | `audit/repairs/.../<pid>.retirement.json`, grace expiry |
+| 12 | `retirement_record_written` | rename file | Retirement record path, digest and grace expiry |
 | 13 | `implicated_cache_revision_deleted` | — | Canonical cache revision absent |
 | 14 | `isolated_cache_removed` | — | `.store/repair/<txn>/` absent |
 | 15 | `repair_committed` | `rmtree` of `.store/staging/<txn>/` | `state = "committed"`, staging area absent |
@@ -1314,7 +1317,11 @@ instance that has been verified where it now lives.
 **Crash between 9 and 10** is the interesting case: `refs/revisions/<sha>.json`
 names the new instance while `refs/current.json` still names the old one. Both
 trees exist — the old one is inside its grace period — so `FS-10` holds and no
-consumer sees a dangling reference. Recovery completes the second switch.
+consumer sees a dangling reference. Recovery checks both references against
+their original and proposed values before completing the switch. It resumes
+checkpoints 11 through 15 in the original journal. The grace interval starts
+when the final switch decision is durable. An interrupted older repair with
+insufficient evidence stays open for inspection.
 
 The retired instance stays at its original locator until
 `grace_expires_at`, so an in-flight consumer copy can finish. After expiry a
@@ -1357,6 +1364,14 @@ and the one whole-run step that changes the archive — the sync run's catalog
 rebuild — reads configuration to decide which repositories are managed (`AD-06`),
 which recovery does not take. The next run performs it; the catalog is derived
 (`FS-16`).
+
+A commissioned scoped writer records its original allocation in the run and
+publication journals. At run preflight, the issuer identifies live sibling
+journals by transaction ID and original kernel custody. The worker records
+those IDs and any repair still inside grace. An unexplained open journal
+requires wider recovery. The catalog swap supplies the same digest to both
+journals. A stopped attempt requires independent verification of the original
+report, published bytes, checkpoints and allocation before release.
 
 A run whose exit classification is not `0` still records checkpoint 7 and commits.
 The run transaction completed; which repositories failed is what the durable run
