@@ -1,0 +1,193 @@
+"""A two-repository loopback Hub with a bounded independent-transfer witness."""
+import argparse
+import hashlib
+from functools import lru_cache
+import json
+import os
+import re
+import ssl
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+CASE = '@CASE@'
+ORG = "hfcache-cnc5-" + CASE
+NAMES = ("model-a", "model-b", "model-c", "model-d", "model-e", "model-f")
+LABELS = tuple(f"{name}-{wave}" for name in NAMES for wave in ("single", "private"))
+
+
+def git_object(kind, data):
+    return hashlib.sha1(kind.encode() + b" " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+
+@lru_cache(maxsize=16)
+def model(name, wave="first"):
+    if name not in NAMES:
+        raise ValueError("Unowned repository")
+    if wave not in ("single","private"):
+        raise ValueError("Invalid wave")
+    suffix = "" if wave=="first" else "-"+wave
+    body = (json.dumps({"model_type": "owned_fixture", "case": CASE, "repo": name, "wave":wave,
+                       "padding": name * 650000}, sort_keys=True) + "\n").encode()
+    blob = git_object("blob", body)
+    tree = git_object("tree", b"100644 config.json\0" + bytes.fromhex(blob))
+    commit = git_object("commit", (
+        f"tree {tree}\nauthor Fixture <fixture@localhost> 1700000000 +0000\n"
+        f"committer Fixture <fixture@localhost> 1700000000 +0000\n\n{CASE}/{name}\n"
+    ).encode())
+    return {"id": ORG + "/" + name + suffix, "sha": commit, "blob": blob, "size": len(body),
+            "sha256": hashlib.sha256(body).hexdigest()}, body
+
+
+def once(path, obj):
+    import tempfile
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".new-", delete=False)
+    try:
+        with tmp:
+            json.dump(obj, tmp, sort_keys=True)
+            tmp.write("\n")
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.link(tmp.name, path, follow_symlinks=False)
+    finally:
+        os.unlink(tmp.name)
+
+
+def clock():
+    return {
+        "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        "time_namespace": Path("/proc/self/ns/time").stat().st_ino,
+    }
+
+
+class Origin(ThreadingHTTPServer):
+    daemon_threads = False
+
+    def __init__(self, port, output, wait_seconds=1, wave="first", *, abort_repository=None):
+        if abort_repository is not None and abort_repository not in LABELS:
+            raise ValueError("The interrupted response must belong to this fixture")
+        self.wave = wave
+        self.output = output
+        self.wait_seconds = wait_seconds
+        self.abort_repository = abort_repository
+        self.lock = threading.Lock()
+        self.active = {}
+        self.seen = set()
+        self.overlap = None
+        super().__init__(("127.0.0.1", port), Request)
+
+
+class Request(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_HEAD(self):
+        self.answer(False)
+
+    def do_GET(self):
+        self.answer(True)
+
+    def answer(self, get):
+        if self.headers.get("Authorization"):
+            self.send_error(403)
+            return
+        path = urlsplit(self.path).path
+        for label,wave in [(key, phase) for key in NAMES for phase in ("single", "private")]:
+            row, payload = model(label,wave)
+            repo, sha = row["id"], row["sha"]
+            api = "/api/models/" + repo
+            if path in (api, api + "/revision/main", api + "/revision/" + sha):
+                data = {"id": repo, "sha": sha, "private": False, "gated": False, "tags": [],
+                        "siblings": [{"rfilename":"config.json","size":row["size"],"blobId":row["blob"]}]}
+            elif path in (api + "/tree/main", api + "/tree/" + sha):
+                data = [{"type":"file","path":"config.json","size":row["size"],"oid":row["blob"]}]
+            elif path in (f"/{repo}/resolve/{sha}/config.json", f"/{repo}/resolve/main/config.json"):
+                data = None
+            else:
+                continue
+            if data is None and get:
+                with self.server.lock:
+                    if repo in self.server.seen:
+                        self.send_error(409, "One full payload per repository per case")
+                        return
+                    self.server.seen.add(repo)
+            raw = payload if data is None else json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            if data is None:
+                self.send_header("ETag", '"' + row["blob"] + '"')
+                self.send_header("X-Repo-Commit", sha)
+            self.end_headers()
+            if get and data is None:
+                self.transfer(row, raw)
+            elif get:
+                self.wfile.write(raw)
+            return
+        self.send_error(404)
+
+    def transfer(self, row, body):
+        trace = []
+        fault = None
+        label = row["id"].split("/")[-1]
+        server = self.server
+        try:
+            for offset in range(0, len(body), 65536):
+                chunk = body[offset:offset+65536]
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                trace.append((time.monotonic_ns(), offset+len(chunk)))
+                if len(trace) == 1:
+                    once(server.output / (label + ".started.json"), {
+                        "case": CASE, "origin_pid": os.getpid(), "origin_port": server.server_port,
+                        "repository": row, "first_write_ns": trace[0][0], "clock": clock(),
+                    })
+                    if label == server.abort_repository and len(chunk) < len(body):
+                        fault = "truncated-after-first-chunk"
+                        self.close_connection = True
+                        return
+                if offset + len(chunk) != len(body):
+                    time.sleep(0.18)
+        except (ConnectionResetError, BrokenPipeError, ssl.SSLError):
+            pass
+        finally:
+            once(server.output / (label + ".json"), {
+                "case": CASE, "origin_pid": os.getpid(), "origin_port": server.server_port,
+                "repository": row, "writes": trace, "complete": bool(trace and trace[-1][1]==len(body)),
+                "injected_fault": fault,
+            })
+
+
+def serve(args):
+    if os.getuid()==0 or args.output.resolve().parent != Path(__file__).resolve().parent:
+        raise ValueError("Run as the login user in the case preparation directory")
+    args.output.mkdir(mode=0o700)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(args.cert, args.key)
+    with Origin(args.port, args.output, wave=args.wave, abort_repository=args.abort_repository) as server:
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        facts = {"case": CASE, "origin_pid": os.getpid(), "host":"127.0.0.1", "port":server.server_port,
+                 "clock": clock(),
+                 "tls_certificate_sha256":hashlib.sha256(args.cert.read_bytes()).hexdigest(),
+                 "abort_repository": args.abort_repository,
+                 "wave":args.wave, "repositories":[model(k,w)[0] for k,w in [(key, phase) for key in NAMES for phase in ("single", "private")]]}
+        once(args.output/"ready.json", facts)
+        print(json.dumps(facts),flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cert", type=Path, required=True)
+    parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--wave",default="first")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--abort-repository", choices=LABELS,
+                        help="close this fixture response after sending its first payload chunk")
+    serve(parser.parse_args())

@@ -1701,11 +1701,14 @@ def storage_provider_ordinary_unmount_program_v2() -> dict[str, Any]:
     }
 
 
-def storage_provider_failed_realization_cleanup_program() -> dict[str, Any]:
+def storage_provider_failed_realization_cleanup_program(
+    *, prelaunch: bool = False
+) -> dict[str, Any]:
     """Example protected cleanup approval with synthetic dependency paths."""
     from hfcache import storage_provider_failed_realization_stage as stage  # noqa: PLC0415
     from hfcache import storage_provider_helper_effect_stage as verifier  # noqa: PLC0415
     from hfcache.storage_provider_failed_realization_program import (  # noqa: PLC0415
+        _ORIGINAL_CLEANUP_STAGE_SHA256,
         FAILED_REALIZATION_CLEANUP_STAGE_SHA256,
     )
 
@@ -1717,7 +1720,7 @@ def storage_provider_failed_realization_cleanup_program() -> dict[str, Any]:
     }
     base = "/opt/hfcache/storage-provider/"
     return {
-        "schema_version": 1,
+        "schema_version": 2 if prelaunch else 1,
         "kind": stage.EFFECT_PROGRAM_KIND,
         "phase": stage.PHASE,
         "controller_id": "3f2a1c88-7b40-4a2e-9c1d-0e5b6a7f8d90",
@@ -1727,7 +1730,9 @@ def storage_provider_failed_realization_cleanup_program() -> dict[str, Any]:
         "libc_sha256": "b" * 64,
         "stage": {
             "path": base + stage.EFFECT_STAGE_FILENAME,
-            "sha256": FAILED_REALIZATION_CLEANUP_STAGE_SHA256,
+            "sha256": FAILED_REALIZATION_CLEANUP_STAGE_SHA256
+            if prelaunch
+            else _ORIGINAL_CLEANUP_STAGE_SHA256,
         },
         "helpers": {
             name: {"path": base + name + ".py", "sha256": pinned.get(name, "c" * 64)}
@@ -1849,7 +1854,7 @@ def storage_provider_failed_realization_cleanup_launch() -> dict[str, Any]:
     }
 
 
-def storage_provider_failed_realization_stopped():
+def storage_provider_failed_realization_stopped(*, prelaunch=False):
     """Inert history for the managed target in the private inventory example."""
     from hfcache.storage_provider_inventory_codec import (  # noqa: PLC0415
         decode_execution_context,
@@ -1904,6 +1909,18 @@ def storage_provider_failed_realization_stopped():
             "helper": role(f"helper-{request.operation_id}-mount-archive", 2048),
         },
     }
+    if prelaunch:
+        from hfcache.storage_provider_failed_realization_stopped import (  # noqa: PLC0415
+            prelaunch_receipt,
+        )
+
+        receipt = json.loads(
+            prelaunch_receipt(
+                message, context.digest, dict(validation["ordinary"]), receipt["observed_at"]
+            ).canonical_bytes
+        )
+        validation.update(kind="ordinary-validation-not-started", receipt_json=serialize(receipt))
+        del validation["payload"]
     cleanup = {
         "mount_launch_digest": "a" * 64,
         "retained_digest": "3" * 64,
@@ -1934,7 +1951,7 @@ def storage_provider_failed_realization_stopped():
     }
     return (
         {
-            "schema_version": 1,
+            "schema_version": 2 if prelaunch else 1,
             "kind": "storage-provider-failed-realization-stopped-outcome",
             "journal_sequence": 5,
             "journal_event_digest": "5" * 64,

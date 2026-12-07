@@ -14992,3 +14992,16 @@ blocked. The first safe resume is the original test-4 owner's supported
 terminal disposition, then test-3 withdrawal, independent mount absence,
 a fresh successor reservation, and a full gate on an idle host. CNC-006
 remains next eligible but has not started.
+
+December 7 CNC-005 amendment. The original case API still reports test-4
+running. A consistent control database backup, provider/holder journals and
+legacy store were retained before any host intervention. The task now records
+the exact operator-authorized scope needed to decommission the old broker,
+dispose test-4, hand the original lock back to test-3 and prove absence.
+The original test-2 owner remains outside this work. The candidate adds an
+authenticated prelaunch abort, deterministic cohort handoffs, source-environment
+preflight and reproducible installed workload assets. The task's raw-log
+reconciliation supersedes the preceding aggregate gate summary. The final
+strict gate needs an idle provisioned builder. Installed workload acceptance
+needs the separately authorized disposition and fresh reservation. CNC-005
+and Stage 4 stay active; CNC-006 and CNC-008 remain pending.

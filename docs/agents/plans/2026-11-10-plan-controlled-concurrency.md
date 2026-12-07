@@ -172,6 +172,16 @@ on these plans. Preserve retained agent history, technical IDs and provenance.
 
 ## Acceptance and validation
 
+December 7 amendment for CNC-005. The installed managed-provider mount exposed a
+prerequisite to publication qualification. Qualify authenticated abort and physical
+retirement of the original mounted operation where validation never launched.
+Preserve holds across uncertain launch, changed ownership and failed withdrawal.
+The new artifact and the already running disposable broker have different recovery
+procedures. The latter needs case-specific administrative authority and evidence
+before either designated mount can be reused. Source fixture repair, provisioned
+strict validation and harness retention proceed independently. CNC-005 owns both
+acceptance results. CNC-006 and CNC-008 remain subject to their existing dependencies.
+
 - Two unrelated repositories demonstrably overlap in transfer/verification, while
   conflicting target/repository mutation and alias-to-same-SHA requests do not.
 - The complete shared-resource audit has an explicit owner/exclusion for cache,

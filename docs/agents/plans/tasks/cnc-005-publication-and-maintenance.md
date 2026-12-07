@@ -31,6 +31,21 @@ path assumptions. Do not load unrelated stage tasks or full history by default.
 
 ## Acceptance criteria
 
+- December 7 prerequisite. Through an authenticated supported control path, retire
+  the original managed realization after mount-helper retirement with positive
+  proof validation never started, exact mount withdrawal and a durable disposition.
+  Exercise partial launch, lost replies, duplicate requests, changed ownership and
+  failed withdrawal. Conflicting admissions remain excluded until qualified closure.
+- Independently reproduce the cohort file handoff, fix ordinary and cleanup
+  publication, and run the full strict web/build command on the identified candidate
+  in a provisioned idle environment. Reconcile historical summaries with raw logs.
+- Preserve a reproducible installed workload harness. For the old broker obtain
+  specific operator authority for case-local fencing, service retirement and
+  ordinary withdrawal. Preserve both control stores, original journals, mount and
+  lock identities. Resolve test-4 first, then the parked test-3 owner, independently
+  observe both mounts absent, and qualify a fresh exact-artifact reservation before
+  running the required installed scenarios. Test-2 and production are out of scope.
+
 - Overlapping independent transfers cannot corrupt current refs, generations or manifest identity.
 - Retention/repair/GC cannot reclaim resources still owned by active attempts or protected consumers.
 - All database/filesystem crash windows retain deterministic reconciliation or an explicit scoped hold.
@@ -1562,3 +1577,188 @@ The host remained under unrelated provider load; the source gate has not
 produced a clean full run. No source or test change is made for this
 timing failure. The installed test-4 custody and shared lock remain
 unchanged.
+
+## December 7 amendment and installed disposition proposal
+
+The dedicated branch and its separate working tree started clean at
+`bfca4ca03fb786763cb2516a4c08bb4d86a2d1e7`. The original checkout was on
+`main` at `d3b91e84f6bcc8ceb989a98ce7625cdca68c5dce`. No prior review
+constitutes new qualification. CNC-005 remains active.
+
+An authenticated GET to the case socket (peer PID `375306`, UID/GID `62678`)
+returned `running`, no completion and no observation for realization
+`d79d3a0e3ba14842b85edb563114a31b`, target `fb0ec2294dd341a5988790e1f219bfc2`.
+A consistent online SQLite backup independently contained that row and zero
+jobs and passed `integrity_check`. The Root-only baseline bundle is
+`/var/tmp/hfcache-2e8827fdfd3e-custody-cakmm0rg`. Its inventory SHA-256 is
+`d526b5d25679701ce66da150131ee1846ec22912ac21b736ddc5bcec9fac1fa5`; the
+SQLite image is `210d2c124fcf11a22efcda2852e7843928251e462a421f52b4838f8bdc7c69b2`.
+It includes the legacy operations directory, provider and original-holder
+journals, origin inode metadata, pid/start/cgroup and mount views. The first
+possible-effect file still hashes to `9f4705871d52714b3eaad8dc01e69ec7a0edb2c8ef585cd50ccc0af22f994c6f`.
+Absence of validator output in the old case leaves launch uncertain.
+
+**Proposed authority for this case only.** Follow
+[disposable provider retirement](../../../recovery.md#retire-a-disposable-provider-installation)
+with these concrete bindings. Recheck all values immediately before acting.
+
+1. Keep the UID allocator `hfcache-stg006-principal-2e8827fdfd3e.service` and
+   the parked test-3 service `hfcache-storage-provider-test-60d66507cca3.service`
+   (PID `374926`) alive. The case API and broker are `hfcache-api-test-2e8827fdfd3e.service`
+   and `hfcache-storage-provider-test-2e8827fdfd3e.service` (PID `376303`).
+   Compare unit fragments and running invocations with the retained enrollment.
+   Inventory the case's static effect witness, job-recovery template and cold
+   qualification, writer/verifier qualification, supervisors and slots 0/1.
+   Check triggers, pending manager jobs, containers, mounts and lease holders.
+   All input and output data, selected/legacy stores, two original locks,
+   both journals, unit files and the UID remain in original custody.
+2. Under exclusive host-operator control, persistently mask **only those
+   enumerated case admission and executor units**, leaving the allocator and
+   parked owner available. The December 7 unit-file inventory gives the exact
+   mask set below. Expand `CASE` to `2e8827fdfd3e` and each brace to the listed
+   literal alternatives. Compare the expanded list against the current manager
+   and reviewed fragments before applying it.
+
+   ```text
+   hfcache-api-test-CASE.service
+   hfcache-storage-provider-test-CASE.service
+   hfcache-effect-witness-CASE.service
+   hfcache-job-recovery-qualification-v3-CASE.service
+   hfcache-job-recovery-test-CASE@.service
+   hfcache-job-{writer,verifier}-qualification-CASE.service
+   hfcache-job-{writer,verifier}-test-CASE.service
+   hfcache-job-{writer,verifier}-test-CASE-slot-{0,1}.service
+   ```
+
+   The original fragments live under `/run/systemd/system`; verify higher
+   priority masks and loaded state, and that reloading the manager will not
+   apply unrelated changes. Exclude manual case launches. Freeze the two
+   named API and broker cgroups, confirm `frozen 1`, no new jobs or helpers,
+   and `populated 0` in `hfcacheq2e8827fdfd3e.slice`. Capture a second consistent
+   SQLite backup, check integrity and foreign keys, snapshot the legacy store,
+   native journals and all cgroup/FD/mount identities. Preserve the selection
+   and protected configurations separately without exposing tokens.
+3. With separate explicit permission, terminate the frozen issuer and broker
+   using `systemctl kill --kill-whom=all --signal=KILL` on **each exact named
+   unit**. Both set `SendSIGKILL=no` and the broker has an infinite stop timeout.
+   This administrative termination permanently abandons their volatile reservation.
+   Prove every pinned task's exit and both cgroups' removal, the job slice
+   still empty, no transient mount helper, listener or restart, and no possible
+   case actor outside the fenced groups. Preserve any in-flight or uninterruptible
+   work as unresolved. Do not proceed on PID disappearance alone.
+4. Open `/opt/hfi-2e8827fdfd3e/runtime/hfcache.lock` noncreating, no-follow
+   and nonblocking. Retain an exclusive flock on the original `64768:148302788`
+   and recheck the named inode. Verify test-4's NFS child from creator
+   `83ded8863d06`, ID `1969`, parent and underlay, namespace and full export
+   identity against the captured rows. Exclude surviving descriptors, aliases,
+   overmounts and descendants. Under that exclusion perform one ordinary
+   `umount -- /run/hfcache-qual-2e8827fdfd3e-mounts/fb0ec2294dd341a5988790e1f219bfc2`.
+   Require zero return and independent host/namespace absence after the call.
+   Keep a custodian and the fence on any refusal or ambiguity. Preserve the
+   abandoned SQL `running` record and record the administrative physical result
+   and unknown validation outcome in a new fsynced Root-owned receipt.
+5. Only after test-4 absence release the administrative flock. The parked
+   original command requires both case cgroups gone, the worker slice still
+   present and empty, and only its original mount in the two-target inventory.
+   Requalify the captured runner (`4981d92fd78b9a77129fd8978bb4735fbae51c33a0e0db108c0718e41fcf1a6d`)
+   and `original-parked.json` hash (`6bedfa2129e476ad43e8d8f19a13769f1d7b2d26d7d5b3b37a4e9169522b2442`).
+   Publish once, without replacing any existing file, a Root-owned `0400`
+   `withdraw-original.json` under `/opt/hfi-2e8827fdfd3e/evidence` containing
+   `{"case":"2e8827fdfd3e","parked":"6bedfa2129e476ad43e8d8f19a13769f1d7b2d26d7d5b3b37a4e9169522b2442"}`.
+   Stage complete bytes on the same filesystem, fsync, publish exclusively,
+   remove only the owned staging name and fsync the parent. Observe that
+   original owner's `original-retired.json`, helper/holder retirement, test-3
+   mount `1793` absent and original fixture lock free. Independently compare
+   host and witness tables for both exact paths, sources **and their aliases**
+   before fresh reservation. Preserve both children and both lock files. Keep
+   the retired case inhibited. Production, test-2, NAS policy and the
+   unrelated allocator are outside the proposed actions.
+
+Steps 2–5 require specific operator approval. The evidence capture and unit
+inventory above performed no fencing, termination, withdrawal or successor
+reservation. Installing a new broker over this instance cannot supply the
+missing original-owner prelaunch proof.
+
+### Historical strict gate correction
+
+The raw exit markers, ordered stage headers, pytest summaries and SHA-256 of
+these five logs were re-read. The December 6 selector/progress summary
+conflated separate invocations. All five exited 1.
+
+| Retained run under `/home/tyler` | Python passes / failures | Last stage | Observed failure |
+| --- | ---: | --- | --- |
+| `c5g.QoUoYP` | 19,725 / 1 | pytest | Provider API `/spec-identity` HTTP read timeout |
+| `c5retry.INOjcU` | 19,726 / 0 | real API React read fixture | Missing checkout-relative pinned Chromium |
+| `c5gate2.T32Wf8` | 19,726 / 0 | web component | Comparison-capacity case timeout |
+| `c5gate3.PuTtvh` | 19,726 / 0 | web component | Replacement-retention case timeout |
+| `c5gate4.sqkjRV` | 19,725 / 1 | pytest | Real slot cohort process returned 1 |
+
+All five deselected 52 opt-in Python tests. The fourth retry never reached
+its web component stage. The two-worker component pass is a separate invocation.
+The recorded gate-4 log lacks the child traceback. A deterministic new
+reproduction at the old `join.json` publication boundary cannot identify
+the historical exception. The HTTP timeout's cause also remains undetermined.
+
+### Recovery candidate, validation and delivery
+
+The original actor now offers a prelaunch abort only under the captured v2
+cleanup approval. The registered controller observes that offer and sends
+`drain` for its original committed intake. The actor revalidates the journal,
+actual registered locks, original mount and helper fence, then records the
+prelaunch disposition, withdrawal and physical absence. SQL records a failed
+realization with unavailable health and no validator identity. The broker
+retains the lease until SQL readback, durable ACK and native retirement.
+An ambiguous launch or failed withdrawal stays held. Decisions 176, 180 and
+186, INV-026 and the provider, schema, recovery and deployment contracts
+describe these boundaries. Publication and maintenance implementation remains
+the baseline candidate.
+
+Both parent handoffs in the effect-role fixture now use its existing complete
+file publisher, including cleanup. A real child on the `bfca4ca` parent with
+diagnostic capture reported `JSONDecodeError` at `join.json` under a controlled
+open-before-write interleaving. The regression exercises normal and interrupted
+publication with a partial staging write. The original child runs the fixed
+launcher and keeps a per-process diagnostic in the owned fixture directory.
+
+The [installed workload](../../../../tests/fixtures/cnc005/README.md) has
+versioned renderable probes for the origin, provider/Jobs API, transfer/Verify
+overlap, commit ranges, actual maintenance contenders, consumer copies and
+mount postchecks. The nonsecret commissioning input bundle has 34 members and
+SHA-256 `7ad3d8e11d5692d006b346560adc2fa1676029658a9b05990b8cf2ebc961990d`.
+The verified content-addressed copy is under
+`/home/tyler/.local/share/hfcache-qualification/bundles/`. The compiler and
+installer templates include their source identities. The case requires its
+own protected enrollment, creator receipts, live reservation and credentials.
+The cache contender previews the exact cache SHA through purge and invokes
+the product's apply entry under contention. The December 5 local wrapper
+around the cache primitive remains historical evidence of its separate lock probe.
+
+External execution evidence is in `/home/tyler/c5r.pNlhsz`. Per-invocation
+JSON records identify the command, source, start and end tree, host, material
+settings, exit and log digest. `legacy-race` and `cohort` have separate
+exit/log files. `legacy-diagnostics` preserves the actual restricted-child
+traceback. `recovery1` recorded 82 passes and a stale v1 golden expectation.
+Its correction preserves the original v1 golden and adds separate v2 examples.
+`prelaunch1` exposed a missing local underlay directory in the success fixture.
+`wire-withdraw` and `wire-withdraw2` exposed incomplete and mismatched simulated
+ancestry. The corrected wire fixture retains the actual local ancestry through
+the root. `wire-withdraw3` then reached the expected failed withdrawal cohort
+with a more specific hold. `source-focused` recorded 237 passes and two
+initialize-driver fixture failures; the fixture constructed a session without
+its new initialized offer slot. All earlier invocations remain available.
+`close-and-controller` passed its three prelaunch cases including a real flock
+release, and the protected legacy case artifact `c414b9a9…` accepted the v1
+report and refused v2 on local readback. Consult `delivery.json` in the
+external evidence directory for the final staged tree, candidate wheel,
+capsule, completed check results and separate acceptance gates.
+
+The writer preflight exercised Python 3.12 and 3.14, Node 24.18.1, pnpm
+11.18.0, both pinned Chromium executables in the expected checkout cache
+and short Unix sockets. Four CPUs remain shared with the live services.
+The prior retry's pytest directory alone occupied 6,800,838,656 bytes and
+278,258 inodes. The branch filesystem had only 2.4 GiB free. The full strict
+gate was not launched here. Supply an idle authorized Linux builder and
+scratch for that workload plus build and browser output. The exact-candidate
+strict gate and all installed workloads remain outstanding; leave this
+candidate uncommitted until the repository gate passes. No new enrollment,
+service change, mount action, production rollout or push is part of this handoff.

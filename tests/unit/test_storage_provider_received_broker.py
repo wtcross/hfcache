@@ -58,8 +58,11 @@ libc=ctypes.CDLL(None,use_errno=True)
 if libc.prctl(38,1,0,0,0):raise SystemExit(70)
 print('READY',flush=True)
 for line in sys.stdin:
- raw=base64.b64decode(line.strip())
+ drop=line.startswith('drop ')
+ raw=base64.b64decode(line.removeprefix('drop ').strip())
  s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);s.settimeout(4);s.connect(sys.argv[1]);s.sendall(raw)
+ if drop:
+  s.close(); print('CLOSED',flush=True); continue
  header=b''
  while len(header)<4:
   part=s.recv(4-len(header))

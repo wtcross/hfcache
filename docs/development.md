@@ -164,6 +164,25 @@ The documentation checker excludes these exact generated roots while continuing
 to check web source guides. Do not commit dependency trees, `dist/` or private
 browser profiles.
 
+For the complete strict gate, use an idle Linux builder with the system
+Python 3.12, locked project interpreter, OpenSSL, `setpriv`, Caddy and NSS
+tools. After frozen dependency and browser provisioning, run
+`bash scripts/check-source-environment.sh /short/owned/p`. Supply an unused
+absolute pytest base whose parent already exists. The probe starts both
+locked Chromium executables from the checkout's `web/.cache/ms-playwright`
+and from `PLAYWRIGHT_BROWSERS_PATH` if different. The direct-read fixture
+requires the checkout-relative location even when the other fixtures use a
+selected cache. Keep the indexed runtime parent short enough for Chromium's
+Unix sockets. Compare `df` bytes and free inodes for each filesystem with the
+working set of a complete previous run, leaving room for build, browser and
+retained failure output. The probe reports current load for this check.
+
+Set `PYTEST_ADDOPTS=--basetemp=/short/owned/p` using that fresh local path.
+For a constrained CPU allocation `VITEST_MAX_WORKERS=2` limits component
+workers. Run `scripts/check.sh --require-web --with-build` and retain its
+complete log, exit status, tree and material environment. A failure before a
+later stage leaves that stage untested in that invocation.
+
 Run individual stages with:
 
 ```bash

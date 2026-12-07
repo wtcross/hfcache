@@ -8,6 +8,11 @@ number alone are not compatibility proof.
 
 ## 0.3.13 — Unreleased
 
+- An enrolled managed provider can withdraw a newly mounted target when the
+  original controller confirms a prelaunch abort. The failed operation retains
+  its own physical absence evidence. This requires matching controller, broker
+  and version 2 cleanup approval. [Provider recovery](docs/storage-provider.md#abort-a-first-realization-before-validation-starts)
+
 - Register an approved share in **Administration → Storage targets** and choose
   its destination in **Library**. Sync and Plan check the saved entry and
   destination before admission. Existing publications keep their locators.

@@ -6,6 +6,7 @@ import os
 import runpy
 import sys
 import time
+import traceback
 from pathlib import Path
 
 SELF = Path(__file__).resolve()
@@ -93,6 +94,12 @@ def run(case, role, launcher, layout):
 if __name__ == "__main__":
     mode, name, selected, *command = sys.argv[1:]
     if mode == "actor":
-        assay(Path(name), selected, command)
+        try:
+            assay(Path(name), selected, command)
+        except Exception:
+            # The fixed launcher closes stderr. Preserve this actor's traceback
+            # in the owned test directory before the original process exits.
+            emit(Path(name) / f"error-{os.getpid()}.json", traceback.format_exc())
+            raise
     else:
         run(Path(name), selected, Path(command[0]), command[1] if len(command) > 1 else "cohort")

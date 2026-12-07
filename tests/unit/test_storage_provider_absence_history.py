@@ -142,6 +142,7 @@ def test_wrong_absence_rolls_back_original_result_and_health(historical, monkeyp
     ) == (("checking",),)
 
 
+@pytest.mark.parametrize("selected", ["validator", "prelaunch"], indirect=True)
 def test_exact_absence_survives_backup_and_preserves_every_failed_field(
     historical, monkeypatch, tmp_path
 ):
@@ -227,6 +228,7 @@ def observed(monkeypatch):
             session._custody.close()
 
 
+@pytest.mark.parametrize("selected", ["validator", "prelaunch"], indirect=True)
 def test_selected_writer_retains_proof_on_reconnect_and_unblocks_only_known_absence(
     historical, selected, observed
 ):

@@ -27,6 +27,10 @@ path assumptions. Do not load unrelated stage tasks or full history by default.
 3. Review human enable/tune/observe/wait/drain/recover workflows and consolidate superseded global-lock text only where its replacement is implemented.
 4. Record supported topology and measured limits, separating source/disposable-environment acceptance from production enablement.
 5. Complete task/plan evidence, clear active selection and leave stage 5 draft. Do not deploy, broaden NAS host permissions or start a second host writer.
+6. On the final installed artifacts qualify authenticated mounted-before-validation
+   recovery, durable disposition, independent absence and a fresh reservation.
+   Review the separately authorized disposition evidence for any legacy held case
+   before reusing its targets.
 
 ## Acceptance criteria
 

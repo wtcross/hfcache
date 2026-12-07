@@ -656,6 +656,18 @@ a wrapper or client exit alone does not prove payload termination.
 
 ## Rollback compatibility
 
+Enroll matching controller, broker and protected cleanup program bytes for
+[first-realization abort](storage-provider.md#abort-a-first-realization-before-validation-starts).
+The version 2 cleanup program and compound report require readers that
+understand the prelaunch disposition. Fence and inspect the selected history
+before rollback. The preceding native controller reader accepts the version 1
+wrong-sentinel report and refuses the version 2 prelaunch report. Once a
+selection contains a prelaunch absence, retain a compatible reader or perform
+a separately fenced restore of the compatible preimage with reconciliation of
+all later work. An older running broker retains its original methods and
+mount reservation. For an isolated installation being permanently retired,
+use the [disposable recovery procedure](recovery.md#retire-a-disposable-provider-installation).
+
 Rollback selects retained application artifacts through the same guarded mechanism;
 it does not roll back archive data, erase control history or restore deleted
 revisions. Keep at least the predecessor tree. Resolve transactions with compatible

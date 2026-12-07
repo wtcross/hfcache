@@ -28,7 +28,12 @@ from hfcache.storage_models import RegisterStorageTarget
 from hfcache.storage_provider_absence_history import validate_absence_history
 from hfcache.storage_provider_broker import _control_reply
 from hfcache.storage_provider_contract import StorageProviderSubmission
-from hfcache.storage_provider_intake import decode_checkpoint_intake, decode_execution_intake
+from hfcache.storage_provider_failed_realization_stopped import PRELAUNCH_ABORT_OFFER
+from hfcache.storage_provider_intake import (
+    decode_checkpoint_intake,
+    decode_execution_intake,
+    encode_execution_intake,
+)
 from hfcache.storage_provider_original_checkpoint import (
     OriginalCheckpointReply,
     decode_original_checkpoint,
@@ -105,6 +110,7 @@ def _session(_client, *, timeout, _native_registration):
     session._checkpoint_key, session._outcome_key = object(), object()
     session._outcome_publication = None
     session._bare_uncertain_outcome = False
+    session._prelaunch_abort = None
     session._native_registration = _native_registration
     return session
 
@@ -379,6 +385,46 @@ def test_selected_driver_binding_and_steps_are_exclusive(selected):
     with selected.driver._mutex, pytest.raises(SafetyError, match="HFAPI023"):
         selected.driver.step()
     assert selected.driver.phase == Phase.IDLE
+
+
+def test_selected_driver_answers_prelaunch_offer_with_only_the_original_drain(
+    selected, monkeypatch
+):
+    from tests.fixtures.examples import storage_provider_failed_realization_stopped  # noqa: PLC0415
+
+    _, context, message = storage_provider_failed_realization_stopped(prelaunch=True)
+    frame = encode_execution_intake(message, context)
+    driver = selected.driver
+    driver._claim = (message.operation_id, message.owner_id, message.request_digest)
+    driver._phase = Phase.OBSERVE_EXECUTION
+    delivered = []
+
+    def committed(operation, owner, digest, *, scope):
+        assert (operation, owner, digest) == driver._claim
+        assert scope == driver._scope
+        return frame
+
+    def exchange(_session, control, _frame):
+        assert (control.operation_id, control.owner_id, control.request_digest) == driver._claim
+        assert control.controller_id == message.controller_id
+        delivered.append(control.command)
+        if control.command == "observe":
+            return _control_reply(
+                control, phase="running", observed_at=AT, evidence=PRELAUNCH_ABORT_OFFER
+            )
+        assert control.command == "drain"
+        if delivered.count("drain") == 1:
+            raise TimeoutError
+        return _control_reply(
+            control, phase="accepted", observed_at=AT, evidence=PRELAUNCH_ABORT_OFFER
+        )
+
+    monkeypatch.setattr(selected.state, "committed_execution_intake", committed)
+    monkeypatch.setattr(ProviderBrokerSession, "_exchange_frame", exchange)
+    with pytest.raises(TimeoutError):
+        driver.step()
+    assert driver.step() == Phase.OBSERVE_EXECUTION
+    assert delivered == ["observe", "drain", "observe", "drain"]
 
 
 def test_lane_limits_repeated_uncertain_observations_and_keeps_ready_and_ack_cadence(

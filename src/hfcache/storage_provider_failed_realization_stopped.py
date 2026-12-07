@@ -14,6 +14,7 @@ from hfcache.storage_provider_inventory_codec import (
     _number,
     _object,
     _text,
+    require_context_message,
 )
 from hfcache.storage_provider_journal import (
     _UNSAFE,
@@ -26,12 +27,15 @@ from hfcache.storage_provider_protocol import (
     MAX_REPLY_BYTES,
     _canonical,
     decode_reply,
+    encode_reply,
     require_reply_scope,
 )
 from hfcache.storage_provider_stopped_outcome import (
     _ROOT_UNIT,
+    _UUID,
     ProviderStoppedOutcome,
     ProviderStoppedOutcomeError,
+    _ordinary_facts,
     decode_stopped_outcome,
 )
 
@@ -48,6 +52,9 @@ FAILED_REALIZATION_REPORT = "storage-provider-failed-realization-stopped-outcome
 FAILED_REALIZATION_RETAINED = "ordinary-failed-realization-cleanup-retained"
 FAILED_REALIZATION_DISPATCH = "ordinary-failed-realization-cleanup-effect-possible"
 FAILED_REALIZATION_ABSENT = "ordinary-failed-realization-absence"
+PRELAUNCH_ABORT_OFFER = _canonical({"schema_version": 1, "kind": "ordinary-prelaunch-abort-offer"})
+_NOT_STARTED = "ordinary-validation-not-started"
+_PRELAUNCH_DOMAIN = b"hfcache-storage-provider-validation-not-started-v1\0"
 _MOUNT_DISPATCH = "ordinary-mount-effect-possible"
 _DOMAIN = b"hfcache-storage-provider-failed-realization-stopped-outcome-v1\0"
 _HASH = r"[a-f0-9]{64}"
@@ -261,6 +268,96 @@ def _validation_report(
     return outcome
 
 
+def prelaunch_receipt(
+    message: ProviderMessage, context_digest: str, ordinary: dict[str, object], observed_at: str
+) -> ProviderNativeReceipt:
+    """The broker observed a preparation failure and a fenced mount helper."""
+    mount = _ordinary_facts(ordinary, message)
+    evidence = _canonical(
+        {
+            "schema_version": 1,
+            "kind": _NOT_STARTED,
+            "context_digest": context_digest,
+            "mount_dispatch_digest": mount.dispatch_digest,
+            "mount_id": mount.mount_id,
+            "helper": ordinary["helper"],
+        }
+    )
+    return decode_reply(
+        encode_reply(
+            {
+                "schema_version": 1,
+                "command": "execute",
+                "controller_id": message.controller_id,
+                "operation_id": message.operation_id,
+                "owner_id": message.owner_id,
+                "request_digest": message.request_digest,
+                "phase": "observed",
+                "observed_at": observed_at,
+                "observation": {
+                    "observed_at": observed_at,
+                    "status": "unavailable",
+                    "archive_id": None,
+                    "evidence_digest": hashlib.sha256(_PRELAUNCH_DOMAIN + evidence).hexdigest(),
+                },
+                "evidence_json": evidence.decode(),
+                "evidence_digest": hashlib.sha256(evidence).hexdigest(),
+            }
+        )
+    )
+
+
+def decode_prelaunch_report(
+    value: object, context: ProviderExecutionContext, message: ProviderMessage
+) -> ProviderStoppedOutcome:
+    require_context_message(context, message)
+    if type(value) is not str or message.request is None:
+        raise ProviderStoppedOutcomeError
+    raw = value.encode()
+    row = _object(
+        _load(raw, MAX_EVIDENCE_BYTES),
+        {
+            "kind",
+            "schema_version",
+            "context_digest",
+            "boot_id",
+            "ordinary",
+            "receipt_json",
+            "journal_sequence",
+            "journal_event_digest",
+        },
+    )
+    _need(
+        _canonical(row) == raw
+        and type(row["schema_version"]) is int
+        and row["schema_version"] == 1
+        and row["kind"] == _NOT_STARTED
+        and row["context_digest"] == context.digest
+        and _first_realization(context, message.request)
+    )
+    ordinary = row["ordinary"]
+    if type(ordinary) is not dict or type(row["receipt_json"]) is not str:
+        raise ProviderStoppedOutcomeError
+    mount = _ordinary_facts(ordinary, message)
+    body = row["receipt_json"].encode()
+    receipt = decode_reply(len(body).to_bytes(4, "big") + body)
+    _need(receipt.canonical_bytes == body)
+    _need(receipt == prelaunch_receipt(message, context.digest, ordinary, receipt.observed_at))
+    return ProviderStoppedOutcome(
+        context.digest,
+        _text(row["boot_id"], _UUID),
+        _number(row["journal_sequence"], maximum=MAX_EVENTS),
+        _text(row["journal_event_digest"], _HASH),
+        None,
+        None,
+        None,
+        receipt,
+        raw,
+        hashlib.sha256(_PRELAUNCH_DOMAIN + raw).hexdigest(),
+        ordinary=mount,
+    )
+
+
 def _require_distinct_roles(
     validation: ProviderStoppedOutcome, cleanup: FailedRealizationCleanupFacts, digest: str
 ) -> int:
@@ -273,12 +370,10 @@ def _require_distinct_roles(
         (cleanup.helper_pid, cleanup.helper_start),
     )
     _need(len(set(roles)) == len(roles))
-    if validation.cgroup is None:
-        raise ProviderStoppedOutcomeError
     service = mount.helper_cgroup.rpartition("/")[0]
-    _need(
-        validation.cgroup.rpartition("/")[0] == cleanup.helper_cgroup.rpartition("/")[0] == service
-    )
+    _need(cleanup.helper_cgroup.rpartition("/")[0] == service)
+    if validation.cgroup is not None:
+        _need(validation.cgroup.rpartition("/")[0] == service)
     _need(
         len(
             {
@@ -349,8 +444,10 @@ def decode_failed_realization_stopped_outcome(
             },
         )
         _need(_canonical(body) == raw and body["kind"] == FAILED_REALIZATION_REPORT)
-        _need(type(body["schema_version"]) is int and body["schema_version"] == 1)
-        validation = _validation_report(body["validation_json"], context, message)
+        version = body["schema_version"]
+        _need(type(version) is int and version in {1, 2})
+        decoder = _validation_report if version == 1 else decode_prelaunch_report
+        validation = decoder(body["validation_json"], context, message)
         cleanup = _cleanup_facts(body["cleanup"], message)
         sequence = _number(body["journal_sequence"], maximum=MAX_EVENTS)
         digest = _text(body["journal_event_digest"], _HASH)

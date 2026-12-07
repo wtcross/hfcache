@@ -367,6 +367,73 @@ return to an older retained SHA. Use unambiguous original references/checkpoints
 and intended-current evidence; never infer from mtimes or copy a guessed reference.
 If that evidence is unavailable, preserve everything and seek an authorized restore.
 
+## Retire a disposable provider installation
+
+For an enrolled first realization whose validator could not start, leave the
+original controller and broker running and observe the original operation.
+They can complete the [prelaunch abort](storage-provider.md#abort-a-first-realization-before-validation-starts).
+Use the following administrative procedure only to decommission an identified,
+isolated disposable installation whose installed broker lacks that capability.
+It retires the whole selection. The old database may permanently say `running`.
+
+1. **Establish the boundary.** Record boot ID, selected artifact and bootstrap,
+   controller/owner/operation/request and target identities, journal digest,
+   host and broker mount tables, original protected mountpoint, mount ID,
+   parent, root, source, options and peer address. Pin the issuer, broker and
+   separate parked owner by pidfd, start ticks, unit invocation and cgroup.
+   Inventory descendant cgroups, manager jobs, sockets, listeners, workers,
+   timers, service UID reservation and namespace aliases. Trace all original
+   lock descriptions to their device/inode and identify every participating
+   owner. Verify disjointness from production and other custodians. Record
+   which owner must withdraw first. An unidentified user of either resource
+   blocks the procedure.
+2. **Preserve the preimage.** Use the original authenticated read path to
+   record the operation and admitted jobs. Take a SQLite online backup of the
+   selected control store including committed WAL. Check integrity, foreign
+   keys and the original claim in the backup. Preserve the legacy operation
+   store, immutable provider and parked-owner journals, selection, run-owned
+   admission/park receipts and case unit fragments in a Root-only local
+   evidence directory. Hash files and record original inode metadata. Keep
+   the original stores, credentials and locks in place.
+3. **Obtain case-specific authority.** Present the concrete units, mount
+   geometry, lock, retirement order, executor termination method and evidence
+   destination. Record approval separately. Establish exclusive administrative
+   control of all ways to start or submit work to that case, including direct
+   launchers. Inhibit case-specific issuer, provider, worker template, slot,
+   recovery and activation units across restart. Preserve the parked owner's
+   only withdrawal path and its UID reservation. Freeze the case issuer and
+   broker. Confirm the freezes, no pending activation jobs and an empty worker
+   slice. Repeat the evidence capture with both frozen, including consistent
+   SQL and both mount views. Resolve any intervening admission before proceeding.
+4. **Retire actual executors.** Under the approved decommission order, stop the
+   exact issuer and broker cohorts. Where a held broker cannot drain, the
+   approval must explicitly cover terminating its entire original isolated
+   cgroup. Record each pidfd exit, recursively empty or removed cgroup, closed
+   actor/worker endpoints, retired descriptor owners and absence of transient
+   manager commands and future activation. If termination is delayed, keep
+   the fence and wait for physical proof. Loss of the broker removes its
+   volatile reservation and never establishes whether validation ran.
+5. **Withdraw under exclusion.** With all admissions still fenced, acquire and
+   retain the case's original archive lock without creating it. Verify the
+   named inode before and after acquisition. Inspect current host and retained
+   views for the exact captured mount, disjoint underlay, descendants, duplicate
+   exports, stacks, aliases and other holders. With exclusive control of the
+   mount namespace and manager, issue one ordinary unmount of that exact path.
+   Reconcile the return with fresh kernel views and the manager. A busy mount,
+   changed geometry, uncertain return or residual reference leaves the case
+   fenced for investigation. Preserve the evidence of the attempt. Forced or
+   lazy detachment cannot establish absence.
+6. **Hand back in order.** After independent proof of first-mount absence,
+   release the administrative lock description and use the other original
+   owner's qualified withdrawal request. Check its actual closure, physical
+   absence in independently opened views, both original lock inodes and the
+   surviving unrelated scopes. Preserve an append-only administrative receipt
+   with the original SQL state, unknown effects, authorization, evidence hashes,
+   executor retirement and each physical result. Permanently retire this
+   selection and prevent its restoration as a writer. A fresh reservation
+   requires a second independent absence check for both designated exports,
+   including other namespace projections.
+
 ## Rehearse with disposable services
 
 The repository fixtures allocate owned temporary archive policy, synthetic mount

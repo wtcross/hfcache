@@ -360,6 +360,10 @@ class ManagerOrdinaryMountReservation:
                 if payload is not None and payload._detached and payload._fence is not None
                 else None
             )
+            prelaunch = preparation._item.prelaunch_event
+            if prelaunch is not None:
+                _need(payload is None and terminal is None, "creation-unproved")
+                terminal = prelaunch.receipt
             record = preparation._checked_record(terminal_receipt=terminal)
             saved = preparation._inputs
             if saved is None or execution._dispatch_event is None:
@@ -371,8 +375,10 @@ class ManagerOrdinaryMountReservation:
             if terminal is not None:
                 _need(
                     len(tail) == 1
-                    and payload is not None
-                    and payload._lease is execution._lease
+                    and (
+                        (payload is not None and payload._lease is execution._lease)
+                        or (prelaunch is not None and tail[0] == prelaunch)
+                    )
                     and tail[0].receipt == terminal,
                     "creation-unproved",
                 )

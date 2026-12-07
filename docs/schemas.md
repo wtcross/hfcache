@@ -2878,6 +2878,14 @@ Capture requires the complete group or its complete absence. This source
 profile neither changes the historical helper launch grammar nor carries
 runtime effect or rollback authority.
 
+The [version 2 cleanup approval](../tests/fixtures/schemas/private/storage-provider-prelaunch-cleanup-program.json)
+also permits a registered prelaunch abort. The [version 2 compound report](../tests/fixtures/schemas/private/storage-provider-prelaunch-stopped.json)
+binds `validation_json` to the broker's `ordinary-validation-not-started`
+observation, the retired mount helper and the exact original mount dispatch.
+It contains no validator identity. The SQL absence row holds the digest of
+that predecessor event and the digest of the final fenced absence. Its failed
+result has unavailable health. Older readers must refuse this report.
+
 The [first-realization cleanup source profile](../tests/fixtures/schemas/private/storage-provider-failed-realization-cleanup-program.json)
 has kind `storage-provider-failed-realization-cleanup-program` and phase
 `unmount-failed-realization`. It uses the same version, canonical encoding,

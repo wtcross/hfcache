@@ -1,0 +1,330 @@
+"""Run the commissioned CNC-005 case against only its original issuer."""
+
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import re
+import socket
+import stat
+import struct
+import sys
+import time
+from functools import partial
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from urllib.parse import urlencode
+
+
+CASE = '@CASE@'
+HERE = Path(f'/run/hfcache-commission-{CASE}')
+ORIGINAL = HERE / 'case-api.py'
+NAMESPACE = {'schema_version': 2, 'namespace': 'jobs-v2'}
+
+
+def load(expected_digest):
+    if sys.flags.optimize or not (sys.flags.isolated and sys.flags.no_site):
+        raise RuntimeError('Use the isolated protected interpreter')
+    assert os.getresuid() == (0, 0, 0) and Path(__file__).resolve().parent == HERE
+    assert re.fullmatch('[a-f0-9]{64}', expected_digest)
+    source = ORIGINAL.lstat()
+    assert stat.S_ISREG(source.st_mode) and source.st_uid == 0 and source.st_nlink == 1
+    assert stat.S_IMODE(source.st_mode) == 0o400
+    assert hashlib.sha256(ORIGINAL.read_bytes()).hexdigest() == expected_digest
+    spec = spec_from_file_location('case_api', ORIGINAL)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.CASE == CASE and module.UID > 0
+    return module
+
+
+def jobs(module, api, method, path, *, body=None, key=None, expected=200):
+    assert path.startswith('/') and '..' not in path and not api.poll.poll(0)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+        channel.settimeout(30)
+        channel.connect(str(module.FIXTURE / 'runtime/api.sock'))
+        peer = struct.unpack('3i', channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        assert peer == (api.pid, module.UID, module.UID)
+        connection = http.client.HTTPConnection('127.0.0.1', timeout=30)
+        connection.sock = channel
+        headers = {'Host': '127.0.0.1', 'X-HFCache-Request': '1', 'Connection': 'close',
+                   'Authorization': api.bearer}
+        if key is not None:
+            headers['Idempotency-Key'] = f'cnc5-{CASE}-{key}'
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+        connection.request(method, module.JOBS + path,
+                           body=json.dumps(body) if body is not None else None, headers=headers)
+        response = connection.getresponse()
+        raw = response.read(1048577)
+        assert len(raw) <= 1048576 and not api.poll.poll(0)
+        parsed = json.loads(raw)
+        assert response.status == expected, (method, path, response.status, parsed.get('code'))
+        return parsed.get('envelope', {}).get('data', parsed)
+
+
+def prepare(module, api, spec, model, repo_id):
+    target = api.target(spec['target_id'])
+    assert target['archive_id'] == spec['archive_id'] and target['spec_version'] == spec['spec_version']
+    repository = {'id': repo_id, 'type': 'model', 'revision': 'main', 'enabled': True,
+                  'tags': [], 'declared_dependencies': []}
+    name = f'library-{model}'
+    if (module.EVIDENCE / f'{name}.json').exists():
+        saved = module.doc(name)
+        assert saved['target_id'] == target['target_id'] and saved['repository'] == repository
+        return
+    saved = api.request('POST', module.LIBRARY + '/entries/save', {
+        'expected_version': 0, 'repository': repository, 'desired_target_id': target['target_id'],
+        'expected_target_version': target['version'],
+    }, admin=True)
+    assert saved['version'] == 1
+    module.evidence(name, {'target_id': target['target_id'], 'repository': repository,
+                           'version': saved['version']})
+
+
+def sync(module, api, spec, model, repo_id):
+    library = module.doc(f'library-{model}')
+    assert library['target_id'] == spec['target_id'] and library['repository']['id'] == repo_id
+    selector = f'model:{repo_id}'
+    body = NAMESPACE | {'selectors': [selector], 'expected_target_id': spec['target_id'],
+                        'expected_archive_id': spec['archive_id'],
+                        'expected_spec_version': spec['spec_version'],
+                        'expected_spec_digest': spec['spec_digest'],
+                        'expected_entries': [{'selector': selector, 'version': library['version']}]}
+    name = f'job-{model}'
+    if (module.EVIDENCE / f'{name}.json').exists():
+        assert module.doc(name)['request'] == body
+        return
+    accepted = jobs(module, api, 'POST', '/syncs', body=body, key=model, expected=202)
+    job = accepted['job']['job_id']
+    assert re.fullmatch('[a-f0-9]{32}', job)
+    assert accepted['storage']['target_id'] == spec['target_id']
+    assert accepted['storage']['snapshot_digest'] == spec['spec_digest']
+    assert accepted['archive_id'] == spec['archive_id']
+    module.evidence(name, {'job_id': job, 'repository': repo_id, 'request': body,
+                           'storage': accepted['storage'], 'created': accepted['created'],
+                           'coalesced': accepted['coalesced']})
+
+
+def scoped_job(module, api, spec, name, repo_id):
+    saved = module.doc(name)
+    assert saved['repository'] == repo_id
+    assert saved['storage']['target_id'] == spec['target_id']
+    assert saved['storage']['archive_id'] == spec['archive_id']
+    assert saved['storage']['snapshot_digest'] == spec['spec_digest']
+    job_id = saved['job_id']
+    assert re.fullmatch('[a-f0-9]{32}', job_id)
+    detail = jobs(module, api, 'GET', '/' + job_id)
+    assert detail['job']['job_id'] == job_id
+    assert detail['intent']['target_id'] == spec['target_id']
+    assert detail['intent']['archive_id'] == spec['archive_id']
+    assert detail['intent']['storage_snapshot_digest'] == spec['spec_digest']
+    return detail
+
+
+def clock():
+    return {
+        'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+        'time_namespace': Path('/proc/self/ns/time').stat().st_ino,
+    }
+
+
+def verify(module, api, spec, model, repo_id):
+    name = f'verify-{model}'
+    if (module.EVIDENCE / f'{name}.json').exists():
+        scoped_job(module, api, spec, name, repo_id)
+        return
+    sync_job = scoped_job(module, api, spec, f'job-{model}', repo_id)
+    assert sync_job['job']['command'] == 'sync' and sync_job['job']['state'] == 'succeeded'
+    (item,) = sync_job['items']
+    assert item['state'] == 'succeeded'
+    assert item['configuration']['repository']['id'] == repo_id
+    sha = item['commit_sha']
+    assert re.fullmatch('[a-f0-9]{40}', sha)
+    query = urlencode({'type': 'model', 'id': repo_id})
+    entry = api.request('GET', module.LIBRARY + '/entry?' + query, admin=True)
+    assert entry['repository']['id'] == repo_id and entry['desired_target_id'] == spec['target_id']
+    (placement,) = [
+        row for row in entry['actual_placements']
+        if (row['target_id'], row['archive_id'], row['commit_sha'], row['membership'])
+        == (spec['target_id'], spec['archive_id'], sha, 'current')
+    ]
+    assert re.fullmatch('[a-f0-9]{32}', placement['publication_id'])
+    assert re.fullmatch('[a-f0-9]{64}', placement['manifest_digest'])
+    body = NAMESPACE | {
+        'mode': 'revision', 'target_id': spec['target_id'],
+        'revision': f'model:{repo_id}@{sha}', 'publication_id': placement['publication_id'],
+    }
+    assert not (module.EVIDENCE / f'{name}-request.json').exists()
+    timing = {'submission_started_ns': time.monotonic_ns(), 'clock': clock()}
+    module.evidence(f'{name}-request', {'request': body, **timing})
+    accepted = jobs(module, api, 'POST', '/verifications', body=body, key=name, expected=202)
+    job_id = accepted['job']['job_id']
+    assert re.fullmatch('[a-f0-9]{32}', job_id)
+    assert accepted['job']['command'] == 'verify' and accepted['archive_id'] == spec['archive_id']
+    assert accepted['storage']['target_id'] == spec['target_id']
+    assert accepted['storage']['snapshot_digest'] == spec['spec_digest']
+    module.evidence(name, {'job_id': job_id, 'repository': repo_id, 'request': body,
+                           'storage': accepted['storage'], 'placement': placement,
+                           'created': accepted['created'], 'coalesced': accepted['coalesced'], **timing})
+
+
+def verify_progress(module, api, spec, model, repo_id):
+    name = f'verify-{model}'
+    detail = scoped_job(module, api, spec, name, repo_id)
+    saved = module.doc(name)
+    assert saved['created'] is True and saved['coalesced'] is False
+    assert detail['intent']['request'] == saved['request']
+    assert clock() == saved['clock']
+    job_id = detail['job']['job_id']
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        progress = jobs(module, api, 'GET', '/' + job_id + '/progress')
+        observed = time.monotonic_ns()
+        assert progress['job']['job_id'] == job_id and progress['job']['command'] == 'verify'
+        assert progress['archive_id'] == spec['archive_id']
+        assert progress['job']['state'] in {'queued', 'running', 'succeeded'}
+        measured = next((item for item in progress['measurements']
+                         if item['metric'] == 'verification_read_bytes' and int(item['value']) > 0), None)
+        if measured is not None:
+            attempt = progress['attempt']
+            assert attempt['worker_role'] == 'verifier' and measured['item_ordinal'] is None
+            assert re.fullmatch('[a-f0-9]{32}', attempt['attempt_id'])
+            module.evidence(f'{name}-progress', {
+                'job_id': job_id, 'attempt_id': attempt['attempt_id'], 'archive_id': spec['archive_id'],
+                'clock': saved['clock'], 'observed_ns': observed, 'measurement': measured,
+            })
+            return
+        time.sleep(0.025)
+    raise TimeoutError('The original Verify did not report measured reads before the deadline')
+
+
+def cancel(module, api, spec, model, repo_id):
+    name = f'cancel-{model}'
+    original = scoped_job(module, api, spec, f'job-{model}', repo_id)
+    job = original['job']
+    assert job['command'] == 'sync' and job['state'] in {'running', 'cancel_requested'}
+    body = {'schema_version': 1, 'namespace': 'jobs-v1', 'job_id': job['job_id']}
+    accepted = jobs(module, api, 'POST', '/cancellations', body=body, key=name)
+    assert accepted['job']['job_id'] == job['job_id']
+    assert re.fullmatch('[a-f0-9]{32}', accepted['action_id'])
+    module.evidence(name, {'action_id': accepted['action_id'], 'job_id': job['job_id'],
+                           'target_id': spec['target_id'], 'archive_id': spec['archive_id']})
+
+
+def capture_outcome(module, api, spec, model, repo_id, *, command):
+    name = f"{'job' if command == 'sync' else 'verify'}-{model}"
+    detail = scoped_job(module, api, spec, name, repo_id)
+    saved = module.doc(name)
+    job = detail['job']
+    job_id, state, sequence = job['job_id'], job['state'], job['event_sequence']
+    assert detail['intent']['request'] == saved['request']
+    assert job['command'] == command and state in {'succeeded', 'failed', 'cancelled', 'needs_attention'}
+    assert not job['history_expired']
+    outcome = jobs(module, api, 'GET', '/' + job_id + '/outcome')
+    history = jobs(module, api, 'GET', '/' + job_id + '/history')
+    assert scoped_job(module, api, spec, name, repo_id) == detail
+    assert (outcome['job_id'], outcome['command'], outcome['state']) == (job_id, command, state)
+    assert (outcome['completed_at'] is None) == (state == 'needs_attention')
+    assert history['job_id'] == job_id and history['summary'] == job['terminal']
+    assert not history['expired'] and history['events'][-1]['sequence'] == sequence
+    assert all(event['job_id'] == job_id for event in history['events'])
+    module.evidence(f'{name}-outcome-{sequence}', {
+        'job': job, 'target_id': spec['target_id'], 'archive_id': spec['archive_id'],
+        'spec_digest': spec['spec_digest'], 'request': saved['request'],
+        'outcome': outcome, 'history': history,
+    })
+
+
+def maintenance_refusal(module, api, spec, model, repo_id):
+    original = scoped_job(module, api, spec, f'job-{model}', repo_id)
+    job = original['job']
+    assert job['command'] == 'sync' and job['state'] == 'running'
+    (item,) = original['items']
+    assert item['configuration']['repository']['id'] == repo_id
+    sha = item['commit_sha']
+    assert isinstance(sha, str) and re.fullmatch('[a-f0-9]{40}', sha)
+    selector = f'model:{repo_id}'
+    probes = (
+        ('prunes', {'selectors': [selector]}),
+        ('purges', {'selectors': [selector]}),
+        ('repairs', {'revision': f'{selector}@{sha}', 'reason': 'CNC-005 maintenance exclusion'}),
+    )
+    for endpoint, body in probes:
+        key = f'{endpoint}-contention-{model}'
+        assert not (module.EVIDENCE / f'{key}-request.json').exists()
+        before = scoped_job(module, api, spec, f'job-{model}', repo_id)
+        assert before['job']['state'] == 'running'
+        start = time.monotonic_ns()
+        scope = {
+            'job_id': job['job_id'], 'target_id': spec['target_id'], 'archive_id': spec['archive_id'],
+        }
+        module.evidence(f'{key}-request', scope | {'body': body, 'start_ns': start})
+        reply = api.observe_v1('POST', f'/api/v1/{endpoint}', body=body, key=key)
+        finish = time.monotonic_ns()
+        module.evidence(f'{key}-response', {
+            **scope, 'reply': reply, 'start_ns': start, 'end_ns': finish,
+        })
+        assert reply['status'] == 503 and reply['body'].get('code') == 'HFAPI009'
+        assert reply['intent_header'] is None
+        lookup = api.observe_v1('GET', '/api/v1/operations/lookup', key=key)
+        after = scoped_job(module, api, spec, f'job-{model}', repo_id)
+        module.evidence(f'{key}-lookup', {'reply': lookup, 'job_state': after['job']['state']})
+        assert lookup['status'] == 404 and lookup['body'].get('code') == 'HFAPI013'
+        assert after['job']['state'] == 'running'
+
+
+def locator(module, api, spec, model, repo_id):
+    name = f'verify-{model}'
+    detail = scoped_job(module, api, spec, name, repo_id)
+    saved = module.doc(name)
+    assert detail['job']['command'] == 'verify' and detail['job']['state'] == 'succeeded'
+    assert detail['intent']['request'] == saved['request']
+    placement = saved['placement']
+    sha, publication = placement['commit_sha'], placement['publication_id']
+    assert re.fullmatch('[a-f0-9]{40}', sha) and re.fullmatch('[a-f0-9]{32}', publication)
+    query = urlencode({'target_id': spec['target_id']})
+    path = f'/api/v3/reads/repositories/model/{repo_id}/manifests/{sha}/{publication}?{query}'
+    selected = api.publication(path)
+    assert selected['repository_type'] == 'model' and selected['repository_id'] == repo_id
+    assert selected['target_id'] == spec['target_id']
+    assert selected['export'] == {'archive_id': spec['archive_id'], 'subtree': 'published'}
+    assert (selected['commit_sha'], selected['publication_id'], selected['manifest_digest']) == (
+        sha, publication, placement['manifest_digest']
+    )
+    module.evidence(f'locator-{model}', selected)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--api-sha256', required=True)
+    actions = {
+        'prepare': prepare, 'sync': sync, 'verify': verify, 'cancel': cancel,
+        'locator': locator, 'maintenance-refusal': maintenance_refusal, 'verify-progress': verify_progress,
+        'outcome': partial(capture_outcome, command='sync'),
+        'verify-outcome': partial(capture_outcome, command='verify'),
+    }
+    parser.add_argument('action', choices=(*actions, 'show', 'show-verify'))
+    parser.add_argument('entries', nargs='+')
+    options = parser.parse_args()
+    assert len(options.entries) == len(set(options.entries)) <= 12
+    module = load(options.api_sha256)
+    api = module.API()
+    for entry in options.entries:
+        label, model = entry.split(':', 1)
+        assert label in module.ARCHIVES and re.fullmatch(r'model-[a-f]-(single|private)', model)
+        spec = module.doc(f'{label}-spec')
+        assert spec['archive_id'] == module.ARCHIVES[label]
+        repo_id = f'hfcache-cnc5-{CASE}/{model}'
+        if options.action in actions:
+            actions[options.action](module, api, spec, model, repo_id)
+        else:
+            prefix = 'verify' if options.action == 'show-verify' else 'job'
+            result = scoped_job(module, api, spec, f'{prefix}-{model}', repo_id)
+            print(json.dumps({'model': model, 'job': result['job']}), flush=True)
+
+
+if __name__ == '__main__':
+    main()

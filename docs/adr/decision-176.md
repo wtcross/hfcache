@@ -89,6 +89,9 @@ reservation and the shared budget, and it participates in restore validation
 and cross-target alias refusal. The claim remains owned until its separately
 qualified outcome.
 
+The version 2 compound report in [decision 186](decision-186.md) records the
+broker's positive prelaunch disposition in the validation history field.
+
 Schema16 records the canonical stopped report from a protected first-realization
 cleanup under the original claim in the same transaction as its failed result.
 An absence can be proposed only while that claim is active and before its

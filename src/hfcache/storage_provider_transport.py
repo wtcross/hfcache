@@ -1114,6 +1114,10 @@ class _BrokerLoop:
             return self._dispatch_stopped_control(work)
         _need(work.message.command != "execute", "transport-execute-intake-required")
         stopped = None
+        if self.receiver is not None:
+            abort = self.receiver._prelaunch_control(self, work, _key=self._receipt_key)
+            if abort is not None:
+                return abort
         if self.receiver is not None and work.message.command == "observe":
             stopped = self.receiver._stopped_observation(
                 self, work, _key=self._receipt_key
@@ -1675,6 +1679,7 @@ class ProviderBrokerSession(_ProviderPeerSession):
         self._observed_compound: FailedRealizationStoppedOutcome | None = None
         self._outcome_publication: StoppedOutcomePublication | None = None
         self._bare_uncertain_outcome = False
+        self._prelaunch_abort: ProviderMessage | None = None
 
     def exchange(self, message: ProviderMessage) -> ProviderNativeReceipt:
         return self._exchange_frame(message, encode_request(message))
@@ -1730,6 +1735,7 @@ class ProviderBrokerSession(_ProviderPeerSession):
         frame = encode_request(observe_body)
         with self._mutex:
             _need(self._outcome_publication is None)
+            self._prelaunch_abort = None
             reply = self._exchange_frame(decode_request(frame), frame)
             self._bare_uncertain_outcome = (
                 reply.phase == "uncertain"
@@ -1738,6 +1744,21 @@ class ProviderBrokerSession(_ProviderPeerSession):
                 and reply.error_code is None
                 and reply.message is None
             )
+            if reply.phase == "running" and reply.evidence_bytes is not None:
+                from hfcache.storage_provider_failed_realization_stopped import (  # noqa: PLC0415
+                    PRELAUNCH_ABORT_OFFER,
+                )
+
+                if reply.evidence_bytes == PRELAUNCH_ABORT_OFFER:
+                    _need(
+                        message.request is not None
+                        and message.request.action == "realize"
+                        and message.request.target_id != "default"
+                    )
+                    _need(reply.observation_bytes is reply.message is reply.error_code is None)
+                    self._prelaunch_abort = decode_request(
+                        encode_request(observe_body | {"command": "drain"})
+                    )
             if reply.phase in {"accepted", "running", "uncertain"}:
                 return None
             _need(reply.phase == "observed" and reply.evidence_bytes is not None)

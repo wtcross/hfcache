@@ -89,6 +89,10 @@ compound proof reconciles effects. Deadlines never terminate hard-mounted I/O.
 
 ## Consequences and alternatives
 
+[Decision 186](decision-186.md) adds a separately selected cleanup profile for
+the original actor's positive prelaunch refusal. Its withdrawal uses the same
+helper gate, kernel checks and retirement proofs.
+
 This amends [175](decision-175.md), [177](decision-177.md),
 [178](decision-178.md) and [179](decision-179.md), preserving INV025/026.
 The retained bus remains useful manager/resource provenance. Stock transient

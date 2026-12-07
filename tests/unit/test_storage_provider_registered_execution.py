@@ -179,6 +179,7 @@ def registered_wire(tmp_path, local_endpoint, fake_coordinator, monkeypatch, req
                 )
                 (received,) = loop._received_intakes.values()
                 yield SimpleNamespace(
+                    process=process,
                     harness=h,
                     listener=listener,
                     issuer=issuer,

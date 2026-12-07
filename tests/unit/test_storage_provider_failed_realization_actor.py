@@ -94,31 +94,31 @@ sys.stdout.buffer.write(encode_reply(receipt))
 
 @pytest.fixture
 def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 - captured owners and original worker
-    process = subprocess.Popen(
-        [sys.executable, "-c", _WORKER],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    ticks = _start(process.pid)
+    process = None
+    ticks = None
 
     def worker(intake, frozen, root, _patch):
-        raw, errors = process.communicate(
-            json.dumps(
-                (str(root), intake.canonical_bytes.decode(), frozen.model_dump_json())
-            ).encode(),
-            timeout=20,
-        )
-        assert process.returncode == 0, errors
-        return decode_reply(raw)
+        nonlocal process, ticks
+        if getattr(request, "param", None) == "prelaunch":
+            return None
+        with subprocess.Popen(
+            [sys.executable, "-c", _WORKER],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            ticks = _start(process.pid)
+            raw, errors = process.communicate(
+                json.dumps(
+                    (str(root), intake.canonical_bytes.decode(), frozen.model_dump_json())
+                ).encode(),
+                timeout=20,
+            )
+            assert process.returncode == 0, errors
+            return decode_reply(raw)
 
     monkeypatch.setattr(history, "_worker_observation", worker)
-    try:
-        journal, intake, _, receipt = request.getfixturevalue("selected")
-    finally:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
+    journal, intake, _, receipt = request.getfixturevalue("selected")
     record = journal.lookup(intake.message.operation_id)
     launch_raw = b"owned immutable mount launch"
     mount_launch = hashlib.sha256(launch_raw).hexdigest()
@@ -132,48 +132,60 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
             "cleanup_program_digest": history._PROGRAM,
         },
     )
-    worker_event = journal.append_native(receipt, expected_sequence=mount_event.sequence)
     # The fixture manager and cgroup observations describe local owned inputs.
     # They are not evidence of a live NFS mount or systemd service.
     message = intake.message
     mounted_helper = history._helper(message, "helper-{}-mount-archive", 2048, 40010)
-    payload_helper = history._helper(message, "payload-{}-validate", process.pid, ticks)
-    report = encode_stopped_outcome(
-        {
-            "schema_version": 1,
-            "kind": "storage-provider-stopped-outcome",
-            "boot_id": record.boot_id,
-            "context_digest": intake.context.digest,
-            "journal_sequence": worker_event.sequence,
-            "journal_event_digest": worker_event.digest,
-            "receipt_json": receipt.canonical_bytes.decode(),
-            "payload": payload_helper,
-            "ordinary": {
-                "mount_id": 42,
-                "dispatch_digest": mount_event.digest,
-                "helper": mounted_helper,
+    report = None
+    payload_helper = None
+    if process is not None:
+        worker_event = journal.append_native(receipt, expected_sequence=mount_event.sequence)
+        payload_helper = history._helper(message, "payload-{}-validate", process.pid, ticks)
+        report = encode_stopped_outcome(
+            {
+                "schema_version": 1,
+                "kind": "storage-provider-stopped-outcome",
+                "boot_id": record.boot_id,
+                "context_digest": intake.context.digest,
+                "journal_sequence": worker_event.sequence,
+                "journal_event_digest": worker_event.digest,
+                "receipt_json": receipt.canonical_bytes.decode(),
+                "payload": payload_helper,
+                "ordinary": {
+                    "mount_id": 42,
+                    "dispatch_digest": mount_event.digest,
+                    "helper": mounted_helper,
+                },
             },
-        },
-        context=intake.context,
-        message=message,
-    )
+            context=intake.context,
+            message=message,
+        )
     lease_context = local_bootstrap[0].mutation_lock()
     lease = lease_context.__enter__()
     source = SimpleNamespace(configuration_sha256=history._PROGRAM)
     program = SimpleNamespace(
         validate=lambda: None,
+        allows_prelaunch_abort=True,
         borrow_sources=lambda: nullcontext(source),
         _require_current_source_loan=lambda loan: loan is source,
     )
+    received = (
+        intake
+        if process is not None
+        else SimpleNamespace(
+            message=message, context=intake.context, peer=record.context.peer_binding
+        )
+    )
     item = SimpleNamespace(
         message=message,
-        received=intake,
+        received=received,
         lease=lease,
         lease_context=lease_context,
         stop_requested=False,
         ordinary_resource_close_attempted=False,
         managed_mount=None,
         original=None,
+        prelaunch_event=None,
         stopped_ack_proof=None,
         stopped_outcome=None,
         native_receipt=None,
@@ -182,7 +194,7 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
         initialization=None,
     )
     receiver = SimpleNamespace(
-        _condition=threading.RLock(),
+        _condition=threading.Condition(),
         _thread=threading.current_thread(),
         _actor_identity=threading.get_ident(),
         _active=item,
@@ -212,7 +224,8 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
         _result_eof=True,
         _group=group,
         _fence=mount_fence,
-        _process=SimpleNamespace(pid=mounted_helper["pid"]),
+        _process=SimpleNamespace(pid=mounted_helper["pid"], returncode=0),
+        _owner=SimpleNamespace(_current=None),
         _dispatch_event=mount_event,
         _launch=SimpleNamespace(_raw=launch_raw),
     )
@@ -250,7 +263,7 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
         _group=group,
         _lease=lease,
         _lease_context=item.lease_context,
-        _received=intake,
+        _received=received,
         _target=target,
         _owner=lambda: None,
         _checked_record=lambda **_kwargs: journal.lookup(message.operation_id),
@@ -269,28 +282,45 @@ def captured(request, monkeypatch, tmp_path, local_bootstrap):  # noqa: PLR0915 
         ("_ordinary", prep),
         ("_item", item),
         ("_receiver", receiver),
-        ("_received", intake),
+        ("_received", received),
     ):
         monkeypatch.setattr(context, key, value, raising=False)
     monkeypatch.setattr(context, "_validate_binding", lambda **_kw: None)
     monkeypatch.setattr(context, "_ordinary_guard", lambda: nullcontext(native))
-    validator = item.execution = object.__new__(ProviderPayloadExecution)
-    validator._phase, validator._released, validator._detached = "validate", True, True
-    monkeypatch.setattr(validator, "_lease", lease, raising=False)
-    validator._failure, validator._receipt = None, receipt
-    validator._output, validator._errors = bytearray(encode_reply(receipt)), bytearray()
-    validator._ready_eof = validator._output_eof = validator._errors_eof = True
-    monkeypatch.setattr(validator, "_owner", SimpleNamespace(_current=None), raising=False)
-    validator._process = process
-    worker_group = validator._group = object.__new__(ProviderPayloadCgroup)
-    worker_group._token, worker_group._fenced, worker_group._leader = object(), True, process
-    worker_group._descriptor = worker_group._pidfd = -1
-    worker_group._start_ticks = ticks
-    monkeypatch.setattr(
-        worker_group, "scope", SimpleNamespace(cgroup=payload_helper["cgroup"]), raising=False
-    )
-    validator._custody = DescriptorCustody(validator)
-    fence = item.cohort = validator._fence = PayloadCohortFence(worker_group, worker_group._token)
+    if process is None:
+        Path(operation.mountpoint).mkdir()
+        context._prelaunch_failed = True
+        context._helper_fence = mount_fence
+        validator = item.execution = fence = item.cohort = None
+        receiver.executor = SimpleNamespace(
+            _current=None,
+            parent=SimpleNamespace(_active=None),
+            store=SimpleNamespace(validate=lambda: None),
+        )
+        item.state = CoordinatorState.ABORTING_VALIDATION
+        report, receipt = actor.record_prelaunch_disposition(context)
+    else:
+        assert ticks is not None
+        assert payload_helper is not None
+        validator = item.execution = object.__new__(ProviderPayloadExecution)
+        validator._phase, validator._released, validator._detached = "validate", True, True
+        monkeypatch.setattr(validator, "_lease", lease, raising=False)
+        validator._failure, validator._receipt = None, receipt
+        validator._output, validator._errors = bytearray(encode_reply(receipt)), bytearray()
+        validator._ready_eof = validator._output_eof = validator._errors_eof = True
+        monkeypatch.setattr(validator, "_owner", SimpleNamespace(_current=None), raising=False)
+        validator._process = process
+        worker_group = validator._group = object.__new__(ProviderPayloadCgroup)
+        worker_group._token, worker_group._fenced, worker_group._leader = object(), True, process
+        worker_group._descriptor = worker_group._pidfd = -1
+        worker_group._start_ticks = ticks
+        monkeypatch.setattr(
+            worker_group, "scope", SimpleNamespace(cgroup=payload_helper["cgroup"]), raising=False
+        )
+        validator._custody = DescriptorCustody(validator)
+        fence = item.cohort = validator._fence = PayloadCohortFence(
+            worker_group, worker_group._token
+        )
     try:
         yield context, validator, fence, report, receipt, journal
     finally:
@@ -345,7 +375,18 @@ def test_scoped_worker_retains_actual_lease_and_closes_only_owned_root(captured,
         drain._retain()
 
 
-@pytest.mark.parametrize("fault", [None, "source", "launch", "residual-descriptor"])
+@pytest.mark.parametrize(
+    ("fault", "captured"),
+    [
+        (None, "validator"),
+        ("source", "validator"),
+        ("launch", "validator"),
+        ("residual-descriptor", "validator"),
+        (None, "prelaunch"),
+        ("still-mounted", "prelaunch"),
+    ],
+    indirect=["captured"],
+)
 def test_cleanup_gate_then_stable_absence_publishes_original_worker_observation(  # noqa: PLR0915 - one retained operation through dispatch, absence and publication
     captured, monkeypatch, fault
 ):
@@ -363,7 +404,7 @@ def test_cleanup_gate_then_stable_absence_publishes_original_worker_observation(
     launch = object.__new__(FrozenHelperLaunch)
     owner = SimpleNamespace(_pid=os.getpid(), _mutex=threading.RLock(), _current=execution)
     receiver._ordinary_runtime = owner, context._ordinary._cleanup_program
-    receiver.executor = SimpleNamespace(_active=group, _mutex=threading.RLock())
+    receiver.executor = SimpleNamespace(_current=None, _active=group, _mutex=threading.RLock())
     monkeypatch.setattr(group, "_parent", receiver.executor, raising=False)
     receiver.executor.parent = group._parent
     execution._lease, execution._drain = item.lease, drain
@@ -577,6 +618,13 @@ sys.stdout.buffer.write(encode_cleanup_return(scope, RawNfs4Result("returned-ok"
         finally:
             execution._custody.close(extra)
         return
+    if fault == "still-mounted":
+        tables["/proc/1/mountinfo"] = (*drain._geometry.underlay, drain._geometry.mounted)
+        with pytest.raises(mounted.ManagerAdapterError):
+            execution._finish_absent()
+        assert item.stopped_outcome is None
+        assert not contender(item.lease._bootstrap.settings.archive_lock)
+        return
     cleanup._absence = execution._finish_absent()
     cleanup._publish(execution)
     cleanup.require_stopped()
@@ -595,7 +643,7 @@ sys.stdout.buffer.write(encode_cleanup_return(scope, RawNfs4Result("returned-ok"
         )
         == outcome
     )
-    assert item.lease is payload._lease
+    assert item.lease is context._ordinary._lease
     assert not contender(item.lease._bootstrap.settings.archive_lock)
     item.stopped_ack = history._ack(outcome)
     ProtectedProviderCoordinator._persist_stopped_ack(receiver, item)
@@ -609,13 +657,49 @@ sys.stdout.buffer.write(encode_cleanup_return(scope, RawNfs4Result("returned-ok"
     assert not contender(item.lease._bootstrap.settings.archive_lock)
     confirmed = journal.lookup(item.message.operation_id)
     assert confirmed.stopped_ack == proof
-    monkeypatch.setattr(
-        context._ordinary, "_checked_record", lambda **_kwargs: replace(confirmed, stopped_ack=None)
-    )
-    with pytest.raises(ProviderCoordinatorError):
-        cleanup.require_stopped()
-    assert item.lease is payload._lease
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            context._ordinary,
+            "_checked_record",
+            lambda **_kwargs: replace(confirmed, stopped_ack=None),
+        )
+        with pytest.raises(ProviderCoordinatorError):
+            cleanup.require_stopped()
+    assert item.lease is context._ordinary._lease
     assert not contender(item.lease._bootstrap.settings.archive_lock)
+    if payload is None:
+        _finish_prelaunch_after_intake_retirement(receiver, item, adapter, confirmed, cleanup)
+
+
+def _finish_prelaunch_after_intake_retirement(receiver, item, adapter, record, cleanup):
+    # The wire fixture separately exercises authenticated operation-specific
+    # intake ownership. Start here at its retirement boundary, with the real
+    # journal, original flock and fenced cleanup result from the actor drill.
+    original_lock = item.lease._bootstrap.settings.archive_lock
+    receiver._owner = item.lease.validate_retained
+    receiver._known_metadata = receiver.journal.require_known
+    receiver.bootstrap.validate_protected_inputs = lambda: None
+    receiver.bootstrap.settings = SimpleNamespace(
+        selection_digest=record.selection_digest, boot_id=record.boot_id
+    )
+    receiver.bootstrap.admission_epoch = lambda: record.selected_epoch
+    receiver.archive_manager = adapter
+    handle = cleanup._drain._mounted._reservation._handle
+    adapter._retained = {handle.unit: handle}
+    receiver._ledger.bytes = item.charge = 1024 * 1024
+    item.context_digest = record.context.context.digest
+    item.intake_digest = record.context.intake_digest
+    item.peer_binding = record.context.peer_binding
+    item.selected_epoch = record.selected_epoch
+    item.intakes_retired = item.intakes_retiring = True
+    item.lease_close_attempted = False
+    item.aliases = [item.received]
+    ProtectedProviderCoordinator._finalize_stopped_work(receiver, item)
+    assert item.state is CoordinatorState.COMPLETED
+    assert cleanup._manager_retired
+    assert not adapter._retained
+    assert receiver._active is None
+    assert contender(original_lock)
 
 
 @pytest.mark.parametrize("approved", [True, False])
@@ -655,7 +739,7 @@ def test_normal_broker_routes_exact_worker_to_captured_cleanup_before_sql(
         assert not launches
         assert not item.ordinary_resource_close_attempted
         assert item.stopped_outcome is None
-        assert item.lease is payload._lease
+        assert item.lease is context._ordinary._lease
         return
     assert item.state is CoordinatorState.FAILED_REALIZATION_CLEANUP
     assert launches == [(helper, item.failed_realization._drain, prep._cleanup_program, 180)]
@@ -703,7 +787,7 @@ def test_overdue_cleanup_preserves_retention_without_dispatch(captured, monkeypa
     assert item.revision == 1
     assert journal.lookup(item.message.operation_id).events == original_events
     assert original_events[-1].receipt.message == FAILED_REALIZATION_RETAINED
-    assert item.lease is payload._lease
+    assert item.lease is context._ordinary._lease
     assert drain._unmount_execution is execution
     assert not contender(item.lease._bootstrap.settings.archive_lock)
     assert item.stopped_outcome is None

@@ -54,6 +54,16 @@ def test_separate_program_stage_and_canonical_examples():
             / f"storage-provider-failed-realization-cleanup-{tail}.json"
         )
         assert _raw(doc) == path.read_bytes()
+    decode_failed_realization_cleanup_program(_raw(program))
+    with pytest.raises(HelperProgramError):
+        decode_failed_realization_cleanup_program(_raw(program | {"schema_version": 2}))
+    program = storage_provider_failed_realization_cleanup_program(prelaunch=True)
+    assert (
+        _raw(program)
+        == (
+            _FIXTURES / "schemas/private/storage-provider-prelaunch-cleanup-program.json"
+        ).read_bytes()
+    )
     approval = decode_failed_realization_cleanup_program(_raw(program))
     assert approval.stage.sha256 == _source(_SOURCES / stage.EFFECT_STAGE_FILENAME)["sha256"]
     for role in (*stage._EFFECT_ONLY_ROLES, stage._VERIFIER_ROLE):

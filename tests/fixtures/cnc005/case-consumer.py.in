@@ -1,0 +1,196 @@
+"""Copy one owned CNC-005 publication and independently check its evidence."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
+
+CASE = "@CASE@"
+FIXTURE = Path(__file__).resolve().parent
+SERVER = "@SERVER@"
+SERVER_ADDRESS = "@SERVER_ADDRESS@"
+CLIENT_ADDRESS = "@CLIENT_ADDRESS@"
+COPY_SHA256 = "@COPY_SHA256@"
+BINDINGS = {
+    "original": (
+        "@ARCHIVE3@",
+        "@EXPORT3@",
+    ),
+    "managed": (
+        "@ARCHIVE4@",
+        "@EXPORT4@",
+    ),
+}
+
+
+def read_bytes(path):
+    with path.open("rb") as source:
+        data = source.read(1024 * 1024 + 1)
+    assert len(data) <= 1024 * 1024
+    return data
+
+
+def require_mount(descriptor, mount_id):
+    with Path(f"/proc/self/fdinfo/{descriptor}").open() as info:
+        (actual,) = [line.split()[1] for line in info if line.startswith("mnt_id:")]
+    if int(actual) != mount_id:
+        raise ValueError("Published metadata is outside the qualified mount")
+
+
+def read_published(mount, mount_id, path):
+    if path.is_absolute() or not path.parts or ".." in path.parts:
+        raise ValueError("Invalid published metadata path")
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as opened:
+        parent = os.open(mount, directory_flags)
+        opened.callback(os.close, parent)
+        require_mount(parent, mount_id)
+        for part in path.parts[:-1]:
+            parent = os.open(part, directory_flags, dir_fd=parent)
+            opened.callback(os.close, parent)
+            require_mount(parent, mount_id)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        descriptor = os.open(path.name, flags, dir_fd=parent)
+        opened.callback(os.close, descriptor)
+        require_mount(descriptor, mount_id)
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("Published metadata must be an ordinary file")
+        with os.fdopen(descriptor, "rb", closefd=False) as source:
+            data = source.read(1024 * 1024 + 1)
+        if len(data) > 1024 * 1024:
+            raise ValueError("Published metadata exceeds its byte limit")
+        return data
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def readonly_binding(mount, archive_path):
+    rows = []
+    for row in Path("/proc/self/mountinfo").read_text().splitlines():
+        left, right = (part.split() for part in row.split(" - ", 1))
+        if left[4] == str(mount):
+            rows.append((left, right))
+    ((left, right),) = rows
+    filesystem, source, options = right
+    server, separator, export = source.partition(":")
+    assert separator and server in {SERVER, SERVER_ADDRESS} and filesystem == "nfs4"
+    assert {"ro", "nosuid", "nodev", "noexec"} <= set(left[5].split(","))
+    assert {f"addr={SERVER_ADDRESS}", f"clientaddr={CLIENT_ADDRESS}"} <= set(options.split(","))
+    assert (left[3], export) in {("/", archive_path + "/published"), ("/published", archive_path)}
+    return {"mount_id": int(left[0]), "source": source, "root": left[3], "flags": left[5]}
+
+
+def copy_and_check(*, mount, mount_id, locator_path, hub_receipt, helper, work, archive_id):
+    locator = json.loads(read_bytes(locator_path))
+    origin = json.loads(read_bytes(hub_receipt))
+    repo = origin["repository"]
+    repository = repo["id"]
+    assert origin["case"] == CASE and origin["complete"] is True
+    assert re.fullmatch(rf"hfcache-cnc5-{CASE}/model-[a-f]-(single|private)", repository)
+    assert re.fullmatch("[a-f0-9]{40}", repo["sha"])
+    assert locator["export"] == {"archive_id": archive_id, "subtree": "published"}
+    assert re.fullmatch("[a-f0-9]{32}", locator["publication_id"])
+    assert type(locator["publication_generation"]) is int and locator["publication_generation"] > 0
+    instance = repo["sha"] + "/" + locator["publication_id"]
+    identities = {
+        "repository_type": "model",
+        "repository_id": repository,
+        "commit_sha": repo["sha"],
+        "publication_id": locator["publication_id"],
+        "publication_generation": locator["publication_generation"],
+    }
+    expected_reference = identities | {
+        "tree": f"repos/models/{repository}/revisions/{instance}",
+        "manifest": f"manifests/models/{repository}/{instance}.json",
+    }
+    assert all(locator[key] == value for key, value in expected_reference.items())
+    refs = Path(f"repos/models/{repository}/refs")
+    reference_paths = {
+        "current": refs / "current.json",
+        "by_sha": refs / "revisions" / (repo["sha"] + ".json"),
+    }
+    before = {name: read_published(mount, mount_id, path) for name, path in reference_paths.items()}
+    for raw in before.values():
+        record = json.loads(raw)
+        assert all(record[key] == value for key, value in expected_reference.items())
+    manifest_path = Path(locator["manifest"])
+    manifest_bytes = read_published(mount, mount_id, manifest_path)
+    assert digest(manifest_bytes) == locator["manifest_digest"]
+    manifest = json.loads(manifest_bytes)
+    assert all(manifest[key] == value for key, value in identities.items())
+    assert manifest["tree"] == "published/" + locator["tree"]
+    (member,) = manifest["files"]
+    expected_member = {"path": "config.json", "size": repo["size"], "sha256": repo["sha256"]}
+    assert all(member[key] == value for key, value in expected_member.items())
+    assert digest(read_bytes(helper)) == COPY_SHA256
+    destination = work / "revision"
+    assert not os.path.lexists(destination)
+    completed = subprocess.run(
+        [sys.executable, "-IB", str(helper), "--mount", str(mount), "--locator", str(locator_path),
+         "--archive-id", archive_id, "--destination", str(destination), "--attempts", "1", "--json"],
+        check=True, capture_output=True, timeout=120,
+    )
+    copied = json.loads(completed.stdout)
+    assert copied["verified"] is True and copied["file_count"] == 1
+    assert copied["total_bytes"] == repo["size"]
+    assert all(copied[key] == value for key, value in identities.items())
+    (payload,) = destination.iterdir()
+    assert payload.name == "config.json"
+    facts = payload.lstat()
+    assert stat.S_ISREG(facts.st_mode) and facts.st_size == repo["size"]
+    with payload.open("rb") as source:
+        assert hashlib.file_digest(source, "sha256").hexdigest() == repo["sha256"]
+    assert all(
+        read_published(mount, mount_id, path) == before[name]
+        for name, path in reference_paths.items()
+    )
+    assert read_published(mount, mount_id, manifest_path) == manifest_bytes
+    return {
+        **identities,
+        "target_id": locator["target_id"],
+        "archive_id": archive_id,
+        "manifest_sha256": locator["manifest_digest"],
+        "reference_sha256": {name: digest(raw) for name, raw in before.items()},
+        "member": expected_member,
+        "destination": str(destination),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binding", choices=BINDINGS)
+    parser.add_argument("--mount", type=Path, required=True)
+    parser.add_argument("--locator", type=Path, required=True)
+    parser.add_argument("--hub-receipt", type=Path, required=True)
+    parser.add_argument("--copy-helper", type=Path, required=True)
+    args = parser.parse_args()
+    if sys.flags.optimize or os.geteuid() == 0:
+        raise RuntimeError("Use the ordinary consumer identity and keep safety checks enabled")
+    archive_id, archive_path = BINDINGS[args.binding]
+    mount = args.mount.absolute()
+    assert not FIXTURE.is_relative_to(mount) and not mount.is_relative_to(FIXTURE)
+    binding = readonly_binding(mount, archive_path)
+    work = Path(tempfile.mkdtemp(prefix="consumer-", dir=FIXTURE))
+    receipt = copy_and_check(
+        mount=mount, mount_id=binding["mount_id"],
+        locator_path=args.locator, hub_receipt=args.hub_receipt,
+        helper=args.copy_helper.absolute(), work=work, archive_id=archive_id,
+    )
+    assert readonly_binding(mount, archive_path) == binding
+    receipt["binding"] = binding
+    raw = json.dumps(receipt, sort_keys=True) + "\n"
+    (work / "evidence.json").write_text(raw)
+    print(raw, end="")
+
+
+if __name__ == "__main__":
+    main()

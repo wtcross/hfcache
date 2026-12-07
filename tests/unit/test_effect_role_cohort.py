@@ -14,17 +14,24 @@ import pytest
 
 from hfcache.job_effect_cohort import DirectChild, PhaseChildren, inherited_channels
 from hfcache.job_protocol import JobProtocolError
+from tests.fixtures.effect_role_proc import emit
 
 REPO = Path(__file__).resolve().parents[2]
 LAUNCH = REPO / "scripts/launch-native-effect-cohort.py"
 PROBE = REPO / "tests/fixtures/effect_role_proc.py"
 
 
+def diagnostics(directory):
+    return "\n".join(
+        json.loads(path.read_bytes()) for path in sorted(directory.glob("error-*.json"))
+    )
+
+
 def collect(paths, process):
     deadline = time.monotonic() + 15
     while not all(p.exists() for p in paths):
-        assert process.poll() is None
-        assert time.monotonic() < deadline
+        assert process.poll() is None, diagnostics(paths[0].parent)
+        assert time.monotonic() < deadline, diagnostics(paths[0].parent)
         time.sleep(0.01)
     return [json.loads(p.read_bytes()) for p in paths]
 
@@ -73,18 +80,61 @@ def test_real_each_original_self_and_passive_fdinfo_but_no_other_original(
                 fds.append(fd)
                 poll.register(fd, select.POLLIN)
             assert not poll.poll(0)
-            (tmp_path / "actors.json").write_text(json.dumps(others))
+            emit(tmp_path / "actors.json", others)
             tested = collect([tmp_path / f"tested-{phase}.json" for phase in processes], proc)
             assert [row[0] for row in tested] == others[1:]
             assert not poll.poll(0)
-            (tmp_path / "join.json").write_text("true")
-            assert proc.wait(timeout=10) == 0
+            emit(tmp_path / "join.json", value=True)
+            assert proc.wait(timeout=10) == 0, diagnostics(tmp_path)
             assert {fd for fd, why in poll.poll(0) if why & select.POLLIN} == set(fds)
         finally:
             if not (tmp_path / "join.json").exists():
-                (tmp_path / "join.json").write_text("true")
+                emit(tmp_path / "join.json", value=True)
             for fd in fds:
                 os.close(fd)
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_parent_handoffs_hide_incomplete_writes_even_during_cleanup(
+    tmp_path, monkeypatch, interrupted
+):
+    write = Path.write_text
+    witnessed = []
+
+    def inspect_open_write(path, data, *args, **kwargs):
+        if path.parent != tmp_path or path.stem not in {"actors", "join"}:
+            return write(path, data, *args, **kwargs)
+        destination = tmp_path / (path.stem + ".json")
+        with path.open("w") as stream:
+            assert not destination.exists()
+            stream.write(data[:1])
+            stream.flush()
+            assert not destination.exists()
+            witnessed.append(destination.name)
+            return 1 + stream.write(data[1:])
+
+    monkeypatch.setattr(Path, "write_text", inspect_open_write)
+    if interrupted:
+
+        def interrupt(paths, process):
+            rows = collect_original(paths, process)
+            if paths[0].name.startswith("tested-"):
+                raise InterruptedError
+            return rows
+
+        collect_original = collect
+        monkeypatch.setattr(sys.modules[__name__], "collect", interrupt)
+        with pytest.raises(InterruptedError):
+            test_real_each_original_self_and_passive_fdinfo_but_no_other_original(
+                tmp_path, "writer", ["transfer", "hash"], "trusted-role-slot-0.service"
+            )
+    else:
+        test_real_each_original_self_and_passive_fdinfo_but_no_other_original(
+            tmp_path, "writer", ["transfer", "hash"], "trusted-role-slot-0.service"
+        )
+    assert witnessed == ["actors.json", "join.json"]
+    assert json.loads((tmp_path / "join.json").read_bytes()) is True
+    assert not diagnostics(tmp_path)
 
 
 @pytest.mark.parametrize("malformed", ["hash:1:5:20:5", "hash:12345:5:0:5", "transfer:9:5:2:1"])

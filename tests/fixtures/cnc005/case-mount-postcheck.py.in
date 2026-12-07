@@ -1,0 +1,123 @@
+"""Observe absence of a CNC-005 fixture mount after its owner's withdrawal."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import select
+import sys
+from pathlib import Path, PurePosixPath
+
+
+CASE = "@CASE@"
+ARTIFACT = "@ARTIFACT@"
+SERVER = "@SERVER@"
+SERVER_ADDRESS = "@SERVER_ADDRESS@"
+ORIGINAL = PurePosixPath("/run/hfcache-stage3-fixture-@HOLDER@/managed/binding-0")
+MANAGED = PurePosixPath(f"/run/hfcache-qual-{CASE}-mounts")
+BINDINGS = {
+    "original": (
+        "@ARCHIVE3@",
+        "@EXPORT3@",
+    ),
+    "managed": (
+        "@ARCHIVE4@",
+        "@EXPORT4@",
+    ),
+}
+
+
+def conflicts(record, mountpoint, export):
+    if record.mount_point.is_relative_to(mountpoint):
+        return True
+    if record.filesystem_type in {"nfs", "nfs4", "autofs"} and mountpoint.is_relative_to(record.mount_point):
+        return True
+    if record.filesystem_type not in {"nfs", "nfs4"}:
+        return False
+    server, separator, source = record.source.partition(":/")
+    if not separator:
+        return False
+    if server not in {SERVER, SERVER_ADDRESS} and f"addr={SERVER_ADDRESS}" not in record.super_options:
+        return False
+    mounted_export = PurePosixPath("/" + source)
+    return mounted_export.is_relative_to(export) or export.is_relative_to(mounted_export)
+
+
+def observe(pid, *, start_ticks, mountpoint, export, provider):
+    from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES, parse_mountinfo
+
+    proc = Path("/proc") / str(pid)
+    fd = os.pidfd_open(pid)
+    try:
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+
+        def identity():
+            raw = (proc / "stat").read_text()
+            birth = raw[raw.rindex(")") + 2:].split()[19]
+            namespace = (proc / "ns/mnt").stat().st_ino
+            if poll.poll(0) or (start_ticks is not None and birth != start_ticks):
+                raise ValueError("The original mount observer identity changed")
+            return birth, namespace
+
+        before = identity()
+        if provider:
+            unit = f"/hfcache-storage-provider-test-{CASE}.service"
+            if not any(line.endswith((unit, unit + "/broker")) for line in (proc / "cgroup").read_text().splitlines()):
+                raise ValueError("The process is outside the commissioned provider unit")
+        with (proc / "mountinfo").open("rb") as stream:
+            raw = stream.read(MAX_MOUNTINFO_BYTES + 1)
+        if identity() != before:
+            raise ValueError("The original mount view changed")
+        for row in parse_mountinfo(raw):
+            if conflicts(row, mountpoint, export):
+                raise ValueError(f"Case mount evidence remains in PID {pid} view, mount ID {row.mount_id}")
+        return {"pid": pid, "start_ticks": before[0], "mount_namespace": before[1],
+                "mountinfo_sha256": hashlib.sha256(raw).hexdigest()}
+    finally:
+        os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binding", choices=BINDINGS)
+    parser.add_argument("--boot-id", required=True)
+    parser.add_argument("--target-id")
+    parser.add_argument("--provider-pid", type=int)
+    parser.add_argument("--provider-start-ticks")
+    args = parser.parse_args()
+    if sys.flags.optimize or not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
+        raise ValueError("Use the isolated case interpreter")
+    capsule = Path(sys.prefix)
+    if hashlib.sha256((capsule / "artifact.json").read_bytes()).hexdigest() != ARTIFACT:
+        raise ValueError("The interpreter belongs to a different case artifact")
+    sys.path.append(str(capsule / "lib/python3.14/site-packages"))
+    boot = Path("/proc/sys/kernel/random/boot_id")
+    if boot.read_text().strip() != args.boot_id:
+        raise ValueError("The original case boot differs from the host")
+    archive_id, export = BINDINGS[args.binding]
+    identities = (args.target_id, args.provider_pid, args.provider_start_ticks)
+    if args.binding == "original":
+        if any(item is not None for item in identities):
+            parser.error("Original withdrawal is checked independently in the host view.")
+        mountpoint = ORIGINAL
+    else:
+        if (not re.fullmatch("[a-f0-9]{32}", args.target_id or "")
+                or args.provider_pid is None or args.provider_pid < 2
+                or not re.fullmatch("[1-9][0-9]*", args.provider_start_ticks or "")):
+            parser.error("Managed withdrawal needs its exact target and original provider process.")
+        mountpoint = MANAGED / args.target_id
+    views = [observe(1, start_ticks=None, mountpoint=mountpoint, export=PurePosixPath(export), provider=False)]
+    if args.binding == "managed":
+        views.append(observe(args.provider_pid, start_ticks=args.provider_start_ticks,
+                             mountpoint=mountpoint, export=PurePosixPath(export), provider=True))
+    if boot.read_text().strip() != args.boot_id:
+        raise ValueError("The observed boot changed")
+    print(json.dumps({"case": CASE, "binding": args.binding, "archive_id": archive_id,
+                      "boot_id": args.boot_id, "mountpoint": str(mountpoint),
+                      "export": export, "views": views}, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

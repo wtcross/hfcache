@@ -61,6 +61,7 @@ HELP_MODES = {
     "check-docs.py": "python",
     "check-hardening.sh": "bash",
     "check-installations.py": "python",
+    "check-source-environment.sh": "bash",
     "check-web-read-fixture.py": "python",
     "check-web-indexed-fixture.py": "python",
     "check-web-job-observation-fixture.py": "python",

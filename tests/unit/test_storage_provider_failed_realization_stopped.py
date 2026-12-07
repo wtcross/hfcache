@@ -24,6 +24,8 @@ from hfcache.storage_provider_failed_realization_stopped import (
     _cleanup_frame_sizes,
     _wrong_sentinel_evidence,
     decode_failed_realization_stopped_outcome,
+    decode_prelaunch_report,
+    prelaunch_receipt,
     require_failed_realization_capacity,
 )
 from hfcache.storage_provider_identity import StoragePhysicalIdentity
@@ -135,7 +137,8 @@ def _worker_observation(intake, request, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def selected(known_original, tmp_path, monkeypatch):
+def selected(known_original, tmp_path, monkeypatch, request):
+    prelaunch = getattr(request, "param", None) == "prelaunch"
     _, _, _, _target, state = known_original
     op = admitted(known_original, action="realize")
     request = state.request(op.operation_id)
@@ -170,7 +173,8 @@ def selected(known_original, tmp_path, monkeypatch):
             selection_digest=selection,
             boot_id=BOOT,
         )
-        yield journal, intake, state, _worker_observation(intake, request, tmp_path, monkeypatch)
+        worker = None if prelaunch else _worker_observation(intake, request, tmp_path, monkeypatch)
+        yield journal, intake, state, worker
     finally:
         journal.close()
 
@@ -245,8 +249,41 @@ def _validation(selected, *, fault=None, planned_cleanup=True):
 def _compound(selected, *, fault=None):
     journal, intake, _, worker = selected
     context, message = intake.context, intake.message
-    validation = _validation(selected, fault=fault)
-    original = decode_stopped_outcome(validation, context=context, message=message)
+    if worker is None:
+        record = journal.lookup(message.operation_id)
+        mount = _running(
+            journal,
+            intake,
+            _MOUNT_DISPATCH,
+            {
+                "admission_digest": record.digest,
+                "launch_digest": _MOUNT_LAUNCH,
+                "cleanup_program_digest": _PROGRAM,
+            },
+        )
+        ordinary = {
+            "dispatch_digest": mount.digest,
+            "mount_id": 42,
+            "helper": _helper(message, "helper-{}-mount-archive", 2048, 40010),
+        }
+        worker = prelaunch_receipt(message, context.digest, ordinary, AT)
+        predecessor = journal.append_native(worker, expected_sequence=mount.sequence)
+        validation = native_canonical(
+            {
+                "schema_version": 1,
+                "kind": "ordinary-validation-not-started",
+                "boot_id": record.boot_id,
+                "context_digest": context.digest,
+                "ordinary": ordinary,
+                "receipt_json": worker.canonical_bytes.decode(),
+                "journal_sequence": predecessor.sequence,
+                "journal_event_digest": predecessor.digest,
+            }
+        )
+        original = decode_prelaunch_report(validation.decode(), context, message)
+    else:
+        validation = _validation(selected, fault=fault)
+        original = decode_stopped_outcome(validation, context=context, message=message)
     assert original.ordinary is not None
     record = journal.lookup(message.operation_id)
     retained = _running(
@@ -305,7 +342,7 @@ def _compound(selected, *, fault=None):
     )
     event = journal.append_native(terminal, expected_sequence=dispatch.sequence)
     return {
-        "schema_version": 1,
+        "schema_version": 2 if original.payload_pid is None else 1,
         "kind": FAILED_REALIZATION_REPORT,
         "journal_sequence": event.sequence,
         "journal_event_digest": event.digest,
@@ -473,6 +510,36 @@ def test_failed_realization_private_golden_preserves_actual_validator_shape():
     assert native_canonical(body) == raw
     decoded = decode_failed_realization_stopped_outcome(raw, context=context, message=message)
     assert decoded.validation.receipt.observation_bytes == decoded.receipt.observation_bytes
+
+
+def test_prelaunch_history_binds_the_original_scope_and_has_no_validator():
+    body, context, message = examples.storage_provider_failed_realization_stopped(prelaunch=True)
+    raw = (
+        Path(__file__).parents[1]
+        / "fixtures/schemas/private/storage-provider-prelaunch-stopped.json"
+    ).read_bytes()
+    assert native_canonical(body) == raw
+    outcome = decode_failed_realization_stopped_outcome(raw, context=context, message=message)
+    assert outcome.payload_pid is outcome.payload_start is outcome.cgroup is None
+    assert outcome.validation.receipt.evidence_bytes is not None
+    assert (
+        json.loads(outcome.validation.receipt.evidence_bytes)["kind"]
+        == "ordinary-validation-not-started"
+    )
+    predecessor = json.loads(body["validation_json"])
+    for invalid in (
+        body | {"schema_version": 1},
+        body
+        | {"validation_json": native_canonical(predecessor | {"payload": {"pid": 2049}}).decode()},
+        body
+        | {
+            "validation_json": native_canonical(predecessor | {"context_digest": "1" * 64}).decode()
+        },
+    ):
+        with pytest.raises(ProviderStoppedOutcomeError):
+            decode_failed_realization_stopped_outcome(
+                native_canonical(invalid), context=context, message=message
+            )
 
 
 def test_maximum_cleanup_frames_include_all_four_json_string_layers():

@@ -28,6 +28,9 @@ path assumptions. Do not load unrelated stage tasks or full history by default.
 4. Verify no current-reference regression, partial publication, incorrect verification inheritance or deletion beneath a pin occurs.
 5. Repeat stage-1 read latency/isolation benchmarks under configured concurrent transfers and progress rates; retain performance and failure evidence.
 6. Distinguish single-host process fencing from future Kubernetes node fencing; do not extrapolate a local-lock test into a multi-host claim.
+7. Exercise recovery progress after mount-helper retirement under lost replies and
+   concurrent admission. Demonstrate exclusion during an uncertain validation launch
+   or failed withdrawal and successor admission after qualified physical retirement.
 
 ## Acceptance criteria
 

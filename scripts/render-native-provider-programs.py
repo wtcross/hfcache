@@ -43,7 +43,7 @@ PROGRAMS = issuer.INSTALLED_STATE / "provider-programs"
 EFFECTS = (
     ("mount", mount, 1, "mount-archive", decode_ordinary_mount_effect_program),
     ("unmount", unmount, 2, "unmount-archive", decode_ordinary_unmount_effect_program_v2),
-    ("failed", failed, 1, failed.PHASE, decode_failed_realization_cleanup_program),
+    ("failed", failed, 2, failed.PHASE, decode_failed_realization_cleanup_program),
 )
 
 

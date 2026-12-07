@@ -1,0 +1,107 @@
+"""Run one actual installed maintenance contender in the case's read-only target view."""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+import hfcache
+from hfcache import locking
+from hfcache.config import load_config
+from hfcache.services.commands import CommandServices, MaintenanceRequest, RepairRequest
+from hfcache.services.context import ExecutionContext
+from hfcache.storage_mounts import parse_mountinfo
+
+CASE = "@CASE@"
+CAPSULE = Path(f"/opt/hfi-{CASE}/state/issuer-artifacts/@ARTIFACT@")
+LOCK = (@LOCK_DEVICE@, @LOCK_INODE@)
+TARGETS = {
+    "original": ("@ARCHIVE3@", "@EXPORT3@"),
+    "managed": ("@ARCHIVE4@", "@EXPORT4@"),
+}
+
+
+def check_lock():
+    descriptor = os.open(locking.lock_path(), os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(descriptor)
+        assert (info.st_dev, info.st_ino) == LOCK
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        raise ValueError("The reserved case lock has no conflicting owner")
+    finally:
+        os.close(descriptor)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prune", "purge", "repair", "cache"))
+    parser.add_argument("binding", choices=TARGETS)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--target-id", required=True)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--sha", required=True)
+    args = parser.parse_args()
+    if sys.flags.optimize or not sys.flags.isolated or os.geteuid() != @UID@:
+        raise ValueError("Use the case service identity and its isolated capsule")
+    assert Path(hfcache.__file__).resolve().is_relative_to(CAPSULE)
+    assert Path(sys.executable).resolve().is_relative_to(CAPSULE)
+    assert re.fullmatch(f"hfcache-cnc5-{CASE}/model-[a-f]-(single|private)", args.repository)
+    assert re.fullmatch("[0-9a-f]{40}", args.sha)
+    config = load_config(args.config)
+    if args.binding == "original":
+        assert args.target_id == "default"
+        point = Path("/run/hfcache-stage3-fixture-@HOLDER@/managed/binding-0")
+    else:
+        assert re.fullmatch("[0-9a-f]{32}", args.target_id)
+        point = Path(f"/run/hfcache-qual-{CASE}-mounts/{args.target_id}")
+    archive, export = TARGETS[args.binding]
+    assert str(config.storage.archive_id) == archive and config.storage.archive_root == point
+    assert config.sync.lock_wait_seconds == 0
+    records = parse_mountinfo(Path("/proc/self/mountinfo").read_bytes())
+    (mount,) = [r for r in records if r.mount_point == point]
+    assert mount.filesystem_type == "nfs4" and mount.source == "@SERVER@:" + export
+    assert "ro" in mount.options and "addr=@SERVER_ADDRESS@" in mount.super_options
+    assert not any(r.mount_point != point and r.mount_point.is_relative_to(point) for r in records)
+    check_lock()
+    services = CommandServices(config, ExecutionContext.create())
+    selected = "model:" + args.repository
+    cache_revisions = []
+    if args.action == "cache":
+        preview = services.purge(MaintenanceRequest(dry_run=True, selectors=(selected,)))
+        assert not preview.errors, preview.errors
+        (plan,) = preview.payload["plans"]
+        assert (plan["repository_type"], plan["repository_id"]) == ("model", args.repository)
+        cache_revisions = list(plan["cache_revisions_to_delete"])
+        assert args.sha in cache_revisions
+    start = time.monotonic_ns()
+    syscall_start = time.time_ns()
+    if args.action == "repair":
+        result = services.repair(RepairRequest(f"{selected}@{args.sha}", reason="CNC-005 case contention"))
+    else:
+        command = services.prune if args.action == "prune" else services.purge
+        result = command(MaintenanceRequest(apply=True, selectors=(selected,)))
+    syscall_end = time.time_ns()
+    end = time.monotonic_ns()
+    codes = [p.code for p in result.errors]
+    check_lock()
+    assert codes == ["HFMNT010"], codes
+    print(json.dumps({"case": CASE, "candidate": CAPSULE.name, "action": args.action,
+                      "target_id": args.target_id, "archive_id": archive, "mount_id": mount.mount_id,
+                      "repository": args.repository, "sha": args.sha, "lock": LOCK, "pid": os.getpid(),
+                      "command": result.command, "cache_revisions_to_delete": cache_revisions,
+                      "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                      "time_namespace": Path("/proc/self/ns/time").stat().st_ino,
+                      "start_ns": start, "end_ns": end, "errors": codes,
+                      "syscall_start_unix_ns": syscall_start, "syscall_end_unix_ns": syscall_end},
+                     sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

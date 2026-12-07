@@ -1,10 +1,13 @@
 """Registered actor, real effect child OMP1 and unopened writer custody."""
 
+import base64
 import hashlib
 import json
 import os
+import socket
 import stat
 import subprocess
+import sys
 import time
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -19,6 +22,7 @@ from hfcache import storage_provider_helper_effect_launch as launches
 from hfcache import storage_provider_helper_effect_stage as verifier
 from hfcache import storage_provider_helper_executor as local_executor
 from hfcache import storage_provider_helper_ordinary_mount_stage as stage
+from hfcache import storage_provider_helper_target as helper_target
 from hfcache import storage_provider_manager_mounted as mounted_module
 from hfcache import storage_provider_manager_ordinary as ordinary_manager
 from hfcache.storage_mounts import MountRecord
@@ -44,7 +48,8 @@ from hfcache.storage_provider_helper_ordinary_mount_program import (
 )
 from hfcache.storage_provider_helper_target import ProtectedHelperMountTarget
 from hfcache.storage_provider_manager import ManagerAdapterError
-from hfcache.storage_provider_protocol import decode_reply, encode_reply
+from hfcache.storage_provider_protocol import decode_reply, encode_reply, encode_request
+from hfcache.storage_provider_transport import _failure
 from tests.unit.test_storage_provider_archive_lease_custody import contender
 from tests.unit.test_storage_provider_helper_effect_program import _SOURCES, _raw
 from tests.unit.test_storage_provider_helper_ordinary_executor import _await, _local_target_codec
@@ -52,6 +57,7 @@ from tests.unit.test_storage_provider_helper_ordinary_mount_stage import (
     _LOCAL_ENTRY,
     _profile_for,
 )
+from tests.unit.test_storage_provider_received_broker import exchange, read_line
 from tests.unit.test_storage_provider_transport import reply
 
 pytest_plugins = [
@@ -414,6 +420,8 @@ def _fixture_installed_owners(wire, target, lease, group, monkeypatch):
 def _fixture_mount_tables(target, monkeypatch, present):
     underlay = target.validate_before_effect().host_mount
     operation = target.operation
+    ancestors = helper_target._lineage(helper_target._mount_tables()[0], Path(operation.mountpoint))
+    assert ancestors[-1] == underlay
     sample = MountRecord(
         underlay.mount_id + 1000000,
         underlay.mount_id,
@@ -430,7 +438,7 @@ def _fixture_mount_tables(target, monkeypatch, present):
     def table(_reader, path):
         assert path in {"/proc/1/mountinfo", "/proc/self/mountinfo"}
         # Owned local data. No NAS, host-manager or mount operation occurs.
-        return (underlay, sample) if present else (underlay,)
+        return (*ancestors, sample) if present else ancestors
 
     monkeypatch.setattr(mounted_module._KernelReader, "_table", table)
     return sample
@@ -641,6 +649,143 @@ def cleanup_approval(owned_parent, effect_program, tmp_path):
     path.chmod(0o400)
     program = ProtectedFailedRealizationCleanupProgram(owner.bootstrap, path)
     return program, path, profile, mount_program, libc
+
+
+@pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)
+@pytest.mark.parametrize(
+    "boundary", ["before-launch", "partial-launch", "changed-registration", "legacy-approval"]
+)
+def test_registered_prelaunch_abort_or_partial_executor_hold(  # noqa: PLR0915 - one registered peer through mount, abort and lost reply
+    owned_parent, cleanup_approval, local_commands, monkeypatch, boundary
+):
+    wire, _, target, group, lock, helper, store = owned_parent
+    _, path, profile, mount_program, libc = cleanup_approval
+    path.chmod(0o600)
+    path.write_bytes(_raw(profile | {"schema_version": 1 if boundary == "legacy-approval" else 2}))
+    path.chmod(0o400)
+    receiver = wire.harness.coordinator
+    receiver._failed_realization_program = ProtectedFailedRealizationCleanupProgram(
+        helper.bootstrap, path
+    )
+    receiver._ordinary_runtime = helper, mount_program
+    message = wire.received.message
+    item = receiver._ledger.work[message.operation_id]
+    lease = item.lease
+    item.lease = item.lease_context = None
+    local_commands[0]("native-observed")
+    sample = _fixture_mount_tables(target, monkeypatch, present=True)
+    _fixture_root_view(item, sample, target.validate_before_effect().host_mount, monkeypatch)
+    capacity = store._capacity
+
+    def owned_capacity(additional, *, files=1):
+        if files == 3:
+            assert 0 < additional < 2**24
+            assert store._descriptor >= 0
+        elif files == 2:
+            _owned_manifest_capacity(store, additional, files=files)
+        else:
+            capacity(additional)
+
+    monkeypatch.setattr(store, "_capacity", owned_capacity)
+    monkeypatch.setattr(
+        local_executor, "subprocess", _child_subprocess(group, libc, simulated="mounted")
+    )
+    children = []
+
+    def fail_preparation(_context):
+        raise ProviderExecutorError
+
+    def fail_partial(inputs):
+        # A child and its actual owner survive failure before returning the handle.
+        payload = ProviderPayloadExecution(receiver.executor, message, lease, -1, 5)
+        receiver.executor._current = payload
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.buffer.read()"], stdin=subprocess.PIPE
+        )
+        payload._process = child
+        children.append((child, inputs))
+        raise ProviderExecutorError
+
+    if boundary == "partial-launch":
+        monkeypatch.setattr(receiver.executor, "_start_prepared", fail_partial)
+    else:
+        monkeypatch.setattr(store, "_seal_qualified_validation", fail_preparation)
+    command = json.loads(message.canonical_bytes)
+    del command["request"]
+    drain = encode_request(command | {"command": "drain"})
+    loop = wire.received._loop
+    monkeypatch.setattr(
+        loop, "dispatch", lambda msg, _peer: decode_reply(_failure(msg, "refused", "HFMNT010"))
+    )
+    try:
+        with _fixture_installed_owners(wire, target, lease, group, monkeypatch):
+            receiver.start()
+            reason = (
+                "ordinary-validation-launch-unverified"
+                if boundary in {"partial-launch", "legacy-approval"}
+                else "ordinary-validation-not-started"
+            )
+            _await_reason(receiver, message.operation_id, reason)
+            assert not contender(lock)
+            assert item.ordinary_helper_fence is not None
+            assert group._removed
+            if boundary in {"partial-launch", "legacy-approval"}:
+                if children:
+                    assert children[0][0].poll() is None
+                assert exchange(wire.process, drain).phase != "accepted"
+                assert item.prelaunch_event is None
+                return
+            offer = exchange(wire.process, encode_request(command | {"command": "observe"}))
+            assert offer.evidence_bytes is not None
+            assert json.loads(offer.evidence_bytes)["kind"] == "ordinary-prelaunch-abort-offer"
+            wrong = encode_request(command | {"command": "drain", "owner_id": "e" * 32})
+            assert exchange(wire.process, wrong).phase != "accepted"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as foreign:
+                foreign.settimeout(2)
+                foreign.connect(str(loop.endpoint.path))
+                try:
+                    foreign.sendall(drain)
+                    assert not foreign.recv(1)
+                except BrokenPipeError, ConnectionResetError:
+                    pass
+            assert receiver.snapshot(message.operation_id).state == CoordinatorState.AWAITING_ABORT
+            if boundary == "changed-registration":
+                # Change the real registered SQL-owner lock description after
+                # observing the offer. Operation and wire peer still match.
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(wire.locks._descriptors[1], fcntl.LOCK_UN)
+                exchange(wire.process, drain)
+                _await_reason(receiver, message.operation_id, "prelaunch-withdrawal-unverified")
+                assert item.prelaunch_event is None
+                assert not contender(lock)
+                return
+            # The authenticated controller disconnects before it reads the reply.
+            wire.process.stdin.write(b"drop " + base64.b64encode(drain) + b"\n")
+            wire.process.stdin.flush()
+            assert read_line(wire.process) == "CLOSED"
+            # This login-UID fixture admits only its mount helper. Withdrawal
+            # cannot acquire its own cohort. The retained journal survives.
+            _await_reason(receiver, message.operation_id, "failed-realization-cleanup-held")
+            assert item.prelaunch_event is not None
+            assert (
+                json.loads(item.prelaunch_event.receipt.evidence_bytes)["kind"]
+                == "ordinary-validation-not-started"
+            )
+            events = wire.journal.lookup(message.operation_id).events
+            assert events[-1].receipt.message == "ordinary-failed-realization-cleanup-retained"
+            assert exchange(wire.process, drain).phase != "accepted"
+            assert wire.journal.lookup(message.operation_id).events == events
+            assert not contender(lock)
+            assert item.stopped_ack is None
+    finally:
+        for child, inputs in children:
+            child.communicate(timeout=5)
+            inputs.close()
+        preparation = item.ordinary_mount
+        if preparation is not None and preparation._manager_reservation._native is not None:
+            root = preparation._manager_reservation._native.root
+            root.close_many(tuple(root._slots))
 
 
 @pytest.mark.parametrize("registered_wire", ["ordinary-effect"], indirect=True)

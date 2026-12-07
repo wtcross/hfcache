@@ -1906,6 +1906,11 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   controller and the frozen destination separately. Its publication and
   verification checkpoints apply only to that target and archive UUID.
   Fresh NFSv4 physical evidence preserves both server filesystem ID components.
+  A mounted first realization can abort before validation only with positive
+  prelaunch control-flow evidence, the original registered controller's drain,
+  the enrolled cleanup program and a fenced, physically absent mount. A possible
+  validator launch retains custody. The failed SQL result and original journal
+  acknowledgement precede lease release. See [decision 186](adr/decision-186.md).
   Each mutation must reestablish the identity in the frozen inventory's scheme.
   An explicitly approved native validator can retain a first-mkdir EROFS for
   an already identified original only after rechecking its named, held ancestry,

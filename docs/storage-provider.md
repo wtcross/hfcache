@@ -307,6 +307,25 @@ by an automatic retry.
 
 ## Keep blocked work owned
 
+### Abort a first realization before validation starts
+
+A native installation can enroll the version 2 failed-realization cleanup
+program. Its digest must be reserved in the original mount dispatch. If the
+original actor catches a validation preparation failure before entering the
+payload executor, it keeps the archive lease and mounted-root pins. The selected
+controller's ordinary realization pump observes the offer and sends a scoped
+`drain` over its authenticated provider session. This aborts the operation.
+Track the original operation ID through completion.
+
+The broker checks the live registered issuer, original journal, first-realization
+context, mount helper fence and current mounted geometry. A partial launch or an
+unproved owner stays held. The captured withdrawal helper must return success,
+exit, drain its streams and cgroup, and prove absence in the host and broker
+views. The failed operation and its absence report commit together. The broker
+releases the lease after verifying the original controller's SQL acknowledgement.
+A lost reply can be observed again on that same claim. For a stranded older
+broker see [recovery](recovery.md#retire-a-disposable-provider-installation).
+
 The private AF_UNIX boundary uses an existing root-owned runtime directory,
 mode0710 or0750 with the exact service group, and a root-owned0660 socket. It
 pins no-follow local ancestry and the original endpoint inode. Startup collisions
@@ -937,10 +956,11 @@ the selected issuer's registration locks.
 A first-realization cleanup child uses the original managed `realize` request
 and the original archive lock. Its separate protected source approval must
 already be recorded by the mount actor. The launch binds the selected boot,
-epoch, request, mount dispatch, validator report and retained journal event
+epoch, request, mount dispatch, validation disposition and retained journal event
 to the exact captured mount and original local underlay. The parent may
-release its one-shot effect gate only after proving current owner, joined
-validator and durable dispatch. The child independently verifies the frozen
+release its one-shot effect gate only after proving current ownership, the
+joined validator or authenticated prelaunch abort, and durable dispatch.
+The child independently verifies the frozen
 record, its private cohort, lock, both mount views and the local parent before
 a single ordinary no-follow unmount. An EOF before release ends the child
 without an effect. After release it retains the pin even after reporting the
@@ -1178,15 +1198,17 @@ program digest and reserves room for the validation, cleanup and ACK.
 The broker holds a fresh source loan across the original mount release
 after rereading its sealed launch and covered local target.
 
-If the mount helper is fenced but the broker cannot start validation, the
-original operation remains held with its mount, root pin and archive lease.
-The broker reports uncertainty on its private observation channel and logs
-the operation and refusal's source location in the service journal. The API
-can still report `running` while the broker holds custody. Preserve the
-original operation and its inputs for reconciliation.
+If the broker cannot establish validation after the mount helper retires, the
+original operation retains the mount, root pin and archive lease. A version 2
+enrollment can offer the [prelaunch abort](#abort-a-first-realization-before-validation-starts).
+An exception after entry to the validator executor leaves launch uncertain.
+Preserve that executor, its gate, cgroup and streams. Inspect the bounded
+service-journal diagnostic and the original operation. On a permanently
+disposable selection, administrative retirement requires fencing the complete
+scope. The API can report `running` while custody remains unresolved.
 
-Only the successfully joined validation worker's exact pre-probe wrong-UUID
-observation can enter the continuation. Both original fences, complete
+After a validator launched, only its successfully joined exact pre-probe
+wrong-UUID observation can enter the continuation. Both original fences, complete
 inventory, intact mount root and matching host and executor views must still
 be present. Capture the local underlay and retire the two known root handles
 under that guard. The separately approved child borrows only the original

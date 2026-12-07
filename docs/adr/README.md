@@ -247,3 +247,4 @@ status and current-contract links before applying a historical choice.
 | 183 | [Keep managed mount ownership with the selected controller during target jobs](decision-183.md) |
 | 184 | [Separate ownership of archive effects from durable scheduling](decision-184.md) |
 | 185 | [Consumer serving is loopback-only unless wider exposure is explicit](decision-185.md) |
+| 186 | [Abort a captured first realization before validator launch](decision-186.md) |

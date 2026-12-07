@@ -160,6 +160,12 @@ room or empty inventory. Older authority starts identity-unknown: migration may
 not invent physical facts from approved exports, names or health. SQL backup
 verification alone establishes neither current host custody nor a provider profile.
 
+For a first-realization abort, retain the version 2 compound absence report
+with its failed result and unavailable health row. A restored reader must
+verify the original claim, its prelaunch disposition and physical absence
+evidence. See [provider recovery](storage-provider.md#abort-a-first-realization-before-validation-starts)
+and [rollback compatibility](deployment-centos-stream-10.md#rollback-compatibility).
+
 If native close has an unknown result, retain the handle and original owner lock
 with admission closed. The normal serialized owner-close procedure can retry only
 the maintenance handle after its writer thread terminates. Main retains its

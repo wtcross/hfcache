@@ -11,7 +11,10 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from hfcache.storage_provider_broker import CoordinatorState, ProviderCoordinatorError, _need
-from hfcache.storage_provider_failed_realization_drain import FailedRealizationDrain
+from hfcache.storage_provider_failed_realization_drain import (
+    FailedRealizationDrain,
+    record_prelaunch_disposition,
+)
 from hfcache.storage_provider_failed_realization_stopped import (
     FAILED_REALIZATION_ABSENT,
     FAILED_REALIZATION_REPORT,
@@ -201,8 +204,8 @@ class FailedRealizationCleanup:
         terminal = receiver.journal.append_native(receipt, expected_sequence=dispatch.sequence)
         raw = _canonical(
             {
-                "schema_version": 1,
                 "kind": FAILED_REALIZATION_REPORT,
+                "schema_version": 2 if validation.payload_pid is None else 1,
                 "validation_json": validation.canonical_bytes.decode(),
                 "receipt_json": receipt.canonical_bytes.decode(),
                 "journal_sequence": terminal.sequence,
@@ -289,11 +292,23 @@ def begin_failed_realization(
     report: bytes,
     receipt: ProviderNativeReceipt,
 ) -> None:
+    drain = FailedRealizationDrain(context, validator, fence, report, receipt)
+    _begin_cleanup(context, drain)
+
+
+def begin_prelaunch_abort(context: QualifiedProviderExecutionContext) -> None:
+    report, receipt = record_prelaunch_disposition(context)
+    drain = FailedRealizationDrain(context, None, None, report, receipt)
+    _begin_cleanup(context, drain)
+
+
+def _begin_cleanup(
+    context: QualifiedProviderExecutionContext, drain: FailedRealizationDrain
+) -> None:
     receiver, item = context._receiver, context._item
     runtime = receiver._ordinary_runtime
     if runtime is None or item.failed_realization is not None:
         raise ProviderCoordinatorError
-    drain = FailedRealizationDrain(context, validator, fence, report, receipt)
     cleanup = item.failed_realization = FailedRealizationCleanup(drain)
     receiver._state(item, CoordinatorState.FAILED_REALIZATION_CLEANUP)
     drain._retain()

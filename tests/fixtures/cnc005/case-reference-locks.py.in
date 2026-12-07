@@ -1,0 +1,123 @@
+"""Join two same-target reference commit intervals from a disposable issuer trace."""
+
+import argparse
+import hashlib
+import json
+import re
+from pathlib import Path
+
+CASE = "@CASE@"
+LOCK = re.compile(
+    r"(\d+\.\d{9})\s+fcntl\((\d+)<([^>]+)>, F_OFD_SETLK, "
+    r"\{l_type=(F_WRLCK|F_UNLCK|F_RDLCK), l_whence=SEEK_SET, l_start=(\d+), l_len=1\}\)"
+    r"\s+= (0|-1 E(?:AGAIN|ACCES) \([^)]*\)) <(\d+\.\d{9})>"
+)
+
+
+def ns(text):
+    seconds, fraction = text.split(".")
+    return int(seconds) * 10**9 + int(fraction)
+
+
+def offset(rank, *parts):
+    key = hashlib.sha256(b"\0".join(part.encode("ascii") for part in parts)).digest()
+    return (rank << 59) | (int.from_bytes(key[:8], "big") >> 5)
+
+
+def successful_ranges(trace_files, lock_path):
+    records = []
+    for path in trace_files:
+        with path.open() as stream:
+            for line in stream:
+                if "F_OFD_SETLK" not in line or f"<{lock_path}>" not in line:
+                    continue
+                parsed = LOCK.fullmatch(line.strip())
+                if parsed is None:
+                    raise ValueError("Incomplete or unrecognized case lock trace")
+                entered, fd, _path, kind, slot, result, elapsed = parsed.groups()
+                if result == "0":
+                    records.append((ns(entered), ns(elapsed), int(fd), kind, int(slot)))
+    return sorted(records)
+
+
+def measure(records, jobs):
+    first, second = jobs
+    target = first["storage"]["target_id"], first["storage"]["archive_id"]
+    if target != (second["storage"]["target_id"], second["storage"]["archive_id"]):
+        raise ValueError("The reference comparison needs two jobs on one target")
+    if first["job_id"] == second["job_id"] or first["repository"] == second["repository"]:
+        raise ValueError("The reference comparison needs distinct Sync jobs")
+    repositories = {}
+    for job in jobs:
+        repo = job["repository"]
+        request, storage = job["request"], job["storage"]
+        if (
+            not re.fullmatch(rf"hfcache-cnc5-{CASE}/model-[a-f]-(single|private)", repo)
+            or storage["job_id"] != job["job_id"]
+            or request["selectors"] != ["model:" + repo]
+            or target != (request["expected_target_id"], request["expected_archive_id"])
+            or request["expected_spec_digest"] != storage["snapshot_digest"]
+        ):
+            raise ValueError("The Sync receipt differs from its guarded target")
+        repositories[offset(2, *target, "model", repo.casefold())] = job
+    commit = offset(3, *target)
+    owners, held, completed = {}, {}, []
+    for entered, elapsed, fd, kind, slot in records:
+        if slot in repositories and kind == "F_WRLCK":
+            if fd in owners or repositories[slot] in owners.values():
+                raise ValueError("Ambiguous repository descriptor in the trace")
+            owners[fd] = repositories[slot]
+        if slot != commit:
+            continue
+        if kind == "F_WRLCK" and fd not in held:
+            held[fd] = entered + elapsed, owners.get(fd)
+        elif kind == "F_UNLCK" and fd in held:
+            start, owner = held.pop(fd)
+            if entered <= start:
+                raise ValueError("Commit trace is missing a usable time interval")
+            completed.append((start, entered, fd, owner))
+        else:
+            raise ValueError("Unexpected commit-range transition")
+    if held or len(owners) != 2:
+        raise ValueError("The trace did not close both original commit owners")
+    completed.sort(key=lambda interval: interval[:3])
+    for earlier, later in zip(completed, completed[1:]):
+        if earlier[1] > later[0]:
+            raise ValueError("Commit windows overlap on the same target")
+    references = {}
+    for start, end, fd, owner in completed:
+        if owner is not None and fd not in references:
+            references[fd] = {
+                "job_id": owner["job_id"],
+                "repository": owner["repository"],
+                "lock_return_ns": start,
+                "unlock_entry_ns": end,
+                "duration_ns": end - start,
+            }
+    if references.keys() != owners.keys():
+        raise ValueError("A Sync repository has no completed reference commit")
+    return {
+        "case": CASE,
+        "target_id": target[0],
+        "archive_id": target[1],
+        "commit_byte_offset": commit,
+        "clock": "trace Unix timestamps in nanoseconds",
+        "reference_windows": list(references.values()),
+        "total_completed_commit_windows": len(completed),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lock-path", required=True)
+    parser.add_argument("job_a", type=Path)
+    parser.add_argument("job_b", type=Path)
+    parser.add_argument("trace_files", type=Path, nargs="+")
+    args = parser.parse_args()
+    jobs = [json.loads(path.read_bytes()) for path in (args.job_a, args.job_b)]
+    record = measure(successful_ranges(args.trace_files, args.lock_path), jobs)
+    print(json.dumps(record, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

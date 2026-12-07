@@ -444,6 +444,19 @@ class SelectedStorageProviderDriver:
                 self._storage, session, *self._claim
             )
             if publication is None:
+                if session._prelaunch_abort is not None:
+                    _require(session._native_registration is self._registration)
+                    _require(
+                        self._claim
+                        == (
+                            session._prelaunch_abort.operation_id,
+                            session._prelaunch_abort.owner_id,
+                            session._prelaunch_abort.request_digest,
+                        )
+                    )
+                    self._same_peer(session)
+                    session.exchange(session._prelaunch_abort)
+                    return
                 if session._bare_uncertain_outcome:
                     # Confirm the first bare uncertain reply on the ordinary pump tick.
                     delay = 0.0 if previous is None else _REPEATED_UNCERTAIN_SECONDS

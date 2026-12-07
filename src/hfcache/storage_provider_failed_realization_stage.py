@@ -162,7 +162,7 @@ def decode_cleanup_effect_profile(raw: bytes, verifier: types.ModuleType) -> Any
     _need(type(raw) is bytes and 0 < len(raw) <= verifier.MAX_EFFECT_PROFILE_BYTES)
     value = json.loads(raw, object_pairs_hook=verifier._unique)
     _need(type(value) is dict and set(value) == verifier._FIELDS)
-    _need(type(value["schema_version"]) is int and value["schema_version"] == 1)
+    _need(type(value["schema_version"]) is int and value["schema_version"] in {1, 2})
     _need(value["kind"] == EFFECT_PROGRAM_KIND and value["phase"] == PHASE)
     _need(type(value["profile"]) is str and value["profile"] in {"native", "rootless"})
     _need(value["backend_profile"] == verifier.ORDINARY_EFFECT_BACKEND)

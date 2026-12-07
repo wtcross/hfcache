@@ -85,6 +85,11 @@ metadata reads above retain live archive checks.
 
 ## Resolve uncertain work before starting more
 
+For a managed realization that stopped before validation, observe the original
+operation. The enrolled provider can abort through the original controller and
+report the target unavailable after withdrawal. Check its durable closure
+before submitting more work. See [provider recovery](storage-provider.md#abort-a-first-realization-before-validation-starts).
+
 Each deliberate job has one nonsecret idempotency key. The CLI prints that key
 before POST and operation ID after admission, even with quiet output. Preserve
 both. HTTP 202 acknowledges durable admission, not successful execution. Default

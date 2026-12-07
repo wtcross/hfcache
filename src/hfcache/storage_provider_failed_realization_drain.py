@@ -9,11 +9,13 @@ import hashlib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from hfcache.storage_provider_broker import ProviderCoordinatorError, _need
+from hfcache.storage_provider_broker import CoordinatorState, ProviderCoordinatorError, _need
 from hfcache.storage_provider_failed_realization_stopped import (
     FAILED_REALIZATION_RETAINED,
     _require_running_receipt,
     _validation_report,
+    decode_prelaunch_report,
+    prelaunch_receipt,
 )
 from hfcache.storage_provider_helper_cgroup import HelperPhase, ProviderHelperCgroup
 from hfcache.storage_provider_manager_mounted import _PROC_PATHS, _KernelReader
@@ -28,8 +30,71 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_broker import QualifiedProviderExecutionContext
     from hfcache.storage_provider_cgroup import PayloadCohortFence
     from hfcache.storage_provider_executor import ProviderPayloadExecution
+    from hfcache.storage_provider_helper_cgroup import HelperCohortFence
     from hfcache.storage_provider_journal import JournalEvent
     from hfcache.storage_provider_protocol import ProviderNativeReceipt
+
+
+def record_prelaunch_disposition(
+    context: QualifiedProviderExecutionContext,
+) -> tuple[bytes, ProviderNativeReceipt]:
+    """Record the original actor's pre-executor branch under its surviving mount and lock."""
+    receiver, item, prep = context._receiver, context._item, context._ordinary
+    if prep is None or prep._cleanup_program is None or prep._inputs is None:
+        raise ProviderCoordinatorError
+    _need(item.state == CoordinatorState.ABORTING_VALIDATION and context._prelaunch_failed)
+    _need(item.prelaunch_event is None and item.failed_realization is None)
+    _need(
+        prep._cleanup_program.allows_prelaunch_abort
+        and prep._cleanup_program is receiver._failed_realization_program
+    )
+    _need(item.execution is receiver.executor._current is receiver.executor.parent._active is None)
+    receiver.executor.store.validate()
+    context.validate()
+    with context._ordinary_guard() as native:
+        helper, mount_id = native.execution, native.view.mount.mount_id
+        record = prep._checked_record()
+        dispatch, process = helper._dispatch_event, helper._process
+        if dispatch is None or process is None or helper._group is None or record.context is None:
+            raise ProviderCoordinatorError
+        _need(
+            record.events == (*prep._inputs[0].events, dispatch)
+            and len(record.events) + 5 <= record.event_limit
+        )
+        _need(
+            helper._detached and process.returncode is not None and helper._owner._current is None
+        )
+        ordinary: dict[str, object] = {
+            "mount_id": mount_id,
+            "dispatch_digest": dispatch.digest,
+            "helper": {
+                "pid": process.pid,
+                "start_ticks": helper._group._start_ticks,
+                "cgroup": helper._group.scope.cgroup,
+            },
+        }
+        receipt = prelaunch_receipt(
+            item.message,
+            context.intake.context.digest,
+            ordinary,
+            datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        )
+        event = item.prelaunch_event = receiver.journal.append_native(
+            receipt, expected_sequence=dispatch.sequence
+        )
+        report = _canonical(
+            {
+                "schema_version": 1,
+                "kind": "ordinary-validation-not-started",
+                "context_digest": context.intake.context.digest,
+                "boot_id": record.boot_id,
+                "ordinary": ordinary,
+                "receipt_json": receipt.canonical_bytes.decode(),
+                "journal_sequence": event.sequence,
+                "journal_event_digest": event.digest,
+            }
+        )
+    return report, receipt
 
 
 class _FailedMount(_RetainedUnmountScope[ManagerOrdinaryMountReservation]):
@@ -57,8 +122,8 @@ class FailedRealizationDrain(_LocalUnmountParent[_FailedMount]):
     def __init__(
         self,
         context: QualifiedProviderExecutionContext,
-        validator: ProviderPayloadExecution,
-        fence: PayloadCohortFence,
+        validator: ProviderPayloadExecution | None,
+        fence: PayloadCohortFence | None,
         report: bytes,
         receipt: ProviderNativeReceipt,
     ) -> None:
@@ -68,20 +133,40 @@ class FailedRealizationDrain(_LocalUnmountParent[_FailedMount]):
         from hfcache.storage_provider_cgroup import PayloadCohortFence  # noqa: PLC0415
         from hfcache.storage_provider_executor import ProviderPayloadExecution  # noqa: PLC0415
 
-        _need(
-            type(context) is QualifiedProviderExecutionContext
-            and type(validator) is ProviderPayloadExecution
-            and type(fence) is PayloadCohortFence
-        )
+        _need(type(context) is QualifiedProviderExecutionContext)
         prep = context._ordinary
         if prep is None or prep._cleanup_program is None or prep._manager_reservation is None:
             raise ProviderCoordinatorError
         context._validate_binding(require_unstopped=True)
         super().__init__(_FailedMount(prep._manager_reservation, context._receiver, context._item))
-        self._context, self._validator, self._validator_fence = context, validator, fence
-        self.validation = _validation_report(
-            report.decode(), context.intake.context, context._item.message
-        )
+        self._context, self._validator = context, validator
+        self._phase_fence: PayloadCohortFence | HelperCohortFence
+        if validator is None:
+            event = context._item.prelaunch_event
+            if fence is not None or event is None or context._helper_fence is None:
+                raise ProviderCoordinatorError
+            _need(
+                context._prelaunch_failed
+                and event.receipt == receipt
+                and prep._cleanup_program.allows_prelaunch_abort
+            )
+            self.validation = decode_prelaunch_report(
+                report.decode(), context.intake.context, context._item.message
+            )
+            _need(
+                self.validation.event_digest == event.digest and self.validation.receipt == receipt
+            )
+            self._phase_fence = context._helper_fence
+        else:
+            if (
+                type(validator) is not ProviderPayloadExecution
+                or type(fence) is not PayloadCohortFence
+            ):
+                raise ProviderCoordinatorError
+            self.validation = _validation_report(
+                report.decode(), context.intake.context, context._item.message
+            )
+            self._phase_fence = fence
         self._validation_receipt = receipt
         self._mount = prep._manager_reservation._native
         self._program = prep._cleanup_program
@@ -89,37 +174,13 @@ class FailedRealizationDrain(_LocalUnmountParent[_FailedMount]):
 
     def _require_joined(self) -> None:
         held = self._mounted
-        item, prep, validator = held._item, held._reservation._preparation, self._validator
+        item, prep = held._item, held._reservation._preparation
         helper = None if self._mount is None else self._mount.execution
-        group, process = validator._group, validator._process
-        fence, mount_fence = self._validator_fence, item.ordinary_helper_fence
-        receipt = self._validation_receipt
+        mount_fence = item.ordinary_helper_fence
         _need(
             item.qualification is self._context
             and self._context._ordinary is prep
-            and item.execution is validator
-            and validator._phase == "validate"
-            and validator._released
-            and validator._detached
-            and validator._failure is None
-            and validator._receipt is receipt
-            and self.validation.receipt == receipt
-            and bytes(validator._output) == encode_reply(receipt)
-            and not validator._errors
-            and validator._ready_eof
-            and validator._output_eof
-            and validator._errors_eof
-            and validator._owner._current is None
-            and validator._lease is item.lease
-            and group is not None
-            and group._fenced
-            and group._descriptor == group._pidfd == -1
-            and group._leader is process
-            and process is not None
-            and process.returncode == 0
-            and fence is validator._fence
-            and fence._token is group._token
-            and item.cohort is fence
+            and item.execution is self._validator
             and helper is not None
             and prep._execution is helper
             and helper._detached
@@ -137,30 +198,61 @@ class FailedRealizationDrain(_LocalUnmountParent[_FailedMount]):
             and prep._cleanup_program is self._program is held._receiver._failed_realization_program
         )
         original = self.validation.ordinary
-        if (
-            group is None
-            or process is None
-            or original is None
-            or helper is None
-            or helper._process is None
-        ):
+        if original is None or helper is None or helper._process is None or mount_fence is None:
             raise ProviderCoordinatorError
-        _need(
-            (self.validation.payload_pid, self.validation.payload_start, self.validation.cgroup)
-            == (process.pid, group._start_ticks, fence.scope.cgroup)
-        )
         _need(
             (original.helper_pid, original.helper_start, original.helper_cgroup)
             == (helper._process.pid, prep._group._start_ticks, prep._group.scope.cgroup)
         )
         helper._custody.require_known()
         _need(not helper._custody._slots and helper._pin == -1 and not helper._uncertain)
+        mount_fence.validate()
+        if self._validator is None:
+            _need(
+                self._context._prelaunch_failed
+                and self._phase_fence is mount_fence
+                and item.prelaunch_event is not None
+                and item.prelaunch_event.receipt == self._validation_receipt
+                and item.cohort is held._receiver.executor._current is None
+            )
+        else:
+            self._require_validator(self._validator)
+
+    def _require_validator(self, validator: ProviderPayloadExecution) -> None:
+        group, process = validator._group, validator._process
+        item, receipt = self._mounted._item, self._validation_receipt
+        fence = validator._fence
+        if group is None or process is None or fence is None:
+            raise ProviderCoordinatorError
+        _need(
+            validator._phase == "validate"
+            and validator._released
+            and validator._detached
+            and validator._failure is None
+            and validator._receipt is receipt
+            and self.validation.receipt == receipt
+            and bytes(validator._output) == encode_reply(receipt)
+            and not validator._errors
+            and validator._ready_eof
+            and validator._output_eof
+            and validator._errors_eof
+            and validator._owner._current is None
+            and validator._lease is item.lease
+            and group._fenced
+            and group._descriptor == group._pidfd == -1
+            and group._leader is process
+            and process.returncode == 0
+            and self._phase_fence is fence
+            and fence._token is group._token
+            and item.cohort is fence
+        )
+        _need(
+            (self.validation.payload_pid, self.validation.payload_start, self.validation.cgroup)
+            == (process.pid, group._start_ticks, fence.scope.cgroup)
+        )
         validator._custody.require_known()
         _need(not validator._custody._slots)
         fence.validate()
-        if mount_fence is None:
-            raise ProviderCoordinatorError
-        mount_fence.validate()
 
     def _retain(self) -> None:
         held = self._mounted
@@ -171,7 +263,7 @@ class FailedRealizationDrain(_LocalUnmountParent[_FailedMount]):
         if saved is None or address is None or mount is None or helper is None or lease is None:
             raise ProviderCoordinatorError
         _need(self._event is self._geometry is None and not item.ordinary_resource_close_attempted)
-        with self._context._ordinary_guard() as native, self._validator_fence.commit_guard():
+        with self._context._ordinary_guard() as native, self._phase_fence.commit_guard():
             self._require_joined()
             held._scope(self._validation_receipt)
             record = receiver._current_journal(item, terminal_receipt=self._validation_receipt)
@@ -295,7 +387,7 @@ class FailedRealizationDrain(_LocalUnmountParent[_FailedMount]):
         with (
             held._reservation._adapter._lock,
             lease.commit_guard(),
-            self._validator_fence.commit_guard(),
+            self._phase_fence.commit_guard(),
         ):
             held._scope(None)
             self._require_joined()
@@ -321,7 +413,7 @@ class FailedRealizationDrain(_LocalUnmountParent[_FailedMount]):
         with (
             held._reservation._adapter._lock,
             lease.commit_guard(),
-            self._validator_fence.commit_guard(),
+            self._phase_fence.commit_guard(),
         ):
             self._require_joined()
             self._require_closed()

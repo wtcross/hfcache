@@ -1,0 +1,181 @@
+import base64
+import hashlib
+import http.client
+import json
+import os
+import re
+import select
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+CASE = '@CASE@'
+UID = @UID@
+BASE = Path(f'/opt/hfi-{CASE}')
+EVIDENCE = BASE / 'evidence'
+FIXTURE = BASE / 'state/issuer-fixture'
+ARCHIVES = {'original': '@ARCHIVE3@', 'managed': '@ARCHIVE4@'}
+TARGETS = '/api/v3/storage-targets'
+OPERATIONS = '/api/v3/storage-operations'
+JOBS = '/api/v3/jobs'
+LIBRARY = '/api/v3/library'
+MANAGED = 'CNC-005 disposable test-4'
+
+
+def doc(name):
+    return json.loads((EVIDENCE / f'{name}.json').read_bytes())
+
+
+def evidence(name, value):
+    path = EVIDENCE / f'{name}.json'
+    body = (json.dumps(value, sort_keys=True) + '\n').encode()
+    with tempfile.NamedTemporaryFile(dir=EVIDENCE, prefix='.receipt-', delete=False) as output:
+        pending = Path(output.name)
+        try:
+            os.fchmod(output.fileno(), 0o400)
+            output.write(body)
+            output.flush()
+            os.fsync(output.fileno())
+            try:
+                os.link(pending, path)
+            except FileExistsError:
+                assert body == path.read_bytes()
+        finally:
+            pending.unlink()
+    directory = os.open(EVIDENCE, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    print(name, hashlib.sha256(body).hexdigest(), flush=True)
+
+
+def secret(path, uid):
+    with path.open('rb') as source:
+        info = os.fstat(source.fileno())
+        assert stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1 and not info.st_mode & 0o077
+        return source.read(200).strip()
+
+
+class API:
+    def __init__(self):
+        unit = f'hfcache-api-test-{CASE}.service'
+        pid = subprocess.check_output(['/usr/bin/systemctl', 'show', '--value', '--property=MainPID', unit], timeout=10)
+        self.pid = int(pid)
+        assert self.pid > 1 and doc('broker-registered')['issuer'] == self.pid
+        self.pidfd = os.pidfd_open(self.pid)
+        self.poll = select.poll()
+        self.poll.register(self.pidfd, select.POLLIN)
+        self.basic = 'Basic ' + base64.b64encode(b'administrator:' + secret(BASE / 'fixture-only.secret', 0)).decode()
+        self.bearer = 'Bearer ' + secret(FIXTURE / 'credentials/writer.token', UID).decode()
+
+    def request(self, method, path, body=None, *, admin=False, key=None, status=200):
+        return self._request(method, path, body, admin=admin, key=key, status=status)
+
+    def request_v1(self, method, path, body=None, *, admin=False, key=None, status=200):
+        assert path.startswith('/api/v1/')
+        return self._request(method, path, body, admin=admin, key=key, status=status)
+
+    def observe_v1(self, method, path, *, body=None, key):
+        assert path.startswith('/api/v1/')
+        return self._request(method, path, body, key=key, status=None)
+
+    def publication(self, path):
+        assert path.startswith('/api/v3/reads/repositories/')
+        return self._request('GET', path, full_response=True)['publication']
+
+    def _request(self, method, path, body=None, *, admin=False, key=None, status=200, full_response=False):
+        assert path.startswith(('/api/v1/', '/api/v3/')) and '..' not in path and not self.poll.poll(0)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+            channel.settimeout(25)
+            channel.connect(str(FIXTURE / 'runtime/api.sock'))
+            assert struct.unpack('3i', channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)) == (self.pid, UID, UID)
+            connection = http.client.HTTPConnection('127.0.0.1', timeout=25)
+            connection.sock = channel
+            headers = {'Host':'127.0.0.1','Origin':'https://127.0.0.1:44529','X-HFCache-Request':'1','Connection':'close',
+                       'Authorization': self.basic if admin else self.bearer}
+            if key:
+                headers['Idempotency-Key'] = f'cnc5-{CASE}-{key}'
+            if body is not None:
+                headers['Content-Type'] = 'application/json'
+            connection.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers)
+            response = connection.getresponse()
+            raw = response.read(1048577)
+            assert len(raw) <= 1048576 and not self.poll.poll(0)
+            parsed = json.loads(raw)
+            if status is None:
+                return {
+                    'status': response.status,
+                    'intent_header': response.getheader('Hfcache-Intent'),
+                    'body': parsed,
+                }
+            assert response.status == status, (method, path, response.status, parsed.get('code'), parsed.get('envelope', {}).get('status'))
+            return parsed if full_response else parsed['envelope']['data']
+
+    def target(self, target):
+        return self.request('GET', f'{TARGETS}/{target}', admin=True)
+
+    def operation(self, name, target, action):
+        state = self.target(target)
+        if (EVIDENCE / f'{name}-request.json').exists():
+            admitted = doc(f'{name}-request')
+        else:
+            admitted = self.request('POST', f'{TARGETS}/{target}/operations', {
+                'action': action, 'expected_version': state['version'], 'expected_spec_version': state['spec_version']},
+                admin=True, key=name, status=202)
+            assert admitted['target_id'] == target and admitted['archive_id'] == state['archive_id'] and admitted['action'] == action
+            evidence(f'{name}-request', admitted)
+        operation_id = admitted['operation_id']
+        assert re.fullmatch('[a-f0-9]{32}', operation_id)
+        deadline = time.monotonic() + 480
+        while time.monotonic() < deadline:
+            current = self.request('GET', f'{OPERATIONS}/{operation_id}', admin=True)
+            if current['state'] in ('succeeded', 'failed', 'refused', 'stopped', 'cancelled', 'needs_attention'):
+                evidence(f'{name}-operation', current)
+                assert current['state'] == 'succeeded', (name, current['state'])
+                break
+            time.sleep(0.4)
+        else:
+            raise TimeoutError(f'{name} is pending with its original owner')
+        if action in ('realize', 'unmount') or target == 'default':
+            ack = BASE / 'state/provider-effects' / (operation_id + '.stopped-ack.json')
+            while not ack.exists():
+                assert time.monotonic() < deadline, (name, 'missing stopped acknowledgment')
+                time.sleep(0.25)
+            evidence(f'{name}-ack', {'operation_id': operation_id, 'sha256': hashlib.sha256(ack.read_bytes()).hexdigest()})
+        return current
+
+
+def targets(api):
+    profile = api.request('GET', TARGETS + '/profile', admin=True)
+    assert profile['original_archive_id'] == ARCHIVES['original'] and profile['provider_operations_available']
+    original = api.target('default')
+    assert original['archive_id'] == ARCHIVES['original']
+    if not (EVIDENCE / 'original-bound.json').exists():
+        bound = api.request('POST', TARGETS + '/default/bind', {'expected_version': original['version'],
+                            'expected_spec_version': original['spec_version'], 'binding_id': 'original'}, admin=True)
+        evidence('original-bound', bound)
+    api.operation('original-validated', 'default', 'validate')
+    if not (EVIDENCE / 'managed-registration.json').exists():
+        offered = api.request('POST', TARGETS, {'binding_id': 'test-4', 'name': MANAGED,
+                              'expected_archive_id': ARCHIVES['managed']}, admin=True)
+        evidence('managed-registration', offered)
+    managed = doc('managed-registration')['target_id']
+    api.operation('managed-realized', managed, 'realize')
+    for label, target in (('original', 'default'), ('managed', managed)):
+        spec = api.request('GET', f'{TARGETS}/{target}/spec-identity', admin=True)
+        assert spec['archive_id'] == ARCHIVES[label]
+        evidence(f'{label}-spec', spec)
+
+
+if __name__ == '__main__':
+    if sys.flags.optimize or not sys.flags.isolated or not sys.flags.no_site:
+        raise RuntimeError('Use the isolated protected interpreter')
+    assert os.getresuid() == (0, 0, 0) and sys.argv[1:] == ['targets']
+    targets(API())

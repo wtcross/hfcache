@@ -40,7 +40,10 @@ from hfcache.storage_provider_checkpoint_executor import (
 )
 from hfcache.storage_provider_descriptors import descriptors_known
 from hfcache.storage_provider_executor import ProtectedProviderExecutor, ProviderPayloadExecution
-from hfcache.storage_provider_failed_realization_stopped import _first_realization
+from hfcache.storage_provider_failed_realization_stopped import (
+    PRELAUNCH_ABORT_OFFER,
+    _first_realization,
+)
 from hfcache.storage_provider_issuer_service import ProtectedNativeIssuerService
 from hfcache.storage_provider_journal import ProviderEffectJournal, _process_start
 from hfcache.storage_provider_manager import (
@@ -114,7 +117,11 @@ if TYPE_CHECKING:
     from hfcache.storage_provider_helper_target import ProtectedHelperMountTarget
     from hfcache.storage_provider_initialization_physical import _CapturedRoot
     from hfcache.storage_provider_initialization_program import ProtectedInitializationPrograms
-    from hfcache.storage_provider_journal import JournalRecord, JournalStoppedAcknowledgement
+    from hfcache.storage_provider_journal import (
+        JournalEvent,
+        JournalRecord,
+        JournalStoppedAcknowledgement,
+    )
     from hfcache.storage_provider_managed_unmount_actor import ManagedUnmountOperation
     from hfcache.storage_provider_manager_ordinary import (
         RetainedManagedMount,
@@ -148,6 +155,8 @@ def _report_managed_hold(operation_id: str, phase: str, error: BaseException) ->
         "hfcache.storage_provider_broker",
         "hfcache.storage_provider_context_manifest",
         "hfcache.storage_provider_executor",
+        "hfcache.storage_provider_failed_realization_actor",
+        "hfcache.storage_provider_failed_realization_drain",
         "hfcache.storage_provider_helper_effect_launch",
         "hfcache.storage_provider_manifest",
         "hfcache.storage_provider_manager",
@@ -222,6 +231,8 @@ class CoordinatorState(StrEnum):
     WAITING_LOCK = "waiting-original-archive-lock"
     EXECUTING = "executing-payload"
     ORDINARY_EFFECT = "executing-ordinary-mount"
+    AWAITING_ABORT = "awaiting-registered-prelaunch-abort"
+    ABORTING_VALIDATION = "aborting-before-validation"
     FAILED_REALIZATION_CLEANUP = "recovering-captured-first-realization"
     ORDINARY_UNMOUNT = "executing-ordinary-unmount"
     INITIALIZING = "executing-registered-initialization"
@@ -368,6 +379,7 @@ class _Work:
     managed_mount: RetainedManagedMount | None = None
     managed_unmount: ManagedUnmountOperation | None = None
     failed_realization: FailedRealizationCleanup | None = None
+    prelaunch_event: JournalEvent | None = None
     initialization: RegisteredInitialization | None = None
 
     def snapshot(self) -> CoordinatorSnapshot:
@@ -572,6 +584,7 @@ class QualifiedProviderExecutionContext:
         self._ordinary = item.ordinary_mount
         self._helper_fence = item.ordinary_helper_fence
         self._managed = item.managed_mount
+        self._prelaunch_failed = False
 
     @property
     def intake(self) -> ReceivedProviderIntake:
@@ -1082,7 +1095,7 @@ class ProtectedProviderCoordinator:
         )
 
     def _require_control_work(
-        self, loop: _BrokerLoop, work: TransportWork, *, _key: object
+        self, loop: _BrokerLoop, work: TransportWork, *, _key: object, command: str = "observe"
     ) -> None:
         from hfcache.storage_provider_transport import _BrokerLoop  # noqa: PLC0415
 
@@ -1091,8 +1104,41 @@ class ProtectedProviderCoordinator:
             type(loop) is _BrokerLoop and loop.receiver is self and loop.bootstrap is self.bootstrap
         )
         _need(loop._active_work is work and loop._receipt_key is _key)
-        _need(work.message.command == "observe")
+        _need(work.message.command == command)
         work.peer.validate()
+
+    def _prelaunch_control(
+        self, loop: _BrokerLoop, work: TransportWork, *, _key: object
+    ) -> ProviderNativeReceipt | None:
+        """Offer and accept withdrawal only on the original authenticated intake."""
+        message = work.message
+        with self._condition:
+            item = self._ledger.work.get(message.operation_id)
+            if item is None or item.state != CoordinatorState.AWAITING_ABORT:
+                return None
+        _need(message.command in {"observe", "drain"})
+        self._require_control_work(loop, work, _key=_key, command=message.command)
+        with self._condition:
+            received = item.received
+            _need(item is self._active and item.state == CoordinatorState.AWAITING_ABORT)
+            _need(
+                received is not None
+                and received._loop is loop
+                and received.peer == work.peer.expected
+            )
+            _need(
+                (message.controller_id, message.owner_id, message.request_digest)
+                == (item.message.controller_id, item.message.owner_id, item.message.request_digest)
+            )
+            if message.command == "drain":
+                self._state(item, CoordinatorState.ABORTING_VALIDATION)
+                self._condition.notify_all()
+        return _control_reply(
+            message,
+            phase="accepted" if message.command == "drain" else "running",
+            observed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            evidence=PRELAUNCH_ABORT_OFFER,
+        )
 
     def _require_open_receipt_admission(
         self, loop: _BrokerLoop, work: TransportWork, *, _key: object
@@ -1626,7 +1672,21 @@ class ProtectedProviderCoordinator:
         try:
             self._start_ordinary_validation(item)
         except (OSError, ValueError) as error:
-            self._state(item, CoordinatorState.UNCERTAIN, "ordinary-validation-launch-unverified")
+            context, prep = item.qualification, item.ordinary_mount
+            if (
+                context is not None
+                and context._prelaunch_failed
+                and prep is not None
+                and prep._cleanup_program is not None
+                and prep._cleanup_program.allows_prelaunch_abort
+            ):
+                self._state(
+                    item, CoordinatorState.AWAITING_ABORT, "ordinary-validation-not-started"
+                )
+            else:
+                self._state(
+                    item, CoordinatorState.UNCERTAIN, "ordinary-validation-launch-unverified"
+                )
             _report_managed_hold(item.message.operation_id, "validation launch", error)
 
     def _start_ordinary_validation(
@@ -1634,8 +1694,16 @@ class ProtectedProviderCoordinator:
     ) -> None:
         qualification = QualifiedProviderExecutionContext(self, item, _key=self._context_key)
         item.qualification = qualification
-        inputs = self.executor.store._seal_qualified_validation(qualification)
-        qualification.validate()
+        inputs = None
+        try:
+            inputs = self.executor.store._seal_qualified_validation(qualification)
+            qualification.validate()
+        except (OSError, ValueError):
+            if inputs is not None:
+                inputs.close()
+            qualification._prelaunch_failed = True
+            raise
+        # A failure after crossing this boundary may already own a validator.
         item.execution = self.executor._start_prepared(inputs)
         self._state(item, CoordinatorState.EXECUTING, reason)
 
@@ -2003,6 +2071,7 @@ class ProtectedProviderCoordinator:
             if item.failed_realization is not None:
                 item.ordinary_mount = item.ordinary_target = None
                 item.ordinary_helper_fence = item.ordinary_result = None
+                item.prelaunch_event = None
             item.managed_unmount = item.failed_realization = item.initialization = None
             item.lease, item.lease_context = None, None
             item.execution, item.cohort = None, None
@@ -2015,6 +2084,25 @@ class ProtectedProviderCoordinator:
             self._active = None
             self._condition.notify_all()
 
+    def _advance_managed_operation(self, item: _Work) -> None:
+        if item.state == CoordinatorState.ABORTING_VALIDATION:
+            from hfcache.storage_provider_failed_realization_actor import (  # noqa: PLC0415
+                begin_prelaunch_abort,
+            )
+
+            if item.qualification is None:
+                raise ProviderCoordinatorError
+            begin_prelaunch_abort(item.qualification)
+            return
+        operation = {
+            CoordinatorState.INITIALIZING: item.initialization,
+            CoordinatorState.ORDINARY_UNMOUNT: item.managed_unmount,
+            CoordinatorState.FAILED_REALIZATION_CLEANUP: item.failed_realization,
+        }[item.state]
+        if operation is None:
+            raise ProviderCoordinatorError
+        operation.observe()
+
     def _tick(self, item: _Work) -> None:
         _need(threading.get_ident() == self._actor_identity)
         try:
@@ -2025,18 +2113,12 @@ class ProtectedProviderCoordinator:
             elif item.state == CoordinatorState.ORDINARY_EFFECT:
                 self._observe_ordinary_mount(item)
             elif item.state in {
+                CoordinatorState.ABORTING_VALIDATION,
                 CoordinatorState.INITIALIZING,
                 CoordinatorState.FAILED_REALIZATION_CLEANUP,
                 CoordinatorState.ORDINARY_UNMOUNT,
             }:
-                operation = {
-                    CoordinatorState.INITIALIZING: item.initialization,
-                    CoordinatorState.ORDINARY_UNMOUNT: item.managed_unmount,
-                    CoordinatorState.FAILED_REALIZATION_CLEANUP: item.failed_realization,
-                }[item.state]
-                _need(operation is not None)
-                if operation is not None:
-                    operation.observe()
+                self._advance_managed_operation(item)
             elif item.state == CoordinatorState.AWAITING_SQL and item.stopped_ack is not None:
                 self._persist_stopped_ack(item)
             elif item.state == CoordinatorState.FINALIZING:
@@ -2048,9 +2130,19 @@ class ProtectedProviderCoordinator:
                 self._dispatch_stop(item)
         except BaseException as error:  # noqa: BLE001 - retain ownership after any actor failure
             first_hold = item.state is not CoordinatorState.UNCERTAIN
-            self._state(item, CoordinatorState.UNCERTAIN, "provider-owner-unresolved")
+            recovering = (
+                item.prelaunch_event is not None
+                or item.state == CoordinatorState.ABORTING_VALIDATION
+            )
+            self._state(
+                item,
+                CoordinatorState.UNCERTAIN,
+                "prelaunch-withdrawal-unverified" if recovering else "provider-owner-unresolved",
+            )
             request = item.message.request
-            if first_hold and request is not None and request.action == "unmount":
+            if first_hold and recovering:
+                _report_managed_hold(item.message.operation_id, "prelaunch withdrawal", error)
+            elif first_hold and request is not None and request.action == "unmount":
                 _report_managed_hold(item.message.operation_id, "unmount", error)
 
     def _run(self) -> None:
