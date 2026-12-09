@@ -434,6 +434,15 @@ It retires the whole selection. The old database may permanently say `running`.
    requires a second independent absence check for both designated exports,
    including other namespace projections.
 
+If writers had already adopted work on the returned archive, inspect its
+unfinished transactions under exclusive ownership before admitting a successor
+Sync. Compare the read-only recovery plan with the original stopped-attempt
+evidence, allocation and staging. An open enrolled publication or Sync run
+requires its original scoped owner to reconcile it. Preserve each such journal
+and the original control store when the plan reports `HFTXN004`. The new
+issuer can inspect the archive while a case-specific disposition is pending.
+See [recovery of jobs with frozen storage targets](#recover-a-job-with-a-frozen-storage-target).
+
 ## Rehearse with disposable services
 
 The repository fixtures allocate owned temporary archive policy, synthetic mount

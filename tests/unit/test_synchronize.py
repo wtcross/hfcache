@@ -1683,8 +1683,40 @@ def test_quiet_suppresses_the_per_repository_lines(config_file: Path):
     assert "published" not in result.stderr
 
 
+@pytest.fixture(params=[False, True], ids=["interactive", "systemd"])
+def sync_event_trail(request, monkeypatch):
+    systemd = request.param
+    if systemd:
+        monkeypatch.setenv("INVOCATION_ID", "a" * 32)
+    else:
+        monkeypatch.delenv("INVOCATION_ID", raising=False)
+
+    def capture(config_file, *, json_output=True):
+        captured = io.StringIO()
+        with redirect_stderr(captured):
+            result = invoke_api(config_file, ["sync"], json_output=json_output)
+        priorities = {
+            "level=error": "<3>",
+            "level=warning": "<4>",
+            "level=info": "<6>",
+            "level=debug": "<7>",
+        }
+        lines = []
+        for line in captured.getvalue().splitlines():
+            prefix, event, fields = line.partition("event=")
+            if event:
+                level = fields.split(" ", 2)[1]
+                assert prefix == (priorities[level] if systemd else "")
+                lines.append(event + fields)
+        return result, lines
+
+    return capture
+
+
 @pytest.mark.usefixtures("_wired")
-def test_a_run_leaves_the_plan_section_24_event_trail_on_writer_stderr(config_file: Path):
+def test_a_run_leaves_the_plan_section_24_event_trail_on_writer_stderr(
+    config_file: Path, sync_event_trail
+):
     """The whole point of `OBS-002`: a scheduled run is legible from the journal.
 
     Asserted as a *sequence* rather than a set, because the order is what makes
@@ -1692,13 +1724,9 @@ def test_a_run_leaves_the_plan_section_24_event_trail_on_writer_stderr(config_fi
     downloaded, and published in that order, and can tell a run that stopped
     part way from one that never started.
     """
-    captured = io.StringIO()
-    with redirect_stderr(captured):
-        result = invoke_api(config_file, ["sync"], json_output=False)
-
+    result, lines = sync_event_trail(config_file, json_output=False)
     assert result.exit_code == ExitCode.SUCCESS
     assert "event=run.started" not in result.stderr
-    lines = [line for line in captured.getvalue().splitlines() if line.startswith("event=")]
     events = [line.split(" ", 1)[0].removeprefix("event=") for line in lines]
     assert events[0] == "run.started"
     assert events[-1] == "run.completed"
@@ -1730,15 +1758,11 @@ def test_a_run_leaves_the_plan_section_24_event_trail_on_writer_stderr(config_fi
 
 
 @pytest.mark.usefixtures("_wired")
-def test_every_event_in_a_run_carries_the_report_s_run_id(config_file: Path):
+def test_every_event_in_a_run_carries_the_report_s_run_id(config_file: Path, sync_event_trail):
     # The join the CLI event contract exists to make possible: one identifier across the envelope on
     # stdout, the writer's stderr, and `runs/<…>.json` on the archive.
-    captured = io.StringIO()
-    with redirect_stderr(captured):
-        result = invoke_api(config_file, ["sync"])
-
+    result, emitted = sync_event_trail(config_file)
     run_id = json.loads(result.stdout)["run_id"]
-    emitted = [line for line in captured.getvalue().splitlines() if line.startswith("event=")]
     assert emitted
     # `run.started` onwards; the preflight lines above it predate the run id and
     # deliberately carry the startup one instead.
@@ -1746,18 +1770,15 @@ def test_every_event_in_a_run_carries_the_report_s_run_id(config_file: Path):
 
 
 @pytest.mark.usefixtures("_wired")
-def test_a_failing_repository_says_so_in_the_event_trail(config_file: Path, hub: FakeHub):
+def test_a_failing_repository_says_so_in_the_event_trail(
+    config_file: Path, hub: FakeHub, sync_event_trail
+):
     del hub.heads[MODEL.selector]
 
-    captured = io.StringIO()
-    with redirect_stderr(captured):
-        result = invoke_api(config_file, ["sync"], json_output=False)
-
+    result, emitted = sync_event_trail(config_file, json_output=False)
     assert result.exit_code == ExitCode.SYNC
     assert "event=repository.failed" not in result.stderr
-    failed = [
-        line for line in captured.getvalue().splitlines() if line.startswith("event=repository.fai")
-    ]
+    failed = [line for line in emitted if line.startswith("event=repository.failed ")]
     assert len(failed) == 1
     assert "repository=model:organization/model-name" in failed[0]
     assert "level=error" in failed[0]

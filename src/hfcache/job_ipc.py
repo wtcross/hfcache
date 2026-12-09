@@ -14,6 +14,7 @@ import stat
 import struct
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 
 from hfcache.api.lifecycle import open_directory
@@ -78,8 +79,9 @@ from hfcache.job_target import TARGET_JOB_VERSION, NativeTargetRegistration
 from hfcache.verification_protocol import PrivateSocketUnavailableError, check_peer, connect_private
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
+    from types import TracebackType
 
     from hfcache.archive_scope import ArchiveScopeReservation
     from hfcache.job_scoped_peer import ScopedCustodianPeer
@@ -247,6 +249,17 @@ def _listener(listener: socket.socket, path: Path) -> None:
             os.close(parent)
 
 
+@contextmanager
+def _observe_fixture_reply(
+    observer: Callable[[str, int, TracebackType | None], None], action: str, pid: int
+) -> Iterator[None]:
+    try:
+        yield
+    except Exception as error:
+        observer(action, pid, error.__traceback__)
+        raise
+
+
 class JobServer:
     """One protected role endpoint; caller owns its inode and outer instance lock."""
 
@@ -291,6 +304,9 @@ class JobServer:
         self._draining = False
         self._closed = False
         self.rejected_messages = 0
+        self.fixture_refusal_observer: Callable[[str, int, TracebackType | None], None] | None = (
+            None
+        )
 
     def start(self) -> None:
         with self._mutex:
@@ -549,9 +565,15 @@ class JobServer:
         if discovery and request.owner.process != observed_process_identity(binding.execution_id):
             raise JobProtocolError
         instance = request.worker.instance_id if discovery else request.scope.worker_incarnation_id
-        with PeerProcess.from_socket(
-            connection, instance_id=instance, expected_uid=self.expected_uid, advertised=worker
-        ) as peer:
+        with (
+            PeerProcess.from_socket(
+                connection, instance_id=instance, expected_uid=self.expected_uid, advertised=worker
+            ) as peer,
+            _observe_fixture_reply(self.fixture_refusal_observer, request.action, peer.identity.pid)
+            if self.fixture_refusal_observer is not None
+            and isinstance(request, WorkerEffectPlan | WorkerEffectClaim)
+            else nullcontext(),
+        ):
             with self._mutex:
                 draining = self._draining
             if isinstance(request, WorkerEffectPlan | WorkerEffectClaim) and draining:

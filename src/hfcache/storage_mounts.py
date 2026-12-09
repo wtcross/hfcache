@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from ipaddress import IPv4Address
 from pathlib import PurePosixPath
 from typing import Literal, Protocol
@@ -21,6 +22,8 @@ MAX_MOUNTINFO_LINE_BYTES = 65536
 MAX_OPTIONS = 256
 MAX_OPTIONAL_FIELDS = 64
 MAX_OTHER_MOUNTPOINTS = 256
+_MAX_CACHED_TABLE_BYTES = 32 * 1024
+_MAX_CACHED_TABLE_ROWS = 128
 _MAX_KERNEL_NUMBER = 2**32 - 1
 _SURROGATE_MIN = 0xD800
 _SURROGATE_MAX = 0xDFFF
@@ -262,6 +265,18 @@ def _record(line: bytes, *, rootless_projected: bool = False) -> MountRecord:
     )
 
 
+def _parse_rows(data: bytes, *, rootless_projected: bool) -> tuple[MountRecord, ...]:
+    records = tuple(
+        _record(line, rootless_projected=rootless_projected) for line in data.split(b"\n")[:-1]
+    )
+    _need(len({record.mount_id for record in records}) == len(records))
+    return records
+
+
+# Decision 172 bounds retained pure parsing work across interleaved kernel views.
+_parse_small_table = lru_cache(maxsize=4)(_parse_rows)
+
+
 def parse_mountinfo(data: bytes, *, rootless_projected: bool = False) -> tuple[MountRecord, ...]:
     """Reject malformed/truncated or over-budget tables rather than skip rows.
 
@@ -271,12 +286,11 @@ def parse_mountinfo(data: bytes, *, rootless_projected: bool = False) -> tuple[M
     _need(type(data) is bytes)
     _need(len(data) <= MAX_MOUNTINFO_BYTES, "mountinfo-limit")
     _need(bool(data) and data.endswith(b"\n"))
-    _need(data.count(b"\n") <= MAX_MOUNTINFO_ROWS, "mountinfo-limit")
-    records = tuple(
-        _record(line, rootless_projected=rootless_projected) for line in data.split(b"\n")[:-1]
-    )
-    _need(len({record.mount_id for record in records}) == len(records))
-    return records
+    rows = data.count(b"\n")
+    _need(rows <= MAX_MOUNTINFO_ROWS, "mountinfo-limit")
+    if rows <= _MAX_CACHED_TABLE_ROWS and len(data) <= _MAX_CACHED_TABLE_BYTES:
+        return _parse_small_table(data, rootless_projected=bool(rootless_projected))
+    return _parse_rows(data, rootless_projected=rootless_projected)
 
 
 def _expected_binding(binding: NfsBindingLike) -> tuple[str, tuple[str, ...]]:

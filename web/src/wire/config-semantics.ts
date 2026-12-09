@@ -62,12 +62,12 @@ export function normalizeManagedTags(value: unknown): readonly string[] {
     check(values.length <= 64);
     const normalized = values.map((item) => {
         const source = text(item);
-        check(Array.from(source).length <= 128);
-        const tag = source
-            .replace(/^ +| +$/gu, "")
-            .replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
-        check(/[a-z0-9][a-z0-9._:/-]{0,63}/u.exec(tag)?.[0] === tag);
-        return tag;
+        // Every admissible raw character, including the outer spaces, is ASCII.
+        check(source.length <= 128);
+        const match = /^ *([A-Za-z0-9][A-Za-z0-9._:/-]{0,63}) *$/u.exec(source);
+        if (match?.[0] !== source || match[1] === undefined)
+            throw new WireError("semantic");
+        return match[1].toLowerCase();
     });
     return [...new Set(normalized)].sort();
 }

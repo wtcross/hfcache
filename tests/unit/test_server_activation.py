@@ -18,11 +18,25 @@ from tests.unit.test_server_bootstrap import TOKEN
 from tests.unit.test_server_bootstrap import policy as socket_policy  # noqa: F401 - fixture
 
 _DRIVER = """
+import os
 import sys
 from pathlib import Path
+
+ready = int(sys.argv[2]) if len(sys.argv) > 2 else None
+if ready is not None:
+    os.write(ready, b'I')
 from hfcache import server
 from hfcache.errors import HfcacheError
 from hfcache.server_config import load_server_config
+if ready is not None:
+    os.write(ready, b'S')
+    startup = server.ListenerServer.startup
+    async def report_startup(self, sockets=None):
+        await startup(self, sockets)
+        if self.started:
+            os.write(ready, b'R')
+            os.close(ready)
+    server.ListenerServer.startup = report_startup
 server.load_server_config = lambda path: load_server_config(
     path, authority_selection_file=path.parent/'authority.json'
 )
@@ -98,8 +112,40 @@ def _environment(count):
     return {"LISTEN_FDS": str(count), "LISTEN_FDNAMES": ":".join(["hfcache-api"] * count)}
 
 
-def _ready(process, client):
-    deadline = time.monotonic() + 10
+@contextmanager
+def _started_listeners(configured, descriptors, environment):
+    observer, child = socket.socketpair()
+    with observer, child:
+        deadline = time.monotonic() + 10
+        with activated_process(
+            ["-c", _DRIVER, str(_settings(configured)), str(child.fileno())],
+            descriptors,
+            environment=environment,
+            extra_fds=(child.fileno(),),
+        ) as process:
+            child.close()
+            progress = b""
+            while len(progress) < 3 and (remaining := deadline - time.monotonic()) > 0:
+                observer.settimeout(remaining)
+                try:
+                    chunk = observer.recv(3 - len(progress))
+                except TimeoutError:
+                    break
+                if not chunk:
+                    break
+                progress += chunk
+            if progress != b"ISR":
+                if process.poll() is None:
+                    process.terminate()
+                stdout, stderr = process.communicate(timeout=10)
+                pytest.fail(
+                    f"activated listener startup (interpreter, imports, ready) "
+                    f"reached {progress!r}: {stdout!r} {stderr!r}"
+                )
+            yield process, deadline
+
+
+def _ready(process, client, deadline):
     while True:
         try:
             response = client.get(
@@ -161,9 +207,7 @@ def test_actual_activation_uses_exact_sockets_one_lifespan_and_preserves_manager
         before = (
             configured.listener.unix_socket.stat() if configured.listener.unix_enabled else None
         )
-        with activated_process(
-            ["-c", _DRIVER, str(_settings(configured))], descriptors, environment=environment
-        ) as process:
+        with _started_listeners(configured, descriptors, environment) as (process, deadline):
             instances = []
             if configured.listener.unix_enabled:
                 with httpx.Client(
@@ -175,7 +219,7 @@ def test_actual_activation_uses_exact_sockets_one_lifespan_and_preserves_manager
                     timeout=0.2,
                     trust_env=False,
                 ) as client:
-                    instances.append(_ready(process, client))
+                    instances.append(_ready(process, client, deadline))
             if configured.listener.tcp_enabled:
                 tls = configured.listener.tls
                 verify = ssl.create_default_context(cafile=tls.certificate) if tls else True
@@ -186,7 +230,7 @@ def test_actual_activation_uses_exact_sockets_one_lifespan_and_preserves_manager
                     trust_env=False,
                     verify=verify,
                 ) as client:
-                    instances.append(_ready(process, client))
+                    instances.append(_ready(process, client, deadline))
             assert len(set(instances)) == 1
             process.terminate()
             stdout, stderr = process.communicate(timeout=10)

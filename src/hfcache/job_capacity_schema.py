@@ -5,11 +5,12 @@
 
 import hashlib
 import json
+import re
 from typing import TYPE_CHECKING
 
 from hfcache.job_attempt_schema import _no_replacement
 from hfcache.job_schema import _retain
-from hfcache.storage_sql import CAPACITY_SCHEMA_VERSION
+from hfcache.storage_sql import CAPACITY_SCHEMA_VERSION, PUBLICATION_CAPACITY_VERSION
 
 if TYPE_CHECKING:
     import sqlite3
@@ -125,6 +126,8 @@ PROPOSAL_FIELDS = (
     "hash_slots",
     "capacity_revision",
 )
+_PREPARATION_KEYS = frozenset(PROPOSAL_FIELDS)
+_PUBLICATION_KEYS = _PREPARATION_KEYS | {"publication_enrollment"}
 _PROPOSAL_KEYS = ",".join(f"'{key}'" for key in PROPOSAL_FIELDS)
 _PLAN_FIELDS = """(NEW.proposal_json,NEW.proposal_sha256) IS NOT
     (OLD.proposal_json,OLD.proposal_sha256)"""
@@ -136,6 +139,70 @@ _LEAF_LIVE = """EXISTS(SELECT 1 FROM active_scoped_job_grants g
         AND (NEW.phase<>'hash' OR EXISTS(SELECT 1 FROM job_capacity_leaves prior
             WHERE prior.attempt_id=NEW.attempt_id AND prior.phase='transfer'
                 AND prior.state='joined')))"""
+
+
+def _proposal_trigger(*, publication: bool) -> str:
+    count = str(len(PROPOSAL_FIELDS))
+    keys = _PROPOSAL_KEYS
+    guard = ""
+    if publication:
+        path = "'$.publication_enrollment'"
+        kind = f"json_type(NEW.proposal_json,{path})"
+        digest = f"(NEW.proposal_json->>{path})"
+        # A present member increases both expected counts, including explicit JSON null.
+        count += f"+({kind} IS NOT NULL)"
+        keys += ",'publication_enrollment'"
+        guard = f"""
+        OR ({kind} IS NOT NULL AND NOT (
+            (NEW.proposal_json->>'$.phase') IS 'transfer' AND {kind} IS 'text'
+            AND length({digest})=64 AND length(CAST({digest} AS BLOB))=64
+            AND {digest} NOT GLOB '*[^0-9a-f]*'))"""
+    return f"""CREATE TRIGGER capacity_proposal BEFORE INSERT ON job_capacity_allocations
+        WHEN (SELECT count(DISTINCT key) FROM json_each(NEW.proposal_json))<>{count}
+        OR (SELECT count(*) FROM json_each(NEW.proposal_json))<>{count}
+        OR EXISTS(SELECT 1 FROM json_each(NEW.proposal_json) WHERE key NOT IN ({keys})){guard}
+        OR NOT EXISTS(SELECT 1 FROM job_attempts a JOIN job_specifications i USING(job_id)
+            WHERE a.attempt_id=NEW.attempt_id
+            AND a.specification_digest=NEW.proposal_json->>'$.intent_digest'
+            AND NEW.plan_digest=NEW.proposal_json->>'$.plan_digest'
+            AND NEW.sample_revision=NEW.proposal_json->>'$.capacity_revision'
+            AND NEW.free_bytes=NEW.proposal_json->>'$.free_bytes'
+            AND NEW.floor_bytes=NEW.proposal_json->>'$.reserve_bytes'
+            AND NEW.transfers=NEW.proposal_json->>'$.file_slots'
+            AND NEW.hashes=NEW.proposal_json->>'$.hash_slots'
+            AND NEW.remaining=(NEW.proposal_json->>'$.workspace_bytes')+
+                (NEW.proposal_json->>'$.download_bytes')+(NEW.proposal_json->>'$.staging_bytes')+
+                (NEW.proposal_json->>'$.margin_bytes')
+            AND ((a.command='sync' AND NEW.proposal_json->>'$.phase'='transfer'
+                AND length(NEW.proposal_json->>'$.transaction_id')=32)
+            OR (a.command='verify' AND NEW.proposal_json->>'$.phase'='verify' AND NEW.transfers=0
+                AND NEW.proposal_json->>'$.transaction_id' IS NULL
+                AND i.specification->>'$.request.publication_id'=
+                    NEW.proposal_json->>'$.publication_id'
+                AND substr(i.specification->>'$.request.revision',-40)=
+                    NEW.proposal_json->>'$.commit_sha'
+                AND length(NEW.proposal_json->>'$.manifest_sha256')=64)))
+        BEGIN SELECT RAISE(ABORT,'effect proposal differs from frozen intent'); END"""
+
+
+_PREPARATION_PROPOSAL = _proposal_trigger(publication=False)
+_PUBLICATION_PROPOSAL = _proposal_trigger(publication=True)
+PUBLICATION_CAPACITY_SCHEMA = ("DROP TRIGGER capacity_proposal", _PUBLICATION_PROPOSAL)
+
+
+def valid_proposal_fields(value: object, *, publication: bool) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if "publication_enrollment" not in value:
+        return value.keys() == _PREPARATION_KEYS
+    enrollment = value["publication_enrollment"]
+    return (
+        publication
+        and value.keys() == _PUBLICATION_KEYS
+        and value["phase"] == "transfer"
+        and isinstance(enrollment, str)
+        and re.fullmatch(r"[0-9a-f]{64}", enrollment) is not None
+    )
 
 
 CAPACITY_SCHEMA = (
@@ -325,32 +392,7 @@ CAPACITY_SCHEMA = (
             AND (a.command<>'sync' OR (NEW.transfers>0 AND NEW.hashes>0))
             AND (a.command<>'verify' OR NEW.hashes>0)) OR ({_ADMISSION}) IS NOT NULL
         BEGIN SELECT RAISE(ABORT,'scoped capacity admission refused'); END""",
-    f"""CREATE TRIGGER capacity_proposal BEFORE INSERT ON job_capacity_allocations
-        WHEN (SELECT count(DISTINCT key) FROM json_each(NEW.proposal_json))<>{len(PROPOSAL_FIELDS)}
-        OR (SELECT count(*) FROM json_each(NEW.proposal_json))<>{len(PROPOSAL_FIELDS)}
-        OR EXISTS(SELECT 1 FROM json_each(NEW.proposal_json) WHERE key NOT IN ({_PROPOSAL_KEYS}))
-        OR NOT EXISTS(SELECT 1 FROM job_attempts a JOIN job_specifications i USING(job_id)
-            WHERE a.attempt_id=NEW.attempt_id
-            AND a.specification_digest=NEW.proposal_json->>'$.intent_digest'
-            AND NEW.plan_digest=NEW.proposal_json->>'$.plan_digest'
-            AND NEW.sample_revision=NEW.proposal_json->>'$.capacity_revision'
-            AND NEW.free_bytes=NEW.proposal_json->>'$.free_bytes'
-            AND NEW.floor_bytes=NEW.proposal_json->>'$.reserve_bytes'
-            AND NEW.transfers=NEW.proposal_json->>'$.file_slots'
-            AND NEW.hashes=NEW.proposal_json->>'$.hash_slots'
-            AND NEW.remaining=(NEW.proposal_json->>'$.workspace_bytes')+
-                (NEW.proposal_json->>'$.download_bytes')+(NEW.proposal_json->>'$.staging_bytes')+
-                (NEW.proposal_json->>'$.margin_bytes')
-            AND ((a.command='sync' AND NEW.proposal_json->>'$.phase'='transfer'
-                AND length(NEW.proposal_json->>'$.transaction_id')=32)
-            OR (a.command='verify' AND NEW.proposal_json->>'$.phase'='verify' AND NEW.transfers=0
-                AND NEW.proposal_json->>'$.transaction_id' IS NULL
-                AND i.specification->>'$.request.publication_id'=
-                    NEW.proposal_json->>'$.publication_id'
-                AND substr(i.specification->>'$.request.revision',-40)=
-                    NEW.proposal_json->>'$.commit_sha'
-                AND length(NEW.proposal_json->>'$.manifest_sha256')=64)))
-        BEGIN SELECT RAISE(ABORT,'effect proposal differs from frozen intent'); END""",
+    _PREPARATION_PROPOSAL,
     f"""CREATE TRIGGER capacity_granted AFTER INSERT ON job_capacity_allocations BEGIN
         {_BUMP}
         INSERT INTO job_capacity_limits VALUES(NEW.attempt_id,1,NEW.free_bytes-NEW.floor_bytes);
@@ -452,17 +494,22 @@ CAPACITY_SCHEMA = (
 )
 
 _CATALOG = tuple(s for s in CAPACITY_SCHEMA if s.startswith("CREATE "))
+_PUBLICATION_CATALOG = tuple(
+    _PUBLICATION_PROPOSAL if s == _PREPARATION_PROPOSAL else s for s in _CATALOG
+)
 
 
 def capacity_schema_current(connection: sqlite3.Connection, version: int) -> bool:
     if version < CAPACITY_SCHEMA_VERSION:
         return True
-    placeholders = ",".join("?" for _ in _CATALOG)
+    publication = version >= PUBLICATION_CAPACITY_VERSION
+    catalog = _PUBLICATION_CATALOG if publication else _CATALOG
+    placeholders = ",".join("?" for _ in catalog)
     return (
         connection.execute(
-            f"SELECT COUNT(*) FROM sqlite_schema WHERE sql IN ({placeholders})", _CATALOG
+            f"SELECT COUNT(*) FROM sqlite_schema WHERE sql IN ({placeholders})", catalog
         ).fetchone()
-        == (len(_CATALOG),)
+        == (len(catalog),)
         and connection.execute(
             "SELECT COUNT(*) FROM capacity_clock WHERE singleton=1 AND revision="
             "(SELECT coalesce(sum(revision),0) FROM job_capacity_allocations) AND turn>="
@@ -477,7 +524,7 @@ def capacity_schema_current(connection: sqlite3.Connection, version: int) -> boo
         )
         and all(
             hashlib.sha256(raw.encode()).hexdigest() == digest
-            and set(json.loads(raw)) == set(PROPOSAL_FIELDS)
+            and valid_proposal_fields(json.loads(raw), publication=publication)
             for raw, digest in connection.execute(
                 "SELECT proposal_json,proposal_sha256 FROM job_capacity_allocations"
             )

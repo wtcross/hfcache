@@ -28,7 +28,11 @@ from hfcache.authority_schema import AUTHORITY_SCHEMA
 from hfcache.database_restore_schema import DATABASE_RESTORE_SCHEMA
 from hfcache.errors import HfcacheError, SafetyError
 from hfcache.job_attempt_schema import JOB_ATTEMPT_SCHEMA
-from hfcache.job_capacity_schema import CAPACITY_SCHEMA, capacity_schema_current
+from hfcache.job_capacity_schema import (
+    CAPACITY_SCHEMA,
+    PUBLICATION_CAPACITY_SCHEMA,
+    capacity_schema_current,
+)
 from hfcache.job_progress_schema import JOB_PROGRESS_SCHEMA
 from hfcache.job_recovery_schema import JOB_RECOVERY_SCHEMA
 from hfcache.job_schedule_schema import JOB_SCHEDULE_SCHEMA
@@ -52,6 +56,7 @@ from hfcache.storage_sql import (
     CAPACITY_SCHEMA_VERSION,
     INITIALIZATION_ABSENCE_VERSION,
     PHYSICAL_ID_VERSION,
+    PUBLICATION_CAPACITY_VERSION,
     SCOPED_JOB_SCHEMA_VERSION,
     TARGET_JOB_SCHEMA_VERSION,
 )
@@ -292,6 +297,7 @@ MIGRATIONS = (
     Migration(TARGET_JOB_SCHEMA),
     Migration(SCOPED_JOB_SCHEMA),
     Migration(CAPACITY_SCHEMA),
+    Migration(PUBLICATION_CAPACITY_SCHEMA),
 )
 
 
@@ -471,6 +477,7 @@ def _migrate(  # noqa: PLR0913 - actual original owner metadata is not caller in
                 TARGET_JOB_SCHEMA_VERSION,
                 SCOPED_JOB_SCHEMA_VERSION,
                 CAPACITY_SCHEMA_VERSION,
+                PUBLICATION_CAPACITY_VERSION,
             } and (
                 not provider_evidence_schema_current(connection, number)
                 or not target_job_schema_current(connection, number)

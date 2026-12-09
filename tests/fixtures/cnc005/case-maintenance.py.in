@@ -60,7 +60,7 @@ def main():
         point = Path("/run/hfcache-stage3-fixture-@HOLDER@/managed/binding-0")
     else:
         assert re.fullmatch("[0-9a-f]{32}", args.target_id)
-        point = Path(f"/run/hfcache-qual-{CASE}-mounts/{args.target_id}")
+        point = Path("@MANAGED_ROOT@") / args.target_id
     archive, export = TARGETS[args.binding]
     assert str(config.storage.archive_id) == archive and config.storage.archive_root == point
     assert config.sync.lock_wait_seconds == 0

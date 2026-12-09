@@ -132,3 +132,9 @@ disposal and newer generations fence stale decisions/responses. Original preview
 application handles and unknown-effect blocks survive independently; configuration
 reads establish no protected outcome. Internal post-Apply reload retains its newer-
 draft safeguard. See [configuration guidance](../web-ui/configuration-and-tags.md#compare-concurrent-changes-without-losing-intent).
+
+The browser checks the complete raw ASCII tag spelling and its 128-character
+limit before converting accepted letters to lowercase. The 64-tag limit
+applies before deduplication. This preserves the original draft validation
+when many repositories contain full tag lists. See the [browser string
+scanning decision](decision-145.md#browser-string-scanning-2026-12-08).

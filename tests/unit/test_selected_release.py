@@ -413,7 +413,7 @@ def _check_schema19_rotation(
         assert verify()["current_logical_sha256"] == logical
 
 
-@pytest.mark.parametrize("predecessor", [18, 19, 20])
+@pytest.mark.parametrize("predecessor", [18, 19, 20, 21])
 def test_release_selector_accepts_only_the_published_schema_upgrade(
     tmp_path, monkeypatch, predecessor
 ):

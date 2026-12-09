@@ -1,6 +1,8 @@
 """Selected writer planning and admission can refuse a physical effect before creating a lease."""
 
+import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -410,7 +412,12 @@ def test_ticket_fairness_pressure_and_stale_delivery_do_not_create_an_attempt(
             planner.claim_effect(claim, peer)
 
 
-def test_planner_refresh_crosses_the_original_worker_socket(planning, monkeypatch):
+def test_planner_refresh_crosses_the_original_worker_socket(planning, monkeypatch, caplog):
+    from hfcache.native_issuer_fixture import effect_refusal_observer  # noqa: PLC0415
+
+    logger = logging.getLogger("hfcache.native_issuer_fixture")
+    monkeypatch.setattr(logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(logger, "propagate", False)
     planner, controller, _, native, approved = planning
     monkeypatch.setattr(admission, "read_target_execution_facts", _fixture_storage)
     owner = controller._scope_owner
@@ -446,6 +453,7 @@ def test_planner_refresh_crosses_the_original_worker_socket(planning, monkeypatc
             authority_digest=controller.authority_digest,
             handler=controller,
         ) as server:
+            server.fixture_refusal_observer = effect_refusal_observer()
             result = subprocess.run(
                 [sys.executable, "-m", "tests.fixtures.job_effect_planner", str(path)],
                 input=canonical_bytes(
@@ -461,7 +469,18 @@ def test_planner_refresh_crosses_the_original_worker_socket(planning, monkeypatc
                 check=False,
             )
             assert result.returncode == 0, result.stderr.decode()
-            assert server.rejected_messages == 1
+            assert server.rejected_messages == 2
+            (diagnostic,) = [
+                r for r in caplog.records if r.getMessage() == "fixture.effect_refused"
+            ]
+            assert set(diagnostic.fields) == {"action", "peer_pid", "location", "thread"}
+            assert diagnostic.fields["action"] == "plan_effect"
+            assert diagnostic.fields["peer_pid"] > 0
+            assert re.fullmatch(
+                r"job_ipc\.py:[0-9]+/job_effect_protocol\.py:[0-9]+", diagnostic.fields["location"]
+            )
+            assert diagnostic.fields["thread"] > 0
+            assert diagnostic.exc_info is None
         assert not planner.planning_jobs()
         assert not controller._attempts()
 

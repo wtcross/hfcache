@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import fcntl
 import hashlib
 import os
 import re
@@ -44,7 +45,7 @@ from hfcache.job_protocol import (
 )
 from hfcache.job_target_recovery import cgroup_path, require
 from hfcache.job_target_recovery_cgroup import nondelegated_group
-from hfcache.storage_mounts import parse_mountinfo
+from hfcache.storage_mounts import MAX_MOUNTINFO_BYTES, parse_mountinfo
 from hfcache.storage_provider_bootstrap import (
     _capture,
     _directory,
@@ -54,7 +55,7 @@ from hfcache.storage_provider_bootstrap import (
     _selected_marker,
     decode_bootstrap,
 )
-from hfcache.storage_provider_identity import _mountinfo
+from hfcache.storage_provider_identity import _bounded_read, _mountinfo
 from hfcache.storage_provider_transport import _read_proc
 from hfcache.verification_protocol import PrivateSocketUnavailableError, connect_private
 
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
 _FRAME_LIMIT = 8192
 _TIMEOUT = 5
 _SOCKET_MODE = 0o660
+_HOST_MOUNTINFO = Path("/proc/1/mountinfo")
 
 
 class _WitnessInputs:
@@ -90,8 +92,7 @@ class _WitnessInputs:
             and st.archive_mode == "manual-writer"
             and os.getresuid() == (0, 0, 0)
             and Path("/proc/thread-self/ns/pid").stat().st_ino == st.host_pid_namespace
-            and Path("/proc/1/ns/pid").stat().st_ino == st.host_pid_namespace
-            and Path("/proc/1/ns/mnt").stat().st_ino == st.host_mount_namespace
+            and Path("/proc/self/ns/pid").stat().st_ino == st.host_pid_namespace
         )
         _require_host_proc_views(
             Path("/proc/self/uid_map").read_text(),
@@ -105,10 +106,54 @@ class _WitnessInputs:
         _selected_marker(self.marker.body, st)
 
 
-def _restrict(boot: _WitnessInputs, endpoint: Path) -> None:
+@contextmanager
+def _host_table(pid_namespace: int, mount_namespace: int) -> Iterator[int]:
+    """Pin PID 1's live kernel table across matching namespace observations (ADR184)."""
+
+    def check_namespaces() -> None:
+        require(
+            Path("/proc/1/ns/pid").stat().st_ino == pid_namespace
+            and Path("/proc/1/ns/mnt").stat().st_ino == mount_namespace
+        )
+
+    check_namespaces()
+    fd = os.open(_HOST_MOUNTINFO, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        check_namespaces()
+        _check_table_handle(fd)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _check_table_handle(fd: int) -> None:
+    info = os.fstat(fd)
+    flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+    require(
+        stat.S_ISREG(info.st_mode)
+        and not flags & os.O_PATH
+        and flags & os.O_ACCMODE == os.O_RDONLY
+        and not os.get_inheritable(fd)
+        and os.path.samestat(info, _HOST_MOUNTINFO.stat(follow_symlinks=False))
+        and Path(f"/proc/self/fd/{fd}").readlink() == _HOST_MOUNTINFO
+    )
+
+
+def _live_host_table(fd: int) -> bytes:
+    _check_table_handle(fd)
+    os.lseek(fd, 0, os.SEEK_SET)
+    original = _bounded_read(fd, MAX_MOUNTINFO_BYTES)
+    require(_mountinfo(_HOST_MOUNTINFO) == original)
+    return original
+
+
+def _restrict(boot: _WitnessInputs, endpoint: Path, table_fd: int) -> None:
     # Seal local control I/O before accepting any caller or reading a request.
     require(len(tuple(Path("/proc/self/task").iterdir())) == 1)
     for entry in Path("/proc/self/fd").iterdir():
+        if int(entry.name) == table_fd:
+            _check_table_handle(table_fd)
+            continue
         try:
             info = os.fstat(int(entry.name))
         except OSError:
@@ -317,7 +362,9 @@ def _ask(
         _require_reply(ack, request, observer.process, holder)
 
 
-def _serve(connection: socket.socket, boot: _WitnessInputs, execution: str, endpoint: Path) -> None:
+def _serve(
+    connection: socket.socket, boot: _WitnessInputs, execution: str, endpoint: Path, table_fd: int
+) -> None:
     settings = boot.settings
     state = settings.state_directory
     captured = _capture(state / f"effect-activation-{execution}.json")
@@ -390,23 +437,19 @@ def _serve(connection: socket.socket, boot: _WitnessInputs, execution: str, endp
             _actor(origin.observer)
             _membership(fence.holder, origin.holder_cgroup, fence.cgroup_device, fence.cgroup_inode)
             _root_flock(Path(fence.guard_lock), fence.holder, fence.guard_device, fence.guard_inode)
-            require(
-                Path("/proc/self/ns/pid").stat().st_ino == settings.host_pid_namespace
-                and Path("/proc/1/ns/mnt").stat().st_ino == settings.host_mount_namespace
-            )
             for item in (inhibitor, denied, captured):
                 item.validate()
             boot.validate()
 
         current()
-        raw = _mountinfo(Path("/proc/1/mountinfo"))
+        raw = _live_host_table(table_fd)
         mounts = parse_mountinfo(raw)
         for row in negative.observations:
             require_projection(mounts, row)
         _stopped_leaf(settings, request, fence)
         # The Root observer brackets the same current kernel table between positive births.
         current()
-        require(_mountinfo(Path("/proc/1/mountinfo")) == raw)
+        require(_live_host_table(table_fd) == raw)
         for original in (issuer, observer, holder):
             original()
         send_message(
@@ -471,8 +514,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
-        with _listener(options.socket, boot.settings.service_gid) as listener:
-            _restrict(boot, options.socket)
+        with (
+            _host_table(
+                boot.settings.host_pid_namespace, boot.settings.host_mount_namespace
+            ) as table_fd,
+            _listener(options.socket, boot.settings.service_gid) as listener,
+        ):
+            _restrict(boot, options.socket, table_fd)
             while not stopping:
                 try:
                     connection, _ = listener.accept()
@@ -481,7 +529,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 with connection:
                     connection.settimeout(_TIMEOUT)
                     try:
-                        _serve(connection, boot, options.execution, options.socket)
+                        _serve(connection, boot, options.execution, options.socket, table_fd)
                     except Exception:  # noqa: BLE001, S112 - opaque refusal, observe again on a new connection
                         continue
     except Exception:  # noqa: BLE001 - bootstrap exposes no sensitive paths or identities

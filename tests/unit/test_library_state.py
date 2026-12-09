@@ -631,6 +631,31 @@ def test_interchange_never_defaults_a_missing_file_version():
         LibraryInterchange.model_validate_json('{"policy":{},"repositories":[]}')
 
 
+@pytest.mark.parametrize("tags", [[], ["red", "blue"]])
+@pytest.mark.parametrize("dependencies", [[], ["organization/z", "organization/a"]])
+def test_initial_import_scans_repository_data_only_for_populated_child_tables(
+    tmp_path, tags, dependencies
+):
+    bootstrap = _bootstrap(
+        tmp_path / "unavailable-archive",
+        repositories=[
+            {"type": "model", "id": MODEL[1], "tags": tags},
+            {"type": "dataset", "id": DATASET[1], "declared_dependencies": dependencies},
+        ],
+    )
+    with _open(tmp_path / "database", bootstrap) as (_, state):
+        units = state.initial_units(ADMIN)
+        for table, children in (("library_tags", tags), ("library_dependencies", dependencies)):
+            if not children:
+                assert all(
+                    not any(isinstance(p, str) and MODEL[1] in p for p in unit.parameters)
+                    for unit in units.statements
+                    if unit.sql.startswith(f"INSERT INTO {table} ")
+                )
+        state.initialize(ADMIN)
+        assert state.export().repositories == bootstrap.repositories
+
+
 def test_export_and_import_share_hard_byte_bound_without_partial_state(
     library, tmp_path, monkeypatch
 ):

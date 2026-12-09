@@ -15005,3 +15005,90 @@ reconciliation supersedes the preceding aggregate gate summary. The final
 strict gate needs an idle provisioned builder. Installed workload acceptance
 needs the separately authorized disposition and fresh reservation. CNC-005
 and Stage 4 stay active; CNC-006 and CNC-008 remain pending.
+
+December 7 CNC-005 installed follow-up. The original administrative
+disposition completed under case-specific approval. The subsequent case
+qualified both NFS targets and completed an ordinary managed withdrawal.
+Its issuer retired. The broker held its registered descriptors when the
+final inactive issuer-unit lookup failed. Test-3 remains parked. See the
+[task amendment](plans/tasks/cnc-005-publication-and-maintenance.md#december-7-installed-follow-up)
+for the evidence, exact authority boundary and new host projection prerequisite.
+A local build VM passed the source preflight. CNC-005 retains both acceptance
+obligations.
+
+December 8 CNC-005 source and installed follow-up. The two-vCPU guest
+passed 19,742 selected Python tests and 4,967 web unit tests before the
+combined coverage run reached its deadline. The four-vCPU guest qualified
+5,367 combined web tests with three workers at the original deadline,
+then the separate strict invocation recorded a full-size Library failure.
+The [task amendment](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-full-size-library-import-and-installed-cache-evidence)
+records the SQLite evidence, import correction and the installed cache
+member proof. CNC-005 remains active.
+
+December 8 installed follow-up. The operator-authorized `cdcf89c2a477` broker
+retirement and original test-3 withdrawal completed. Case `3a920ba8b200`
+validated both NFS targets, closed host search and enrolled four numbered
+services. The confined witness refused planning for both queued Syncs.
+Both jobs were cancelled before an attempt, and the original owners ordinarily
+withdrew both mounts. The [task amendment](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-installed-witness-refusal)
+records the failure, disposition and witness qualification prerequisite.
+
+December 8 CNC-005 installed planning. Both Syncs in `6cda6855e97e` reached
+the scheduler. The fixture Hub listened on the browser-origin port while
+the writer's configured endpoint refused connections. A read-only process
+under the writer restrictions read the expected commit and tree after the
+fixture moved to the configured port. Both jobs were cancelled before an
+attempt. Both designated mounts withdrew through their original owners.
+The [task amendment](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-installed-planning-and-fixture-endpoint)
+records the source regression, custody and remaining workload acceptance.
+
+December 8 CNC-005 follow-up. Case `a20a4e618685` verified the configured
+Hub and enrolled all four seats. Its two Syncs declined planning before
+claim. The original controller cancelled them and the case withdrew both
+mounts. The preceding strict gate stopped in pytest with three failures.
+The [task record](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-commissioned-planning-run)
+identifies the control backup, independent closure and guest reproductions.
+
+December 8 CNC-005 claim observation. Case `c353e8bec420` reached one
+original writer claim after both writers declined their first planning
+refresh. The claim connection closed before a reply and the issuer
+recorded zero allocations. The matching guest passed 66 focused tests
+and reported a fixture startup failure during the strict run. The
+[task record](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-installed-claim-observation)
+identifies the preserved jobs and the independent source and installed work.
+
+December 8 CNC-005 publication claim. Case `fe50d7b22cdf` located the
+authenticated writer refusal at the schema 21 capacity proposal guard.
+Both original writers retired before allocation. Both designated exports
+were absent after ordinary withdrawal. The schema 22 compatibility drill
+preserved the occupied control history and established the predecessor's
+refusal of the successor selection. The [task record](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-publication-claim-and-capacity-proposal)
+retains the separate source and installed results.
+
+December 8 CNC-005 first installed allocations. Case `f1251752d97f`
+recorded two genuine schema 22 publication claims. Both payloads arrived
+in full, with a 19.58-second gap between their write intervals. The
+[task record](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-first-installed-allocations-and-payloads)
+records the original jobs, the authenticated probe correction, the guest
+teardown reproduction and the outstanding qualification.
+
+Both attempts subsequently entered `needs_attention`. The original
+controller confirmed drain and still authenticates the stopped workers.
+The task records the actual journals, the cumulative content-read regression,
+and the separately scoped read-only observer proposal for this installation.
+
+December 8 CNC-005 source qualification. The exact-tree strict run passed
+19,772 Python tests and built the selected wheel. The combined coverage
+subprocess exhausted its deadline. A separate four-worker run identified
+the replacement retention test at its individual deadline. The original
+controller still reported both installed jobs at `needs_attention`. The
+[task record](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-combined-component-qualification)
+retains the distinct invocations, worker profile and installed authority.
+
+December 8 CNC-005 administrative retirement. The original observers of
+`f1251752d97f` recorded two stopped workers. Under separate operator authority
+the issuer and broker retired and their cgroups disappeared. Test-4 withdrew
+under its original archive lock, followed by test-3 through its parked owner.
+The candidate planner reported four blocked journals on the preserved files.
+The [task record](plans/tasks/cnc-005-publication-and-maintenance.md#december-8-retirement-of-the-two-unpublished-syncs)
+retains the process, mount, database and journal dispositions.

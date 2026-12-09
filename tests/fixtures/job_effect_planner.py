@@ -29,14 +29,15 @@ def main() -> None:
     assert isinstance(ticket, EffectPlanningTicket)
     refresh = frame.model_copy(update={"expected_ticket_id": ticket.ticket_id})
     assert client.exchange_with_peer(refresh, EffectPlanReply) == ticket
-    try:
-        client.exchange_with_peer(
-            frame.model_copy(update={"expected_ticket_id": "f" * 32}), EffectPlanReply
-        )
-    except JobProtocolError:
-        return
-    message = "server returned a substituted planning ticket"
-    raise AssertionError(message)
+    for _ in range(2):
+        try:
+            client.exchange_with_peer(
+                frame.model_copy(update={"expected_ticket_id": "f" * 32}), EffectPlanReply
+            )
+        except JobProtocolError:
+            continue
+        message = "server returned a substituted planning ticket"
+        raise AssertionError(message)
 
 
 if __name__ == "__main__":

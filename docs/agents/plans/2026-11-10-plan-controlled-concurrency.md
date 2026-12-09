@@ -182,6 +182,119 @@ before either designated mount can be reused. Source fixture repair, provisioned
 strict validation and harness retention proceed independently. CNC-005 owns both
 acceptance results. CNC-006 and CNC-008 remain subject to their existing dependencies.
 
+The December 7 installed follow-up found that the temporary service-UID search
+permission used by provider validation also allowed that UID into the mounted
+exports from the host. Before any job admission, qualify a fresh disposable
+layout with one protected local parent for both targets. Withdraw its temporary
+search grant after the original validators retire. Prove host denial with the
+actual credentials and prove access through the separately confined role views.
+Compare both validated host mount IDs and NFS filesystem IDs with the live kernel
+records before closing the grant. Commission the two numbered seats with the
+same count as their supervisors.
+Check retained search handles using each task's credentials, file descriptors,
+root and working directory before and after removing the temporary grant.
+Keep the original issuer unit observable through normal broker shutdown.
+
+The [December 8 installed witness refusal](tasks/cnc-005-publication-and-maintenance.md#december-8-installed-witness-refusal)
+adds one CNC-005 prerequisite. Establish the original host mount namespace
+before witness confinement, retain a read-only kernel view of it, and compare
+its current contents with a fresh PID 1 mount table for every challenge.
+Qualify live changes in the original namespace and refusal after a namespace
+change. Recommission the matching artifacts on the designated children after
+ordinary withdrawal and independently established absence.
+
+The installed fixture Hub must bind the endpoint in the commissioned writer
+bootstrap. Before admitting a new Sync, qualify a TLS metadata read for
+that case and repository on the same endpoint. Preserve the original
+controller, reservations and physical withdrawal order on a failed run.
+
+The December 8 source run exposed a failure during a 10,000-entry Library
+import. Diagnose the original invocation and qualify that import at its
+existing limits, including its audit, destination and privacy requirements.
+Separately, the installed cache contender must establish the physical cache
+member's identity and contents before and after the measured refusal.
+
+The December 8 [commissioned planning run](tasks/cnc-005-publication-and-maintenance.md#december-8-commissioned-planning-run)
+reached the original ticket refresh and decline paths on both seats. Establish
+where each exchange stops before commissioning further jobs. Preserve the
+original protocol deadlines, peer authentication and retirement requirements.
+The separate source work covers valid fixture credential generation, controlled
+observation freshness and inherited-listener startup evidence. Qualify the
+resulting tree on the provisioned guest.
+
+The [December 8 claim observation](tasks/cnc-005-publication-and-maintenance.md#december-8-installed-claim-observation)
+reached a later boundary on one original writer. Qualify reuse of immutable
+mount-table parsing against fresh kernel bytes in the same parser mode.
+Measure the repeated work in the observed views and preserve every identity
+and deadline check. Diagnose the separate claim refusal before treating a
+faster planning exchange as a successful transfer. Schedule the next strict
+guest gate outside the installed commissioning workload on this host.
+
+Case `fe50d7b22cdf` located the authenticated claim refusal in the capacity
+proposal writer. CNC-005 must carry the originally enrolled publication
+digest through the attempt seal, protected backup and stopped inspection.
+Qualify an additive migration from the accepted schema 21 with both proposal
+forms, preserved capacity history and a refusal by the predecessor reader.
+Recommission only after ordinary closure of the original installed case
+and independent absence of both designated children.
+
+The first schema 22 case obtained two allocations. Its first two complete
+payloads were separated by 19.58 seconds. Retain that negative result.
+Use distinct fixture repositories and record the origin's configured chunk
+size for the next transfer measurement. Compare the actual write intervals
+and commit locks. Scope the descriptor-open test probe to the reader call,
+exercise pytest's default and failed-only cleanup, and run the strict gate
+on the resulting source.
+
+A second group of descriptor fault tests reproduced the same cleanup failure
+under failed-only pytest retention. Give the shared patch fixture an explicit
+dependency on the test directory so fault injection ends before directory
+cleanup. Exercise both retention policies, including module-local directory
+fixtures, then qualify the exact tree in the provisioned source guest.
+
+The December 8 full run reached the combined browser coverage suite after
+19,772 Python passes. The suite exhausted its 240-second budget. A separate
+four-worker run identified the configuration replacement retention case at
+its ten-second limit. Profile the comparison and replacement cases through
+their real read and draft paths. Address measured work or provision sufficient
+CPU capacity. Preserve their payload sizes, held reservations, validation,
+refusal and original-draft assertions, both deadlines and the coverage
+thresholds. Exercise the full component command before the next strict gate.
+The installed case continues under its original controller during this work.
+
+The corrected string paths passed both retained-draft cases in the combined
+run. Its indexed repository component captured the real loading screen at its
+first publication assertion. Synchronize that fixture with the read started
+by the mounted component. Exercise a delayed original response and retain the
+accessible publication, pagination, provenance and digest assertions.
+The browser manifest records its source commit. Qualify the proposed working
+branch commit itself and advance that same object after the successful gate.
+
+The clean wheel installation also needs dependency metadata for offline
+resolution. Provision the source guest with the locked base versions and
+verify a fresh installation from the wheel's own dependency declarations
+with networking disabled. Keep the resolver's output in failed smoke logs.
+
+Both writers subsequently reported lost control. Qualify the cumulative
+content-read denominator across spool and cache hashing. Keep the two
+original allocations until the original API records their actual disposition.
+The manual observer encountered a stale test-2 expectation in its external
+fixture precheck. A corrected read-only precheck for this held installation
+needs its own operator authority. Fresh commissioning binds the observer
+to the creator and both successful validation receipts.
+
+The [December 8 administrative retirement](tasks/cnc-005-publication-and-maintenance.md#december-8-retirement-of-the-two-unpublished-syncs)
+withdrew both designated mounts after the two original observers recorded their
+stopped workers. The old SQL grants, staged data and four enrolled journals
+remain in custody. Compare the successor's read-only journal plan and physical
+preimages before admission. A case-specific disposition that accounts for
+both stopped, unpublished adoptions is a prerequisite for the test-3 workload.
+
+The strict browser retry check must start observation of the admitted retry
+before launching its clean worker. Join that original worker and confirm the
+terminal database outcome before measuring browser delivery. Keep the current
+assertion and workflow deadlines and exercise both external URL prefixes.
+
 - Two unrelated repositories demonstrably overlap in transfer/verification, while
   conflicting target/repository mutation and alias-to-same-SHA requests do not.
 - The complete shared-resource audit has an explicit owner/exclusion for cache,

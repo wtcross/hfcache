@@ -5,7 +5,9 @@ import json
 import subprocess
 import sys
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -25,6 +27,7 @@ from hfcache.read_database import ReadIndex
 from hfcache.read_reconcile import ReadReconciler
 from hfcache.redaction import register_secret
 from hfcache.server_config import StorageTargetsConfig
+from hfcache.services import qualified_scope
 from hfcache.storage_state import TargetState
 from hfcache.wire_registry import validate_payload
 from tests.fixtures import storage_examples
@@ -217,7 +220,7 @@ def test_qualified_reads_over_authenticated_rest_cli_and_mcp(tmp_path, monkeypat
 
 
 def test_qualified_library_rechecks_fresh_metadata_and_expired_data_proofs(tmp_path, monkeypatch):
-    # Hold the imported target observations stable across consecutive requests.
+    # Compare the same storage observation while the credential registry changes.
     monkeypatch.setattr(ReadReconciler, "_run", lambda _self: None)
     checked = []
     sanitize = api_app.is_sanitized_json
@@ -230,6 +233,9 @@ def test_qualified_library_rechecks_fresh_metadata_and_expired_data_proofs(tmp_p
         return sanitize(body)
 
     with _qualified_app(tmp_path, monkeypatch) as (archive, server, app, _):
+        clock = Mock(wraps=datetime)
+        clock.now.return_value = datetime.now(UTC)
+        monkeypatch.setattr(qualified_scope, "datetime", clock)
 
         async def journey(address):
             async with httpx.AsyncClient(base_url=address, headers=AUTH, trust_env=False) as http:

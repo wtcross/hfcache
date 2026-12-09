@@ -11,6 +11,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { RepositoryDetail } from "../src/components/RepositoryDetail";
 import { repositoryPath, repositoryFragment } from "../src/repository/routes";
 import { jsonResponse, problemWire } from "./read-fixtures";
+import { deferred } from "./state-fixtures";
 import {
     digest,
     pair,
@@ -38,26 +39,47 @@ function mount(
                 repositoryFragment({ pair, tab }),
         ),
     );
-    render(
-        <RepositoryDetail
-            store={value.store}
-            target={target}
-            basePath="/ui/"
-        />,
-    );
-    return value;
+    const initialRead = new Promise<void>((resolve) => {
+        const store: typeof value.store = {
+            ...value.store,
+            open(...args) {
+                const pending = value.store.open(...args);
+                resolve(pending);
+                return pending;
+            },
+        };
+        render(
+            <RepositoryDetail store={store} target={target} basePath="/ui/" />,
+        );
+    });
+    return { ...value, initialRead };
 }
 test("indexed files retain stale qualification, exact digest and explicit bounded extent", async () => {
-    const user = userEvent.setup(),
-        value = mount();
-    await waitFor(() => {
+    const user = userEvent.setup();
+    const requested = deferred<undefined>();
+    const release = deferred<undefined>();
+    const value = mount((url, respond) => {
+        if (!url.pathname.includes("/manifests/")) return respond();
+        requested.resolve(undefined);
+        return release.promise.then(respond);
+    });
+    await act(async () => {
+        await Promise.race([requested.promise, value.initialRead]);
+    });
+    try {
         expect(
-            screen.getByRole("region", { name: "Selected publication" }),
-        ).toHaveTextContent(pair.publicationId);
-    });
-    await waitFor(() => {
-        expect(screen.getByText(/25 loaded files/)).toBeInTheDocument();
-    });
+            screen.getByText("Loading selected publication."),
+        ).toBeInTheDocument();
+    } finally {
+        await act(async () => {
+            release.resolve(undefined);
+            await value.initialRead;
+        });
+    }
+    expect(
+        screen.getByRole("region", { name: "Selected publication" }),
+    ).toHaveTextContent(pair.publicationId);
+    expect(screen.getByText(/25 loaded files/)).toBeInTheDocument();
     expect(
         screen.getByRole("complementary", { name: "Indexed observation" }),
     ).toHaveTextContent("Stale indexed data.");
@@ -90,7 +112,10 @@ test("indexed files retain stale qualification, exact digest and explicit bounde
 });
 test("indexed activity uses bounded report projection and original source provenance", async () => {
     const user = userEvent.setup();
-    mount(undefined, "activity");
+    const value = mount(undefined, "activity");
+    await act(async () => {
+        await value.initialRead;
+    });
     await user.click(
         await screen.findByRole("button", {
             name: "Inspect report " + reportId,
@@ -118,6 +143,7 @@ test("initializing detail never presents an empty archive or legacy manifest", a
         "overview",
     );
     await act(async () => {
+        await value.initialRead;
         await value.store.open(target, { pair: null, tab: "overview" });
     });
     await waitFor(() => {

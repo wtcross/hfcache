@@ -450,3 +450,19 @@ draft safeguard. See [configuration guidance](../web-ui/configuration-and-tags.m
 Amended by [decision 164](decision-164.md). Visible authenticated restored/reconnected records may reconcile automatically through bounded GETs, narrowly superseding deliberate-only return observation. Hidden pages still abort/fence reads; late acknowledgements save handles only. Versioned atomic schema-1-to-2 migration preserves original evidence; no POST replay or generic protected-outcome clearance follows.
 See the [executable recovery contract](../job-recovery.md). Original rationale
 and unrelated requirements above remain in force.
+
+## Browser string scanning (2026-12-08)
+
+Charge each fresh JSON text against the UTF-8 bound before scanning its
+tokens. An entirely ASCII text has one byte per UTF-16 code unit. After
+that Unicode check, an unescaped, control-free quoted span already contains
+its decoded key or value. The scanner can locate that span with a native
+string pattern. Other strings pass through the native string decoder and
+surrogate checks. Both routes feed the same key set and nesting and work
+counters. Native document parsing still supplies the original number lexemes.
+
+For managed tags the complete admissible raw alphabet consists of ASCII
+letters, digits, the documented punctuation and outer ASCII spaces. Check the
+raw length and entire spelling before lowercasing the captured tag. This
+preserves Python's ASCII-only normalization and original list limit while
+avoiding per-character arrays for large validated configurations.

@@ -16,6 +16,7 @@ CASE = '@CASE@'
 ORG = "hfcache-cnc5-" + CASE
 NAMES = ("model-a", "model-b", "model-c", "model-d", "model-e", "model-f")
 LABELS = tuple(f"{name}-{wave}" for name in NAMES for wave in ("single", "private"))
+CHUNK_SIZES = (4096, 16384, 65536)
 
 
 def git_object(kind, data):
@@ -65,13 +66,17 @@ def clock():
 class Origin(ThreadingHTTPServer):
     daemon_threads = False
 
-    def __init__(self, port, output, wait_seconds=1, wave="first", *, abort_repository=None):
+    def __init__(self, port, output, wait_seconds=1, wave="first", *, abort_repository=None,
+                 chunk_bytes=65536):
         if abort_repository is not None and abort_repository not in LABELS:
             raise ValueError("The interrupted response must belong to this fixture")
+        if chunk_bytes not in CHUNK_SIZES:
+            raise ValueError("Unsupported fixture payload chunk size")
         self.wave = wave
         self.output = output
         self.wait_seconds = wait_seconds
         self.abort_repository = abort_repository
+        self.chunk_bytes = chunk_bytes
         self.lock = threading.Lock()
         self.active = {}
         self.seen = set()
@@ -134,11 +139,14 @@ class Request(BaseHTTPRequestHandler):
         label = row["id"].split("/")[-1]
         server = self.server
         try:
-            for offset in range(0, len(body), 65536):
-                chunk = body[offset:offset+65536]
+            offset = 0
+            while offset < len(body):
+                size = 65536 if offset == 0 else server.chunk_bytes
+                chunk = body[offset:offset+size]
                 self.wfile.write(chunk)
                 self.wfile.flush()
-                trace.append((time.monotonic_ns(), offset+len(chunk)))
+                offset += len(chunk)
+                trace.append((time.monotonic_ns(), offset))
                 if len(trace) == 1:
                     once(server.output / (label + ".started.json"), {
                         "case": CASE, "origin_pid": os.getpid(), "origin_port": server.server_port,
@@ -148,7 +156,7 @@ class Request(BaseHTTPRequestHandler):
                         fault = "truncated-after-first-chunk"
                         self.close_connection = True
                         return
-                if offset + len(chunk) != len(body):
+                if offset < len(body):
                     time.sleep(0.18)
         except (ConnectionResetError, BrokenPipeError, ssl.SSLError):
             pass
@@ -160,18 +168,36 @@ class Request(BaseHTTPRequestHandler):
             })
 
 
+def configured_port(raw, certificate):
+    selected = json.loads(raw)
+    port = selected['port']
+    if (
+        selected['case'] != CASE or selected['artifact'] != '@ARTIFACT@'
+        or type(port) is not int or not 0 < port < 65536
+        or selected['endpoint'] != f'https://127.0.0.1:{port}'
+        or not re.fullmatch('[a-f0-9]{64}', selected['configuration_sha256'])
+        or hashlib.sha256(certificate.read_bytes()).hexdigest() != selected['certificate_sha256']
+    ):
+        raise ValueError('The Hub endpoint receipt differs from the commissioned case')
+    return port
+
+
 def serve(args):
     if os.getuid()==0 or args.output.resolve().parent != Path(__file__).resolve().parent:
         raise ValueError("Run as the login user in the case preparation directory")
+    receipt = args.endpoint_receipt.read_bytes()
+    port = configured_port(receipt, args.cert)
     args.output.mkdir(mode=0o700)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.cert, args.key)
-    with Origin(args.port, args.output, wave=args.wave, abort_repository=args.abort_repository) as server:
+    with Origin(port, args.output, wave=args.wave, abort_repository=args.abort_repository,
+                chunk_bytes=args.chunk_bytes) as server:
         server.socket = context.wrap_socket(server.socket, server_side=True)
         facts = {"case": CASE, "origin_pid": os.getpid(), "host":"127.0.0.1", "port":server.server_port,
-                 "clock": clock(),
+                 "clock": clock(), "endpoint_receipt_sha256": hashlib.sha256(receipt).hexdigest(),
                  "tls_certificate_sha256":hashlib.sha256(args.cert.read_bytes()).hexdigest(),
                  "abort_repository": args.abort_repository,
+                 "chunk_bytes_after_first_write": server.chunk_bytes,
                  "wave":args.wave, "repositories":[model(k,w)[0] for k,w in [(key, phase) for key in NAMES for phase in ("single", "private")]]}
         once(args.output/"ready.json", facts)
         print(json.dumps(facts),flush=True)
@@ -187,7 +213,9 @@ if __name__ == "__main__":
     parser.add_argument("--cert", type=Path, required=True)
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--wave",default="first")
-    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--endpoint-receipt", required=True, type=Path)
     parser.add_argument("--abort-repository", choices=LABELS,
                         help="close this fixture response after sending its first payload chunk")
+    parser.add_argument("--chunk-bytes", choices=CHUNK_SIZES, type=int, default=65536,
+                        help="bytes per paced payload write after the first 64 KiB")
     serve(parser.parse_args())

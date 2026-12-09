@@ -320,10 +320,23 @@ test("protected values, extra tables, missing settings and nulls never enter a d
 });
 test("raw tag limits are enforced before normalization and duplicate removal", () => {
     const source = base();
+    const longest = "A".repeat(64);
+    const prepared = prepareDraft(source, {
+        ...source.editable,
+        repositories: [
+            { ...originalRepository(), tags: [" ".repeat(63) + longest + " "] },
+        ],
+    });
+    expect(prepared.editable.repositories[0]?.tags).toEqual([
+        longest.toLowerCase(),
+    ]);
     for (const tags of [
         Array.from({ length: 65 }, () => "gpu"),
         [" ".repeat(128) + "g"],
         ["gpu\t"],
+        ["gpu\n"],
+        ["K"],
+        ["x".repeat(65)],
         ["é"],
         [""],
     ])

@@ -473,6 +473,7 @@ class AuthorityRuntime:
         """Start the one optional transport rendezvous outside the REST worker pools."""
         from hfcache.native_issuer_fixture import (  # noqa: PLC0415 - captured fixture only
             HeldNativeIssuerFixtureStartup,
+            effect_refusal_observer,
         )
 
         _require(
@@ -481,6 +482,9 @@ class AuthorityRuntime:
             and not self._provider_stopping.is_set()
         )
         fixture._prepare_registration(self)  # noqa: SLF001 - Keep selected-owner failures fatal.
+        observe_refusal = effect_refusal_observer()
+        for role in self._roles:
+            role.fixture_refusal_observer = observe_refusal
 
         def bootstrap() -> None:
             try:

@@ -318,6 +318,12 @@ class LibraryState:
                 }
             )
         data = serialize(imported)
+        # json_each(NULL) yields no rows. Avoid decoding the entire import and
+        # looking up every repository for a child table with nothing to insert.
+        tag_data = data if any(repo.tags for repo in interchange.repositories) else None
+        dependency_data = (
+            data if any(repo.declared_dependencies for repo in interchange.repositories) else None
+        )
         edit_id, now = uuid4().hex, format_timestamp(datetime.now(UTC))
         actor = _actor(principal) if attribution is None else attribution.actor
         units = [
@@ -352,14 +358,14 @@ class LibraryState:
                 "INSERT INTO library_tags SELECT r.repository_key,1,t.value,t.value "
                 "FROM json_each(?) e JOIN repositories r ON r.repository_type=e.value->>'type' "
                 "AND r.repository_id=e.value->>'id',json_each(e.value->'tags') t WHERE " + _GUARD,
-                (data, edit_id),
+                (tag_data, edit_id),
             ),
             Statement(
                 "INSERT INTO library_dependencies SELECT r.repository_key,1,d.key,d.value "
                 "FROM json_each(?) e JOIN repositories r ON r.repository_type=e.value->>'type' "
                 "AND r.repository_id=e.value->>'id',json_each(e.value->'declared_dependencies') d "
                 "WHERE " + _GUARD,
-                (data, edit_id),
+                (dependency_data, edit_id),
             ),
             Statement(
                 "INSERT INTO library_heads SELECT repository_key,1 FROM library_versions "

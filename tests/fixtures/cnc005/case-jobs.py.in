@@ -97,6 +97,7 @@ def sync(module, api, spec, model, repo_id):
     if (module.EVIDENCE / f'{name}.json').exists():
         assert module.doc(name)['request'] == body
         return
+    module.evidence(f'{name}-hub', module.check_hub_repository(repo_id))
     accepted = jobs(module, api, 'POST', '/syncs', body=body, key=model, expected=202)
     job = accepted['job']['job_id']
     assert re.fullmatch('[a-f0-9]{32}', job)
@@ -121,7 +122,28 @@ def scoped_job(module, api, spec, name, repo_id):
     assert detail['intent']['target_id'] == spec['target_id']
     assert detail['intent']['archive_id'] == spec['archive_id']
     assert detail['intent']['storage_snapshot_digest'] == spec['spec_digest']
+    assert detail['intent']['storage_spec_version'] == spec['spec_version'] == saved['storage']['spec_version']
+    check_request(detail['job']['command'], detail['intent'], saved['request'], repo_id)
     return detail
+
+
+def check_request(command, intent, request, repo_id):
+    if command == 'sync':
+        (entry,) = intent['entries']
+        repository = entry['repository']
+        assert repository['id'] == repo_id and repository['type'] == 'model'
+        selector = f"model:{repo_id}"
+        semantic = NAMESPACE | {'selectors': [selector]}
+        assert intent['request'] == semantic
+        assert request == semantic | {
+            'expected_target_id': intent['target_id'],
+            'expected_archive_id': intent['archive_id'],
+            'expected_spec_version': intent['storage_spec_version'],
+            'expected_spec_digest': intent['storage_snapshot_digest'],
+            'expected_entries': [{'selector': selector, 'version': entry['version']}],
+        }
+    else:
+        assert command == 'verify' and intent['request'] == request
 
 
 def clock():
@@ -176,7 +198,6 @@ def verify_progress(module, api, spec, model, repo_id):
     detail = scoped_job(module, api, spec, name, repo_id)
     saved = module.doc(name)
     assert saved['created'] is True and saved['coalesced'] is False
-    assert detail['intent']['request'] == saved['request']
     assert clock() == saved['clock']
     job_id = detail['job']['job_id']
     deadline = time.monotonic() + 60
@@ -220,7 +241,6 @@ def capture_outcome(module, api, spec, model, repo_id, *, command):
     saved = module.doc(name)
     job = detail['job']
     job_id, state, sequence = job['job_id'], job['state'], job['event_sequence']
-    assert detail['intent']['request'] == saved['request']
     assert job['command'] == command and state in {'succeeded', 'failed', 'cancelled', 'needs_attention'}
     assert not job['history_expired']
     outcome = jobs(module, api, 'GET', '/' + job_id + '/outcome')
@@ -281,7 +301,6 @@ def locator(module, api, spec, model, repo_id):
     detail = scoped_job(module, api, spec, name, repo_id)
     saved = module.doc(name)
     assert detail['job']['command'] == 'verify' and detail['job']['state'] == 'succeeded'
-    assert detail['intent']['request'] == saved['request']
     placement = saved['placement']
     sha, publication = placement['commit_sha'], placement['publication_id']
     assert re.fullmatch('[a-f0-9]{40}', sha) and re.fullmatch('[a-f0-9]{32}', publication)

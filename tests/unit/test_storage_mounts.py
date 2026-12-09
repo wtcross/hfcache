@@ -456,6 +456,40 @@ def test_fresh_mount_id_root_and_flags_are_part_of_immutable_revalidation_facts(
     assert original == verify_nfs_mount(table(), Binding(), POINT)
 
 
+def test_small_parse_reuse_checks_complete_bytes_and_grammar_on_each_read(tmp_path):
+    source = tmp_path / "mountinfo"
+    raw = local_row() + row(mount_id=2001)
+    source.write_bytes(raw)
+    original = parse_mountinfo(source.read_bytes())
+    assert parse_mountinfo(source.read_bytes()) is original
+    source.write_bytes(raw.replace(b"2001 ", b"2002 "))
+    assert parse_mountinfo(source.read_bytes())[-1].mount_id == 2002
+    source.write_bytes(raw + row(mount_id=2001))
+    refuses(source.read_bytes())
+    projected = (
+        b'20 1 0:3 / /tmp rw - tmpfs tmpfs rw,context="system_u:object_r:container_file_t:s0:c1,c2"'
+        b"\n"
+    )
+    source.write_bytes(projected)
+    assert parse_mountinfo(source.read_bytes(), rootless_projected=True)[0].mount_id == 20
+    refuses(source.read_bytes())
+
+
+def test_only_four_small_mount_tables_are_retained():
+    raw = row(mount_id=3000)
+    first = parse_mountinfo(raw)
+    for number in range(3001, 3005):
+        parse_mountinfo(row(mount_id=number))
+    assert parse_mountinfo(raw) is not first
+    wide = b"100 1 0:3 / /tmp rw - tmpfs tmpfs rw,size=" + b"1" * (32 * 1024) + b"\n"
+    many = b"".join(f"{n} 0 0:1 / / rw - ext4 local rw\n".encode() for n in range(10, 139))
+    for table_bytes in (wide, many):
+        records = parse_mountinfo(table_bytes)
+        again = parse_mountinfo(table_bytes)
+        assert again == records
+        assert again is not records
+
+
 def test_parser_and_binding_comparison_perform_no_filesystem_or_dns_calls(monkeypatch):
     data = local_row() + row()
 

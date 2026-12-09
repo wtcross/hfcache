@@ -296,6 +296,10 @@ host-administration helper gains no mount authority.
 See [Storage provider security](storage-provider.md) for protected approval,
 request scope, mount/identity proofs, initialization and blocked-work custody.
 
+The provider rereads the qualified kernel views on each mount check. Repeated
+small tables with identical bytes can share an immutable parse in the same
+mode. [Parsing limits](adr/decision-172.md#parsing-repeated-kernel-observations)
+
 Revalidate actual mount type/source/root, expected UUID and required link/rename
 semantics at realization and before mutation. Protect mountpoint ancestors;
 reject duplicate UUIDs, overlapping roots and physical aliases even when source

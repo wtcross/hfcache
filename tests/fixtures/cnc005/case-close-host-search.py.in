@@ -1,0 +1,343 @@
+"""Withdraw this fresh case's temporary host search grant before job enrollment."""
+
+import argparse
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+import pwd
+import re
+import runpy
+import sqlite3
+import stat
+import subprocess
+import sys
+from contextlib import ExitStack
+from pathlib import Path
+
+
+CASE = "@CASE@"
+HOLDER = "@HOLDER@"
+UID = @UID@
+PARENT = Path("/run/hfcache-stage3-fixture-@HOLDER@")
+MANAGED = Path("@MANAGED_ROOT@")
+BASE = Path("/opt") / ("hfi-" + CASE)
+FIXTURE = BASE / "state/issuer-fixture"
+CONTROL = BASE / "state-issuer-control/uid-reservation.json"
+BROKER = "hfcache-storage-provider-test-" + CASE + ".service"
+GUARD = "hfcache-storage-provider-test-" + HOLDER + ".service"
+CGROUP = Path("/sys/fs/cgroup")
+PROC = Path("/proc")
+OPEN_ACL = ["user::rwx", f"user:{UID}:--x", "group::---", "mask::--x", "other::---"]
+CLOSED_ACL = ["user::rwx", "group::---", "mask::--x", "other::---"]
+
+
+def require(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+
+def protected(path, *, native_journal=False):
+    for directory in path.parents:
+        item = directory.lstat()
+        require(stat.S_ISDIR(item.st_mode) and item.st_uid == 0 and not item.st_mode & 0o022,
+                "Unprotected fixture input directory")
+    with path.open("rb") as source:
+        item = os.fstat(source.fileno())
+        mode = stat.S_IMODE(item.st_mode)
+        require(stat.S_ISREG(item.st_mode) and item.st_uid == 0 and item.st_nlink == 1
+                and (mode == 0o600 if native_journal else mode in (0o400, 0o440, 0o444))
+                and os.path.samestat(item, path.lstat()),
+                "Unprotected fixture input")
+        raw = source.read(4194305)
+        after = path.lstat()
+        require(len(raw) == item.st_size <= 4194304 and os.path.samestat(after, item)
+                and after.st_ctime_ns == item.st_ctime_ns, "Fixture input changed")
+        return raw
+
+
+def identity(path):
+    item = path.lstat()
+    return [item.st_dev, item.st_ino]
+
+
+def acl(fd):
+    result = subprocess.check_output(
+        ["/usr/bin/getfacl", "-c", "-n", "-p", "--", f"/proc/self/fd/{fd}"],
+        pass_fds=(fd,), text=True,
+    )
+    return result.split()
+
+
+def read_enrollment_spec(database, live, snapshot, policy, point):
+    from hfcache.storage_models import BoundStorageSpec, storage_spec_digest
+    from hfcache.storage_provider_contract import storage_provider_mountpoint
+
+    target = snapshot["target_id"]
+    text, stored_digest = database.execute(
+        "SELECT s.snapshot_json,s.snapshot_digest FROM storage_target_specs s JOIN storage_target_heads h "
+        "ON (s.target_id,s.spec_version)=(h.target_id,h.spec_version) WHERE h.target_id=?",
+        (target,),
+    ).fetchone()
+    spec = BoundStorageSpec.model_validate_json(text)
+    require(live == snapshot and spec.target_id == target
+            and spec.archive_id == snapshot["archive_id"] and spec.spec_version == snapshot["spec_version"]
+            and storage_spec_digest(spec) == stored_digest == snapshot["spec_digest"]
+            and Path(storage_provider_mountpoint(spec, policy)) == point, "Bound enrollment specification changed")
+    return spec
+
+
+def validated_host_volume(mount, receipt, snapshot):
+    from hfcache.storage_mounts import MAX_NFS_VOLUME_BYTES, nfs_volume_id
+
+    evidence = json.loads(receipt["evidence_json"])
+    require(evidence["ready"] is True and evidence["identity_current"] is True
+            and evidence["operation_id"] == receipt["operation_id"]
+            and all(evidence[k] == snapshot[k] for k in ("target_id", "spec_digest", "spec_version")),
+            "Native validator selected different target evidence")
+    endpoint = "@SERVER_ADDRESS@"
+    require(f"addr={endpoint}" in mount.super_options, "Host mount endpoint changed")
+    address = ipaddress.IPv4Address(endpoint).packed.hex().encode("ascii")
+    device = f"{mount.device[0]}:{mount.device[1]}".encode("ascii")
+    with (PROC / "1/net/nfsfs/volumes").open("rb") as table:
+        volume = nfs_volume_id(table.read(MAX_NFS_VOLUME_BYTES + 1), (address, device))
+    expected = {"host_mount_id": mount.mount_id, "source": mount.source, "mount_root": str(mount.root),
+                "device": str(os.makedev(*mount.device)), "filesystem_id": volume, "endpoint": endpoint,
+                "request_digest": receipt["request_digest"], "target_id": snapshot["target_id"],
+                "archive_id": snapshot["archive_id"]}
+    require(all(evidence["identity"][key] == value for key, value in expected.items()),
+            "Host mount differs from the original validation")
+    return volume
+
+
+def retire_proof(label, name, action, target, api, module, reservation, database):
+    from hfcache.storage_mounts import parse_mountinfo, verify_nfs_mount
+    from hfcache.storage_policy import load_storage_provider_policy
+    from hfcache.storage_provider_contract import storage_provider_archive_binding
+
+    document = module["doc"]
+    record = document(name + "-operation")
+    op = record["operation_id"]
+    require(re.fullmatch("[a-f0-9]{32}", op) and record["state"] == "succeeded"
+            and (record["action"], record["target_id"]) == (action, target)
+            and record["provider_policy_digest"] == "@POLICY_SHA256@", "Different validation")
+    require(api.request("GET", module["OPERATIONS"] + "/" + op, admin=True) == record,
+            "Live operation differs from original")
+    observed = document(name + "-ack")
+    raw = protected(BASE / "state/provider-effects" / (op + ".stopped-ack.json"), native_journal=True)
+    require(observed == {"operation_id": op, "sha256": hashlib.sha256(raw).hexdigest()},
+            "Native acknowledgment differs")
+    body = json.loads(raw)["body"]
+    ack, report = json.loads(body["ack_json"]), json.loads(body["report_json"])
+    receipt = json.loads(report["receipt_json"])
+    require(report["boot_id"] == reservation["boot_id"] and ack["operation_id"] == op
+            and all(ack[k] == receipt[k] for k in ("owner_id", "request_digest", "operation_id")),
+            "Original stopped report differs")
+    point = PARENT / "managed/binding-0" if label == "original" else MANAGED / target
+    snapshot = document(label + "-spec")
+    require(all(snapshot[k] == record[k] for k in ("target_id", "spec_version", "spec_digest", "archive_id")),
+            "Validated operation and bound target differ")
+    policy = load_storage_provider_policy(FIXTURE / "storage-provider-policy.json")
+    require(policy.digest == "@POLICY_SHA256@" and Path(policy.managed_mount_base) == MANAGED,
+            "Current storage policy differs")
+    live = api.request("GET", f"{module['TARGETS']}/{target}/spec-identity", admin=True)
+    spec = read_enrollment_spec(database, live, snapshot, policy, point)
+    mount = verify_nfs_mount(parse_mountinfo((PROC / "1/mountinfo").read_bytes()),
+                             storage_provider_archive_binding(spec, policy), point).mount
+    volume = validated_host_volume(mount, receipt, snapshot)
+    owners = [report["payload"]]
+    if label == "managed":
+        require(report["ordinary"]["mount_id"] == mount.mount_id, "Realized mount changed")
+        owners.append(report["ordinary"]["helper"])
+    prefix = f"/system.slice/{BROKER}/"
+    for owner in owners:
+        cg = owner["cgroup"]
+        require(cg.startswith(prefix) and "/" not in cg[len(prefix):] and op in cg
+                and not (CGROUP / cg.lstrip("/")).exists(), "Original executor cgroup remains")
+        try:
+            start = int((PROC / str(owner["pid"]) / "stat").read_text().rsplit(") ", 1)[1].split()[19])
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        require(start != owner["start_ticks"], "Original executor remains")
+    return ({"target": target, "operation": op, "native_ack": observed["sha256"],
+             "root": str(point), "device": list(mount.device), "mount_id": mount.mount_id, "filesystem_id": volume},
+            (label, spec))
+
+
+def kernel_tasks():
+    for group in PROC.iterdir():
+        if not group.name.isdecimal():
+            continue
+        try:
+            yield from (group / "task").iterdir()
+        except (FileNotFoundError, ProcessLookupError):
+            require(not group.exists(), "Live process task list unavailable")
+            continue
+
+
+def task_birth(task):
+    return int((task / "stat").read_text().rsplit(") ", 1)[1].split()[19])
+
+
+def task_credentials(task):
+    row = next(line for line in (task / "status").read_text().splitlines() if line.startswith("Uid:"))
+    return tuple(map(int, row.split()[1:]))
+
+
+def inspect_handles(task, devices, held_mounts):
+    # Use procfs metadata. Opening a task's cwd/root with O_PATH obtains its
+    # kernel mount ID without reading any file in the target.
+    for path in [task / "cwd", task / "root", *(task / "fd").iterdir()]:
+        try:
+            link = Path(os.readlink(path).removesuffix(" (deleted)"))
+            require(not link.is_relative_to(PARENT), "Legacy task retains a search handle")
+            if path.parent.name == "fd":
+                rows = (task / "fdinfo" / path.name).read_text().splitlines()
+            else:
+                pin = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+                try:
+                    rows = (PROC / "self/fdinfo" / str(pin)).read_text().splitlines()
+                finally:
+                    os.close(pin)
+            held_mounts.add(int(next(r.split()[1] for r in rows if r.startswith("mnt_id:"))))
+        except (FileNotFoundError, ProcessLookupError):
+            if path.parent.name != "fd" or path.is_symlink():
+                raise
+    for line in (task / "maps").read_text().splitlines():
+        device = tuple(int(x, 16) for x in line.split()[3].split(":"))
+        require(device not in devices, "Legacy task retains an export mapping")
+
+
+def no_legacy_handles(uids, targets):
+    devices = {tuple(t["device"]) for t in targets}
+    target_mounts = {t["mount_id"] for t in targets}
+    held_mounts = set()
+    namespaces = set()
+    with ExitStack() as pins:
+        for task in kernel_tasks():
+            try:
+                birth = task_birth(task)
+                credentials = task_credentials(task)
+                if not uids.isdisjoint(credentials):
+                    inspect_handles(task, devices, held_mounts)
+                namespace = task / "ns/mnt"
+                entry = namespace.stat()
+                key = (entry.st_dev, entry.st_ino)
+                if key not in namespaces:
+                    fd = os.open(namespace, os.O_RDONLY | os.O_CLOEXEC)
+                    pins.callback(os.close, fd)
+                    require(os.path.samestat(os.fstat(fd), entry), "Task changed mount namespace")
+                    rows = [line.split() for line in (task / "mountinfo").read_text().splitlines()]
+                    require(os.path.samestat(namespace.stat(), entry), "Task changed mount namespace")
+                    target_mounts.update(int(r[0]) for r in rows if tuple(map(int, r[2].split(":"))) in devices)
+                    namespaces.add(key)
+                require(task_birth(task) == birth and task_credentials(task) == credentials,
+                        "Task identity changed during search-handle inspection")
+            except (FileNotFoundError, ProcessLookupError):
+                # A reaped task has no proc entry. A zombie has exited and
+                # released its search context; its other threads are separate entries.
+                try:
+                    state = (task / "stat").read_text().rsplit(") ", 1)[1].split()[0]
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+                require(state in ("Z", "X"), "Live task search-handle evidence unavailable")
+        # A descriptor can refer to a mount visible through a different task.
+        require(namespaces, "No mount namespace was inspected")
+        require(held_mounts.isdisjoint(target_mounts), "Legacy task retains an export handle")
+
+
+def close_gate(fd, reservation):
+    info = os.fstat(fd)
+    require([info.st_dev, info.st_ino] == reservation["host_search_parent"]
+            and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, 0o710)
+            and os.path.samestat(info, PARENT.lstat()), "Different local search parent")
+    before = acl(fd)
+    require(before in (OPEN_ACL, CLOSED_ACL) and reservation["validation_acl"] == OPEN_ACL,
+            "Unexpected host ACL")
+    if before == OPEN_ACL:
+        subprocess.run(["/usr/bin/setfacl", "-n", "-x", f"u:{UID}", "--", f"/proc/self/fd/{fd}"],
+                       pass_fds=(fd,), check=True)
+    require(acl(fd) == CLOSED_ACL and os.path.samestat(info, PARENT.lstat())
+            and os.fstat(fd).st_mode == info.st_mode, "Host search grant withdrawal unconfirmed")
+    os.fsync(fd)
+
+
+def main(legacy_users):
+    require(sys.flags.isolated and sys.flags.no_site and not sys.flags.optimize
+            and sys.dont_write_bytecode and os.getresuid() == (0, 0, 0), "Use the isolated Root case entry")
+    capsule = BASE / "state/issuer-artifacts/@ARTIFACT@"
+    require(Path(sys.prefix) == capsule and hashlib.sha256(protected(capsule / "artifact.json")).hexdigest()
+            == "@ARTIFACT@", "Different installed capsule")
+    sys.path.append(str(capsule / "lib/python3.14/site-packages"))
+    from hfcache.job_effect_enroll import _legacy_denied
+    from hfcache.storage_mounts import parse_mountinfo
+
+    require(MANAGED == PARENT / ("targets-" + CASE) and
+            os.path.samestat((PROC / "self/ns/mnt").stat(), (PROC / "1/ns/mnt").stat()),
+            "Fresh host layout required")
+    mount_table = parse_mountinfo((PROC / "1/mountinfo").read_bytes())
+    covering = max((r for r in mount_table if PARENT.is_relative_to(r.mount_point)),
+                   key=lambda r: len(r.mount_point.parts))
+    require(str(covering.mount_point) == "/run" and covering.filesystem_type == "tmpfs", "Nonlocal search parent")
+    reservation = json.loads(protected(CONTROL))
+    require(reservation["case"] == CASE and reservation["holder"] == HOLDER
+            and reservation["uid"] == reservation["gid"] == UID
+            and reservation["managed"] == str(MANAGED) and identity(BASE) == reservation["case_root"]
+            and reservation["boot_id"] == (PROC / "sys/kernel/random/boot_id").read_text().strip(),
+            "Different live reservation")
+    script = Path(f"/run/hfcache-commission-{CASE}/case-api.py")
+    require(hashlib.sha256(protected(script)).hexdigest() == "@API_SHA256@", "Different case controller")
+    module = runpy.run_path(str(script))
+    api = module["API"]()
+    registration = module["doc"]("broker-registered")
+    holder = module["doc"]("source-guard")
+    for unit, expected_pid in ((BROKER, registration["broker"]), (GUARD, holder["pid"])):
+        pid = subprocess.check_output(["/usr/bin/systemctl", "show", unit, "-p", "MainPID", "--value"], text=True)
+        require(int(pid) == expected_pid and expected_pid > 1, "Original actor changed")
+    users = sorted({*legacy_users, pwd.getpwuid(UID).pw_name})
+    uids = {pwd.getpwnam(name).pw_uid for name in users}
+    require(0 not in uids, "Root is outside the legacy probe")
+    lock = BASE / "runtime/hfcache.lock"
+    with os.fdopen(os.open(lock, os.O_RDONLY | os.O_NOFOLLOW), "rb") as held:
+        info = os.fstat(held.fileno())
+        require([info.st_dev, info.st_ino] == reservation["archive_lock"] and os.path.samestat(info, lock.lstat())
+                and stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Different archive lock")
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(api.request("GET", module["JOBS"] + "?limit=1") == {"jobs": [], "next_cursor": None}
+                and "populated 0" in (CGROUP / f"hfcacheq{CASE}.slice/cgroup.events").read_text().splitlines(),
+                "Existing workload")
+        managed = module["doc"]("managed-registration")["target_id"]
+        require(re.fullmatch("[a-f0-9]{32}", managed), "Invalid managed target")
+        db = sqlite3.connect((FIXTURE / "index/read-index.sqlite").as_uri() + "?mode=ro", uri=True)
+        try:
+            db.execute("BEGIN")
+            captures = [retire_proof(*args, api, module, reservation, db) for args in (
+                ("original", "original-validated", "validate", "default"),
+                ("managed", "managed-realized", "realize", managed),
+            )]
+            roots = [observation for observation, _ in captures]
+            operations = db.execute("SELECT operation_id,state FROM storage_provider_operations").fetchall()
+            require(set(operations) == {(r["operation"], "succeeded") for r in roots}
+                    and db.execute("SELECT count(*) FROM jobs").fetchone() == (0,), "Unreconciled work")
+        finally:
+            db.close()
+        no_legacy_handles(uids, roots)
+        fd = os.open(PARENT, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            close_gate(fd, reservation)
+            denied = [[r["target"], name, *_legacy_denied(Path(r["root"]), name)] for r in roots for name in users]
+            require(all(reason == "EACCES" for _, _, _, reason in denied), "Host remains traversable")
+            no_legacy_handles(uids, roots)
+            for _, (label, spec) in captures:
+                module["evidence"](f"bound-spec-{label}", spec.model_dump(mode="json"))
+            module["evidence"]("closed-host-search", {"case": CASE, "parent": reservation["host_search_parent"],
+                               "targets": roots, "denials": denied, "original_acl": OPEN_ACL, "final_acl": acl(fd)})
+        finally:
+            os.close(fd)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--legacy-user", required=True, action="append")
+    main(parser.parse_args().legacy_user)

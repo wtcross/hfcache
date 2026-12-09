@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 from hfcache.job_capacity_schema import (
     MAX_OBLIGATION,
     MAX_SLOTS,
-    PROPOSAL_FIELDS,
     capacity_decision,
+    valid_proposal_fields,
 )
 from hfcache.job_protocol import WorkerIdentity, canonical_bytes
 from hfcache.read_database import Statement
@@ -182,11 +182,7 @@ def allocation_units(
         message = "physical proposal exceeds its durable bound"
         raise ValueError(message)
     value = json.loads(raw)
-    if (
-        not isinstance(value, dict)
-        or set(value) != set(PROPOSAL_FIELDS)
-        or canonical_bytes(value) != raw
-    ):
+    if not valid_proposal_fields(value, publication=True) or canonical_bytes(value) != raw:
         message = "physical proposal requires its exact canonical closed document"
         raise ValueError(message)
     s, budget = request.sample, request.budget

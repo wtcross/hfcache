@@ -1,4 +1,4 @@
-"""INV025/026 real protected metadata-only migrations 15 through 21; no Root/NFS/profile proof."""
+"""INV025/026 real protected metadata-only migrations 15 through 22; no Root/NFS/profile proof."""
 
 import hashlib
 import json
@@ -21,7 +21,11 @@ from hfcache.database_admin import main as admin_main
 from hfcache.database_backup import _metadata, verify_backup
 from hfcache.database_upgrade_models import UpgradeRootProposal
 from hfcache.errors import OperationError
-from hfcache.job_capacity_schema import CAPACITY_SCHEMA, capacity_schema_current
+from hfcache.job_capacity_schema import (
+    CAPACITY_SCHEMA,
+    PUBLICATION_CAPACITY_SCHEMA,
+    capacity_schema_current,
+)
 from hfcache.read_database import ReadIndex, ReadIndexError
 from hfcache.scoped_job_schema import SCOPED_JOB_SCHEMA, scoped_job_schema_current
 from hfcache.storage_provider_absence_schema import REALIZATION_ABSENCE_SCHEMA
@@ -61,8 +65,12 @@ from tests.unit.test_storage_provider_original_checkpoint_sql import (
 from tests.unit.test_storage_provider_state import OwnedStoppedCustody
 
 
-def test_schema21_appends_to_exact_accepted_prefix():
-    assert len(database.MIGRATIONS) == 21
+def test_schema22_appends_to_exact_accepted_prefix():
+    assert len(database.MIGRATIONS) == 22
+    assert database.MIGRATIONS[21].statements == PUBLICATION_CAPACITY_SCHEMA
+    assert database.MIGRATIONS[20].checksum == (
+        "1c7723822d410bd453463dec03c8e673cdd649761b1814adaddbacf078db5ae6"
+    )
     assert (
         database.MIGRATIONS[19].checksum
         == "7b98dba7404810e572a1c13f25f68894c93758c11ea8dfcaeec36b6d6a458565"
@@ -156,7 +164,7 @@ def test_current_schema_keeps_registered_absence_constraints_even_if_empty(tmp_p
         _metadata(image, "a" * 64, deadline=time.monotonic() + 30)
 
 
-@pytest.mark.parametrize("version", [14, 15, 16, 17, 18, 19, 20])
+@pytest.mark.parametrize("version", [14, 15, 16, 17, 18, 19, 20, 21])
 def test_selected_predecessor_refuses_ordinary_open_then_maintenance_preserves_graph(
     tmp_path, version
 ):
@@ -207,7 +215,7 @@ def test_selected_predecessor_refuses_ordinary_open_then_maintenance_preserves_g
     assert not data["archive"].exists()
 
 
-@pytest.mark.parametrize("version", [14, 17, 18])
+@pytest.mark.parametrize("version", [14, 17, 18, 21])
 def test_migration_rollback_before_commit_preserves_frozen_predecessor_and_retries(
     tmp_path, version
 ):
@@ -250,6 +258,9 @@ def test_migration_rollback_before_commit_preserves_frozen_predecessor_and_retri
         if version in {17, 18}:
             assert provider_evidence_schema_current(native, version)
             assert provider_evidence_schema_current(native, 18) == (version == 18)
+        elif version == 21:
+            assert capacity_schema_current(native, 21)
+            assert not capacity_schema_current(native, 22)
         else:
             assert not native.execute(
                 "SELECT name FROM sqlite_schema WHERE name='storage_provider_execution_contexts'"
@@ -357,8 +368,10 @@ def _require_migrated_catalog(before_catalog, after_catalog):
     }
     scheduler_objects = (added - scheme_triggers - implicit) | {"worker_message_admission"}
     assert {after_catalog[name] for name in scheduler_objects} == {
-        sql for sql in (*SCOPED_JOB_SCHEMA, *CAPACITY_SCHEMA) if sql.startswith("CREATE ")
-    }
+        sql
+        for sql in (*SCOPED_JOB_SCHEMA, *CAPACITY_SCHEMA)
+        if sql.startswith("CREATE ") and not sql.startswith("CREATE TRIGGER capacity_proposal ")
+    } | {PUBLICATION_CAPACITY_SCHEMA[1]}
 
 
 def test_populated_schema16_rebuild_rolls_back_then_preserves_native_history(tmp_path, monkeypatch):

@@ -15,7 +15,7 @@ ARTIFACT = "@ARTIFACT@"
 SERVER = "@SERVER@"
 SERVER_ADDRESS = "@SERVER_ADDRESS@"
 ORIGINAL = PurePosixPath("/run/hfcache-stage3-fixture-@HOLDER@/managed/binding-0")
-MANAGED = PurePosixPath(f"/run/hfcache-qual-{CASE}-mounts")
+MANAGED = PurePosixPath("@MANAGED_ROOT@")
 BINDINGS = {
     "original": (
         "@ARCHIVE3@",

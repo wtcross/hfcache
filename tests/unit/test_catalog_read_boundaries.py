@@ -99,6 +99,8 @@ def test_metadata_escape_refuses_before_opening_any_descriptor(tmp_path, monkeyp
     def forbidden(*args, **kwargs):
         pytest.fail("a lexical escape reached the descriptor walk")
 
-    monkeypatch.setattr("hfcache.metadata.os.open", forbidden)
-    with pytest.raises(ValueError, match=r"not contained|is not in"):
-        MetadataReader(root).open(candidate)
+    # metadata.os is shared with pytest's temporary-directory cleanup.
+    with monkeypatch.context() as patch:
+        patch.setattr("hfcache.metadata.os.open", forbidden)
+        with pytest.raises(ValueError, match=r"not contained|is not in"):
+            MetadataReader(root).open(candidate)

@@ -313,7 +313,7 @@ approved inputs. Preserve their approval and provenance.
 
 Registered initialization is a separate opt-in for a native manual-writer
 release. Follow the [program enrollment procedure](native-provider-programs.md#provisioning-and-activation-checks)
-for all three records and verify the selected owner on schema 18 through 21 and fresh
+for all three records and verify the selected owner on schema 18 through 22 and fresh
 initialization readiness after start. An independently enrolled named
 disposable pair also needs its exact systemd principal and original
 API/broker unit bindings. The baseline programs suffice for a deployment
@@ -685,6 +685,17 @@ migrations; they do not make a predecessor reader or writer safe for later state
 | Released `0.3.12` stock artifact | Schema18. Last recorded selected stock production artifact; its original enrollment and stock reader remain supported. Native/rootless support is not inferred from this row. | Yes, only for schema18 state through the protected selected-upgrade procedure. | Retain the complete stopped SQLite image including committed WAL, the verified schema18 preimage, original owner locks, selector and matching artifact. A schema19 upgrade requires the matching schema19 maintenance artifact and both sealed bundles. Returning to `0.3.12` requires a fenced restore of the compatible schema18 preimage and reconciliation of later work; copying a lock is not custody. |
 | Unreleased schema19 candidate wheel `747187446598a515aa11c2213b60c22d7d58645b47ce023d3dfab96a25af5318` | Schema19. Local schema18→19 cutover and schema20-refusal drill only; no installed profile acceptance is recorded. | No as a supported production artifact. Use only for offline preimage inspection or a separately authorized drill. | The drill retained the schema18 preimage and sealed schema19 final backup with its proposals. The schema19 candidate refused a schema20 selection with `HFAPI023` before SQLite, a listener or the archive. Do not present this candidate as a released rollback or upgrade target. |
 | Current schema20/schema21 source; schema20 predecessor wheel from `2ee1833` and schema21 candidate wheel `6d13fa9767b99e42a4501c56ef9fff1a07872e03774fda76c729ec0af086395a` from source tree `6f110369bb860148e9ba4df8df1fba0f13d60193` | Schemas20 and21. Unreleased source and local drill artifacts only; no released artifact or installed profile support is established. | No. The current source is not an operator-supported upgrade or rollback artifact. | The 20→21 drill preserved the predecessor image, both proposals and both sealed backups; the schema20 predecessor refused the selected schema21 database with `HFAPI023` before opening SQLite, binding a listener or accessing the archive. Those observations do not authorize deployment. |
+
+The local schema 21 to 22 compatibility drill used predecessor wheel
+`1407a4714e3360fdb06cebd4079013c77b96cff212bf21e8a307c7b0048d457d`
+and candidate wheel
+`b4cc21312861beec13bc9341706ff9de3666a58f256321155adc2b1882a5355d`.
+The original selection, nine lock inodes and queued Sync were traced through
+the protected upgrade. Both sealed backups passed verification. The predecessor
+verified the schema 21 preimage and refused the schema 22 selection with
+`HFAPI023` before a database open, socket bind or archive access. Use the
+compatible preimage for binary rollback under the original fence.
+See [selected schema 21 upgrade](database-operations.md#upgrade-a-selected-schema21-owner).
 
 Before choosing any rollback artifact, stop if a publication, prune or purge
 journal is open, unfinished or conflicts with current/per-SHA references, a

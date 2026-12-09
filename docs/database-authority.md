@@ -452,6 +452,12 @@ granting bytes. A target with unknown independence must run alone. A change
 of domain name on an occupied target requires a drain. Aggregate workflow,
 transfer and hash slots stay charged through uncertainty.
 
+Schema 22 accepts the additional `publication_enrollment` field for an
+enrolled transfer. The issuer matches the digest against the authenticated
+slot and ticket before inserting the original proposal. The allocation and
+its complete proposal commit in the same transaction as the attempt seal.
+The original proposal remains available to stopped-attempt inspection.
+
 The database stores remaining physical bytes independently of its own metadata
 budget. An original attempt can resize its obligation with a fresh live sample
 and its current revision. Shrinking requires verified physical progress or a

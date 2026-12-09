@@ -28,6 +28,7 @@ from hfcache.storage_provider_transport import ProviderBrokerClient
 from hfcache.storage_sql import (
     CAPACITY_SCHEMA_VERSION,
     INITIALIZATION_ABSENCE_VERSION,
+    PUBLICATION_CAPACITY_VERSION,
     SCOPED_JOB_SCHEMA_VERSION,
     TARGET_JOB_SCHEMA_VERSION,
 )
@@ -143,6 +144,7 @@ class SelectedStorageProviderDriver:
                 TARGET_JOB_SCHEMA_VERSION,
                 SCOPED_JOB_SCHEMA_VERSION,
                 CAPACITY_SCHEMA_VERSION,
+                PUBLICATION_CAPACITY_VERSION,
             }
             and self._storage.has_initialization_absence_schema
             and time.monotonic() < until

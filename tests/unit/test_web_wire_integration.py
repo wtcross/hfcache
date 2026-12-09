@@ -3,13 +3,15 @@
 import json
 import os
 import runpy
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = runpy.run_path(str(ROOT / "scripts/check-web-read-fixture.py"))
+FIXTURE_SCRIPT = ROOT / "scripts/check-web-read-fixture.py"
+FIXTURE = runpy.run_path(str(FIXTURE_SCRIPT))
 
 
 @pytest.fixture
@@ -169,7 +171,15 @@ def test_fixture_child_environment_drops_ambient_application_credentials(owner, 
 
 
 def test_roundtrip_corpus_uses_original_models_and_independent_incorrect_values():
-    corpus = FIXTURE["model_corpus"]()
+    # The standalone browser fixture builds all samples in one fresh process.
+    # Keep its real SQLite query budgets and transfer the complete JSON corpus.
+    generate = (
+        "import json, runpy, sys\n"
+        "fixture = runpy.run_path(sys.argv[1])\n"
+        "json.dump(fixture['model_corpus'](), sys.stdout, ensure_ascii=False)\n"
+    )
+    raw = subprocess.check_output([sys.executable, "-IB", "-c", generate, str(FIXTURE_SCRIPT)])
+    corpus = json.loads(raw)
     assert len(corpus["originals"]) >= 200
     assert len(corpus["incorrect"]) == 4
     assert {case["definition"] for case in corpus["originals"]} >= {

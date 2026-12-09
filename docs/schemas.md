@@ -2405,6 +2405,14 @@ The protected retirement ties every parent pin and child challenge to the
 original stopped effect proof and frozen target reconciliation. The whole
 image preserves these records with scheduler cursors and queue reasons.
 
+Schema 22 extends the closed capacity proposal for an enrolled transfer
+with `publication_enrollment`, a 64-character lowercase hexadecimal SHA-256.
+The field is absent on preparation-only transfers and Verify proposals.
+Explicit null, duplicate, unknown or missing keys refuse admission. The
+issuer hashes the complete canonical proposal, including the enrollment
+when present. Existing schema 21 proposal bytes retain their original
+digests. See [scoped capacity and scheduling](database-authority.md#scoped-capacity-and-scheduling).
+
 ### Measured progress and event retention
 
 Migration 8 appends current measurement rows and permanent event-retention floors.

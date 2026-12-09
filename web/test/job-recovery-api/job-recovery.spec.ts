@@ -391,8 +391,12 @@ test("fresh production adapters preserve cancellation, failed-item pins and disa
                 sha,
             })),
         );
-        await control("start-clean-worker");
+        const retryId = text((await output(page, "jobs"))["retry"]);
         await click("Observe current");
+        await expect
+            .poll(async () => (await state(page))["progress"])
+            .toMatchObject({ job: { job_id: retryId, state: "queued" } });
+        await control("run-clean-retry");
         await expect
             .poll(
                 async () =>

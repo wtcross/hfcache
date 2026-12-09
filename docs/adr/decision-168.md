@@ -109,6 +109,14 @@ preserved if its acknowledgement becomes unavailable; subsequent resource reads
 establish the current version rather than silently replaying an edit.
 
 
+The first Library import validates the complete interchange, then commits its
+versions, heads, destinations, ordered children and audit in one guarded
+transaction. When every repository has an empty collection of tags or declared
+dependencies, the corresponding SQL insert can select an empty row source.
+This avoids decoding and joining every repository for an empty child table
+within the writer deadline. Each populated collection still uses the validated
+import, and the original credential-registration fence covers the commit.
+
 Product reads release coherent SQL row snapshots before per-entry DTO construction
 and interchange encoding. Holding a read lease across10,000 model constructions
 can exhaust the read deadline under coverage or load despite a completed query.

@@ -229,7 +229,7 @@ def admit_context(store, *, schema=16):
     )
 
 
-@pytest.mark.parametrize("schema", [16, 19, 20, 21])
+@pytest.mark.parametrize("schema", [16, 19, 20, 21, 22])
 def test_pair_publishes_context_first_and_same_precomputed_admission(store, monkeypatch, schema):
     calls = []
     native = store._publish

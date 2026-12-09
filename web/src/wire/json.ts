@@ -92,6 +92,7 @@ export function hasNativeSourceContext(
 
 /** Counts Unicode scalar values; rejects unpaired UTF-16 surrogates. */
 export function codePointLength(value: string): number {
+    if (!/\P{ASCII}/u.test(value)) return value.length;
     let count = 0;
     for (let index = 0; index < value.length; index++) {
         const unit = value.charCodeAt(index);
@@ -107,6 +108,7 @@ export function codePointLength(value: string): number {
 }
 
 function utf8Length(text: string): number {
+    if (!/\P{ASCII}/u.test(text)) return text.length;
     let length = 0;
     for (const character of text) {
         const point = character.codePointAt(0);
@@ -152,6 +154,7 @@ function preScan(text: string, limits: JsonLimits): void {
     let keys = 0;
     let tokens = 0;
     const delimiters = new Set([",", "]", "}", "[", "{", '"', ":"]);
+    const plainString = /"[^"\\\p{Cc}]*"/uy;
     function token() {
         if (++tokens > limits.maxTokens) throw new WireError("bounds");
     }
@@ -174,23 +177,32 @@ function preScan(text: string, limits: JsonLimits): void {
         } else if (character === '"') {
             token();
             const start = index;
-            let ended = false;
-            while (++index < text.length) {
-                if (text[index] === "\\") index++;
-                else if (text[index] === '"') {
-                    ended = true;
-                    break;
+            plainString.lastIndex = start;
+            let decoded: string | undefined;
+            if (plainString.test(text)) {
+                // utf8Length already checked the literal scalars in this span.
+                index = plainString.lastIndex - 1;
+            } else {
+                let ended = false;
+                while (++index < text.length) {
+                    if (text[index] === "\\") index++;
+                    else if (text[index] === '"') {
+                        ended = true;
+                        break;
+                    }
                 }
+                if (!ended) throw new WireError("json");
+                const value: unknown = JSON.parse(text.slice(start, index + 1));
+                if (typeof value !== "string") throw new WireError("json");
+                codePointLength(value);
+                decoded = value;
             }
-            if (!ended) throw new WireError("json");
-            const value: unknown = JSON.parse(text.slice(start, index + 1));
-            if (typeof value !== "string") throw new WireError("json");
-            codePointLength(value);
             let next = index + 1;
             while (whitespace(text[next])) next++;
             if (text[next] === ":") {
                 const frame = stack.at(-1);
                 if (frame?.kind !== "object") throw new WireError("json");
+                const value = decoded ?? text.slice(start + 1, index);
                 if (frame.keys.has(value)) throw new WireError("duplicate_key");
                 if (++keys > limits.maxKeys) throw new WireError("bounds");
                 frame.keys.add(value);

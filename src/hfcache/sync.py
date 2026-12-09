@@ -397,6 +397,7 @@ def hash_snapshot(
     *,
     identity: RepositoryIdentity,
     known: Mapping[ObjectIdentity, KnownDigest] | None = None,
+    prior_verification_read_bytes: int = 0,
 ) -> HashedSnapshot:
     """Read every newly introduced unique object once (docs/cli.md sync contract).
 
@@ -500,7 +501,7 @@ def hash_snapshot(
             repository_id=identity.id,
             metric="verification_read_bytes",
             delta=0,
-            total=hashed_bytes,
+            total=prior_verification_read_bytes + hashed_bytes,
         )
     )
     return HashedSnapshot(files=tuple(files), hashed_bytes=hashed_bytes, hashed_objects=len(hashed))

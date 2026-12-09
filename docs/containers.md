@@ -611,6 +611,12 @@ four corresponding `first_upgrade_*` digests. Supply 19→20 as the prior
 proposal and 20→21 as the latest. The selected release verifier retains and
 checks every original publication, its predecessor link and both images.
 
+A direct schema 21 to 22 upgrade uses the same single-publication evidence.
+Count every protected publication from the original cutover when selecting
+the approval format. If the installation already has three successive
+upgrade publications, keep its compatible release and complete evidence
+chain pending qualification of a four-publication selector.
+
 The current independently qualified deployment descriptor binds its
 `identity_digest` to the SHA-256 of the approval file's exact bytes. Prepare
 this fresh descriptor with the selected writer's original full root

@@ -381,7 +381,7 @@ def test_concurrent_prepare_joins_the_same_actual_owner(assembly):
     assert [name for name, *_ in assembly.calls] == list(_ROLES)
 
 
-@pytest.mark.parametrize("schema", [17, 18, 19, 20, 21])
+@pytest.mark.parametrize("schema", [17, 18, 19, 20, 21, 22])
 def test_initialization_qualified_named_fixture_captures_optional_program_set(
     assembly, monkeypatch, schema
 ):
@@ -398,7 +398,7 @@ def test_initialization_qualified_named_fixture_captures_optional_program_set(
         lambda selected, release: captured.append((selected, release)),
     )
     runtime.ProtectedNativeFixtureRuntime.prepare(bootstrap, listener)
-    assert captured == ([(bootstrap, artifact)] if schema in {18, 19, 20, 21} else [])
+    assert captured == ([(bootstrap, artifact)] if schema in {18, 19, 20, 21, 22} else [])
 
 
 @pytest.mark.parametrize("fault", [None, "other-unit", "other-api", "other-artifact", "schema17"])

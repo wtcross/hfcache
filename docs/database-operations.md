@@ -450,3 +450,14 @@ attempt holds new allocations until its original producers and effects are
 reconciled. A restart or an elapsed lease never credits its space. A restored
 image retains scheduler state and physical obligations under paused dispatch.
 See [scoped capacity and scheduling](database-authority.md#scoped-capacity-and-scheduling).
+
+## Upgrade a selected schema21 owner
+
+Drain the selected owner and preserve the original protected selection,
+lock and complete verified preimage. Use the protected freeze, prepare and
+publish procedure with the matching maintenance artifacts. Schema 22
+replaces the capacity proposal insertion guard. Previous attempts,
+allocation bytes, digests and retirement obligations retain their identity.
+Renew the protected enrollment for the successor before starting its API
+or provider. Binary rollback requires the verified compatible preimage
+under the original fence with intervening work reconciled.

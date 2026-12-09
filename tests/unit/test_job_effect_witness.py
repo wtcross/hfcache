@@ -1,9 +1,13 @@
 """Fresh original pidfs, peer, execution and hidden-kernel witness boundaries."""
 
 import os
+import shutil
 import signal
 import socket
+import subprocess
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -30,6 +34,38 @@ from hfcache.job_target_recovery_runner import _stopped_children
 from hfcache.storage_provider_bootstrap import ProviderBootstrapSettings
 from tests.unit.test_archive_scope import _scope
 from tests.unit.test_job_controller import _worker
+
+
+def test_confined_witness_reads_live_original_table_and_refuses_changed_namespace(tmp_path):
+    """ADR184 checks the original and current tables after Landlock denies proc namespace links."""
+    unshare = shutil.which("unshare")
+    if unshare is None:
+        pytest.skip("private PID and mount namespace fixture requires util-linux unshare")
+    namespace = [
+        unshare,
+        "--user",
+        "--map-root-user",
+        "--mount",
+        "--pid",
+        "--fork",
+        "--mount-proc",
+        "--propagation",
+        "private",
+    ]
+    if subprocess.run(
+        [*namespace, "true"], capture_output=True, timeout=10, check=False
+    ).returncode:
+        pytest.skip("private PID and mount namespaces unavailable")
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/effect_witness_mount_table.py"
+    result = subprocess.run(
+        [*namespace, sys.executable, "-B", str(fixture), str(tmp_path / "mount")],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_original_kernel_peer_and_pid_survive_socket_alias_but_not_process_death(

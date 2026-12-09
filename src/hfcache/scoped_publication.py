@@ -181,6 +181,7 @@ def publish_joined(  # noqa: PLR0913 - original issuer, joined data, frozen inte
             hashes,
             require_original=current,
             cache_ready=cache_ready,
+            joined_hash_bytes=receipt.hashed_bytes,
         )
     downloaded_at = transaction.journal.checkpoints[1].recorded_at
     transaction.checkpoint(

@@ -208,7 +208,7 @@ status and current-contract links before applying a historical choice.
 | 141 | [Separate privileged host administration from the unprivileged API](decision-141.md) |
 | 142 | [Capture publication-bound inert README presentation records](decision-142.md) |
 | 143 | [Keep strict web assets separate from Python runtime and require real acceptance](decision-143.md) |
-| 145 | [Derive precise browser contracts and preserve numeric source before decoding](decision-145.md) |
+| 145 | [Derive precise browser contracts and preserve numeric source before decoding](decision-145.md), including [bounded string scanning](decision-145.md#browser-string-scanning-2026-12-08) |
 | 146 | [Verify one protected administrator without widening legacy credential classes](decision-146.md) |
 | 147 | [Serve a bounded authenticated UI artifact with an independent bootstrap](decision-147.md) |
 | 148 | [Configure socket ownership separately from inherited listener credentials](decision-148.md) |
@@ -233,7 +233,7 @@ status and current-contract links before applying a historical choice.
 | 169 | [Separate credential registration stability from snapshot reads](decision-169.md) |
 | 170 | [Keep strict writer authorization stable across SQL units](decision-170.md) |
 | 171 | [Preserve target identity separately from desired and actual placement](decision-171.md) |
-| 172 | [Realize approved storage through a separate constrained provider](decision-172.md) |
+| 172 | [Realize approved storage through a separate constrained provider](decision-172.md), including [parsing repeated kernel observations](decision-172.md#parsing-repeated-kernel-observations) |
 | 173 | [Add storage authority beside the legacy target projection](decision-173.md) |
 | 174 | [Requalify selected schema upgrades through frozen authority transitions](decision-174.md) |
 | 175 | [Freeze approved archive subdirectories and explicit initialization permission](decision-175.md) |
@@ -245,6 +245,6 @@ status and current-contract links before applying a historical choice.
 | 181 | [Provision owned NFS fixtures before Library adoption under separate custody](decision-181.md) and [observe a direct export from the writer](decision-181.md#observe-one-direct-export-creation-from-the-writer) |
 | 182 | [Register a stock rootless owner through a separately enrolled system service](decision-182.md), with separate qualification and original-lock transfer deadlines |
 | 183 | [Keep managed mount ownership with the selected controller during target jobs](decision-183.md) |
-| 184 | [Separate ownership of archive effects from durable scheduling](decision-184.md) |
+| 184 | [Separate ownership of archive effects from durable scheduling](decision-184.md), including the enrolled publication proposal in the capacity ledger |
 | 185 | [Consumer serving is loopback-only unless wider exposure is explicit](decision-185.md) |
 | 186 | [Abort a captured first realization before validator launch](decision-186.md) |

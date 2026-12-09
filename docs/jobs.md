@@ -209,6 +209,11 @@ scope can declare its exact final read total, including zero; that fact does not
 establish publication or job success. Transfer and verification remain separate
 per item, including when prefetch overlaps hashing another item.
 
+A scoped Sync reads the joined spool and independently hashes the landed cache
+objects. Both reads contribute to the same item's verification progress. The
+cache pass combines the joined receipt's measured hash bytes with its own
+actual reads when declaring the final total.
+
 Byte counters use canonical decimal strings from 0 through 18446744073709551615
 on the public and worker transports and in SQL. Do not convert them through a
 floating-point number. Totals are explicit null until supported; counters are

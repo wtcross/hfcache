@@ -465,6 +465,12 @@ def test_twenty_held_read_slots_leave_only_explicit_control_headroom(tmp_path):
         control_headroom=4,
         options=PressureOptions(progress_interval=0.01, cas_interval=0.01),
     ) as pressure:
+        # Warm one additional SQLite connection per round so cold setup for later
+        # readers cannot consume the first measured snapshot's query budget.
+        for count in range(1, pressure.diagnostic_read_calls + 1):
+            with ExitStack() as warm:
+                for _ in range(count):
+                    warm.enter_context(pressure.index.snapshot())
         with ExitStack() as held:
             for _ in range(20):
                 snapshot = held.enter_context(pressure.index.snapshot())

@@ -247,6 +247,16 @@ strong ETag, immutable commit and exact length for each direct member. The
 joined byte digest remains the archive's independent integrity measurement.
 An existing preparation receipt conveys no publication authority.
 
+The schema 22 capacity proposal accepts the publication slot's original
+enrollment digest as one additional field on a transfer. The issuer checks
+it against the ticket and the protected slot before sealing the claim. The
+database retains the complete canonical proposal and its digest alongside
+the allocation. Stopped inspection reads those original bytes. Inferring
+enrollment from a later slot or dropping it from a stored proposal would
+break that chain. Preparation and Verify retain their schema 21 shapes.
+The protected upgrade replaces the insertion guard and preserves all
+existing allocation rows and migration checksums.
+
 The issuer increments the target catalog version at acknowledgement of each
 reference or catalog commit while it still holds the commit range. Catalog
 samples taken during the reference write cannot authorize a later catalog
@@ -262,3 +272,33 @@ This extends [AD-17](ad-17.md) and [decision 183](decision-183.md) with
 requirements for narrowing execution. Both existing runtime exclusions remain
 in force. See the [phase compatibility tests](../../tests/unit/test_archive_ownership_contract.py)
 and [command service](../../src/hfcache/services/commands.py).
+
+## Confined observation of the original host mount table
+
+The privileged witness establishes PID 1's PID and mount namespace identities
+on both sides of opening its read-only `/proc/1/mountinfo` descriptor, before
+applying Landlock. Linux binds that open file to the process root and mount
+namespace. Rewinding and reading it measures the live table in the originally
+qualified namespace. The open descriptor keeps that namespace and root pinned.
+
+After confinement the witness checks its own original PID namespace and boot.
+For each challenge it compares bounded reads of the original kernel table
+with fresh reads from PID 1, before and after checking all required projections.
+The full mount IDs and records must agree. This detects a changed namespace
+even when its mount paths and exports look identical. The witness declines the
+challenge on a read failure, a changed source or an unstable table. Landlock
+continues to deny inspection of another process's namespace links.
+
+The named disposable issuer may retain bounded diagnostic locations for
+refused planning and claims. The original server still closes a rejected
+exchange and counts it. A diagnostic identifies compiled application code
+in the selected capsule. Request contents, exception text and local variables
+stay private. Job state, physical retirement and disposition each require
+their own evidence.
+
+The joined spool and the materialized cache copy require independent content
+checks. The worker retains their measured bytes in the same attempt and item.
+The final content-read total includes the authenticated spool hash count and
+the bytes actually hashed in the cache pass. The cache journal continues to
+describe the cache pass itself. The worker still refuses a final denominator
+that differs from its accumulated reads.

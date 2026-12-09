@@ -145,6 +145,7 @@ def materialize_joined(  # noqa: PLR0913 - original plan, descriptor, hashes and
     *,
     require_original: Callable[[], None],
     cache_ready: Callable[[], None] | None = None,
+    joined_hash_bytes: int = 0,
 ) -> tuple[Path, HashedSnapshot]:
     if payload.size != plan.logical_bytes or len(hashes) != len(plan.members):
         raise JobProtocolError
@@ -162,7 +163,12 @@ def materialize_joined(  # noqa: PLR0913 - original plan, descriptor, hashes and
         raise JobProtocolError
     if cache_ready is not None:
         cache_ready()
-    landed = hash_snapshot(snapshot, plan.members, identity=plan.scope.identity)
+    landed = hash_snapshot(
+        snapshot,
+        plan.members,
+        identity=plan.scope.identity,
+        prior_verification_read_bytes=joined_hash_bytes,
+    )
     if tuple(f.sha256 for f in landed.files) != hashes:
         raise JobProtocolError
     current()

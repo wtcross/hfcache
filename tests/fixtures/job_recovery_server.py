@@ -66,6 +66,7 @@ _ACTIONS = frozenset(
         "start-failed-worker",
         "start-clean-worker",
         "start-held-worker",
+        "run-clean-retry",
         "release-worker",
         "change-library",
         "restart-controller",
@@ -617,27 +618,38 @@ class RecoveryFixture(ObservationFixture):
         if result == "hold":
             raise RuntimeError
 
+    def _start_worker(self, action):
+        if self.supervisor is not None and self.supervisor.is_alive():
+            raise RuntimeError
+        pending = [header for header in self.jobs.list(limit=16).jobs if header.terminal is None]
+        if len(pending) != 1:
+            raise RuntimeError
+        job_id = pending[0].job_id
+        if action == "run-clean-retry" and self.jobs.outcome(job_id).retry_of is None:
+            message = "Expected a linked retry"
+            raise RuntimeError(message)
+        self.controller.resume()
+        if action == "run-clean-retry":
+            self._supervise("clean", job_id)
+            if self.errors or self.jobs.get(job_id).job.state.value != "succeeded":
+                message = "The owned retry did not join with a successful outcome"
+                raise RuntimeError(message)
+            return
+        kind = {
+            "start-failed-worker": "failed",
+            "start-clean-worker": "clean",
+            "start-held-worker": "held",
+        }[action]
+        self.supervisor = threading.Thread(
+            target=self._supervise,
+            args=(kind, job_id),
+            name="owned-recovery-worker-supervisor",
+        )
+        self.supervisor.start()
+
     def control(self, action):
-        if action.startswith("start-"):
-            if self.supervisor is not None and self.supervisor.is_alive():
-                raise RuntimeError
-            pending = [
-                header for header in self.jobs.list(limit=16).jobs if header.terminal is None
-            ]
-            if len(pending) != 1:
-                raise RuntimeError
-            self.controller.resume()
-            kind = {
-                "start-failed-worker": "failed",
-                "start-clean-worker": "clean",
-                "start-held-worker": "held",
-            }[action]
-            self.supervisor = threading.Thread(
-                target=self._supervise,
-                args=(kind, pending[0].job_id),
-                name="owned-recovery-worker-supervisor",
-            )
-            self.supervisor.start()
+        if action.startswith("start-") or action == "run-clean-retry":
+            self._start_worker(action)
         elif action == "release-worker":
             snapshot = self.status()
             active = [entry for entry in self.workers if entry["process"].poll() is None]

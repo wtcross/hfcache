@@ -360,6 +360,18 @@ return to global operation, original process/descendant joins and physical
 reconciliation. Installed qualification must independently exercise this
 inhibition with real legacy credentials and the actual selected export.
 
+When provider validation needs temporary service-account search permission,
+place the grant on a Root-owned local parent in the disposable reservation.
+The role jail projects each authorized target below its own traversable
+ancestry. Before enrolling workers, retire both original validators, hold
+the original interlock and remove the temporary grant. Before and after
+removal, inspect each legacy task's descriptors, working directory, root
+and mappings for retained access. Prove host denial and access in the
+private role views with their actual credentials. Keep host access closed
+throughout admission and drain.
+The [installed fixture procedure](../tests/fixtures/cnc005/README.md#close-host-access-before-enrolling-the-workers)
+records the protected inputs and sequence.
+
 Serial execution is the default. A protected switch in a commissioned native
 cohort must pause new admissions and claims, stop activation, drain the actual
 writer, verifier, provider/borrowers and all descendants, and reconcile original
@@ -386,6 +398,11 @@ receipt after revalidating the original peers and complete target alias
 inventory. The issuer independently checks both original pidfs objects,
 the live guard FLOCK and same-UID allocator. The observer provides no
 target paths, descriptors or operation authority to the caller.
+At startup the observer qualifies PID 1's original namespaces around opening
+its read-only kernel mount table. After confinement it reads this live table
+and a freshly opened PID 1 table on both sides of each projection check.
+An unstable or different table keeps admission closed. Preserve the original
+observer when diagnosing an unanswered challenge.
 The optional `--witness-unit` and `--witness-socket` enrollment arguments
 must identify the original Root service running the installed
 `hfcache.job_effect_witness` module with `--bootstrap`, `--execution`
@@ -523,6 +540,8 @@ Include both fragments, the effect launcher, the independent read-only observer
 template and its ioctl launcher in the protected qualification. Apply the persistent
 activation inhibitor to the stable role owners and the dedicated UID issuer. The
 numbered slots and observer instances need to start under that same execution.
+Set `--effect-slots` to the same count on the supervisor and each numbered
+unit. Two simultaneous seats require count `2` with seat numbers `0` and `1`.
 
 For a publication writer, invoke the same commissioning entry with `run-seat`,
 `--profile native-scoped-unit-publication-v1`, the zero-based `--seat`, the
@@ -535,3 +554,8 @@ exact attempt. Only a fresh reply from the original API confirming the same SQL
 retirement and release of all original physical reservations permits the next
 activation. A paused or draining execution stops replenishment. A missing receipt,
 changed input or unresolved recovery leaves that seat held for its original owner.
+
+For a disposable transfer qualification, start the fixture Hub on the HTTPS
+endpoint in the installed writer configuration. Check the selected repository's
+metadata with the case certificate before submitting a Sync.
+See the [installed workload procedure](../tests/fixtures/cnc005/README.md#start-the-fixture-hub).

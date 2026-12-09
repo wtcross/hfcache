@@ -29,6 +29,7 @@ from hfcache.job_effect_protocol import (
 from hfcache.job_effect_recovery import PhysicalInspection, observe_workspace
 from hfcache.job_execution import (
     ExecutionHooks,
+    ExecutionProgress,
     LibraryMetadataEntry,
     LibraryMetadataSnapshot,
     execution_hooks,
@@ -245,6 +246,7 @@ def _exercise(path, conflict):  # noqa: PLR0915 - follow both journals through t
         config = _config(layout, plan)
         started = datetime.now(UTC)
         recorded = []
+        progress: list[ExecutionProgress] = []
         hooks = ExecutionHooks(
             config_fingerprint=config.fingerprint(),
             transaction=recorded.append,
@@ -253,6 +255,7 @@ def _exercise(path, conflict):  # noqa: PLR0915 - follow both journals through t
             metadata=LibraryMetadataSnapshot(schema_version=1, observed_at=started, entries=()),
             resolved=lambda *_args: None,
             checkpoint=checkpoints.append,
+            progress=progress.append,
         )
         inventory = _inventory(plan, config)
         patch.setattr(scoped_sync_run, "original_inventory", lambda *_args: inventory)
@@ -274,6 +277,15 @@ def _exercise(path, conflict):  # noqa: PLR0915 - follow both journals through t
             )
             assert recorded == [run_transaction_id(plan.transaction_id)]
             plan, stage, data, receipt, permit = _joined(layout, plan, data, config.fingerprint())
+            hooks.record_progress(
+                ExecutionProgress(
+                    plan.scope.repository_type,
+                    plan.scope.repository_id,
+                    "verification_read_bytes",
+                    receipt.hashed_bytes,
+                    None,
+                )
+            )
 
             def run():
                 return scoped_publication.publish_joined(
@@ -297,6 +309,11 @@ def _exercise(path, conflict):  # noqa: PLR0915 - follow both journals through t
                 assert plan_recovery(layout, stale_staging_age_hours=0).blocked
             else:
                 manifest = run()
+                reads = [event for event in progress if event.metric == "verification_read_bytes"]
+                assert sum(event.delta for event in reads) == receipt.hashed_bytes + len(data)
+                assert [event.total for event in reads if event.total is not None] == [
+                    sum(event.delta for event in reads)
+                ]
                 ref = read_reference(layout, layout.repository(plan.scope.identity).current_ref)
                 assert ref.publication_id == manifest.publication_id
                 assert (layout.published / ref.tree / plan.members[0].path).read_bytes() == data

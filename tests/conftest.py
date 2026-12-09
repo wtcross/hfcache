@@ -15,6 +15,7 @@ import pytest
 from hfcache.redaction import clear_registered_secrets
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 _AMBIENT_HUB_VARS = (
@@ -32,6 +33,13 @@ _AMBIENT_HUB_VARS = (
     "HF_ENDPOINT",
     "HF_HUB_OFFLINE",
 )
+
+
+@pytest.fixture(name="monkeypatch")
+def _patches_within_test_directory(tmp_path: Path) -> Iterator[pytest.MonkeyPatch]:
+    """Restore process-wide fault injections before pytest cleans up tmp_path."""
+    with pytest.MonkeyPatch.context() as patches:
+        yield patches
 
 
 @pytest.fixture(autouse=True)

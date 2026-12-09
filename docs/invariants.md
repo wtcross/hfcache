@@ -1390,7 +1390,8 @@ rollback prerequisites and preservation of unknown original outcomes.
   audited Python authorities. Require serialized fields, reject unknown versions
   and forbidden keys, preserve omitted/null/false/zero distinctions and fail
   generation on unsupported schema or unaudited semantic changes. Bound UTF-8,
-  nesting and work; reject duplicate decoded keys and invalid Unicode. Validate
+  nesting and work. Reject invalid Unicode and duplicate keys across literal
+  and escaped spellings. Charge the byte budget before use. Validate
   original numeric source and safe integer bounds before conversion or display.
   Domain failure, validated partial evidence, API problem, malformed protocol,
   transport failure and unavailable observation remain distinct; none creates
@@ -1745,6 +1746,12 @@ charge to the sealed claim. The selected writer accounts for every potentially
 shared capacity domain and the aggregate worker budgets before granting a
 physical phase. Planning tickets grant no phase or write rights. A stopped
 worker retains its charge through independent producer and target reconciliation.
+The confined activation witness ties fresh PID 1 mount records to the live
+kernel table of its originally qualified host namespace. Both full tables and
+the original actor and guard checks must agree through each challenge.
+An enrolled publication transfer must retain its original enrollment digest
+in the immutable capacity proposal through attempt seal, backup and stopped
+inspection. Preparation and Verify retain their original proposal shapes.
 Orderly shutdown retains its control and worker reporting
 channels until the handback is settled in global mode. See
 [archive ownership](archive-ownership.md) and
@@ -1865,6 +1872,8 @@ deployment path/mount/descriptor isolation or authorize profile selection.
 Progress is measured work, separate from integrity success and terminal outcome.
 Exact byte counters and explicit unknown totals survive transport without numeric
 rounding. Bounded coalescing cannot delay effect-bearing phase or outcome facts.
+For an enrolled publication, the final content-read total combines the joined
+spool hash reads with the independent cache hash reads for the same item.
 Await joined producers and seal the original attempt's progress and callbacks
 before its final outcome. A closed callback cannot change a completed outcome
 or a successor lease. The original companion flock covers outcome or drain
@@ -1887,7 +1896,10 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   move/delete existing copies. Referenced target identity survives retirement.
   Registration is local SQL; separate typed bounded provider work proves approved
   NFS source/root, sentinel and hardlink/rename semantics before realization and
-  mutation. Missing/aliased/overlapping/wrong bindings never fall back locally or
+  mutation. Each required mount-table observation reads the selected kernel view
+  afresh. Only complete identical bytes in the same parser mode can reuse a
+  successful immutable parse within [decision 172's bounds](adr/decision-172.md#parsing-repeated-kernel-observations).
+  Missing/aliased/overlapping/wrong bindings never fall back locally or
   initialize from missing identity. Disable/retire/unmount requires drained work,
   reconciled effects and proven stopped/fenced executors. Timeouts cannot prove
   blocked NFS I/O ended. The global profile has one mutation slot. A commissioned
@@ -1923,7 +1935,7 @@ Prefix pruning preserves compact identities/outcomes and unexplained evidence.
   installation receipt to a separate client observation of the exact direct
   mount. Its storage identity, sentinel and executor drain require live proof.
   Registered native initialization requires the complete protected
-  three-role program enrollment, a selected owner on schema 18 through 21, and fresh
+  three-role program enrollment, a selected owner on schema 18 through 22, and fresh
   policy-scoped readiness of the original registration. An existing-child
   terminal refusal binds the original stopped pre-mkdir creator and the
   separately stopped release of its same parent control mount before SQL

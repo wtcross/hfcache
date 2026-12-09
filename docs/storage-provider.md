@@ -248,7 +248,7 @@ initialization evidence before performing normal sentinel/semantic validation.
 Only that separate validation can report Ready. Receipt bytes, observed absence
 or a missing sentinel cannot construct any of the live phase capabilities.
 
-The ordinary native API requires a selected owner on schema 18 through 21 and a fresh, separately
+The ordinary native API requires a selected owner on schema 18 through 22 and a fresh, separately
 authenticated initialization capability before admitting a new request or
 offering a queued request. The capability requires a qualified receiver for
 the entire control and archive sequence and the complete optional group of
@@ -843,6 +843,12 @@ by the provider and the capsule.
 | Original archive mutation lease | Separately approved existing local `bootstrap.archive_lock` and its captured device and inode, distinct from both API registration locks |
 | Provider source and inputs | Captured Root stdlib source closure, separately approved Program2, the private Root `state/provider-effects/` leaf opened by `ProviderEffectJournal.for_native_fixture`, and the existing Root `bootstrap.runtime_directory/payloads` input store |
 | Ordinary mount helper, when qualified | Captured preparation and fixed ordinary-effect programs, one prepared executor, shared input store and cgroup parent, and the actual host system-manager session |
+
+When an enrolled writer loses a plan or claim reply, inspect the original
+named issuer's journal for `event=fixture.effect_refused`. Match its native
+thread and source lines to the qualified capsule. The fixture records up to
+four distinct refusal locations for each operation. Check the original
+admission, SQL and executor evidence before disposition.
 
 For a database-backed fixture, place these siblings beneath a dedicated
 local Root-owned directory, for example under `/var/lib`. The policy reader

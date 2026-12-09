@@ -49,8 +49,8 @@ The provider-neutral gate checks the lock, synchronizes the locked environment,
 checks Ruff formatting and lint, checks Pyrefly types, validates documentation,
 runs offline pytest, builds the distribution and smoke-installs locked base,
 server and server-plus-MCP wheels. `--with-build` adds isolated wheel-install
-tests. The current browser workspace is validated through the required web
-checks below.
+tests. For a disconnected builder, first [qualify the wheel resolver cache](#offline-wheel-installation).
+The current browser workspace is validated through the required web checks below.
 
 `--require-web` first requires the web package manifest, frozen pnpm lock,
 TypeScript configuration, Node, pnpm, Caddy, NSS `certutil` and OpenSSL. It
@@ -90,6 +90,31 @@ Application safety checks raise exceptions instead of relying on assertions.
 Keep durable-format golden fixtures and checkpoint-contract tests synchronized
 with their contracts. Specialized test dependencies require a concrete test
 that cannot be expressed cleanly with pytest fixtures and deterministic doubles.
+
+### Offline wheel installation
+
+The clean-install test resolves the dependencies declared by the built wheel.
+The locked development environment can work even when the offline resolver
+lacks registry metadata. During provisioning, use the builder's registry,
+cache and Python 3.14 to install the wheel with the locked base versions.
+Then install it into a second empty environment with networking disabled.
+
+```bash
+wheel_check_dir=$(mktemp -d)
+uv build --wheel --out-dir "$wheel_check_dir"
+uv export --locked --no-dev --no-emit-project --no-hashes \
+  --format requirements-txt --output-file "$wheel_check_dir/base.txt" >/dev/null
+uv venv --python 3.14 "$wheel_check_dir/provision"
+UV_OFFLINE=0 uv pip install --python "$wheel_check_dir/provision/bin/python" \
+  --constraint "$wheel_check_dir/base.txt" "$wheel_check_dir"/hfcache-*.whl
+uv venv --offline --python 3.14 "$wheel_check_dir/verify"
+uv pip install --offline --python "$wheel_check_dir/verify/bin/python" \
+  "$wheel_check_dir"/hfcache-*.whl
+uv pip check --offline --python "$wheel_check_dir/verify/bin/python"
+```
+
+The second installation exercises the same resolver path as the full
+gate's wheel smoke. A failed smoke log includes the installer's diagnostics.
 
 ## Web workspace
 
@@ -178,10 +203,30 @@ working set of a complete previous run, leaving room for build, browser and
 retained failure output. The probe reports current load for this check.
 
 Set `PYTEST_ADDOPTS=--basetemp=/short/owned/p` using that fresh local path.
+To reclaim passing test directories during a long run, append
+`-o tmp_path_retention_policy=failed` to `PYTEST_ADDOPTS`. The shared
+`monkeypatch` fixture restores filesystem and descriptor fault injections
+before pytest removes the test directory. Keep the failed directories
+with the invocation log.
 For a constrained CPU allocation `VITEST_MAX_WORKERS=2` limits component
-workers. Run `scripts/check.sh --require-web --with-build` and retain its
+workers. To qualify a worker count, run `pnpm --dir web run test:component`
+with the full coverage inventory and inspect both the per-test and combined
+subprocess results. Sample delivered CPU during that command, including
+guest steal time on a virtual machine. An idle sample before startup measures
+only that interval. Run `scripts/check.sh --require-web --with-build` and retain its
 complete log, exit status, tree and material environment. A failure before a
 later stage leaves that stage untested in that invocation.
+
+For a component that opens a repository asynchronously, the mounted component's
+original read promise identifies when its initial evidence has settled. Hold
+the fixture transport response to assert the loading screen, then release it
+and join that promise before checking the published view.
+
+For an inherited-listener test failure, the child reports its last startup
+phase before the client sends its first request. `I` means the interpreter
+entered the fixture, `S` means server imports finished, and `R` means the
+real server completed listener startup. Preserve that phase and the child
+output when investigating a missed deadline.
 
 Run individual stages with:
 

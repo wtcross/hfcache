@@ -11,12 +11,14 @@ from __future__ import annotations
 import ctypes
 import fcntl
 import json
+import logging
 import os
 import re
 import stat
 import sys
 import threading
 import tomllib
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -28,7 +30,8 @@ from hfcache.errors import SafetyError
 from hfcache.server_config import validate_server_config_mapping
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
+    from types import TracebackType
 
     from hfcache.api.lifecycle import HeldInstanceLock
     from hfcache.authority_runtime import AuthorityRuntime
@@ -105,6 +108,44 @@ def _full(info: os.stat_result) -> tuple[int, ...]:
         info.st_mtime_ns,
         info.st_ctime_ns,
     )
+
+
+def effect_refusal_observer() -> Callable[[str, int, TracebackType | None], None]:
+    """Keep bounded source locations from the named fixture's authenticated job exchanges."""
+    package = Path(__file__).parent
+    reported: dict[str, set[tuple[str, ...]]] = {"plan_effect": set(), "claim_effect": set()}
+    lock = threading.Lock()
+
+    def observe(action: str, pid: int, trace: TracebackType | None) -> None:
+        if action not in reported:
+            return
+        sites: deque[str] = deque(maxlen=2)
+        while trace is not None:
+            path = Path(trace.tb_frame.f_code.co_filename)
+            if path.parent == package and re.fullmatch(r"[a-z][a-z0-9_]{0,63}\.py", path.name):
+                sites.append(f"{path.name}:{trace.tb_lineno}")
+            trace = trace.tb_next
+        if not sites:
+            return
+        location = tuple(sites)
+        with lock:
+            seen = reported[action]
+            if location in seen or len(seen) >= 4:
+                return
+            seen.add(location)
+        logging.getLogger(__name__).warning(
+            "fixture.effect_refused",
+            extra={
+                "fields": {
+                    "action": action,
+                    "peer_pid": pid,
+                    "location": "/".join(location),
+                    "thread": threading.get_native_id(),
+                }
+            },
+        )
+
+    return observe
 
 
 class HeldNativeIssuerFixtureStartup:
@@ -230,10 +271,10 @@ class HeldNativeIssuerFixtureStartup:
         return scope
 
     def _capture_worker_enrollment(self) -> None:
-        from hfcache.storage_sql import CAPACITY_SCHEMA_VERSION  # noqa: PLC0415
+        from hfcache.storage_sql import PUBLICATION_CAPACITY_VERSION  # noqa: PLC0415
 
         identity = decode_marker(self.selection).selection
-        _need(identity is not None and identity.schema_version == CAPACITY_SCHEMA_VERSION)
+        _need(identity is not None and identity.schema_version == PUBLICATION_CAPACITY_VERSION)
         self._capture_file(self._worker_qualification_path, protected=True)
         original = self.state.parent / "bootstrap.json"
         self._capture_file(original, protected=True)

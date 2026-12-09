@@ -56,7 +56,7 @@ def checked(argv: list[str], *, cwd: Path, env: dict[str, str], log: Path) -> No
                 child.wait(timeout=5)
             raise
     if status:
-        message = f"Owned tool failed with exit {status}; retained {log.name}"
+        message = f"Owned tool failed with exit {status}. Retained log at {log}"
         raise ValueError(message)
 
 

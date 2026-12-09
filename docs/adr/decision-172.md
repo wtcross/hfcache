@@ -48,3 +48,13 @@ domain and all existing policy/spec digests at their defaults.
 
 [Decision176](decision-176.md) specifies the separate sealed provider lane,
 native global exclusion, reserved outcome capacity and stopped-custody seam.
+
+## Parsing repeated kernel observations
+
+Each observer reads its required kernel views at every observation. The parser
+may reuse the frozen records from a successful parse when the complete bytes
+and the native or rootless parsing mode agree. Retain at most four tables per
+process, each at most 32 KiB and 128 rows. Larger tables follow the full parser.
+The same mount path can change mounts, flags or propagation between two reads.
+Every caller still establishes its original namespace, filesystem and owner
+and compares the records required at that point.

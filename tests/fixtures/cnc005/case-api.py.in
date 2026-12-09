@@ -6,13 +6,16 @@ import os
 import re
 import select
 import socket
+import ssl
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 CASE = '@CASE@'
@@ -30,6 +33,60 @@ MANAGED = 'CNC-005 disposable test-4'
 
 def doc(name):
     return json.loads((EVIDENCE / f'{name}.json').read_bytes())
+
+
+def checked_input(path, owner, mode):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, 'rb') as stream:
+        before = os.fstat(stream.fileno())
+        assert stat.S_ISREG(before.st_mode) and stat.S_IMODE(before.st_mode) == mode
+        assert before.st_uid == owner and before.st_nlink == 1 and path.resolve() == path
+        raw = stream.read(65537)
+        after = path.lstat()
+        assert len(raw) == before.st_size <= 65536 and os.path.samestat(before, after)
+        assert before.st_ctime_ns == after.st_ctime_ns
+        return raw
+
+
+def hub_endpoint():
+    source = FIXTURE / 'archive.toml'
+    server = tomllib.loads(checked_input(BASE / 'state/issuer-fixture-server.toml', 0, 0o440).decode())
+    assert server['archive_config'] == str(source)
+    raw = checked_input(source, UID, 0o600)
+    config = tomllib.loads(raw.decode())
+    assert config['storage']['archive_id'] == ARCHIVES['original']
+    assert config['storage']['archive_root'] == '/run/hfcache-stage3-fixture-@HOLDER@/managed/binding-0'
+    assert config['hub']['token_mode'] == 'disabled'
+    endpoint = config['hub']['endpoint']
+    port = urlsplit(endpoint).port
+    if not port or endpoint != f'https://127.0.0.1:{port}':
+        raise ValueError('Expected the commissioned loopback TLS Hub endpoint')
+    certificate = checked_input(BASE / 'hub.crt', 0, 0o440)
+    return {
+        'case': CASE, 'artifact': '@ARTIFACT@', 'endpoint': endpoint, 'port': port,
+        'configuration_sha256': hashlib.sha256(raw).hexdigest(),
+        'certificate_sha256': hashlib.sha256(certificate).hexdigest(),
+    }, certificate
+
+
+def check_hub_repository(repository):
+    assert re.fullmatch(rf'hfcache-cnc5-{CASE}/model-[a-f]-(single|private)', repository)
+    selected, certificate = hub_endpoint()
+    trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    trust.load_verify_locations(cadata=certificate.decode('ascii'))
+    connection = http.client.HTTPSConnection('127.0.0.1', selected['port'], context=trust, timeout=5)
+    try:
+        connection.request('GET', f'/api/models/{repository}/revision/main')
+        response = connection.getresponse()
+        raw = response.read(65537)
+        assert response.status == 200 and len(raw) <= 65536
+        metadata = json.loads(raw)
+        assert metadata['id'] == repository and re.fullmatch('[a-f0-9]{40}', metadata['sha'])
+        (file,) = metadata['siblings']
+        assert file['rfilename'] == 'config.json' and type(file['size']) is int and file['size'] > 0
+        return selected | {'repository': repository, 'commit': metadata['sha'], 'bytes': file['size']}
+    finally:
+        connection.close()
 
 
 def evidence(name, value):
@@ -121,16 +178,19 @@ class API:
     def target(self, target):
         return self.request('GET', f'{TARGETS}/{target}', admin=True)
 
-    def operation(self, name, target, action):
+    def operation(self, name, target, action, *, observe_only=False):
         state = self.target(target)
         if (EVIDENCE / f'{name}-request.json').exists():
             admitted = doc(f'{name}-request')
         else:
+            if observe_only:
+                raise ValueError(f'Original admission receipt is missing for {name}')
             admitted = self.request('POST', f'{TARGETS}/{target}/operations', {
                 'action': action, 'expected_version': state['version'], 'expected_spec_version': state['spec_version']},
                 admin=True, key=name, status=202)
             assert admitted['target_id'] == target and admitted['archive_id'] == state['archive_id'] and admitted['action'] == action
             evidence(f'{name}-request', admitted)
+        assert (admitted['target_id'], admitted['archive_id'], admitted['action']) == (target, state['archive_id'], action)
         operation_id = admitted['operation_id']
         assert re.fullmatch('[a-f0-9]{32}', operation_id)
         deadline = time.monotonic() + 480
@@ -152,22 +212,26 @@ class API:
         return current
 
 
-def targets(api):
+def targets(api, *, observe_only=False):
     profile = api.request('GET', TARGETS + '/profile', admin=True)
     assert profile['original_archive_id'] == ARCHIVES['original'] and profile['provider_operations_available']
     original = api.target('default')
     assert original['archive_id'] == ARCHIVES['original']
     if not (EVIDENCE / 'original-bound.json').exists():
+        if observe_only:
+            raise ValueError('Original binding receipt is missing')
         bound = api.request('POST', TARGETS + '/default/bind', {'expected_version': original['version'],
                             'expected_spec_version': original['spec_version'], 'binding_id': 'original'}, admin=True)
         evidence('original-bound', bound)
-    api.operation('original-validated', 'default', 'validate')
+    api.operation('original-validated', 'default', 'validate', observe_only=observe_only)
     if not (EVIDENCE / 'managed-registration.json').exists():
+        if observe_only:
+            raise ValueError('Managed registration receipt is missing')
         offered = api.request('POST', TARGETS, {'binding_id': 'test-4', 'name': MANAGED,
                               'expected_archive_id': ARCHIVES['managed']}, admin=True)
         evidence('managed-registration', offered)
     managed = doc('managed-registration')['target_id']
-    api.operation('managed-realized', managed, 'realize')
+    api.operation('managed-realized', managed, 'realize', observe_only=observe_only)
     for label, target in (('original', 'default'), ('managed', managed)):
         spec = api.request('GET', f'{TARGETS}/{target}/spec-identity', admin=True)
         assert spec['archive_id'] == ARCHIVES[label]
@@ -177,5 +241,9 @@ def targets(api):
 if __name__ == '__main__':
     if sys.flags.optimize or not sys.flags.isolated or not sys.flags.no_site:
         raise RuntimeError('Use the isolated protected interpreter')
-    assert os.getresuid() == (0, 0, 0) and sys.argv[1:] == ['targets']
-    targets(API())
+    assert os.getresuid() == (0, 0, 0)
+    if sys.argv[1:] == ['hub-endpoint']:
+        print(json.dumps(hub_endpoint()[0], sort_keys=True))
+    else:
+        assert sys.argv[1:] in (['targets'], ['observe-targets'])
+        targets(API(), observe_only=sys.argv[1] == 'observe-targets')

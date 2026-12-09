@@ -110,13 +110,16 @@ def render(area, wheel, capsule, client, output):
         and case_id != holder,
         "Reservation and case differ",
     )
+    original_parent = f"/run/hfcache-stage3-fixture-{holder}"
     require(
         type(uid) is int
         and 0 < uid == host["gid"] < 2**32
-        and host["original"]
-        == case["original_root"]
-        == f"/run/hfcache-stage3-fixture-{holder}/managed/binding-0"
-        and host["managed"] == f"/run/hfcache-qual-{case_id}-mounts",
+        and host["original"] == case["original_root"] == f"{original_parent}/managed/binding-0"
+        and host["managed"]
+        in (
+            f"/run/hfcache-qual-{case_id}-mounts",
+            f"{original_parent}/targets-{case_id}",
+        ),
         "Unexpected reserved scope",
     )
     artifact = digest((capsule / "artifact.json").read_bytes())
@@ -136,6 +139,8 @@ def render(area, wheel, capsule, client, output):
         "HOLDER": holder,
         "UID": str(uid),
         "ARTIFACT": artifact,
+        "MANAGED_ROOT": host["managed"],
+        "POLICY_SHA256": policy.digest,
         "CLIENT_ADDRESS": str(ipaddress.IPv4Address(client)),
         "COPY_SHA256": checked_tree(tree, wheel, capsule),
         "LOCK_DEVICE": str(lock_device),
@@ -178,12 +183,18 @@ def render(area, wheel, capsule, client, output):
             "Creator and approved workload policy differ",
         )
     require(values["ARCHIVE3"] != values["ARCHIVE4"], "Duplicate archive UUID")
-    scripts = {}
-    for template in sorted(ASSETS.glob("*.py.in")):
-        name = template.name.removesuffix(".in")
+
+    def expand(template):
         text = re.sub(r"@([A-Z][A-Z0-9_]*)@", lambda m: values[m[1]], template.read_text())
-        compile(text, name, "exec")
-        scripts[name] = text.encode()
+        compile(text, template.name, "exec")
+        return text.encode()
+
+    api_template = ASSETS / "case-api.py.in"
+    scripts = {"case-api.py": expand(api_template)}
+    values["API_SHA256"] = digest(scripts["case-api.py"])
+    for template in sorted(ASSETS.glob("*.py.in")):
+        if template != api_template:
+            scripts[template.name.removesuffix(".in")] = expand(template)
     output.mkdir(mode=0o700)
     for name, body in scripts.items():
         (output / name).write_bytes(body)

@@ -1585,6 +1585,10 @@ The dedicated branch and its separate working tree started clean at
 `main` at `d3b91e84f6bcc8ceb989a98ce7625cdca68c5dce`. No prior review
 constitutes new qualification. CNC-005 remains active.
 
+The [installed follow-up](#december-7-installed-follow-up) amends current
+custody and records the additional commissioning prerequisite discovered on
+the provisioned writer.
+
 An authenticated GET to the case socket (peer PID `375306`, UID/GID `62678`)
 returned `running`, no completion and no observation for realization
 `d79d3a0e3ba14842b85edb563114a31b`, target `fb0ec2294dd341a5988790e1f219bfc2`.
@@ -1762,3 +1766,813 @@ scratch for that workload plus build and browser output. The exact-candidate
 strict gate and all installed workloads remain outstanding; leave this
 candidate uncommitted until the repository gate passes. No new enrollment,
 service change, mount action, production rollout or push is part of this handoff.
+
+## December 7 installed follow-up
+
+The operator authorized publication of the working branch and the specific
+administrative disposition of `2e8827fdfd3e`. The delivered commit was
+`d606406e178c2fa7607f599c501f63d445459320`, tree
+`9a5883182fab2637718a4f8860b35339bfc61960`. Its focused source run passed
+262 tests. The wheel SHA-256 was
+`4c565b7053da4c3942fa48118ffd12e30fe2c90cf2c0ca42365396b502176ae4`.
+The base and named issuer capsule manifest digests were
+`aae1a987b40cf7ba8262c38203711a0e85dbebc76e20a1a9bf8b117acc329800` and
+`0d2bc5ac087ab5efd145ecef33f9a22148cd600fbc281897c8094db36863dbba`.
+
+The old-case authority was exercised after revalidation. The operator
+record is `/var/tmp/hfcache-2e8827fdfd3e-retire-_cdkkg5_/disposition.json`,
+SHA-256 `675229d88b933d8854825c9cdb36cf5bb99ed4e47811338596fb101ef75acac1`.
+The frozen and post-retirement SQLite backups match. The original historical
+operation still reads `running`. The administrative record establishes actual
+issuer and broker retirement, ordinary withdrawal of mount `1969`, the parked
+owner's withdrawal of `1793`, and independent absence of both exports before
+fresh reservation. The old unit masks, allocator, journals, lock files and
+creator-qualified children stay in custody. Test-2 retains its separate owner.
+
+On the provisioned host the new installed case `cdcf89c2a477` qualified the
+original test-3 mount `923` with validation `170c5fa470f84844881d95ac4a11913f`.
+Managed test-4 realization `90cb75c78f5a4aa5b358792ae65831d8` reached its
+validator and succeeded on mount `1002`. Both operations received durable
+native stopped acknowledgments. The host credential probe refused job
+commissioning. The service UID `62370` could traverse both host targets,
+and the two rendered seats each selected a supervisor configured for one
+slot. Zero jobs were admitted. The installed overlap, publication, Verify,
+maintenance-executor conflicts, interruptions and independent copies remain
+outstanding.
+
+The original authenticated controller drained and disabled the managed
+target. Operation `6a4c365dc5b84ad3864645bb04bd1e6e` completed its ordinary
+withdrawal. The native stopped acknowledgment SHA-256 is
+`dd44084a79896ca8cd806ddc086b4614ce5cb385c5c5e8dc2a60ae13b489cad1`.
+The independent host and original broker postcheck found test-4 absent.
+Issuer `1617576` exited through its normal manager stop. Broker `1617630`
+then entered its permanent hold on the final manager `GetUnit` lookup for
+the exited issuer. It retains registered startup and SQL lock descriptors.
+The fixture origin exited normally. The Root-only inventory
+`/var/tmp/hfcache-cdcf89c2a477-held-close-rwnsbyy0/inventory.json`, SHA-256
+`da58c57372cd87c7d5ba3c4abed83111b10795c511b52ab62da7a038ba9f4fe1`,
+records 41 namespace views, all three successful provider operations, both
+journals and a consistent SQLite backup. Detailed invocation receipts live
+under `/home/tyler/c5i.78b514vx/`.
+
+**Specific authority still required for this case.** Revalidate that inventory,
+the same boot and broker invocation `dc99cd24a370406eb0a3ad51f9967b01`.
+Mask exactly the 13 entry fragments listed in `fence_fragments`, preserving
+the allocator and the parked holder. Verify the manager's fences and the empty
+worker slice. Freeze only the pinned broker cgroup, preserve a second backup,
+journals, descriptors and mount evidence, and send `SIGKILL` only to that
+broker cgroup. Prove original pidfd retirement, cgroup deletion, continued
+test-4 absence and the parked holder's uninterrupted custody. Publish its
+exclusive Root `0400` `withdraw-original.json` for case `cdcf89c2a477` and
+parked digest `6296f9513bbb811ffd3fa3910c474478cc4ba8a5693aa8a4cefdce9137eacb40`.
+Require its retirement receipt, both original lock identities, and independent
+absence across live mount namespaces before another reservation. The earlier
+administrative approval applied to `2e8827fdfd3e`.
+
+For the next fresh case, qualify the [commissioning assets](../../../../tests/fixtures/cnc005/README.md)
+with a one-use host search grant, a shared two-seat count and an issuer unit
+reference held by the authenticated manager connection. Deliver both full
+bound specifications to native enrollment using one read transaction and
+compare their versions and digests with the authenticated API. First prove physical
+validator retirement, both exact SQL results, zero jobs, the original archive
+lock and no legacy search handles. Withdraw only the named grant on the
+Root-owned local parent. Then prove denial under actual host credentials and
+traversal through the independent confined role views. Keep both denials
+and original physical identities in force throughout admission and drain.
+
+The 34-member successor commissioning bundle has SHA-256
+`b4165eb0566130c4b77ef9dafae24af63cb29cd36b51b6f8f65720d2cdd2707c`.
+Its parent `b994e05783cfa6e1cbadfb62a2e2eab0191004a84da8da264c20902050983e5a`
+preserves sealed file modes on copy and protects the storage policy parent
+after SQL seed. Both earlier bundles remain available. A real systemd user
+manager retained the original unit through pidfd retirement and MainPID `0`,
+then collected it after release. The renderer produced all six live writer
+and verifier fragments with matching counts. On two private local tmpfs
+mounts a real unprivileged process received `EACCES` on both host paths
+after the ACL withdrawal and retained traversal in both role projections.
+The named NFS case must establish these properties on its own live resources.
+
+The build environment is now an isolated local KVM guest with both required
+browser binaries at the checkout-relative pins, the locked runtimes, short
+sockets and over 27 GiB available at preflight. The first strict invocation
+for `d606406` uses the two-worker Vitest limit. Its immutable source and
+per-invocation records are under `/home/tyler/c5v.nedr163j/`. Each successor
+tree requires its own gate result and artifact comparison.
+
+### Source pressure and installed mount identity checks
+
+The first guest invocation on `d606406` exited 1 in pytest with 19,734 passes,
+five failures and 52 deselections. The complete log in `strict-1` under
+`/home/tyler/c5v.nedr163j/` has SHA-256
+`98446965560699acd1b43d02b540b7209905d8ccbe59dd848fcd1fc85046e61f`.
+The 20-reader headroom fixture recorded three real progress commits and seven
+CAS commits. A separate controlled run delayed cold SQLite connection setup
+by 65 ms per reader and reproduced a lease deadline at snapshot release.
+Qualifying one new connection per round before taking the 20 measured snapshots
+passed that interleaving with the original deadline, control headroom and write
+assertions. The guest traceback confirmed the same expiration at release.
+
+Three Sync event-trail cases also assumed the interactive log format. The
+original cases passed in a shell and failed in a real transient systemd unit.
+The writer emitted 18, 18 and 11 events in both invocations. The unit added
+the documented syslog priority prefixes, which the fixture discarded. Each
+case now checks both formats, the corresponding severity and the original
+sequence, run ID or failure fields. All six cases passed from each launcher.
+`sync-event-diagnostic` alongside `strict-1` retains both pairs of runs.
+
+The fifth failure occurred in the wire-model corpus during the indexed health
+read after recording unavailable storage. The real snapshot deadline expired
+when installing visibility callbacks. The elapsed time before each callback
+was unavailable in that invocation. On the same guest the original test passed
+both in isolation and after collecting the full suite. Both runs performed
+44 real installations and had at least 975 ms of the 1,000 ms query budget
+left after the first visible query. The corpus test now runs the standalone
+fixture's generator in a fresh interpreter and reads its complete JSON. It
+retains all original and incorrect model assertions. The cause of the earlier
+delay remains unconfirmed.
+
+A read-only replay of the earlier commissioning probe accepted a substituted
+host mount ID with test-3's original native acknowledgment.
+The amended probe compares both validators' recorded host mount and filesystem
+identities with kernel mountinfo and the NFS client volume table. In the
+installed capsule it matched mount `923`, refused a changed mount ID and FSID,
+and refused the withdrawn test-4 identity on test-3. This read-only check used
+retained API and SQL evidence. The fresh cohort requires its own live results.
+
+The case-specific disposition driver, observer, capture program and instructions
+for `cdcf89c2a477` are in the retained bundle
+`947f8e82e75d5cd425f05ecb2166cc70b138bb7c1c4dd898585b304c7d2043bb.tar.gz`
+under `/home/tyler/.local/share/hfcache-qualification/bundles/`. Its read-only
+preflight verified all 13 fragments, broker and holder births, both recorded
+NFS identities and the original lock inodes. The administrative phases still
+require the operator grant described above.
+
+### December 7 task-level search-handle qualification
+
+The host-search closure fixture read credentials and file descriptors through
+process leaders. Linux exposes these through each task in `/proc/PID/task/TID`.
+Before admitting jobs, inspect every task whose credentials include a legacy
+UID, including the reserved service UID. Check its descriptors, root, working
+directory and mappings both before and after the ACL change. Preserve the same
+archive lock, stopped validation receipts, physical identities and empty job
+cohort throughout closure. This refines the evidence for the existing legacy
+exclusion in decision 184 and INV-025.
+
+A read-only survey of `cdcf89c2a477` on December 7 inspected 739 tasks, including
+388 nonleaders, and 13,145 descriptor observations. Only holder `1613338`
+had a descriptor on test-3 mount `923`. Its covered directory descriptor
+also matched the parked receipt. Both bracketing native mount surveys passed.
+The inspection performed no administrative actions. The fresh cohort still
+requires its own host and confined-role evidence.
+
+The regression observes both live tasks of an unprivileged child. It checks
+a clean survey, refusal when a live worker's mappings cannot be observed,
+and refusal while the child holds a real mount descriptor. Preserve the
+per-invocation results in the `task-handle-qualification` directory beside
+the guest evidence. Source qualification of this amendment requires a
+strict run on its own tree and matching wheel.
+
+### December 8 full-size Library import and installed cache evidence
+
+The `strict-04c8660-w3` invocation recorded a failure in
+`test_full_interchange_count_fits_default_budget_and_excess_is_classified[10001]`.
+Both preserved SQLite files passed integrity and foreign-key checks. The
+10,001-row-budget case had zero Library owners, entries or audit rows. The
+10,010-row-budget case committed its import and the additional test edit.
+The live log, exact collection order, and copies of both databases are
+retained under `/home/tyler/c5v.nedr163j/library-diagnostic/`. The failure
+marker and database contents identify the case and its committed state.
+The original traceback is needed to establish the failing call.
+
+On the unchanged candidate, both cases passed in an instrumented fresh
+process. The first 10,000-entry import took 989 ms from the beginning
+of its privacy guard to the caller's return. All repositories in this
+fixture had empty tags and dependencies. The two SQLite statements for
+those empty collections together consumed about 163 ms. Limit the import
+change to avoiding scans that can insert no child rows. Preserve the
+original input, atomic transaction, registry guard, budgets and refusals.
+Exercise mixed and empty collections, ordering, late rollback and the
+full-size interchange before qualifying any successor tree and package.
+INV-024, INV-025 and decision 168 retain their existing contracts.
+
+The changed import binds SQL NULL to `json_each` for each wholly empty
+child collection. The full payload is still validated and supplied to the
+other guarded inserts. On the old code three of the four new mixed-input
+cases caught a redundant scan. The fourth, with both collections populated,
+passed. On the changed code all four cases passed, including the ordered
+repository round trip. Both full-size settings passed. The measured import
+intervals were 668 ms and 605 ms, with each empty child statement below
+1 ms. The Library state, Library privacy and authority import suites
+passed 103 tests. These probes exercised the original public entry points
+on local SQLite. Source delivery requires the independent strict gate.
+
+The installed cache check also requires a physical sample. A real purge
+preview on an owned local publication listed its SHA with an empty SDK
+cache. It listed the same SHA after the fixture snapshot and blob were
+present. The retained case `94d3d4b235b0` harness bundle
+`9b55f682027e16fcce5b4f095337a374c3ebe1e54304efe892781a2b4c2138c8`
+adds the read-only SDK member check to the measured maintenance refusal.
+It binds both samples to the fixture transfer, locator, original NFS
+identity, snapshot entry, and backing-file inode and digest. Its local
+checks include loss of the member and replacement by a byte-identical inode.
+An installed successor needs its own case, source and artifact binding and
+physical results. The administrative grant for `cdcf89c2a477` remains open.
+
+## December 8 installed witness refusal
+
+The operator subsequently authorized the documented retirement of `cdcf89c2a477`.
+The original broker pidfd reported exit, its cgroup disappeared and the original
+holder ordinarily withdrew test-3. The frozen and post-retirement SQLite backups
+match. The disposition SHA-256 is
+`95e928af9b1a46c5dd79705183d5e7c767d6acef126afb4aef01138e89306afa`.
+The fresh survey qualified both designated filesystems absent across 41 mount
+namespaces. Two references to old mount number 1002 were independently identified
+as the local XFS root. The executed procedure amendment and receipts are retained
+in the content-addressed bundle `dd7d67325695244dbfbc7ac3bc9318513394141d72e671826e495865d4330265`.
+
+Fresh reservation `3a920ba8b200` matched tree `7159dbcb6044c2b7d2945c0e350d20aebbad3826`,
+wheel `51a5b18f47df141f21babd1d3af7eca78ab9da57caba79cba5c8b1677a6f839f`
+and named capsule `6bcb5b95b608d689cfdf3e0a0a373435b9cb4c3ab1ffc9fff8605b81ca398f0e`.
+All 433 installed package members matched the wheel. Original validation
+`1acd8db37f364bcb9c8f53f535788eec` and managed realization
+`075431024e0b4030a33950bdc53801fd` succeeded. The managed observer expired
+first. Its original operation reached a stopped acknowledgment and closed its
+archive lease. Five service and login identities each received `EACCES` on
+both host paths. Both numbered writer and verifier seats were enrolled and
+their private VFS views could traverse both exports under the selected UID.
+
+Two same-target Syncs were admitted. The original worker completed its
+handshakes and received EOF for `plan_effect`. The original Root witness
+received `EACCES` on `stat("/proc/1/ns/mnt")` after its Landlock restrictions
+took effect. The request never reached an attempt or capacity allocation.
+Both jobs were cancelled through their original API while still queued.
+All four original seat processes and both supervisors retired. The original
+issuer confirmed its return to global mode with dispatch draining. The
+broker ordinarily withdrew test-4 in operation `39fd55895ee2403b948f00719a2a9670`.
+Both the original issuer and broker retired, then the parked owner ordinarily
+withdrew test-3. A fresh survey found both filesystems absent across 42 mount
+and 25 network namespaces. The protected disposition SHA-256 is
+`9de4d535696c6f9858c8ccf6283c00d1ce8b2c8098775b3fb8939863a308f3f9`.
+It identifies the consistent control backup and 76 retained evidence files.
+Installed overlap, publication, Verify, maintenance contention,
+interruption and consumer-copy acceptance remain outstanding.
+
+Qualify a read-only kernel mount-table handle opened across matching original
+PID and mount namespace observations before witness confinement. Each subsequent
+challenge must compare the live pinned view with fresh PID 1 reads, recheck
+the original identity and refuse disagreement or loss of the handle. Test a
+live mount change and a changed namespace under real confinement. Preserve the
+existing admission, broker, lock, activation and executor checks. The final
+candidate requires its own strict gate and installed cohort.
+
+The source regression exercised a live mount change, a different observer
+table and a subsequent PID 1 namespace change under the production Landlock
+restriction. The focused witness and harness checks passed 19 tests. The
+workload reader now compares the original Sync selector request with the
+semantic intent and binds every submitted admission guard to its frozen
+entry or storage field. It matched both installed cancellations and refused
+substitutions for each of the eight submitted fields.
+
+## December 8 installed planning and fixture endpoint
+
+Case `6cda6855e97e` used tree `c846fb0c2d7efec3be4dc8f7b112bd2d74b4a293`,
+wheel `1528f074a51fcbf7b6c37a12b7f52399aa6912fcc211023cf28f6f2477d3b09f`
+and named capsule `f99472469a85da6cad59787f93621a335bbce3cdde453cce9fb5995c8ef3be32`.
+Both native operations succeeded. The mounted validator outlived its first
+observer. The GET-only observer followed the original admission and the broker
+confirmed its stopped acknowledgement and lease closure. Seven identities
+received `EACCES` on both host paths. All four numbered seats enrolled and
+traversed both targets in their private views.
+
+The original issuer visited both admitted same-target Syncs. Both writer
+seats exited. The control-store backup and the original API receipts show
+zero attempts and zero capacity allocations. The origin recorded zero
+payload transfers. The original API cancelled the two queued jobs and
+confirmed dispatch drain. The pre-cancellation backup SHA-256 is
+`482746674e24f75fe15eb2aff88365c5be5bdcf68396bb496d0da9331b1d94fb`.
+
+The workload launch used port 44529 from the browser-origin setting. The
+protected writer configuration selects `https://127.0.0.1:44531` for Hub
+requests. A separate process using the installed writer restrictions and
+service UID proved the physical test-3 identity and received `ECONNREFUSED`
+from the configured Hub. With the fixture listening on port 44531, the
+same checks read the expected commit, tree and cold-cache state. Those
+observations establish the configuration error. The original workers' final
+protocol exchanges were not recorded. The two cancelled jobs provide no
+installed transfer evidence.
+
+Bind the workload origin to a case-specific receipt derived from the
+installed writer configuration. Refuse a new Sync until TLS metadata for
+its repository is served on that endpoint using the case certificate.
+Exercise distinct REST and Hub ports and refusal of an unreachable or
+incorrect origin. Recommission fresh original seats after ordinary
+withdrawal and independent absence. Run the installed scenarios and the
+strict gate against matching source and artifacts. CNC-005 remains active.
+
+The two writer seats retired before claiming work. Their original coordinators
+refused replenishment. The other seats and supervisors subsequently retired
+under confirmed dispatch drain. The original controller returned to global
+mode. Managed withdrawal `de457ba0418c4534834698623e41ab30` reached its
+stopped acknowledgement and closed its archive lease. The issuer and broker
+exited ordinarily, then the original parked owner withdrew test-3. The
+independent survey found both filesystems absent across 43 mount namespaces
+and 26 network namespaces. The disposition records the final control backup
+and 76 evidence files. Its SHA-256 is
+`3d94d2166c19c6e0d4d87c3e43cf88e9e1d3cb24f750faf61a76c9f32ed68b55`.
+
+The amended workload harness checks the case, installed certificate, writer
+endpoint and selected repository before a new Sync. The focused witness,
+host-search and workload fixture run passed 20 tests, including separate
+browser/Hub sockets, a refused connection, a valid TLS read and guarded
+submission. Its output is retained under
+`/home/tyler/c5v.nedr163j/origin-qualification/focused-origin.log`.
+
+## December 8 commissioned planning run
+
+Case `a20a4e618685` used tree `a7b0be3cf34c1182525962d27f79c7ba5ae72ba6`,
+wheel `1528f074a51fcbf7b6c37a12b7f52399aa6912fcc211023cf28f6f2477d3b09f`
+and capsule `f99472469a85da6cad59787f93621a335bbce3cdde453cce9fb5995c8ef3be32`.
+Operation `d3880d63bef2458e8e5ef4599f237035` validated test-3 on mount
+`1982`. Operation `cd54f505bc1546ffb394a2b411fdb2ba` realized test-4 on
+mount `2106`. The first observer timed out. A read-only observer followed
+the original operation through its stopped acknowledgment, and the broker
+recorded closure of the archive lease. A transient descriptor change refused
+the first host check before ACL withdrawal. The complete second survey
+passed, eight credentials received `EACCES` at both targets, and four
+numbered roles proved private access and enrolled.
+
+Both repository metadata checks reached the configured TLS Hub on port
+44531. Two original Syncs received tickets. Stack observations on both
+writer births reached the first `check_planner` exchange and subsequently
+the decline path. Both writers exited and their coordinators refused
+replenishment. The original issuer recorded `requires_exclusive` for both
+jobs. The second SQL backup passed integrity and referential checks and
+had zero attempts and allocations. Its SHA-256 is
+`22f2c02b8655f5c1bb6252e32c1006bf882b527f07799250c03382d6f0a91f77`.
+Neither transfer started. The original API cancelled the queued jobs and
+confirmed dispatch drain. Preserve the retained receipts and stack samples in
+`/home/tyler/c5i.78b514vx/candidate-a7b0be3/installed-run/`. Establish why
+the first ticket refresh fails under the installed restrictions before
+repeating the workload. Exact terminal protocol replies were unavailable.
+
+The guest gate on the earlier tree `7159dbcb6044c2b7d2945c0e350d20aebbad3826`
+finished with 19,744 passes, three failures and 52 deselections. It exited
+1 in pytest. The raw log SHA-256 is
+`3c4d5918ef9dda0b761dc875e4f6afda6d62cf30a42d8c284ba32af56362b557`.
+A generated worker credential matched the prohibited Hub-token pattern
+before the provider-registration exercise began. A qualified MCP read
+performed a full presentation check where the fixture expected reuse of a
+current proof. The inherited Unix listener missed the fixture's readiness
+deadline and the child emitted no diagnostic before termination. All three
+nodes passed in a separate 30.82-second invocation on that same tree.
+Reproduce the fixture inputs and clock boundaries, retain child startup
+diagnostics and run the complete strict gate on the final candidate.
+
+Managed withdrawal `ac3ae78fb3f64a1a9889282d4ae4b940` reached its native
+stopped acknowledgment and final lease closure. The issuer and broker
+retired and the parked owner withdrew test-3. A separate survey checked 44
+mount namespaces and 27 network namespaces. It found both designated
+filesystems absent. The protected disposition retained 78 evidence files
+and the final consistent control backup. Its SHA-256 is
+`fa5bc9ae9e8598e7340fd63cbe4eaf681827bf7176abeb4fc76a99e348cef173`.
+
+The guest reproduced the worker-credential failure with distinct synthetic
+values. Crossing the storage heartbeat freshness window between the two MCP
+calls also reproduced the presentation assertion. That run observed the
+change from current to stale. The original gate retained no per-request
+freshness trace. The inherited-listener case passed this probe. The parent
+made 82 unsuccessful HTTP requests before the real child reported ready.
+The original activation timeout's cause remains open. Keep the original
+startup deadline, wait on the child's actual listening state, and preserve
+the last startup phase when the child fails.
+
+Tree `a2fdb8036e9220d4fe138ba3dc48f646ccb0abea` passed the guest preflight
+and all 66 focused cases. Its strict invocation stopped in Pyrefly before
+pytest. The private PID 1 witness fixture supplied an untyped stand-in for
+the bootstrap inputs to `_restrict`. Its corrected, autospecced stand-in
+supplies only the local rule paths. The fixture still invokes real Landlock
+and reads both kernel mount tables. Local Pyrefly reported zero errors and
+the witness and Hub fixture modules passed 17 cases. The earlier strict
+log SHA-256 is
+`1f360a54a76e14a8c5c5cea846cb696fab80a4c255f4059ff3f5538ea9f988a6`.
+
+## December 8 installed claim observation
+
+Case `c353e8bec420`, holder `a70629940adc`, ran tree
+`dd7e9a1c46876cacdad3f9df652cf388ed374fdd`. The 433 installed package
+members matched wheel `1528f074a51fcbf7b6c37a12b7f52399aa6912fcc211023cf28f6f2477d3b09f`
+and named capsule `f99472469a85da6cad59787f93621a335bbce3cdde453cce9fb5995c8ef3be32`.
+The first observer expired. The original test-4 realization
+`8c89f635f73f41b083ab34b0eca2ddb4` subsequently succeeded with its stopped
+acknowledgment and lease closure. A disappearing task descriptor interrupted
+the first host search. The full second pass qualified 18 host denials across
+the two targets. Four seats enrolled. Both repository TLS preflights passed.
+
+Both writers declined their first planning refresh. Writer 0 subsequently
+completed planning, reached the original claim exchange and received EOF
+before the socket deadline. Writer 1 exited normally. Writer 0 exited with
+status 20. Both seat controllers declined replenishment. The consistent
+pre-cancellation SQL backup has SHA-256
+`04a4b2c1a2e6cde24a5675482daa5993d3b694afc8e9421d253c5ce27c16223d`.
+Both original jobs remained queued with zero attempts and zero allocations.
+The origin recorded zero transfers and the issuer recorder found zero
+successful one-byte OFD operations on the original archive lock. The
+original API cancelled the two jobs and confirmed dispatch drain.
+
+The issuer and witness repeatedly parsed the same small kernel tables
+while authenticating planners. The witness was in that parser in 43
+of its 49 non-listener samples. Measure the cost on the actual bytes.
+Qualify bounded reuse of successful immutable parses keyed by the entire
+input and parser mode. Exercise changed mounts, malformed input and memory
+bounds. Preserve each fresh kernel read, original challenge, peer check
+and protocol deadline. Diagnose the final claim independently.
+
+The guest preflight, three controlled regressions and 66 focused cases
+passed on this tree. The strict run reported a failing `/management`
+authority journey during pytest. Its initial child published readiness
+52.29 seconds after the parent opened its log, beyond the 45-second
+startup wait. The child and database closed ordinarily with zero requests.
+Preserve the full gate and compare the fixture on an idle host after the
+installed commissioning load has retired. Keep the existing startup bound.
+
+The read-only validation lookup on the pre-cancellation backup selected
+the original successful provider operation `58cb390ab0ff458bb48aa59b6d5a38f0`
+for both jobs. The kernel observed EOF 2.81 seconds into writer 0's final
+claim read. Preserve the source location of an authenticated planning or
+claim refusal in the named qualification issuer so the next case can
+distinguish the failing check from a lost reply. Limit diagnostics to the
+original capsule's code and bounded fixed fields.
+
+The original controller returned to global mode under drain. Test-4
+withdrawal `0ad9864c6e8b404c87412481f74bb705` completed. The broker
+retired normally and the parked owner withdrew test-3. The independent
+survey found both exports absent across 45 mount and 28 network namespaces.
+The protected disposition retained 78 files and its digest is
+`74f5ba28eb13fd82a773a6bfc99f8e06abfe4be696850a096b92089a91b1d298`.
+
+The superseded guest run was interrupted in pytest at 19% after its
+recorded failure. Pytest fixture teardown raised a `KeyError` before
+printing the failing node's traceback. The gate exited 1. Its log SHA-256
+is `5cb9daa99cc53d1c4a1b88933d3cfed631356206c93b815585c7a9457e6f5679`.
+During the late startup, 30-second guest samples recorded 14–21% CPU steal.
+After case withdrawal the samples fell below 2%. On the same source the
+isolated `/management` case passed in 47.37 seconds. Initial readiness took
+22.99 seconds, reopening took 5.73 seconds, and both original children
+joined with exit 0. The isolated log SHA-256 is
+`7c9af537ccd9dd0da101c62c7f4901bb1175ba83379978d80513a55f2d85e864`.
+
+On the three captured kernel tables, 240 parses of fresh byte objects used
+1.410 seconds of thread CPU before reuse and 0.032 seconds after reuse.
+The focused mount, witness, admission and IPC tests passed 227 cases.
+The named-issuer checks passed 307 cases before the diagnostic was narrowed
+to the authenticated reply boundary. Four targeted regressions passed after
+that change. The installed receipts are under
+`/home/tyler/c5i.78b514vx/candidate-dd7e9a1/installed-run/`, the stopped
+gate under `/home/tyler/c5v.nedr163j/strict-dd7e9a1/`, and the startup
+comparison, parser measurements and focused regressions under
+`/home/tyler/c5v.nedr163j/planning-observation-hr65wsgo/evidence/`.
+
+## December 8 publication claim and capacity proposal
+
+Case `fe50d7b22cdf`, holder `3ca48cd7d9eb`, ran tree
+`37b8633e89c95c72b6e8d4656154591668f793cf`. All 433 installed package
+members matched wheel `1407a4714e3360fdb06cebd4079013c77b96cff212bf21e8a307c7b0048d457d`
+and named capsule `79314754e3f0b1d8fcba8afe4a5b6c8a6acbc3d256fea793d5cbebb95cd7a7fb`.
+The local source guest passed preflight and 273 focused cases. Its full
+gate was deferred during commissioning. Both validators acknowledged
+stopped work. The managed broker closed its archive lease. The host search
+check, twenty host denials, four private credential probes and four slot
+enrollments passed. The original kernel observer failed at systemd standard
+output setup before any Sync. Its replacement used the journal and armed
+before admission, alongside the original inode range recorder.
+
+Both original writers exited with status 20. Their issuer logged an
+authenticated `claim_effect` refusal from `job_effect_admission.py:164`
+at `job_capacity.py:191`. The enrolled proposal includes the optional
+`publication_enrollment` digest. The schema 21 writer and its SQL trigger
+require the preparation-only key set. The issuer also recorded distinct
+`plan_effect` lock-owner refusals. Preserve those observations separately.
+The consistent pre-cancellation backup passed integrity and foreign-key
+checks and recorded two queued jobs with zero attempts or allocations.
+Its SHA-256 is `3333db4fe39d5def820eba760ceaa834c6d3c42b1b784d7f66abdfc27bb80f01`.
+The original API cancelled both unclaimed jobs and confirmed dispatch drain.
+The receipts are under `/home/tyler/c5i.78b514vx/candidate-37b8633/installed-run/`.
+
+Qualify a new schema 22 proposal guard with the complete original enrollment
+digest for publication transfers and the existing closed shape for preparation
+and Verify. Preserve the accepted migration checksums, actual proposal bytes,
+allocation obligations and existing guarded upgrade procedure. Exercise the
+actual SQLite trigger, transaction rollback, restart, stopped inspection,
+backup and predecessor refusal. Then run the strict gate and installed
+scenarios against the exact resulting candidate. CNC-005 stays active.
+
+The managed withdrawal, broker retirement and original test-3 withdrawal
+completed ordinarily. The first independent survey refused a retained
+kernel device number. A read-only inspection found that number on a
+transient `systemd-hostnamed.service` sysfs mount. The service exited
+normally. A fresh survey used the same protected checker and established
+absence across 46 mount and 29 network namespaces. The disposition retained
+78 files and the final consistent backup. Its SHA-256 is
+`21219a41227992f7354f0c1b2385113a0d8c825f5835f3a05e113349416af418`.
+
+The schema 22 capacity tests passed 18 cases, including the schema 21
+insertion refusal, preservation of an occupied allocation, rollback of
+invalid publications and stopped inspection after reopen. The real-wheel
+compatibility drill under `/home/tyler/c5d.7f5s4u11` exercised protected
+freeze, prepare and publish. Candidate wheel
+`b4cc21312861beec13bc9341706ff9de3666a58f256321155adc2b1882a5355d`
+preserved all 127 application tables, the queued Sync and nine lock inodes.
+The schema 21 wheel refused the successor selection with `HFAPI023` before
+any SQLite open, socket bind or archive access. The first final observer
+expected an empty scheduler with turn zero. The original preimage had turn
+one. The corrected read-only comparison verified both retained backups,
+the same scheduler row and the single replaced trigger. `verify.log` and
+`verify-retained.log` retain the separate results.
+
+## December 8 first installed allocations and payloads
+
+Tree `dfa0fea6ba22d990bab47b2825f0773cd806d899` passed the isolated guest
+preflight and 295 focused tests. The strict gate passed through Pyrefly and
+documentation alignment and reached 1,950 Python passes. It exited 1 during
+teardown of the sibling lexical-containment case. A separate invocation on
+the same tree reproduced the exception for all three path variants when
+pytest removed passing temporary directories. The reader assertions passed.
+Pytest's remover called the module-wide `os.open` trap before fixture
+restoration. All three cases passed with default retention. Preserve the
+strict log `25c3797a94e52d5a1c263512797678e71fb820d1cd73382cb1542a870c58ae47`
+and both comparison logs. Scope the trap to the reader assertion and check
+both retention policies before the strict rerun.
+
+Case `f1251752d97f`, original holder `83381f8f5705`, selected this tree,
+wheel `b4cc21312861beec13bc9341706ff9de3666a58f256321155adc2b1882a5355d`
+and named capsule `3fa893f86c0987b002091c778dbb10cc0ee8237ddb10e1dabe4b271d6ec9fb1a`.
+The first profile probe refused a path bound to the preceding case before
+making a request. The corrected probe verified the original running issuer
+and broker, their registration and zero prior admissions. Original validation
+`a9bfda70fb5e44499bd59350fd9d9a35` and managed realization
+`838a781066b74251b6fc2d8ff13109eb` succeeded with stopped acknowledgments.
+The broker closed the lease, the host search grant closed, 22 host denials
+and four private credential probes passed, and four seats enrolled.
+
+Both same-target Syncs obtained allocations. The first job observer expired
+while the original jobs were running. The origin completed 4,550,108 bytes
+in 70 writes for each repository. The second stream started 19.578773527
+seconds after the first finished. Both receipts remain in
+`/home/tyler/c5i.78b514vx/candidate-dfa0fea/installed-run/workload/live-origin/`.
+Preserve the original jobs and follow them through disposition. For a fresh
+pair, configure a lower payload rate in the disposable origin and require
+measured overlap using the original clock, identities and byte counts.
+Keep the stopped-worker, maintenance, verification and independent-copy
+requirements open until each has its own installed evidence.
+
+The protected post-transfer SQLite backup passed integrity and foreign-key
+checks. It contains both original attempts and both allocations, with their
+publication enrollment digests. Its SHA-256 is
+`67db5283986902798a45615db2624937c0936daacad9a1e3ee8454e3431b22f1`.
+Concurrent stack observations placed both writers in phase approval while
+materializing their joined spools. The source containment module passed all
+26 cases under each cleanup policy after scoping its descriptor trap. Three
+HTTP fixture cases passed, including the paced complete response and the
+short response after the first 65,536 bytes.
+
+Both original writers subsequently exited with status 20. The selected API
+recorded `control_lost` for attempts `5cdfdc4b9c4d49c281df210927c24a64`
+and `e723f540781c4236843d7bcab6c5b000`. It confirmed dispatch drain and
+still authenticated both original stopped worker identities. Both attempts
+retained their allocations and staging, including the adopted spools and
+receipts. The first publication journal reached `staging_created`, the
+second `download_completed`. Neither repository had a published reference.
+The per-transaction snapshot SHA-256 is
+`b9d5dbe2063fc1f8a97319294de8941cf60cf004d6e0bca99b50040866ddb294`.
+
+An independent joined-publication regression reproduced an inconsistent
+final content-read total. The worker had already recorded the spool hash
+reads when the cache pass declared only its own bytes. Correct the total
+and keep the original worker's strict accumulator. The installed workers
+did not preserve exception tracebacks. Retain the earlier first-journal
+boundary and the separate refused planner observation.
+
+The seat controllers' automatic observer check refused the qualified unit's
+additional `ExecStartPre`. The documented manual observer for the first
+attempt then refused its mount identity before its main process started.
+The installed precheck embeds a historical test-2 export and inventory.
+Preserve both original grants and both designated children while qualifying
+the correct observer and an applicable disposition for this held case.
+
+The corrected source passes the joined-publication, worker progress and
+execution progress modules together (38 tests). An earlier invocation
+passed 35 with three failures under an overlong fixture socket path. Both
+invocations retain their own logs. The intermediate tree
+`d5d1d00193bd3dc9d4dd6f2207c4266909be0e5e` passed 89 guest tests before
+the product total correction. The original case's 433 installed package
+members were checked against its wheel. New product bytes require a fresh
+artifact identity and separate qualification.
+
+For `f1251752d97f` the first proposed operator step is limited to the
+external precheck and its nonsecret mount record. The documented manual
+observer keeps its original enrolled fragment, launcher and capsule.
+Preserve the original checker
+`77d3f99fd190075589ed486888cba8eac0bb5d708486754a44b71db6aa9eaeb0`
+and both control stores. The proposed checker
+`3b5532853efe0ba07f0177056326c6bf9300d878f864e8b5dc621ab1c3fc5306`
+revalidates both mounts, their sentinels and the 36 recorded file,
+directory and absence observations for the two original jobs. Obtain
+specific approval before publishing the local record, changing that
+external checker or starting the corrected observers. Keep the original
+controller under drain and retain each authenticated decision. An
+unpublished adoption can still require an administrative disposition.
+The review inputs are under
+`/home/tyler/c5v.nedr163j/held-publication-jp36tfgl/held-case-disposition/`.
+
+## December 8 source fixture lifetime and observer review
+
+Tree `62f736309b5255df7190e7a6caadc2b793de57f1` passed guest preflight
+and 104 focused tests. The first focused launcher refused an existing
+temporary directory before starting pytest. The retry used a fresh directory.
+The strict invocation reached pytest and was interrupted after 622 passes
+when a separate comparison reproduced three errors in descriptor fixture
+teardown. Its exit was 2 and its log SHA-256 was
+`32b04a3210ed9ff1aef41479ad948debb9a493169380ddeb69bb44ed953b6ed2`.
+The manager command and executor assertions passed with both retention
+policies. With failed-only retention their process-wide `os.open` traps
+remained installed during pytest's directory removal. Restore shared
+patches before the test directory is released, including when a module
+supplies its own directory fixture. Run both cleanup modes and the full
+strict gate with the final tree and selected wheel.
+
+The real wheel `b2db1e4a11b8e40a723361cbd61aa26f85974c343fd1b83bacfb00923ef57979`
+passed a fresh schema 21 to 22 freeze, prepare, publish and predecessor
+refusal on a local disposable selection. It preserved the queued Sync,
+127 application tables and nine original lock inodes. The resulting
+manifests and six invocation receipts are under `/home/tyler/c5d.0tgm56sa/`.
+
+The installed `f1251752d97f` API confirmed its original identity and drain
+revision. Both designated mount IDs matched the original namespace. The
+reviewed precheck's 36 path expectations matched the preserved workspace
+inventory. The original consistent backup passed integrity and foreign-key
+checks. Bundle `3edf2ba5fd66a2dd195ac9afd6b875eacb5a9a2c514ba015617e7aff28fa4676`
+contains the mount-record publisher, the proposed checker, the procedure for
+both observers and the verified inputs. The local `inspect` step ran. Publishing the
+mount record, exchanging the external checker and starting the two enrolled
+observers require authority for this case. Keep it under its original issuer.
+
+## December 8 combined component qualification
+
+The strict guest invocation `a752ad67f9294e85ad0b4d80af70b953` on tree
+`75ef19fa351409dc67ff9cd2cd38bad6601564d9` passed all 19,772 selected
+Python tests, the build, all three installation profiles and the web unit
+stage. The wheel matched
+`b2db1e4a11b8e40a723361cbd61aa26f85974c343fd1b83bacfb00923ef57979`.
+The three-worker combined coverage subprocess timed out after 240,068 ms
+and the gate exited 143. Its log records 101 of 103 passing file results.
+The final combined report and later gate stages were outstanding. Preserve
+log `281173d7b1a87255a95c81ac1c1f116789a8906d753cfae62df856f626845d69`
+and the partial coverage fragments. The sampled component window included
+29.31% guest CPU steal and zero cgroup OOM kills.
+
+The separate four-worker combined run completed within the aggregate budget.
+It reported 5,366 passes and one failure. The replacement retention case took
+13,969 ms against its original ten-second limit. The comparison case passed
+in 9,776 ms. Its log SHA-256 is
+`2d8e1b74a501aba6844b5caa5603b03833654fc192894c191cb3bd607084775a`.
+This identifies a per-test failure in the second invocation. The first
+invocation recorded only the aggregate timeout.
+
+Both cases passed in a focused guest run. An initial profile captured the
+Vitest coordinator, and a later CLI invocation refused its setup option.
+A separate worker profile measured 5.27 seconds, including 1.98 seconds
+in wire JSON parsing and 0.84 seconds in managed-tag normalization.
+Their original payloads still contain 1,280 and 430 repositories. The
+comparison and reload use real private reservations in the same store.
+The retained worker profile is under
+`/home/tyler/c5v.nedr163j/profile-worker2-config-75ef19f/`.
+
+Profile both original cases and qualify the resulting correction using the
+real configuration store, full retained evidence and both existing budgets.
+Require the complete combined coverage report and a successful strict gate
+on the final tree. The original API for `f1251752d97f` still reported both
+jobs at `needs_attention` and dispatch draining. Its observation procedure
+requires the case-specific grant recorded above. The successor staged against
+`75ef19f` has no host reservation.
+
+Tree `423b7d2017a6b74dfd4f859598c9d3f87c7fc014` passed 105 focused web
+and 50 focused Python cases. Its 9,983 direct comparisons with `75ef19f`
+preserved values, number sources and failure reasons. In the combined run
+the comparison and replacement retention cases passed in 2,924 and 6,083 ms.
+The wrapper finished within 240 seconds. One indexed repository component
+test failed, with 5,369 passes. Its DOM snapshot showed the stale observation
+and “Loading selected publication.” The first assertion expected the region
+for the completed read. Preserve log
+`f6e3cde8a6f7578ff483ae9da57b7d32306fec5e483f05cf9cd4a94cd2115ac6`.
+Join the component's original store promise and qualify its loading and
+completed states through the real fixture transport.
+
+The corrected component fixture holds the first manifest response, observes
+the loading screen, then releases it and awaits the store operation started
+by the mount. Its three local cases passed. The run retained fixture digest
+and source identity in
+`/home/tyler/c5v.nedr163j/browser-retention-8kc70omg/indexed-read-handoff.json`.
+For final delivery, the qualified source commit must also match the browser
+manifest's `source_commit`. Prepare the proposed commit against the published
+working-branch parent. Advance the branch to that object after verifying
+the complete gate, wheel and browser artifact.
+
+### Offline installation from wheel metadata
+
+On `423b7d2` the database browser fixture passed all seven profiles. A
+separate wheel smoke invocation passed 12 tests and encountered four setup
+errors at the same clean installation. The original log SHA-256 is
+`9e7be5d00e8b28cba970e2e7cb809ced9be7fd827a8e2549cb2f5ad1c7b12da9`.
+A dry run on its retained wheel and interpreter captured the resolver's
+missing offline registry data for `httpcore==1.0.9`. Provisioning the base
+versions from `uv.lock` populated the guest cache. A second fresh environment
+then resolved the same 27 distributions directly from the wheel offline and
+passed `uv pip check`. The original error and both installations are retained
+under `/home/tyler/c5v.nedr163j/wheel-smoke-423b7d2/`.
+
+Tree `7cb81c01bb8cbe9430ced501ed7d2efe22f0ce46` included the indexed
+component fix. Its rebuilt wheel and 9,983 comparisons matched. The proposed
+commit `5b5eaeb70f7544c1d7febf8d8cbda435022f52fe` had reached artifact
+preparation when the wheel smoke failed on its predecessor. Include the
+verified provisioning procedure and captured installer diagnostics in the
+candidate for the complete gate. Installed custody remains with the two
+original attempts in `f1251752d97f`.
+
+Tree `c7f1f354fecb58458e25c75915e32c133d0040a8` passed all 16 build
+tests offline after provisioning. The indexed component's three cases,
+105 web unit cases and 50 focused Python tests also passed. Web lint
+refused `void` as the type of the two deferred signals in the indexed
+fixture. Log `e31439c4d997e73cbec2edc2dedd107d81d586213a7d3f721a46cfe5c1859c11`
+retains both diagnostics. The corrected fixture passes `undefined` explicitly
+when each signal resolves.
+
+## December 8 retirement of the two unpublished Syncs
+
+The operator authorized the precheck change for `f1251752d97f`. Both enrolled
+read-only observers ran against their original stopped attempts. The controller
+recorded worker stop evidence for each job at event 10. Both jobs remained
+`needs_attention` with an unreleased allocation and an unpublished adoption.
+
+The operator separately authorized retirement of this disposable selection.
+The execution record preserves the original authority, 15 permanent unit masks,
+worker and transfer joins, issuer and broker pidfd exits, and frozen and final
+consistent backups. The issuer was administratively retired. On thaw the broker
+refused ordinary runtime release with `native-installed-provider-held`. Its
+refrozen, nondelegated cgroup contained one original process and zero children.
+The operator's grant covered its administrative termination. Both original
+cgroups disappeared and all six case listener endpoints closed.
+
+An ordinary unmount withdrew test-4 mount 2216 under the original archive
+flock. Independent observation found its filesystem absent and the original
+covered directory visible. The parked holder then accepted its single-use
+request, withdrew test-3 mount 2382 and exited. A separate observer checked
+46 mount namespaces and 29 network namespaces. The final backup passed both
+SQLite integrity and foreign-key checks and matched the frozen database,
+SHA-256 `81f02324392fe182158acac240352a4f3cf8530c3c8529892d76edec8288d593`.
+The administrative disposition is `6b94846b8db23393468beb4f099c699b26aedd04e36a43236ee249aa78908ad3`.
+The production NFS mount remained in place and test-2 retained its custody.
+
+| Original attempt | Open publication | Open Sync run | Last publication checkpoint |
+| --- | --- | --- | --- |
+| `5cdfdc4b9c4d49c281df210927c24a64` | `856ea196f1334280ace22c587fe30b9d` | `8f2995a896b193b83d6c19908c5bbc1d` | `staging_created` |
+| `e723f540781c4236843d7bcab6c5b000` | `076bf79812d348d3b2c1e53ee08eee75` | `cb9ea959644c7a78647d855ad71fc449` | `download_completed` |
+
+Wheel `b2db1e4a11b8e40a723361cbd61aa26f85974c343fd1b83bacfb00923ef57979`
+read the preserved files under an isolated, read-only service. Its recovery
+planner returned four operator decisions and zero actionable remedies. The
+diagnostic exited 1 after serializing the complete plan because its checker
+expected a `problems` field absent from the public plan rows. A separate
+readback verified the four IDs and decisions against the original stdout.
+The evidence inventory covers 36 path observations and 16 preserved files.
+
+Under the published contract a fresh issuer's inventory cannot attribute these
+four open journals to its own grants. Compare them against live NFS under
+exclusive ownership before any new Sync. Preserve both former allocations,
+the staging and sealed joins. Obtain a separately qualified disposition for
+the two adopted attempts before the installed workload. CNC-005 remains active.
+
+### December 8 retry observation in the strict gate
+
+Invocation `072fec8d90fd489dbe7dcd4c26389717` on proposed commit
+`29fa5209ed06d6f1d0964293b1cd6f711448fcf8`, tree
+`8838eca32173acef29ed292dd8c71b43c00bfc7d`, passed 19,772 Python tests,
+all three wheel installation profiles, 5,370 combined component tests, the
+browser and zoom workflows, indexed reads and durable job reconnects. The
+durable retry fixture passed at the root URL. Under `/management` its browser
+expected a terminal retry within five seconds of starting observation. Its last
+sample showed sequence 9, `running`. SQLite recorded the exact retry
+`7dfc266f1c294c279afb7715f95e5dfe` as `succeeded`, with outcome event 10
+5.558206 seconds after admission. Its clean worker reported a terminal result,
+exited zero and joined its threads. The last browser sample captured no
+observer failure. The full command exited 1 before the database-browser stage
+and final wheel smoke. Log SHA-256 is
+`4a9c720e3ed232e8453eedda0faa4d05ee9deb9461092bfe2d2239c9591903f6`.
+
+The fixture control starts the worker asynchronously. Its reply only proves
+thread creation. The UI assertion currently includes process startup,
+execution, reconciliation and browser delivery in a single five-second window.
+Join the owned retry as a separate prerequisite while the real browser is
+already observing that job. Verify durable outcome and browser delivery for
+the same ID with the existing deadlines. Keep each invocation's original
+lifecycle evidence. The planned successor had zero host reservations when
+this source gate stopped.

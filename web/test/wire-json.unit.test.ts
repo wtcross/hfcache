@@ -71,11 +71,31 @@ test("integer ranges are exact before conversion and float rules stay separate",
 
 test.each([
     '{"a":1,"a":1}',
+    '{"alpha":1,"\\u0061lpha":2}',
     '{"é":1,"\\u00e9":1}',
     '{"𝄞":1,"\\ud834\\udd1e":2}',
     '{"nested":{"a":1,"a":2}}',
 ])("every duplicate decoded key refuses: %s", (text) => {
     expect(() => parseWireJson(text)).toThrow();
+});
+
+test("plain and escaped strings share the exact text budget and decoded spelling", () => {
+    const values = ["a", "x".repeat(128), "雪𝄞", 'a"b', "a\\b", "\u0085"];
+    const text = JSON.stringify(values);
+    const bytes = new TextEncoder().encode(text).length;
+    expect(
+        parseWireJson(text, { ...NORMAL_JSON_LIMITS, maxBytes: bytes }),
+    ).toEqual(values);
+    expect(() =>
+        parseWireJson(text, { ...NORMAL_JSON_LIMITS, maxBytes: bytes - 1 }),
+    ).toThrow();
+    const ascii = '"plain"';
+    expect(parseWireJson(ascii, { ...NORMAL_JSON_LIMITS, maxBytes: 7 })).toBe(
+        "plain",
+    );
+    expect(() =>
+        parseWireJson(ascii, { ...NORMAL_JSON_LIMITS, maxBytes: 6 }),
+    ).toThrow();
 });
 
 test("Unicode scalar length, lexical strings and inert keys survive without pollution", () => {
@@ -107,6 +127,7 @@ test.each([
     "}",
     '"unterminated',
     '"\\x"',
+    '"raw\nline"',
     '{"a" 1}',
     "[1,]",
     "[true false]",

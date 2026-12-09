@@ -5,25 +5,45 @@
 | State | active |
 | Active plan | [Stage 4: Controlled concurrency](2026-11-10-plan-controlled-concurrency.md) |
 | Current task | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) |
-| Next action | Run the exact candidate's strict web/build gate on an idle provisioned builder. Independently obtain approval for the [old-case disposition](tasks/cnc-005-publication-and-maintenance.md#december-7-amendment-and-installed-disposition-proposal), prove test-4 then test-3 withdrawal and independent absence, then reserve a fresh installed case. |
-| Blocker | The old test-4 broker still holds operation `d79d3a0e3ba14842b85edb563114a31b`, mount `1969` and the lock required to withdraw test-3 mount `1793`. Administrative decommission has not been authorized. Source qualification needs sufficient local scratch and an idle executor. |
+| Next action | Qualify the candidate against the two designated archives. Before any new Sync, obtain a supported disposition for the four open test-3 transaction journals retained from `f1251752d97f`. |
+| Blocker | The designated mounts were withdrawn. Both original Syncs and their allocations remain in the retired control store. The candidate recovery planner returns four operator decisions on the preserved test-3 journals. Installed overlap, publication, verification, maintenance, interruption and independent copies remain open. |
 | Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
 | Last completed task | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) |
-| Latest evidence | [CNC-005 execution notes](tasks/cnc-005-publication-and-maintenance.md#execution-notes-and-interruption-handoff), [progress log](../progress.md), [pre-reduction selector snapshot](../history/current-selector-before-2026-12-02/current.md) |
+| Latest evidence | [December 8 administrative retirement](tasks/cnc-005-publication-and-maintenance.md#december-8-retirement-of-the-two-unpublished-syncs), [Combined component qualification](tasks/cnc-005-publication-and-maintenance.md#december-8-combined-component-qualification), [source and installed mount checks](tasks/cnc-005-publication-and-maintenance.md#source-pressure-and-installed-mount-identity-checks), [task-level search-handle evidence](tasks/cnc-005-publication-and-maintenance.md#december-7-task-level-search-handle-qualification), [progress log](../progress.md), [pre-reduction selector snapshot](../history/current-selector-before-2026-12-02/current.md) |
 | Branch | cnc-005-publication-maintenance-2026-12-03 |
-| Updated | 2026-12-07 |
+| Updated | 2026-12-08 |
 
 ## Live safety holds
 
 - The operator authorized one additional protected creator attempt on December 4.
   Both children passed initialization and validation. Preserve them for installed
   acceptance. The task record retains both earlier refusals.
-- Installed case `2e8827fdfd3e` retains the test-4 mount, original provider
-  operation and archive lease. Preserve their custody pending the specifically
-  authorized administrative disposition for the installed predecessor.
+- Preserve the inhibited original case `2e8827fdfd3e`, its disposition and
+  its historical SQL row. Both mounts were independently absent before the
+  subsequent reservation. The authorized `cdcf89c2a477` disposition and its
+  original locks, journals and immutable evidence stay in custody. Case
+  `3a920ba8b200` has a separate ordinary disposition. Preserve its original
+  allocator, control store, journals and closed host search grant. Independently
+  recheck the designated filesystems before each fresh reservation.
 - Test-2 carries a separate custody obligation: its original mount and lock
   remain in their original custody pending the documented recovery
   prerequisites. Preserve that mount and lock with their original owner.
+- Case `6cda6855e97e` withdrew both children. Preserve its original allocator,
+  locks, provider journals, pre-cancellation backup and ordinary disposition.
+  Case `a20a4e618685` also withdrew both children. Preserve its failed
+  planning evidence, original controls and independent closure survey.
+  Case `c353e8bec420` also closed ordinarily. Preserve both original
+  locks, the pre-cancellation backup and the separate 45-namespace survey.
+  Case `fe50d7b22cdf` also retired ordinarily. Preserve its refused claims,
+  two cancelled jobs, original controls and 46-namespace closure survey.
+  Recheck both exports immediately before the next reservation.
+- Case `f1251752d97f` is permanently fenced. The operator approved both
+  original observers and then the entire disposable installation's retirement.
+  Preserve the allocator, both control stores, lock inodes, open journals and
+  adopted workspaces. The original test-3 holder exited after test-4 withdrawal.
+  Check both filesystems and inspect the four original journals before admitting
+  work to a successor. The original database retains zero application recovery
+  decisions for these jobs.
 - Preserve task identities, failed counterexamples, provenance and the
   lock/mount custody evidence in the task record, progress log and retained
   snapshot. Do not infer acceptance from a local fixture or omit a failed case.

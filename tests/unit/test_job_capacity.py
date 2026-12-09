@@ -41,6 +41,7 @@ from hfcache.job_capacity import (
 from hfcache.job_capacity_schema import capacity_schema_current
 from hfcache.job_controller import JobController
 from hfcache.job_effect_protocol import EffectPreparationReceipt
+from hfcache.job_effect_recovery import physical_inspection
 from hfcache.job_identity import JobCommand
 from hfcache.job_models import TargetVerificationSubmission
 from hfcache.job_protocol import JobProtocolError, TargetAttemptScope, canonical_bytes
@@ -176,44 +177,112 @@ def _allocation(index, attempt_id):
     return result
 
 
-def _allocate(db, job, worker, request):
+def _allocation_statements(db, job, row, request, enrollment=None):
+    command, digest, epoch = row["command"], row["specification_digest"], row["epoch"]
+    proposal = _json(
+        {
+            **({"publication_enrollment": enrollment} if enrollment is not None else {}),
+            "phase": "transfer" if command == "sync" else "verify",
+            "intent_digest": digest,
+            "plan_digest": request.plan_digest,
+            "commit_sha": examples.SHA,
+            "transaction_id": _id(1000 + epoch) if command == "sync" else None,
+            "publication_id": None
+            if command == "sync"
+            else db.execute(
+                "SELECT specification->>'$.request.publication_id' FROM job_specifications "
+                "WHERE job_id=?",
+                (job,),
+            ).fetchone()[0],
+            "manifest_sha256": "e" * 64 if command == "verify" else None,
+            "workspace_bytes": 0,
+            "download_bytes": 0,
+            "staging_bytes": 0,
+            "margin_bytes": request.remaining_bytes,
+            "reserve_bytes": request.sample.reserve_bytes,
+            "total_bytes": 10000,
+            "allocation_unit": 1,
+            "root_device": 123,
+            "root_inode": 567,
+            "free_bytes": request.sample.free_bytes,
+            "file_slots": request.transfers,
+            "hash_slots": request.hashes,
+            "capacity_revision": request.sample.revision,
+        }
+    )
+    return allocation_units(row["attempt_id"], request, proposal_json=proposal)
+
+
+def _allocate(db, job, worker, request, *, enrollment=None):
     def proposed(row):
-        command, digest, epoch = row["command"], row["specification_digest"], row["epoch"]
-        proposal = _json(
-            {
-                "phase": "transfer" if command == "sync" else "verify",
-                "intent_digest": digest,
-                "plan_digest": request.plan_digest,
-                "commit_sha": examples.SHA,
-                "transaction_id": _id(1000 + epoch) if command == "sync" else None,
-                "publication_id": None
-                if command == "sync"
-                else db.execute(
-                    "SELECT specification->>'$.request.publication_id' FROM job_specifications "
-                    "WHERE job_id=?",
-                    (job,),
-                ).fetchone()[0],
-                "manifest_sha256": "e" * 64 if command == "verify" else None,
-                "workspace_bytes": 0,
-                "download_bytes": 0,
-                "staging_bytes": 0,
-                "margin_bytes": request.remaining_bytes,
-                "reserve_bytes": request.sample.reserve_bytes,
-                "total_bytes": 10000,
-                "allocation_unit": 1,
-                "root_device": 123,
-                "root_inode": 567,
-                "free_bytes": request.sample.free_bytes,
-                "file_slots": request.transfers,
-                "hash_slots": request.hashes,
-                "capacity_revision": request.sample.revision,
-            }
-        )
-        return allocation_units(row["attempt_id"], request, proposal_json=proposal)
+        return _allocation_statements(db, job, row, request, enrollment)
 
     with db:
         db.execute("BEGIN IMMEDIATE")
         return _begin(db, job, worker, allocation=proposed if request else None)
+
+
+@pytest.mark.parametrize("enrollment", [None, "a" * 64])
+def test_reopen_preserves_original_transfer_enrollment(owner, enrollment):
+    adapter, path, jobs, _ = owner
+    row = _allocate(adapter.connection, jobs[0], 2, _request(), enrollment=enrollment)
+    attempt = row["attempt_id"]
+    reopened = SQLiteIndex(path)
+    with closing(reopened.connection) as db:
+        raw = read_plan(reopened.index, attempt)
+        assert raw is not None
+        assert ("publication_enrollment" in json.loads(raw)) == (enrollment is not None)
+        assert db.execute(
+            "SELECT proposal_sha256 FROM job_capacity_allocations WHERE attempt_id=?", (attempt,)
+        ).fetchone() == (_digest(raw),)
+        inspection = physical_inspection(reopened.index, attempt)
+        assert inspection is not None
+        assert inspection.proposal.publication_enrollment == enrollment
+        assert canonical_bytes(inspection.proposal) == raw.encode()
+        assert not inspection.authorized
+        assert capacity_schema_current(db, len(read_database.MIGRATIONS))
+
+
+@pytest.mark.parametrize(
+    "defect", ["verify", "null", "uppercase", "short", "unknown", "missing", "duplicate"]
+)
+def test_invalid_publication_proposal_rolls_back_the_unsealed_claim(owner, defect):
+    adapter, _, jobs, _ = owner
+    db = adapter.connection
+    job = jobs[1 if defect == "verify" else 0]
+    worker = 4 if defect == "verify" else 2
+    request = _request(transfers=0 if defect == "verify" else 1)
+
+    def changed(row):
+        (statement,) = _allocation_statements(db, job, row, request)
+        attempt, original, _, *resources = statement.parameters
+        assert isinstance(attempt, str)
+        assert isinstance(original, str)
+        value = json.loads(original)
+        value["publication_enrollment"] = {"null": None, "uppercase": "A" * 64, "short": "d"}.get(
+            defect, "d" * 64
+        )
+        if defect == "missing":
+            del value["root_device"]
+        elif defect == "unknown":
+            value["unknown"] = 1
+        raw = _json(value)
+        if defect == "duplicate":
+            raw = raw[:-1] + ',"publication_enrollment":"' + "d" * 64 + '"}'
+        with pytest.raises(ValueError, match="exact canonical closed document"):
+            allocation_units(attempt, request, proposal_json=raw)
+        return (replace(statement, parameters=(attempt, raw, _digest(raw), *resources)),)
+
+    def claim():
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            _begin(db, job, worker, allocation=changed)
+
+    with pytest.raises(sqlite3.IntegrityError, match="effect proposal differs from frozen intent"):
+        claim()
+    assert db.execute("SELECT count(*) FROM job_attempts WHERE job_id=?", (job,)).fetchone() == (0,)
+    assert db.execute("SELECT count(*) FROM job_capacity_allocations").fetchone() == (0,)
+    assert db.execute("SELECT revision FROM capacity_clock").fetchone() == (0,)
 
 
 def test_real_concurrent_alias_admissions_charge_one_pool(owner):
@@ -254,7 +323,7 @@ def test_real_concurrent_alias_admissions_charge_one_pool(owner):
     assert (
         allocation_reason(adapter.index, other[2], _request(1, 0, transfers=3)) == "resource_wait"
     )
-    assert capacity_schema_current(adapter.connection, 21)
+    assert capacity_schema_current(adapter.connection, len(read_database.MIGRATIONS))
 
 
 def _slot_lookup(db, row):
@@ -443,7 +512,7 @@ def test_resize_pin_restart_and_uncertain_owner(owner):  # noqa: PLR0915 - origi
         with db:
             db.execute("UPDATE execution_control SET mode='paused'")
         assert not lookup().dispatch
-        assert capacity_schema_current(reopened.connection, 21)
+        assert capacity_schema_current(reopened.connection, len(read_database.MIGRATIONS))
     finally:
         reopened.connection.close()
 
@@ -599,7 +668,7 @@ def test_whole_image_restore_retains_ambiguous_original_allocation(tmp_path):
         assert db.execute("SELECT mode FROM execution_control").fetchone() == ("paused",)
         assert db.execute("SELECT count(*) FROM active_scoped_job_grants").fetchone() == (0,)
         assert allocation_reason(adapter.index, old[0], _request(1, 1)) == "capacity_unknown"
-        assert capacity_schema_current(db, 21)
+        assert capacity_schema_current(db, len(read_database.MIGRATIONS))
 
 
 def test_feasible_older_demand_drains_its_pool_after_four_actual_bypasses(owner, native):
@@ -649,7 +718,7 @@ def test_feasible_older_demand_drains_its_pool_after_four_actual_bypasses(owner,
 
 
 def test_schema20_live_grant_with_no_cost_fences_successor(tmp_path, monkeypatch):
-    suffix = read_database.MIGRATIONS[-1]
+    suffix = read_database.MIGRATIONS[20]
     prefix = read_database.MIGRATIONS[:20]
     with monkeypatch.context() as predecessor:
         for module in (read_database, authority_import, database_backup):
@@ -672,3 +741,36 @@ def test_schema20_live_grant_with_no_cost_fences_successor(tmp_path, monkeypatch
         with pytest.raises(sqlite3.IntegrityError, match="capacity admission refused"):
             _allocate(db, jobs[1], 4, _request(transfers=0))
         assert capacity_schema_current(db, 21)
+
+
+def test_schema21_allocation_survives_publication_proposal_upgrade(tmp_path, monkeypatch):
+    prefix = read_database.MIGRATIONS[:21]
+    with monkeypatch.context() as predecessor:
+        for module in (read_database, authority_import, database_backup):
+            predecessor.setattr(module, "MIGRATIONS", prefix)
+        _, jobs = _admitted(tmp_path)
+    adapter = SQLiteIndex(tmp_path / "database/read-index.sqlite")
+    with closing(adapter.connection) as db:
+        _handover(db)
+        with pytest.raises(sqlite3.IntegrityError, match="effect proposal differs"):
+            _allocate(db, jobs[0], 2, _request(needed=1), enrollment="a" * 64)
+        assert db.execute("SELECT count(*) FROM job_attempts").fetchone() == (0,)
+        verified = _allocate(db, jobs[1], 4, _request(needed=1, transfers=0))
+        retained = db.execute("SELECT * FROM job_capacity_allocations").fetchone()
+        assert retained is not None
+        assert capacity_schema_current(db, 21)
+        migration = read_database.MIGRATIONS[21]
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            for sql in migration.statements:
+                db.execute(sql)
+            db.execute("INSERT INTO read_index_schema VALUES(22,?)", (migration.checksum,))
+            db.execute("PRAGMA user_version=22")
+        assert db.execute("SELECT * FROM job_capacity_allocations").fetchone() == retained
+        assert _allocation(adapter.index, verified["attempt_id"]).remaining_bytes == 1
+        enrolled = _allocate(db, jobs[0], 2, _request(1, needed=1), enrollment="b" * 64)
+        inspection = physical_inspection(adapter.index, enrolled["attempt_id"])
+        assert inspection is not None
+        assert inspection.proposal.publication_enrollment == "b" * 64
+        assert capacity_schema_current(db, 22)
+        assert not capacity_schema_current(db, 21)
