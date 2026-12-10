@@ -182,6 +182,13 @@ before either designated mount can be reused. Source fixture repair, provisioned
 strict validation and harness retention proceed independently. CNC-005 owns both
 acceptance results. CNC-006 and CNC-008 remain subject to their existing dependencies.
 
+December 9 amendment for CNC-005. Qualify the native peer and activation
+witness's positive observation of the original exclusive flock while unrelated
+kernel locks change. Preserve ownership on inconclusive observations. Bind the
+strict source gate and the installed workload to the resulting candidate.
+Retire any failed disposable selection under its original authorities before
+reserving the designated exports again.
+
 The December 7 installed follow-up found that the temporary service-UID search
 permission used by provider validation also allowed that UID into the mounted
 exports from the host. Before any job admission, qualify a fresh disposable

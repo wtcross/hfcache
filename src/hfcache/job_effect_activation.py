@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import select
 import stat
 from contextlib import contextmanager
@@ -22,6 +21,7 @@ from hfcache.job_protocol import JobProtocolError, ProcessIdentity, canonical_by
 from hfcache.job_target import AttemptTarget  # noqa: TC001 - Pydantic enrollment field
 from hfcache.job_target_recovery import cgroup_path
 from hfcache.job_target_recovery_cgroup import nondelegated_group
+from hfcache.locking import original_flock_visible
 from hfcache.models import RunIdField, Sha256, as_tuple
 from hfcache.storage_provider_bootstrap import _capture, _json, _local
 
@@ -31,12 +31,6 @@ if TYPE_CHECKING:
     from hfcache.authority_fencing import CgroupFenceProvider
     from hfcache.job_target_execution import NativeJobTargets
     from hfcache.storage_mounts import MountRecord
-
-_FLOCK = re.compile(
-    rb"[0-9]+:\s+FLOCK\s+ADVISORY\s+WRITE\s+([0-9]+)\s+([a-fA-F0-9]+):"
-    rb"([a-fA-F0-9]+):([0-9]+)\s+0\s+EOF"
-)
-_MAX_LOCKS = 4 * 1024 * 1024
 
 
 class ActivationInhibitor(JobModel):
@@ -108,23 +102,9 @@ def _root_flock(path: Path, holder: ProcessIdentity, device: int, inode: int) ->
         or info.st_nlink != 1
         or info.st_mode & 0o022
         or (info.st_dev, info.st_ino) != (device, inode)
+        or not original_flock_visible(holder.pid, info)
+        or not os.path.samestat(info, path.stat(follow_symlinks=False))
     ):
-        raise JobProtocolError
-    with Path("/proc/locks").open("rb") as stream:
-        body = stream.read(_MAX_LOCKS + 1)
-    if len(body) > _MAX_LOCKS:
-        raise JobProtocolError
-    rows = []
-    for line in body.splitlines():
-        if (m := _FLOCK.fullmatch(line)) is not None:
-            pid, major, minor, number = m.groups()
-            if (int(major, 16), int(minor, 16), int(number)) == (
-                os.major(device),
-                os.minor(device),
-                inode,
-            ):
-                rows.append(int(pid))
-    if rows != [holder.pid]:
         raise JobProtocolError
 
 

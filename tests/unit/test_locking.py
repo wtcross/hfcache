@@ -9,9 +9,12 @@ process would. That is what makes these tests deterministic instead of timed.
 """
 
 import fcntl
+import io
 import json
 import os
-from typing import TYPE_CHECKING
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -21,11 +24,10 @@ from hfcache.locking import (
     LOCK_NAME,
     exclusive_lock,
     lock_path,
+    observe_recovery_flock,
+    original_flock_visible,
     read_holder,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 @pytest.fixture
@@ -43,6 +45,84 @@ def hold(path: Path) -> int:
 
 def codes(problems) -> list[str]:
     return [problem.code for problem in problems]
+
+
+@pytest.mark.parametrize(
+    ("first", "can_confirm"),
+    [
+        ("missing", True),
+        ("duplicate", True),
+        ("wrong_owner", False),
+        ("shared", False),
+        ("waiter_only", False),
+        ("always_missing", False),
+    ],
+)
+def test_global_flock_listing_requires_a_single_fresh_grant(
+    path: Path, monkeypatch, first: str, *, can_confirm: bool
+):
+    descriptor = hold(path)
+    try:
+        info = os.fstat(descriptor)
+        pid = os.getpid()
+        device = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+        grant = f"1: FLOCK ADVISORY WRITE {pid} {device} 0 EOF\n".encode()
+        snapshots = {
+            "missing": b"",
+            "duplicate": grant * 2,
+            "wrong_owner": grant + grant.replace(f" {pid} ".encode(), b" 1 "),
+            "shared": grant.replace(b"WRITE", b"READ"),
+            "waiter_only": grant.replace(b"1: ", b"1: -> "),
+            "always_missing": b"",
+        }
+        actual_open = Path.open
+        reads = 0
+
+        def read_table(table, *args, **kwargs):
+            nonlocal reads
+            assert table == Path("/proc/locks")
+            reads += 1
+            if reads == 1 or first in {"waiter_only", "always_missing"}:
+                return io.BytesIO(snapshots[first])
+            return actual_open(table, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", read_table)
+        assert original_flock_visible(pid, info) is can_confirm
+        if first in {"shared", "wrong_owner"}:
+            assert reads == 1
+        else:
+            assert 1 < reads <= 4
+    finally:
+        os.close(descriptor)
+
+
+def test_remote_flock_observer_refuses_replacement_held_by_the_same_process(tmp_path: Path):
+    path = tmp_path / "owner.lock"
+    replacement = tmp_path / "replacement.lock"
+    # The original process continuously owns both independent local flocks.
+    child = """import fcntl, os, sys
+fds = [os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600) for p in sys.argv[1:]]
+for fd in fds:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+print("ready", flush=True)
+sys.stdin.buffer.read(1)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-I", "-c", child, str(path), str(replacement)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as holder:
+        assert holder.stdin is not None
+        assert holder.stdout is not None
+        try:
+            assert holder.stdout.readline() == b"ready\n"
+            with pytest.raises(SafetyError), observe_recovery_flock(path, holder.pid, lambda: None):
+                replacement.replace(path)
+            assert not replacement.exists()
+        finally:
+            holder.stdin.close()
+        assert holder.wait(timeout=5) == 0
+    assert not original_flock_visible(holder.pid, path.stat())
 
 
 # --------------------------------------------------------------------------- #

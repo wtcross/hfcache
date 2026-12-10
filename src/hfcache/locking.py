@@ -194,6 +194,39 @@ _KERNEL_FLOCK = re.compile(
 )
 _FDINFO_BYTES = 16384
 _PROC_LOCKS_BYTES = 4 * 1024 * 1024
+_PROC_LOCKS_READS = 4
+_FLOCK_FIELDS = 8
+
+
+def original_flock_visible(pid: int, info: os.stat_result) -> bool:
+    """Observe one granted exclusive flock on the original local inode (AD-17)."""
+    expected = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
+    for _ in range(_PROC_LOCKS_READS):
+        with Path("/proc/locks").open("rb") as stream:
+            body = stream.read(_PROC_LOCKS_BYTES + 1)
+        if len(body) > _PROC_LOCKS_BYTES:
+            return False
+        matches = 0
+        for line in body.splitlines():
+            fields = line.split()
+            if fields[1:2] != [b"FLOCK"]:  # A blocked request has "->" here.
+                continue
+            if len(fields) != _FLOCK_FIELDS:
+                return False
+            major, minor, inode = fields[5].split(b":")
+            if (int(major, 16), int(minor, 16), int(inode)) != expected:
+                continue
+            if (
+                fields[2:4] != [b"ADVISORY", b"WRITE"]
+                or int(fields[4]) != pid
+                or fields[6:] != [b"0", b"EOF"]
+            ):
+                return False
+            matches += 1
+        if matches == 1:
+            return True
+        # Unrelated churn can move seq_file's cursor. Start a whole fresh listing.
+    return False
 
 
 def _borrow_refusal() -> SafetyError:
@@ -365,7 +398,10 @@ def observe_recovery_flock(
     if _lock_ownership.get() is not None or original_pid <= 1 or original_pid == os.getpid():
         raise _borrow_refusal()
 
+    original: os.stat_result | None = None
+
     def fresh() -> None:
+        nonlocal original
         recheck_peer()
         try:
             linked = path.stat(follow_symlinks=False)
@@ -374,28 +410,12 @@ def observe_recovery_flock(
                 or linked.st_uid != os.geteuid()
                 or stat.S_IMODE(linked.st_mode) != LOCK_MODE
                 or linked.st_nlink != 1
+                or (original is not None and not os.path.samestat(original, linked))
+                or not original_flock_visible(original_pid, linked)
+                or not os.path.samestat(linked, path.stat(follow_symlinks=False))
             ):
                 raise _borrow_refusal()
-            with Path("/proc/locks").open("rb") as stream:
-                rows = stream.read(_PROC_LOCKS_BYTES + 1)
-            if len(rows) > _PROC_LOCKS_BYTES:
-                raise _borrow_refusal()
-            # The kernel formats a single granted row as in fdinfo, without
-            # the "lock:" label. Waiters ("->") never match a granted FLOCK.
-            expected = (
-                original_pid,
-                os.major(linked.st_dev),
-                os.minor(linked.st_dev),
-                linked.st_ino,
-            )
-            holders = [
-                (int(pid), int(major, 16), int(minor, 16), int(inode))
-                for row in rows.decode("ascii").splitlines()
-                if (match := _KERNEL_FLOCK.fullmatch("lock: " + row))
-                for pid, major, minor, inode in (match.groups(),)
-            ]
-            if [holder for holder in holders if holder[1:] == expected[1:]] != [expected]:
-                raise _borrow_refusal()
+            original = linked
         except OSError, ValueError:
             raise _borrow_refusal() from None
         recheck_peer()

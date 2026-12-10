@@ -275,6 +275,16 @@ and [command service](../../src/hfcache/services/commands.py).
 
 ## Confined observation of the original host mount table
 
+The native peer and activation witness also observe the original owner's
+exclusive flock in the kernel lock table. Reading this table can span kernel
+buffers. Changes to unrelated locks can make one listing skip or repeat an
+entry while the original open file description continuously holds its flock.
+Use a bounded number of freshly opened listings for a missing or repeated
+matching row. Require a single granted whole-file exclusive flock on the
+enrolled device and inode for the pinned owner in one listing. A conflicting
+holder or mode refuses immediately. Preserve the original peer, pathname,
+and process-lifetime checks across observation and retain the hold on failure.
+
 The privileged witness establishes PID 1's PID and mount namespace identities
 on both sides of opening its read-only `/proc/1/mountinfo` descriptor, before
 applying Landlock. Linux binds that open file to the process root and mount

@@ -2576,3 +2576,112 @@ already observing that job. Verify durable outcome and browser delivery for
 the same ID with the existing deadlines. Keep each invocation's original
 lifecycle evidence. The planned successor had zero host reservations when
 this source gate stopped.
+
+## December 9 source gate and installed supervisor refusal
+
+Commit `0257ff038a10a46ff4056a461c92c38e4df2c622`, tree
+`1d11e8ba91d0d20df74d544b88b956ce6ae71c59`, passed
+`scripts/check.sh --require-web --with-build` in the provisioned source guest.
+The log SHA-256 is `fbf9a8607c23884f507f89c3fb47ef14348ed6937c46e3ce3ae0b61cdc2f7164`.
+The run passed 19,772 Python tests, 5,370 web component tests and the final
+wheel smoke. Its wheel SHA-256 is
+`b2db1e4a11b8e40a723361cbd61aa26f85974c343fd1b83bacfb00923ef57979`.
+This result amends the dated gate summaries above.
+
+The two unpublished attempts in `f1251752d97f` received their approved
+administrative journal disposition. Case `7ff1c09cc824` subsequently reached
+the reference commit range without a publication acknowledgment. Its two
+unpublished attempts also received a case-specific administrative disposition
+after physical retirement. Its journal receipt is
+`04087c4b14c4e44f82b381cf48b3d1b635f65548ee5a32b72d420fd7f162243b`.
+The installed planner returned an empty plan and an independent observer
+confirmed both filesystems absent before the next reservation.
+
+On December 9 case `978cf51b3a3d` validated both targets on that wheel and
+capsule `a4c3836ee3e6746bbbb0386fb58aea214c04fdfbf98aec6fde7902aec839285c`.
+Its first Sync, attempt `eff7d66337474bb0947426498a49a6e3`, lost the
+supervisor's reply during target inspection. The peer closed the socket
+before replying to the slot's approval request. The retained SQL stop proof
+covers the original worker and descendants. SQL retains one allocation,
+zero leaf enrollments, zero attempt transactions and zero recovery decisions.
+The controller drained and the operator cancelled the unclaimed second Sync
+through the authenticated API. Preserve the original records and physical
+evidence through disposition.
+
+A separate real-kernel check on the writer showed that unrelated flock churn
+can omit or duplicate a continuously held grant in the global lock listing.
+The original descriptor's lock record was present at each captured omission.
+The installed trace identifies the failed exchange. Attribution to a particular
+supervisor check remains open. Require a new positive observation of the
+original exclusive owner after an inconclusive listing, immediate refusal of
+contradictory ownership, and bounded refusal when proof stays unavailable.
+Qualify the updated source and installed workload separately.
+
+## December 10 lock-candidate gate failure and case disposition
+
+The staged lock-observation candidate is commit
+`09c1db6712d07af976e987ae8aedbd68204920e8`, tree
+`05f7cad05f0867d2b71862b09a4035892ed5bafc`. Its source preflight and focused
+lock/publication run passed 39 tests. Wheel
+`423abde076119ac3a7c8bf503fe1e86162d10205deef1c4864215d2778190002` and
+capsule `856ad164f04712d7434fece89bd10d9726559d1cb49238819b4ba1eb9b5c7fe6`
+bound that candidate.
+
+Strict invocation `dbb880aa18ee44f5b9c2b9bb19437b25` reached the Python suite
+and exited 1 after 19,778 tests passed and one failed. The failed case was
+`tests/unit/test_storage_provider_failed_realization_actor.py::test_cleanup_gate_then_stable_absence_publishes_original_worker_observation[residual-descriptor-validator]`.
+The child exited 1, but the test asserted only its status and omitted the
+captured stderr from the failure. The exact child diagnostic is therefore not
+available from that invocation. The gate did not reach browser components or
+the final wheel smoke. The log SHA-256 is
+`337347f6582f39e1153e2e4d4f9ef2bcc3e255d8ca2197e3a899b4c42b97af6f`
+and the runtime receipt SHA-256 is
+`e250b96f41fe623eee4b3b326b175c0d5779acae25aec524f69ba8793215596c`.
+
+The same case passed in isolation and the complete failed-realization actor
+module passed 17 tests in the provisioned source guest. That narrows the
+failure to a cross-suite or environment condition rather than a reproducible
+actor regression. The regression now includes child stderr in its status
+assertion. No attribution to the lock-observation change is established, and
+the strict web/build gate remains required on the final candidate.
+
+The previously stranded case `978cf51b3a3d` is permanently physically retired.
+Its final request is
+`72854b2f3cac915b27f7daa265c491ac781cc124b53b10d36658dd56ea43b4f3`
+and its scope is
+`ead101961cd2dd91a8d30e81502037c51f2e64aff1ea167172234d7db31fd8a3`.
+The authority record is
+`298708f5304c77c56a11129357fd0d8af3c51d1cbdd1652368c1fb845b1fb4dc`.
+The superseded pre-amendment request hash
+`16e5f2c1e39c7cce5b2bd866ea2c7c34140dd6086bb5a8be9831db265e46e7b5`
+and both failed preflight surveys remain preserved.
+
+The case boundary records 20 unit identities, including the two failed
+reference-diagnostic services. Sixteen admission units were permanently
+masked. The issuer, old broker, effect witness and two role supervisors were
+fenced and retired with their original cgroups absent. Test-4 was withdrawn by
+one ordinary unmount under the original archive lock, inode
+`[64768,348521866]`. Test-3 was returned exclusively to the original parked
+holder, whose receipt is
+`79649224b0b6fdb7e65142d70cf0289dae3b76f552dc8bc3b01027efa689612b`.
+Independent surveys found both designated mounts absent across the inspected
+namespaces. Production and test-2 remained mounted.
+
+The final SQL image remains `0161b1ad7f2551d1c73035ea11fc3269876f7930d21651c065763d662df3bdda`.
+It retains cancelled job `7b8c1f3b800648c0b99dfffbbf06030e`, attention job
+`a38c8eb214cb41388d0d32a04e549f7b`, allocation
+`eff7d66337474bb0947426498a49a6e3` as unreleased, zero attempt transactions,
+zero recovery decisions and zero capacity retirements. Seven holder journals
+remain preserved. No administrative journal write occurred. The original
+archive and holder lock inodes remain in custody as evidence.
+
+The disposition is
+`23a9b4eccf1880e6e053c4320d1e1401afd38b6716672636c24c1cc1a6afe1ea`.
+The independent verification is
+`b3d7423bbf0f848c236fb20d6e2a8715ff25493af2c407a276b177901533bb58`.
+The retained execution bundle is
+`/var/tmp/hfcache-978cf51b3a3d-retire-978cf51b3a3d`, with case-control
+snapshots at the observed, frozen, retired and final stages. CNC-005 remains
+active. The old installed case no longer blocks a successor reservation, but
+the final source gate must pass before that reservation and the remaining
+installed workload continue.

@@ -5,16 +5,24 @@
 | State | active |
 | Active plan | [Stage 4: Controlled concurrency](2026-11-10-plan-controlled-concurrency.md) |
 | Current task | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) |
-| Next action | Qualify the candidate against the two designated archives. Before any new Sync, obtain a supported disposition for the four open test-3 transaction journals retained from `f1251752d97f`. |
-| Blocker | The designated mounts were withdrawn. Both original Syncs and their allocations remain in the retired control store. The candidate recovery planner returns four operator decisions on the preserved test-3 journals. Installed overlap, publication, verification, maintenance, interruption and independent copies remain open. |
+| Next action | Pass the strict web/build gate on the final lock-observation candidate, then reserve a fresh exact-artifact installed workload and complete publication, verification, maintenance, interruption/recovery and independent consumer copies. |
+| Blocker | The first strict run of candidate `09c1db6` failed one actor test after 19,778 passes. That case and its full actor module pass separately. The old installed case `978cf51b3a3d` is physically retired; the remaining installed workload is still pending. |
 | Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
 | Last completed task | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) |
-| Latest evidence | [December 8 administrative retirement](tasks/cnc-005-publication-and-maintenance.md#december-8-retirement-of-the-two-unpublished-syncs), [Combined component qualification](tasks/cnc-005-publication-and-maintenance.md#december-8-combined-component-qualification), [source and installed mount checks](tasks/cnc-005-publication-and-maintenance.md#source-pressure-and-installed-mount-identity-checks), [task-level search-handle evidence](tasks/cnc-005-publication-and-maintenance.md#december-7-task-level-search-handle-qualification), [progress log](../progress.md), [pre-reduction selector snapshot](../history/current-selector-before-2026-12-02/current.md) |
+| Latest evidence | [December 10 lock-candidate gate failure and case disposition](tasks/cnc-005-publication-and-maintenance.md#december-10-lock-candidate-gate-failure-and-case-disposition), [December 9 source gate and installed supervisor refusal](tasks/cnc-005-publication-and-maintenance.md#december-9-source-gate-and-installed-supervisor-refusal), [progress log](../progress.md), [pre-reduction selector snapshot](../history/current-selector-before-2026-12-02/current.md) |
 | Branch | cnc-005-publication-maintenance-2026-12-03 |
-| Updated | 2026-12-08 |
+| Updated | 2026-12-10 |
 
 ## Live safety holds
 
+- The [December 9 amendment](tasks/cnc-005-publication-and-maintenance.md#december-9-source-gate-and-installed-supervisor-refusal)
+  records the successful source gate, the two subsequent journal dispositions
+  and the new installed failure. Preserve prior cases, receipts and failed checks.
+- Case `978cf51b3a3d` is permanently physically retired. Its request, scope,
+  authority, four SQL snapshots, seven journals, original lock inodes,
+  persistent masks, two ordinary withdrawal receipts and independent absence
+  survey remain in the retained execution bundle. Do not restore the selection.
+  A successor reservation still requires the final strict source gate.
 - The operator authorized one additional protected creator attempt on December 4.
   Both children passed initialization and validation. Preserve them for installed
   acceptance. The task record retains both earlier refusals.

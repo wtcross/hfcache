@@ -523,7 +523,7 @@ sys.stdout.buffer.write(encode_cleanup_return(scope, RawNfs4Result("returned-ok"
             return
         execution._release_effect()
         body, errors = process.communicate(timeout=5)
-        assert process.returncode == 0
+        assert process.returncode == 0, errors
         assert not errors
         assert body == encode_cleanup_return(scope, RawNfs4Result("returned-ok", None))
         with pytest.raises(HelperExecutorError):

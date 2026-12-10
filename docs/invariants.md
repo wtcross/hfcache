@@ -1729,6 +1729,11 @@ The selected profile has this authority requirement.
   and the fourteen read-only MCP tools. Restore pauses execution under a new
   execution identity until old owners/effects reconcile, preserving claim high-water.
   Downgrade cannot revive old writers.
+  Native scoped peer and activation checks require a positive kernel observation
+  of the original PID's exclusive flock on the enrolled inode. An inconclusive
+  global lock listing permits a bounded fresh observation with the same
+  identities. Contradictory ownership refuses immediately. These observations
+  confer no authority to retire a process or release a reservation.
   Imported schedules remain disabled pending separate operator transition.
 
 Under scoped ownership, claim epochs remain globally monotonic. Each

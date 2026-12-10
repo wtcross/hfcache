@@ -342,6 +342,11 @@ The Root source holder must keep its actual local exclusive FLOCK in an
 independent nondelegated unit. The protected provider state directory must
 reside on a persistent local filesystem.
 
+The native observer reopens the kernel lock listing if unrelated lock
+activity obscures the enrolled grant. It requires a fresh positive match to
+the same owner and inode. If the observer still refuses, retain the original
+process, lock and admission hold and inspect the protected case evidence.
+
 Commissioning checks live unit invocations and the installed capsule. It
 matches the original dedicated UID issuer's invocation, live process,
 credential vector and nondelegated cgroup to the independently qualified
