@@ -1734,6 +1734,9 @@ The selected profile has this authority requirement.
   global lock listing permits a bounded fresh observation with the same
   identities. Contradictory ownership refuses immediately. These observations
   confer no authority to retire a process or release a reservation.
+  A reused descriptor number only permits a bounded reinspection of the same
+  legacy task under the same credentials. Host-search qualification still
+  requires a complete inspection and retains all positively observed mounts.
   Imported schedules remain disabled pending separate operator transition.
 
 Under scoped ownership, claim epochs remain globally monotonic. Each

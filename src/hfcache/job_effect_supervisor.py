@@ -5,6 +5,7 @@ from __future__ import annotations
 # Same protected native sandbox ABI as the provider.
 # ruff: noqa: SLF001
 import ctypes
+import logging
 import os
 import signal
 import socket
@@ -20,6 +21,7 @@ from hfcache.job_effect_cohort import supervisor_children
 from hfcache.job_effect_role_inputs import OWNER_DIRECTORY_NAME, PUBLIC_ENROLLMENTS
 from hfcache.job_effect_target import EffectSupervisor
 from hfcache.job_protocol import JobProtocolError
+from hfcache.job_refusal import refusal_locations
 from hfcache.storage_provider_bootstrap import _local
 from hfcache.storage_provider_identity import _PROJECTED_HOST_VOLUMES
 from hfcache.verification_listener import owned_listener
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 
 
 _MAX_ROLE_SLOTS = 16
+_MAX_REPORTED_REFUSALS = 8
 
 
 def _restrict(native: NativeJobTargets, sockets: Path) -> None:
@@ -101,6 +104,7 @@ def run_supervisor(
     processes = supervisor_children(
         0 if options.effect_unit == "supervisor" else options.effect_slots
     )
+    reported: set[tuple[str, tuple[str, ...]]] = set()
     with ExitStack() as stack:
         listener = None
         authority = None
@@ -128,8 +132,15 @@ def run_supervisor(
                     connection.settimeout(client.timeout_seconds)
                     try:
                         authority.serve(connection)
-                    except Exception:  # noqa: BLE001, S112 - retain owner across private refusal
-                        continue
+                    except Exception as error:  # noqa: BLE001 - retain owner across private refusal
+                        failure = type(error).__name__, refusal_locations(error.__traceback__)
+                        if failure not in reported and len(reported) < _MAX_REPORTED_REFUSALS:
+                            reported.add(failure)
+                            logging.getLogger(__name__).warning(
+                                "Native job supervisor refused (%s at %s)",
+                                failure[0],
+                                "/".join(failure[1]),
+                            )
         finally:
             for child in processes:
                 if child.poll() is None:

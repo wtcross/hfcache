@@ -5,6 +5,7 @@ defence in depth; installed native/cgroup/filesystem confinement is still requir
 """
 
 import argparse
+import logging
 import os
 import signal
 import stat
@@ -123,7 +124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 20
 
 
-def _run(options: argparse.Namespace, leaves: PhaseChildren | None = None) -> int:  # noqa: PLR0915 - explicit protected original role
+def _run(options: argparse.Namespace, leaves: PhaseChildren | None = None) -> int:  # noqa: PLR0912, PLR0915 - keep protected role selection and diagnostics together
     from hfcache import locking  # noqa: PLC0415 - offline mode precedes shared engine imports
     from hfcache.api.lifecycle import instance_lock  # noqa: PLC0415
     from hfcache.errors import HfcacheError  # noqa: PLC0415
@@ -213,7 +214,15 @@ def _run(options: argparse.Namespace, leaves: PhaseChildren | None = None) -> in
                 worker.run_once()
             else:
                 worker.run(stop)
-    except OSError, ValueError, RuntimeError, HfcacheError:
+    except (OSError, ValueError, RuntimeError, HfcacheError) as error:
+        if options.effect_slot_id is not None:
+            from hfcache.job_refusal import refusal_locations  # noqa: PLC0415
+
+            logging.getLogger(__name__).warning(
+                "Native job slot refused (%s at %s)",
+                type(error).__name__,
+                "/".join(refusal_locations(error.__traceback__)),
+            )
         return 20
     else:
         return 0

@@ -31,6 +31,35 @@ def load_host_search(tmp_path, monkeypatch):
     return helper, proc
 
 
+def check_reused_descriptor(helper, worker_fd, targets, monkeypatch):
+    original_open = os.open
+    assert worker_fd.is_symlink()
+    attempts = 0
+
+    def reused_once(path, *args, **kwargs):
+        nonlocal attempts
+        if path == worker_fd:
+            attempts += 1
+            if attempts == 1:
+                raise FileNotFoundError(path)
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(os, "open", reused_once)
+        helper.no_legacy_handles({os.getuid()}, targets)
+    assert attempts == 2
+
+    def reused_continuously(path, *args, **kwargs):
+        if path == worker_fd:
+            raise FileNotFoundError(path)
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(os, "open", reused_continuously)
+        with pytest.raises(ValueError, match="after descriptor reuse"):
+            helper.no_legacy_handles({os.getuid()}, targets)
+
+
 def test_host_search_checks_each_task_and_rejects_an_open_target(tmp_path, monkeypatch):
     helper, proc = load_host_search(tmp_path, monkeypatch)
     pin = os.open("/dev/shm", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -86,6 +115,10 @@ finally:
             monkeypatch.setattr(Path, "iterdir", iterdir)
             helper.no_legacy_handles({os.getuid()}, targets)
             assert observed == {leader, worker}
+            check_reused_descriptor(
+                helper, group / "task" / str(worker) / "fd" / "0", targets, monkeypatch
+            )
+
             worker_maps = group / "task" / str(worker) / "maps"
             read_text = Path.read_text
 

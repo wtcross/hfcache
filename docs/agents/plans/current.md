@@ -5,11 +5,11 @@
 | State | active |
 | Active plan | [Stage 4: Controlled concurrency](2026-11-10-plan-controlled-concurrency.md) |
 | Current task | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) |
-| Next action | Pass the strict web/build gate on the final lock-observation candidate, then reserve a fresh exact-artifact installed workload and complete publication, verification, maintenance, interruption/recovery and independent consumer copies. |
-| Blocker | The first strict run of candidate `09c1db6` failed one actor test after 19,778 passes. That case and its full actor module pass separately. The old installed case `978cf51b3a3d` is physically retired; the remaining installed workload is still pending. |
+| Next action | Resolve the installed control loss before publication. Preserve both original attempts and observers under case `3b1acf051a45` while qualifying bounded native refusal diagnostics and checking the failed control boundary. |
+| Blocker | Both same-target Sync jobs reached `needs_attention` before publication. Dispatch is draining and both allocations remain held. The original observer exits produced no recovery decision. |
 | Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
 | Last completed task | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) |
-| Latest evidence | [December 10 lock-candidate gate failure and case disposition](tasks/cnc-005-publication-and-maintenance.md#december-10-lock-candidate-gate-failure-and-case-disposition), [December 9 source gate and installed supervisor refusal](tasks/cnc-005-publication-and-maintenance.md#december-9-source-gate-and-installed-supervisor-refusal), [progress log](../progress.md), [pre-reduction selector snapshot](../history/current-selector-before-2026-12-02/current.md) |
+| Latest evidence | [December 10 installed control loss before publication](tasks/cnc-005-publication-and-maintenance.md#december-10-installed-control-loss-before-publication), [December 10 host-search closure and workload admission](tasks/cnc-005-publication-and-maintenance.md#december-10-host-search-closure-and-workload-admission), [December 10 qualified delivery and successor reservation](tasks/cnc-005-publication-and-maintenance.md#december-10-qualified-delivery-and-successor-reservation), [progress log](../progress.md) |
 | Branch | cnc-005-publication-maintenance-2026-12-03 |
 | Updated | 2026-12-10 |
 
@@ -22,7 +22,7 @@
   authority, four SQL snapshots, seven journals, original lock inodes,
   persistent masks, two ordinary withdrawal receipts and independent absence
   survey remain in the retained execution bundle. Do not restore the selection.
-  A successor reservation still requires the final strict source gate.
+  The successor was reserved after the selected source passed its strict gate.
 - The operator authorized one additional protected creator attempt on December 4.
   Both children passed initialization and validation. Preserve them for installed
   acceptance. The task record retains both earlier refusals.

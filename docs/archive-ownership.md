@@ -371,8 +371,12 @@ The role jail projects each authorized target below its own traversable
 ancestry. Before enrolling workers, retire both original validators, hold
 the original interlock and remove the temporary grant. Before and after
 removal, inspect each legacy task's descriptors, working directory, root
-and mappings for retained access. Prove host denial and access in the
-private role views with their actual credentials. Keep host access closed
+and mappings for retained access. Pin each handle with `O_PATH` while
+reading its path and mount ID. A descriptor number reused before it can be
+pinned requires a bounded fresh inspection of the same task and credentials.
+Retain all observed mount IDs across inspections. If a complete inspection
+remains unavailable, keep admission closed. Prove host denial and access in
+the private role views with their actual credentials. Keep host access closed
 throughout admission and drain.
 The [installed fixture procedure](../tests/fixtures/cnc005/README.md#close-host-access-before-enrolling-the-workers)
 records the protected inputs and sequence.

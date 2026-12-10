@@ -285,6 +285,20 @@ enrolled device and inode for the pinned owner in one listing. A conflicting
 holder or mode refuses immediately. Preserve the original peer, pathname,
 and process-lifetime checks across observation and retain the hold on failure.
 
+The commissioning observer pins each handle with `O_PATH` so its pathname
+and mount ID describe the same object across descriptor reuse. It may repeat a
+legacy task's full handle scan when a listed descriptor disappears before
+pinning and its number is already in use again. Each retry retains prior mount
+observations and requires the same task birth and credentials. A positive
+retained-handle finding or an incomplete final scan keeps admission closed.
+
+Retain bounded native slot, supervisor and recovery-observer exception
+diagnostics in the local service journals. The named fixture can also report
+authenticated control, capacity, prepared-receipt and recovery refusals. Report only the
+fixed operation or exception class and package source locations. The issuer's
+bounded diagnostic retains the peer PID and thread for correlation. The
+original durable and physical evidence remains the source of disposition.
+
 The privileged witness establishes PID 1's PID and mount namespace identities
 on both sides of opening its read-only `/proc/1/mountinfo` descriptor, before
 applying Landlock. Linux binds that open file to the process root and mount

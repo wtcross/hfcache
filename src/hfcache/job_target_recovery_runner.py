@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import logging
 import os
 import sys
 import time
@@ -53,7 +54,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.add_argument("--" + option, type=Path, required=True)
         parser.add_argument("--attempt", required=True)
         return _run(parser.parse_args(argv))
-    except Exception:  # noqa: BLE001 - never echo private control facts or grant contents
+    except Exception as error:  # noqa: BLE001 - never echo private control facts or grant contents
+        from hfcache.job_refusal import refusal_locations  # noqa: PLC0415
+
+        logging.getLogger(__name__).warning(
+            "Native job recovery observer refused (%s at %s)",
+            type(error).__name__,
+            "/".join(refusal_locations(error.__traceback__)),
+        )
         return 20
 
 

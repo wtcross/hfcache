@@ -18,7 +18,6 @@ import stat
 import sys
 import threading
 import tomllib
-from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -27,6 +26,7 @@ from hfcache.authority_guard import AuthorityBarrier
 from hfcache.authority_owner_loans import OwnerLoanError, _OriginalOFDCustody
 from hfcache.authority_selection import decode_marker, identity_digest
 from hfcache.errors import SafetyError
+from hfcache.job_refusal import refusal_locations
 from hfcache.server_config import validate_server_config_mapping
 
 if TYPE_CHECKING:
@@ -112,22 +112,29 @@ def _full(info: os.stat_result) -> tuple[int, ...]:
 
 def effect_refusal_observer() -> Callable[[str, int, TracebackType | None], None]:
     """Keep bounded source locations from the named fixture's authenticated job exchanges."""
-    package = Path(__file__).parent
-    reported: dict[str, set[tuple[str, ...]]] = {"plan_effect": set(), "claim_effect": set()}
+    reported: dict[str, set[tuple[str, ...]]] = {
+        action: set()
+        for action in (
+            "adopt_prepared",
+            "authorize_effect_slot",
+            "claim_effect",
+            "control",
+            "effect_capacity",
+            "effect_pins",
+            "effect_prepared",
+            "effect_sample",
+            "plan_effect",
+            "recover_target",
+        )
+    }
     lock = threading.Lock()
 
     def observe(action: str, pid: int, trace: TracebackType | None) -> None:
         if action not in reported:
             return
-        sites: deque[str] = deque(maxlen=2)
-        while trace is not None:
-            path = Path(trace.tb_frame.f_code.co_filename)
-            if path.parent == package and re.fullmatch(r"[a-z][a-z0-9_]{0,63}\.py", path.name):
-                sites.append(f"{path.name}:{trace.tb_lineno}")
-            trace = trace.tb_next
-        if not sites:
+        location = refusal_locations(trace)
+        if not location:
             return
-        location = tuple(sites)
         with lock:
             seen = reported[action]
             if location in seen or len(seen) >= 4:

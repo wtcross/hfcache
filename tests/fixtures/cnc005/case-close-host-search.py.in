@@ -31,6 +31,11 @@ CGROUP = Path("/sys/fs/cgroup")
 PROC = Path("/proc")
 OPEN_ACL = ["user::rwx", f"user:{UID}:--x", "group::---", "mask::--x", "other::---"]
 CLOSED_ACL = ["user::rwx", "group::---", "mask::--x", "other::---"]
+HANDLE_INSPECTION_ATTEMPTS = 4
+
+
+class DescriptorReused(Exception):
+    """A listed descriptor disappeared and its number is already in use again."""
 
 
 def require(value, reason):
@@ -186,24 +191,28 @@ def task_credentials(task):
 
 
 def inspect_handles(task, devices, held_mounts):
-    # Use procfs metadata. Opening a task's cwd/root with O_PATH obtains its
-    # kernel mount ID without reading any file in the target.
+    # Pin each handle so the pathname and mount ID describe the same object
+    # even if the original descriptor number is reused between reads.
     for path in [task / "cwd", task / "root", *(task / "fd").iterdir()]:
+        descriptor = path.parent.name == "fd"
+        flags = os.O_PATH | os.O_CLOEXEC
+        if not descriptor:
+            flags |= os.O_DIRECTORY
         try:
-            link = Path(os.readlink(path).removesuffix(" (deleted)"))
-            require(not link.is_relative_to(PARENT), "Legacy task retains a search handle")
-            if path.parent.name == "fd":
-                rows = (task / "fdinfo" / path.name).read_text().splitlines()
-            else:
-                pin = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
-                try:
-                    rows = (PROC / "self/fdinfo" / str(pin)).read_text().splitlines()
-                finally:
-                    os.close(pin)
-            held_mounts.add(int(next(r.split()[1] for r in rows if r.startswith("mnt_id:"))))
+            pin = os.open(path, flags)
         except (FileNotFoundError, ProcessLookupError):
-            if path.parent.name != "fd" or path.is_symlink():
+            if not descriptor:
                 raise
+            if path.is_symlink():
+                raise DescriptorReused from None
+            continue
+        try:
+            link = Path(os.readlink(PROC / "self/fd" / str(pin)).removesuffix(" (deleted)"))
+            require(not link.is_relative_to(PARENT), "Legacy task retains a search handle")
+            rows = (PROC / "self/fdinfo" / str(pin)).read_text().splitlines()
+            held_mounts.add(int(next(r.split()[1] for r in rows if r.startswith("mnt_id:"))))
+        finally:
+            os.close(pin)
     for line in (task / "maps").read_text().splitlines():
         device = tuple(int(x, 16) for x in line.split()[3].split(":"))
         require(device not in devices, "Legacy task retains an export mapping")
@@ -220,7 +229,16 @@ def no_legacy_handles(uids, targets):
                 birth = task_birth(task)
                 credentials = task_credentials(task)
                 if not uids.isdisjoint(credentials):
-                    inspect_handles(task, devices, held_mounts)
+                    for _ in range(HANDLE_INSPECTION_ATTEMPTS):
+                        try:
+                            inspect_handles(task, devices, held_mounts)
+                        except DescriptorReused:
+                            require(task_birth(task) == birth and task_credentials(task) == credentials,
+                                    "Task identity changed during search-handle inspection")
+                        else:
+                            break
+                    else:
+                        raise ValueError("Live task search-handle evidence unavailable after descriptor reuse")
                 namespace = task / "ns/mnt"
                 entry = namespace.stat()
                 key = (entry.st_dev, entry.st_ino)

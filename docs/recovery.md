@@ -499,6 +499,13 @@ records the decision in SQLite. Before starting a replacement worker, read the
 original job outcome and confirm the observer has drained. Keep an unresolved
 attempt and its evidence available for further inspection.
 
+For a native slot or recovery observer that exits with status 20, retain the
+original unit's journal and check the selected issuer for a durable decision.
+The native workers report terminal runtime exceptions with a bounded class
+name and package source locations. A journal entry identifies an observed
+failure. Acknowledged retirement and disposition still come from the original
+issuer and its physical evidence.
+
 With scoped claims, identify the original attempt individually. A claim for
 another repository can have a higher epoch while both grants remain valid.
 The controller must retain the original peer and cgroup pin for each active

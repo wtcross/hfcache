@@ -14,7 +14,7 @@ import stat
 import struct
 import threading
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 
 from hfcache.api.lifecycle import open_directory
@@ -360,6 +360,12 @@ class JobServer:
         lookup = decode_message(OriginLookup, value)
         return self.handler.recovery_origin(lookup.attempt_id)
 
+    def _fixture_reply(self, action: str, peer: PeerProcess) -> AbstractContextManager[None]:
+        observe = self.fixture_refusal_observer
+        if observe is None:
+            return nullcontext()
+        return _observe_fixture_reply(observe, action, peer.identity.pid)
+
     def _connection(self, connection: socket.socket) -> None:  # noqa: PLR0911 - disjoint wire versions
         try:
             with connection:
@@ -389,12 +395,15 @@ class JobServer:
                     from hfcache.job_target_recovery import RecoveryHello  # noqa: PLC0415
 
                     hello = decode_message(RecoveryHello, value)
-                    with PeerProcess.from_socket(
-                        connection,
-                        instance_id=hello.observer.instance_id,
-                        expected_uid=self.expected_uid,
-                        advertised=hello.observer,
-                    ) as peer:
+                    with (
+                        PeerProcess.from_socket(
+                            connection,
+                            instance_id=hello.observer.instance_id,
+                            expected_uid=self.expected_uid,
+                            advertised=hello.observer,
+                        ) as peer,
+                        self._fixture_reply("recover_target", peer),
+                    ):
                         self._recovery(connection, peer, hello)
                     return
                 if isinstance(value, dict) and value.get("action") in {
@@ -454,12 +463,15 @@ class JobServer:
                     if advertised is not None
                     else request.scope.worker_incarnation_id
                 )
-                with PeerProcess.from_socket(
-                    connection,
-                    instance_id=instance,
-                    expected_uid=self.expected_uid,
-                    advertised=advertised,
-                ) as peer:
+                with (
+                    PeerProcess.from_socket(
+                        connection,
+                        instance_id=instance,
+                        expected_uid=self.expected_uid,
+                        advertised=advertised,
+                    ) as peer,
+                    self._fixture_reply(request.action, peer),
+                ):
                     reply = self._dispatch(request, peer)
                     peer.check()
                     send_message(connection, reply, maximum=self.max_frame_bytes)
@@ -500,11 +512,14 @@ class JobServer:
             or not isinstance(handler, EffectJobHandler)
         ):
             raise JobProtocolError
-        with PeerProcess.from_socket(
-            connection,
-            instance_id=receipt.scope.worker_incarnation_id,
-            expected_uid=self.expected_uid,
-        ) as peer:
+        with (
+            PeerProcess.from_socket(
+                connection,
+                instance_id=receipt.scope.worker_incarnation_id,
+                expected_uid=self.expected_uid,
+            ) as peer,
+            self._fixture_reply(request.action, peer),
+        ):
             if isinstance(request, WorkerAdoptPrepared):
                 if not isinstance(handler, PublicationJobHandler):
                     raise JobProtocolError
@@ -532,12 +547,15 @@ class JobServer:
             or request.grant.scope.binding() != self.binding
         ):
             raise JobProtocolError
-        with PeerProcess.from_socket(
-            connection,
-            instance_id=request.executor.instance_id,
-            expected_uid=self.expected_uid,
-            advertised=request.executor,
-        ) as peer:
+        with (
+            PeerProcess.from_socket(
+                connection,
+                instance_id=request.executor.instance_id,
+                expected_uid=self.expected_uid,
+                advertised=request.executor,
+            ) as peer,
+            self._fixture_reply(request.action, peer),
+        ):
             result = handler.authorize_effect_slot(request, peer)
             if result != EffectOwnerAck.for_request(request):
                 raise JobProtocolError
@@ -569,10 +587,7 @@ class JobServer:
             PeerProcess.from_socket(
                 connection, instance_id=instance, expected_uid=self.expected_uid, advertised=worker
             ) as peer,
-            _observe_fixture_reply(self.fixture_refusal_observer, request.action, peer.identity.pid)
-            if self.fixture_refusal_observer is not None
-            and isinstance(request, WorkerEffectPlan | WorkerEffectClaim)
-            else nullcontext(),
+            self._fixture_reply(request.action, peer),
         ):
             with self._mutex:
                 draining = self._draining

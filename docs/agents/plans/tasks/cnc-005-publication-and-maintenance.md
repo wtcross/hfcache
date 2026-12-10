@@ -2685,3 +2685,134 @@ snapshots at the observed, frozen, retired and final stages. CNC-005 remains
 active. The old installed case no longer blocks a successor reservation, but
 the final source gate must pass before that reservation and the remaining
 installed workload continue.
+
+### Final source qualification
+
+The amended final tree `467d3b7741789f8725f7629fdcc4bb347acef961` passed
+`scripts/check.sh --require-web --with-build` in the provisioned source guest.
+The run exited 0 after 19,779 Python tests, 5,370 required component tests,
+16 browser tests, the indexed/database/job fixtures and the final wheel smoke.
+The wheel SHA-256 is
+`423abde076119ac3a7c8bf503fe1e86162d10205deef1c4864215d2778190002`.
+The log SHA-256 is
+`261067bc92aa93e9e425c0aadfa23b95b5fbc5d5ef8d7228d238698eb0ce9898`
+and the runtime receipt SHA-256 is
+`c13f5be53e2f1c2ef2c05b30ac3e12421387140405d800008c2705cc02ff20ec`.
+This result is bound to the qualified implementation tree. The remaining
+CNC-005 acceptance is the installed workload on a fresh exact-artifact
+reservation.
+
+### December 10 qualified delivery and successor reservation
+
+The successful strict invocation ran on exact commit
+`9f1c32fefe150ae0ca14ecd6f5350a7f199ec692`, which was pushed to the
+CNC-005 working branch on GitHub. The separate tree `65b75d71` contains
+two additional agent-record changes and has its own validation invocation.
+Case `3b1acf051a45` uses the exact pushed source tree, the wheel above and
+base capsule `856ad164f04712d7434fece89bd10d9726559d1cb49238819b4ba1eb9b5c7fe6`.
+Its named issuer capsule digest is
+`5aee7432efadb3e8c1f236cf9cdfadaa60683e9f992f353dc797fce7f998d44a`.
+
+The writer revalidated both export rules and independently confirmed both
+designated mounts absent before reservation. Reservation, seeding, and the
+installed actor and role preparation passed. Preserve the exact rendered
+driver bundle `51191ae9619a42de2aee422630cbafbdd19ae65f0f57c05e2bc2abf35b42dbf9`
+and maintenance bundle `a4f33ac7bb849e102fb879a86d44f39efb47449d9e743f0afc3ed768e16a4080`.
+
+Test-3 validation `2482fd1a7348488f953b1ff17c30be8f` acknowledged durably
+and closed its original archive lease. Test-4 realization
+`58dd0e5cffe0427091c947d21096b135` outlasted the first fixture observer.
+A subsequent authenticated read followed the original admission through
+its durable stopped acknowledgment and closed lease, with the same broker
+and reservation retained. The lease-closure observation exited 0 and is
+retained as `installed-run/observe-managed-archive-lease-closure.json` in
+the case's rendered harness directory.
+
+Two live host-search closure invocations refused before ACL withdrawal.
+Their receipts are `installed-run/close-host-search-after-retirement.json`
+and `installed-run/close-host-search-after-fd-churn.json`, with their matching
+stderr retained. Both encountered disappearing descriptors in live threads
+of the earlier serialized NFS fixture. A separate read-only ACL check then
+confirmed the named issuer grant was still present and the original broker
+and holder were still active. No workload was enrolled or admitted after
+the refusals.
+
+The local observer amendment pins each inspected handle before reading its
+path and mount ID, then permits bounded reinspection of the same task on
+descriptor reuse before pinning. The focused live-process regression
+passed. The amendment remains unapplied to this case. On resumption,
+preserve the original observer and receipts, bind the corrected observer to
+the same case and qualified artifact, and establish actual host denial and
+private role access before enrolling workers. Installed workload acceptance
+remains pending.
+
+### December 10 host-search closure and workload admission
+
+On resumption, the protected observer
+`case-close-host-search-pinned.py` had SHA-256
+`dbb83ed119240cae5668b558914b48dc79d49a6f07603a9a4eefbc16a55d9a96`.
+Its render inputs are bound to the original protected case API, issuer capsule,
+reservation and exact installed wheel. The live invocation exited 0. The
+`closed-host-search` assertion digest is
+`8ed379f3f0d172eeb2947ff30ddee31090ffab59d0200fc114d46a9883632aaf`.
+Both earlier refusals and the original protected observer remain in custody.
+The case still uses the product installed from `9f1c32fe`. Only the
+commissioning observer changed. The immutable observer supplement
+`85f04aa8c49f29e9d45df66da862dff6322049e27ad40de9b1a9aa6fb8a0ac9e`
+contains its source, rendered bytes, original inputs, and receipts linked to
+the original driver bundle.
+
+The read-only recovery view gave the same digest on inspection and publication.
+The private role probe verified both targets in the four existing worker
+processes and host denial for the scoped credentials. Two writer and two
+verifier seat enrollments then succeeded. The signed kernel recorder armed
+before admission. The original target admitted Sync jobs
+`5cd57c8f5e6a44acafaad332093bb2f4` and `9a2f2dc2ae7f4f19b4fa75abe850d3d7`.
+Admission receipts show queued jobs. Required measurements and terminal
+outcomes follow those same jobs.
+
+### December 10 installed control loss before publication
+
+The admitted jobs' complete Hub responses overlapped for `147542492736`
+monotonic nanoseconds on test-3. Each response carried 4,550,108 bytes.
+Both jobs then reached `needs_attention` with `control_lost`. The original
+writer slots exited with status 20. The qualified kernel trace contains
+no target commit-range transition for either repository. Its raw SHA-256 is
+`42fc1d79312d3cd0255a81195b8d9c1c7f656a4331fdc641cf00d5a4024d5af2`.
+The acceptance runner stopped before cross-target Sync, Verify, maintenance,
+fault injection or either independent consumer copy.
+
+Attempt `d96b71fd352c4bc5a6a7376a4e047cf3` has a closed spool and joined
+transfer and hash receipts. Its preparation receipt is absent. The typed
+receipt and frozen plan compare successfully on protected copies of the
+retained records. This comparison produced no live receipt and establishes
+no authority to resume. Attempt `73f03736fe9f410893933443b7524571` has a
+4,194,304-byte spool and a confirmed transfer leaf without a join receipt.
+Both selected NFS repository paths lack the expected publication references
+and manifests. The physical snapshot digest is
+`2a89254c439187b7e83cef5da7203e4a234ffa0b0f7b172742c77d2e1de4f304`.
+
+The automatic recovery observers launched under the original enrolled units,
+reported both original target projections, and exited with status 20. The
+consistent control-store image
+`637c0cc2738d1d13a9acbabca321ed314986b75aefe8ca178ff29693546a32ed`
+records worker stop evidence and two unreleased allocations, with no recovery
+decisions. The original authenticated controller confirmed scoped dispatch
+draining. Preserve the original actor and both mounts while disposition is
+unresolved.
+
+The available logs do not identify the native exception or the affected
+control exchange. Add bounded local diagnostics for a native worker, its
+supervisor and recovery observer, and for authenticated refusal paths in the
+named fixture issuer. Log the exception class and package source locations
+without grant contents, raw exception text, or credentials. Keep connection replies,
+ownership checks and hold semantics unchanged. Qualify the observation
+before attributing the failures or repeating workload admission.
+
+The separate plan-only strict run on `20430567cf15fa9d990b4f404a74b08b84c32d04`
+was superseded to make the source guest available for the amended candidate.
+Invocation `6ca0c57e02fd4d9ea8999fdcb493b249` passed static checks, then
+received an explicit interrupt during pytest and exited 2 after 7,144
+passing tests. Its retained log SHA-256 is
+`415763b4b1fa9292cfde2941115418d170c85b774e9ab08c6ed0149839968dc9`.
+This partial run does not replace the complete strict run on `9f1c32fe`.

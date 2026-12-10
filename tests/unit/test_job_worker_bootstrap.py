@@ -176,3 +176,39 @@ def test_protected_config_refuses_unsafe_input_without_starting_worker(owned, tm
     result = invoke(args)
     assert result.returncode == 20, result.stderr
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("role", ["slot", "observer"])
+def test_native_refusal_reports_source_location_without_private_path(owned, tmp_path, role):
+    config = tmp_path / "private-configuration-location"
+    socket = tmp_path / "private-socket-location"
+    if role == "slot":
+        args = arguments(owned, socket)
+        args[1] = str(config)
+        args += ["--effect-slot-id", "a" * 32]
+        code = (
+            "import sys; from hfcache.job_worker_bootstrap import _arguments, _run; "
+            "raise SystemExit(_run(_arguments(sys.argv[1:])))"
+        )
+        expected = "Native job slot refused (FileNotFoundError at "
+    else:
+        args = [
+            "--config",
+            str(config),
+            "--storage-policy",
+            str(config),
+            "--controller-socket",
+            str(socket),
+            "--lock-directory",
+            str(tmp_path),
+            "--attempt",
+            "a" * 32,
+        ]
+        code = "from hfcache.job_target_recovery_runner import main; raise SystemExit(main())"
+        expected = "Native job recovery observer refused (FileNotFoundError at "
+    result = invoke(args, code=code)
+    assert result.returncode == 20
+    assert expected in result.stderr
+    assert "job_worker_bootstrap.py:" in result.stderr
+    assert str(tmp_path) not in result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
