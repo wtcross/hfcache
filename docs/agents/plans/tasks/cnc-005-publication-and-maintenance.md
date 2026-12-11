@@ -83,10 +83,10 @@ do not prove those properties. Full details are in the
 | Layer | Required procedure | Result | Evidence |
 | --- | --- | --- | --- |
 | Unit | Test expected-reference checks, generation uniqueness, pins, maintenance conflict rules and stale finalization. | passed | The focused local run `pytest -q tests/unit/test_scoped_workspace.py tests/unit/test_scoped_publication.py tests/unit/test_job_effect_admission.py` passed 45 tests. It covers native Verify report/catalog persistence, private verification-guard sample/resample/replay over a real socket, stale publication negotiation, retained-intent ordering, and controller receipt/plan/report validation. |
-| Integration | Inject crashes around publication/ref/SQL commits while unrelated jobs run and maintenance competes. | partial | Local SQLite, process, kernel-range and filesystem cases passed, including the interrupted Verify report/catalog cases and the separate-process publication crash matrix recorded below. Installed NFS integration awaits reconciliation of the mounted test-4 target. |
-| Functional | Run actual disposable NFS concurrent sync/verify/prune/repair scenarios and independently verify completed consumer copies. | creator passed, installed workload pending | Plan `83ded8863d06` created and validated both fresh children. The earlier refusals retain closure hashes `957f203cf269fcb7c9cab94874fdfb256f97ab9878cdd58cbbacdbf3a782e10f` and `5b6657c10af8895b23378c3df305394d44bee39b65d4b8325ec357da89560759`. |
+| Integration | Inject crashes around publication/ref/SQL commits while unrelated jobs run and maintenance competes. | partial | Local SQLite, process, kernel-range and filesystem cases passed, including the interrupted Verify report/catalog cases and the separate-process publication crash matrix recorded below. The original mounted test-4 case retired. The [December 10 installed case](#december-10-administrative-journal-disposition) retired before the fault and maintenance scenarios. Those checks still require a fresh reservation. |
+| Functional | Run actual disposable NFS concurrent sync/verify/prune/repair scenarios and independently verify completed consumer copies. | creator and same-target transfer measurement passed, installed acceptance incomplete | Plan `83ded8863d06` created and validated both fresh children. The earlier refusals retain closure hashes `957f203cf269fcb7c9cab94874fdfb256f97ab9878cdd58cbbacdbf3a782e10f` and `5b6657c10af8895b23378c3df305394d44bee39b65d4b8325ec357da89560759`. The [December 10 run](#december-10-installed-control-loss-before-publication) measured transfer overlap and stopped before publication. |
 | Documentation | Check affected contracts, links/headings, examples and progressive-disclosure journey; retain a reasoned disposition for removed/consolidated human content. | passed | `python scripts/check-docs.py` passed for 247 human documents and 45 helpers. The affected human pages and ADRs are listed in the disposition table below. No human page was deleted. |
-| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | failed | The December 5 strict run passed static checks and 19,725 Python tests, then exited 1 with one API read timeout. The exact case passed in isolation. See the December 5 strict source gate outcome. |
+| Repository gate | Run `scripts/check.sh` and required web/build checks under current `docs/development.md`; parent-stage integrated acceptance requires the strict web/build gate. | passed on both source candidates | The December 5 strict run passed static checks and 19,725 Python tests, then exited 1 with one API read timeout. The exact case passed in isolation. See the December 5 strict source gate outcome. The [December 10 strict run](#final-source-qualification) passed on `9f1c32fe`. The [independent diagnostic source gate](#december-10-diagnostic-source-qualification) passed on `0ada247b`. |
 
 Preserve failed attempts. Required missing checks leave the task blocked with a
 concrete prerequisite; do not invent success or call them not-applicable to bypass
@@ -2816,3 +2816,149 @@ received an explicit interrupt during pytest and exited 2 after 7,144
 passing tests. Its retained log SHA-256 is
 `415763b4b1fa9292cfde2941115418d170c85b774e9ab08c6ed0149839968dc9`.
 This partial run does not replace the complete strict run on `9f1c32fe`.
+
+### December 10 stopped-attempt disposition preimage
+
+The consistent backup of case `3b1acf051a45` contains the original stopped
+events at job sequences 60 and 61, two unreleased allocations and zero
+recovery or retirement decisions. These events postdate the earlier
+sequence capture. The first disposition preimage invocation refused on that
+sequence difference. The subsequent capture retained the SQL backup
+`5e42b8158b0ff0928d7a40ebff6f493df5979dac01f4d454f28a289bffea878f`
+and protected inventory
+`4d1efb33cc42a07fffd43a572f2054b56585a7e5c85e33484eb62dac4d63e7b0`.
+The inventory covers both operation stores, provider and parked-owner
+journals, case fragments, lock identities and both mount views. The
+namespace survey covered 56 mount and 38 network namespaces. It found the
+parked owner holding the selected NFS reference and found lock references
+in the parked owner and the issuer. Its receipt digest is
+`ed5a3e58c142452ce796bf5b9274f0260122879cd0bec2613fab7c973dca5284`.
+
+The original installed recovery planner returned four `HFTXN004` blocks
+and zero actionable transactions. Each attempt owns one publication
+journal at `staging_created` and one Sync journal at `journals_reconciled`.
+The protected workspace copy includes the original journals, payloads,
+plans, closed spool record and both empty staging trees. Its inventory
+digest is `d131f5cc70486ea8de005bffe21de4b5a4bfeb8f4e0d89871e39523b7f8f8b64`.
+On copies, recording publication failure first and then Sync failure cleared
+those four blocks while preserving the original journal images, staging and
+SQL. The separate verification exited 0 and retained digest
+`4295b3df5333ef65ee3a8d04e81cd003a074b8bb83514b13c53cdd5af48a4236`.
+The copy postimages explicitly identify a local qualification. A live
+disposition requires separately bound postimages and current physical proof.
+
+Case dispatch remains draining with the original issuer, broker and parked
+owner alive and both designated mounts present. Live executor retirement,
+ordinary withdrawal and journal disposition are pending. The source guest
+is independently running the strict gate on diagnostic commit `0ada247b`,
+tree `0ae6128d`, invocation `45699e07227a4d6197e1c9319de53edd`.
+The previously qualified product `9f1c32fe` remains the installed artifact.
+
+The targeted test-3 and test-4 share audit exited 0 with output digest
+`10feb727032d182ead0b81c5df90ca6bd418a56d6bf2f96df0178504ecee5076`.
+The December 10 journal timestamps confirm that both workers reported the
+`control_lost` drain and exited before their recorded lease deadlines. The
+controller translates a worker drain into that attention reason. The initiating
+exception remains unknown.
+
+The execution system retains case-specific disposition request
+`4fbf962df78b92b0b6eff4cc851f8dd569357b3cbadf1ae8c509d74cb6af39d3`.
+The request binds the scoped fence, identified original units and cgroups,
+their retirement, ordered ordinary withdrawals, and subsequent journal
+disposition under exclusive custody to their captured identities and
+preimage digests. The request is pending. No live action under this request
+or new workload admission has occurred.
+
+A read-only audit query for the worker exit interval returned no matching
+AVC, USER_AVC or SECCOMP records. Its retained receipt digest is
+`92ad1a1bcd0196aceb6d86c8de3afa09ac9126e0a872633e5f8c769e542690ec`.
+The query covers recorded denials and cannot locate the originating
+application exception. The clean local capsule build checkout is pinned to
+`0ada247b`. Only the wheel collected from its successful strict invocation
+can feed the staged capsule assembly. No capsule or source delivery
+qualification has been claimed for this amendment.
+
+The retained installed driver, standalone maintenance and host-search
+supplement archives were reopened and verified against their original archive
+digests, manifests and all 33, 15 and 34 named member hashes respectively.
+The installed driver retains the interruption and consumer scripts. The
+maintenance archive retains the separate maintenance and consumer acceptance
+drivers. These are reproducibility assets for the next reservation. Installed
+acceptance still requires running the scenarios on that reservation.
+
+### December 10 physical retirement of `3b1acf051a45`
+
+The operator approved `4fbf962df78b92b0b6eff4cc851f8dd569357b3cbadf1ae8c509d74cb6af39d3`.
+Fresh export, namespace, planner and consistent-store checks passed. The
+original units and Hub were fenced. The original Hub, writer, verifier and
+witness exited through ordinary service stops. The issuer did not complete
+ordinary shutdown and its sole original frozen process was retired under the
+approved administrative fallback. The broker refused ordinary drain with
+`transport-unverified`. Its original cgroup was refrozen and its sole process
+was retired after the separate custody check.
+
+Test-4 withdrew ordinarily under the original archive lock. An independent
+survey confirmed test-4 absent before passing the one-use request to the
+original test-3 parked owner. It withdrew test-3 ordinarily. The final survey
+checked 52 mount and 35 network namespaces and confirmed both designated
+mounts absent. The physical disposition digest is
+`733e2df8e25af39349440200da1faa2b37ec2e148dc67bff42742c6d97cccfb3`
+and the absence digest is
+`e71a760d9ade4e500e1fcf9ddcabfee6bccaca5d56a599665b190bb621042e69`.
+Protected execution records preserve the Hub mask and frozen-backup refusals
+and their corrections. Both original jobs and unreleased allocations remain
+in the original SQL. The physical retirement performed zero archive journal
+writes. The approved journal disposition requires a separate fenced test-3
+custody window and fresh original-byte checks.
+
+### December 10 administrative journal disposition
+
+The fresh read-only export audit and independent absence survey passed before
+reserving `7ead7b4564d7` with holder `e612de3d21cc`. Thirteen admission and
+activation units were masked before the test-3-only park. Its independent
+inspections agreed on the same archive UUID, export, FSID, live mount and
+custodian, all four journal preimages, the original workspace bytes and the
+absence of publication objects. Both found four `HFTXN004` blocks and zero
+actionable entries. The original control store still showed two unreleased
+allocations and zero recovery or retirement decisions.
+
+Under the sealed exclusive custody, the approved disposition recorded two
+publication journal failures followed by the owning Sync journal failures.
+The independent readback used the installed wheel-matched interpreter,
+matched all four postimages and found zero actionable or blocked entries.
+The live ledger receipt digest is
+`33eb687d316bc3d7867874b58734b38dacb6b4673d9c9ded0922a4238e600e3c`
+and the independent verification output digest is
+`3e7f6706278d45f0b729a4dbc77a3ac0154893747819401c8d746ac36190dd5f`.
+
+The recovery-only holder withdrew test-3 ordinarily and exited. A fresh
+namespace survey confirmed both designated exports absent. The combined
+disposition and handback receipt digest is
+`5d0b8372d3531fbe66a01f3d77b8307cb10ee1b1730b5689207c3e4ccdd2091c`.
+The protected immutable bundle digest is
+`4cc24c059f0c89732bbdc749edfc9a030937b747be46deb953499cf3d7d54ddb`.
+The case executed no workload. The diagnostic source qualification must
+finish before the exact candidate enters a new installed reservation.
+
+
+### December 10 diagnostic source qualification
+
+On the isolated source guest, `scripts/check.sh --require-web --with-build`
+exited 0 on `0ada247b037b95b8773263765662f6d18a419d8f`, tree
+`0ae6128dd562aa8c39b474f636b61f62dfbfa5d4`. Invocation
+`45699e07227a4d6197e1c9319de53edd` ran from 16:12:59 to 20:23:25 UTC.
+The run used cached locked dependencies, the pinned Playwright browser cache,
+short runtime paths and four Vitest workers. The complete gate passed static
+and documentation checks, 19,781 Python tests with 52 deselections, all
+required web stages and 16 installed-wheel smoke tests. Its log SHA-256 is
+`987aa93939704bd1c81cae6af9655fecc8234cb7aa0e5987fa01e5ad2920a8cf`.
+
+The collected wheel SHA-256 is
+`2597b59d71ed2741fab09975025254ea904bed4537fc9a0037502570cdf3c548`.
+The retained installation capsule receipt binds that wheel, the source tree
+and the gate log to capsule digest
+`80740a03592fefe9f2ebe6e7a1e54d490bcc2dbcc80485fb105fbf8d2c9d2435`.
+These artifacts qualify the diagnostic source. The successor installed case
+still requires fresh export and absence checks, followed by publication,
+verification, maintenance-conflict, interruption and independent consumer-copy
+acceptance. CNC-005 remains active.

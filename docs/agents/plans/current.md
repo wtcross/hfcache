@@ -5,16 +5,20 @@
 | State | active |
 | Active plan | [Stage 4: Controlled concurrency](2026-11-10-plan-controlled-concurrency.md) |
 | Current task | [CNC-005](tasks/cnc-005-publication-and-maintenance.md) |
-| Next action | Resolve the installed control loss before publication. Preserve both original attempts and observers under case `3b1acf051a45` while qualifying bounded native refusal diagnostics and checking the failed control boundary. |
-| Blocker | Both same-target Sync jobs reached `needs_attention` before publication. Dispatch is draining and both allocations remain held. The original observer exits produced no recovery decision. |
+| Next action | When installed qualification resumes, independently recheck both designated exports before reserving a fresh case for the qualified diagnostic wheel and capsule. |
+| Blocker | The diagnostic source gate passed. Case `3b1acf051a45` and its fenced recovery reservation are retired. Installed acceptance still requires a fresh reservation and the outstanding workload scenarios. |
 | Last completed plan | [Stage 3: Multiple storage targets](2026-11-10-plan-multiple-storage-targets.md) (completed 2026-11-28) |
 | Last completed task | [CNC-004](tasks/cnc-004-capacity-and-fair-scheduler.md) |
-| Latest evidence | [December 10 installed control loss before publication](tasks/cnc-005-publication-and-maintenance.md#december-10-installed-control-loss-before-publication), [December 10 host-search closure and workload admission](tasks/cnc-005-publication-and-maintenance.md#december-10-host-search-closure-and-workload-admission), [December 10 qualified delivery and successor reservation](tasks/cnc-005-publication-and-maintenance.md#december-10-qualified-delivery-and-successor-reservation), [progress log](../progress.md) |
+| Latest evidence | [December 10 diagnostic source qualification](tasks/cnc-005-publication-and-maintenance.md#december-10-diagnostic-source-qualification), [December 10 administrative journal disposition](tasks/cnc-005-publication-and-maintenance.md#december-10-administrative-journal-disposition), [December 10 stopped-attempt disposition preimage](tasks/cnc-005-publication-and-maintenance.md#december-10-stopped-attempt-disposition-preimage), [December 10 installed control loss before publication](tasks/cnc-005-publication-and-maintenance.md#december-10-installed-control-loss-before-publication), [progress log](../progress.md) |
 | Branch | cnc-005-publication-maintenance-2026-12-03 |
-| Updated | 2026-12-10 |
+| Updated | 2026-12-11 |
 
 ## Live safety holds
 
+- Case `3b1acf051a45` and recovery custody `7ead7b4564d7` are permanently
+  fenced and physically retired. Preserve the original SQL, historical
+  allocations, terminal journal evidence and root-only custody bundle.
+  Independently recheck both designated exports before the next reservation.
 - The [December 9 amendment](tasks/cnc-005-publication-and-maintenance.md#december-9-source-gate-and-installed-supervisor-refusal)
   records the successful source gate, the two subsequent journal dispositions
   and the new installed failure. Preserve prior cases, receipts and failed checks.
